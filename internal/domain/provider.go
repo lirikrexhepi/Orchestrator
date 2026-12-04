@@ -153,6 +153,7 @@ const (
 	OptionThinking      = "thinking"
 	OptionFastMode      = "fastMode"
 	OptionContextWindow = "contextWindow"
+	OptionPlannerModel  = "plannerModel"
 )
 
 type PermissionMode string

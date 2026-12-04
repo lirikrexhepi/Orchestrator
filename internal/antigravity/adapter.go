@@ -204,7 +204,7 @@ func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput)
 	normAccount := domain.NormalizeAccount(in.Account)
 	args := []string{"acp", "--stdio", "--add-dir", cwd}
 	if normAccount != domain.DefaultAccountID {
-		if geminiDir := firstNonEmpty(env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"]); geminiDir != "" {
+		if geminiDir := firstNonEmpty(env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"]); geminiDir != "" && filepath.IsAbs(geminiDir) {
 			args = append(args, "--gemini-dir", geminiDir)
 		}
 	}
@@ -426,25 +426,7 @@ func (a *Adapter) initSession(ctx context.Context, s *session, in domain.Session
 	defer cancelCfg()
 
 	if s.model != "" {
-		base, effort := SplitModelSelection(s.model, in.Options)
-		if base != "" {
-			if err := s.conn.Call(cfgCtx, "session/set_config_option", sessionSetConfigParams{
-				SessionID: s.sessionID,
-				ConfigID:  "model",
-				Value:     base,
-			}, nil); err != nil {
-				logger.Warnf("Antigravity", "set initial model %q on thread %s: %v", base, in.ThreadID, err)
-			}
-		}
-		if effort != "" && thoughtID != "" {
-			if err := s.conn.Call(cfgCtx, "session/set_config_option", sessionSetConfigParams{
-				SessionID: s.sessionID,
-				ConfigID:  thoughtID,
-				Value:     effort,
-			}, nil); err != nil {
-				logger.Warnf("Antigravity", "set initial %s %q on thread %s: %v", thoughtID, effort, in.ThreadID, err)
-			}
-		}
+		a.applyModelAndEffort(cfgCtx, s, in.ThreadID, s.sessionID, s.model, in.Options)
 	}
 
 	if mode, ok := resolveSessionMode(permissionMode(in.Permission), sessRes.Modes); ok {
@@ -1518,27 +1500,46 @@ func (a *Adapter) UpdateModel(threadID, model string, options domain.ModelOption
 	}
 	s.mu.Unlock()
 
-	base, effort := SplitModelSelection(currentModel, currentOpts)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	return a.applyModelAndEffort(ctx, s, threadID, sessionID, currentModel, currentOpts)
+}
 
+func (a *Adapter) applyModelAndEffort(ctx context.Context, s *session, threadID, sessionID, currentModel string, currentOpts domain.ModelOptions) bool {
+	base, effort := SplitModelSelection(currentModel, currentOpts)
 	if base != "" {
+		var cfgRes struct {
+			ConfigOptions []acpConfigOption `json:"configOptions"`
+		}
 		if err := s.conn.Call(ctx, "session/set_config_option", sessionSetConfigParams{
 			SessionID: sessionID,
 			ConfigID:  "model",
 			Value:     base,
-		}, nil); err != nil {
-			logger.Warnf("Antigravity", "update model failed on thread %s: %v", threadID, err)
+		}, &cfgRes); err != nil {
+			logger.Warnf("Antigravity", "set/update model %q failed on thread %s: %v", base, threadID, err)
 			return false
 		}
+		if len(cfgRes.ConfigOptions) > 0 {
+			newThoughtID, hasCfg := resolveThoughtConfigID(cfgRes.ConfigOptions)
+			s.mu.Lock()
+			s.thoughtConfigID = newThoughtID
+			s.hasConfigOpts = hasCfg
+			s.mu.Unlock()
+		}
 	}
+	s.mu.Lock()
+	thoughtID := s.thoughtConfigID
+	if thoughtID == "" && !s.hasConfigOpts {
+		thoughtID = "thought_level"
+	}
+	s.mu.Unlock()
 	if effort != "" && thoughtID != "" {
 		if err := s.conn.Call(ctx, "session/set_config_option", sessionSetConfigParams{
 			SessionID: sessionID,
 			ConfigID:  thoughtID,
 			Value:     effort,
 		}, nil); err != nil {
-			logger.Warnf("Antigravity", "update %s failed on thread %s: %v", thoughtID, threadID, err)
+			logger.Warnf("Antigravity", "set/update %s %q failed on thread %s: %v", thoughtID, effort, threadID, err)
 			return false
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type family struct {
 	base     string
 	name     string
 	efforts  []domain.OptionChoice
+	planners []domain.OptionChoice
 	thinking bool
 }
 
@@ -58,6 +60,29 @@ func ParseModels(stdout string) []domain.Model {
 		}
 		if display == "" {
 			display = id
+		}
+
+		if variantID, variantLabel, isOrch := orchestratorPlannerVariant(id); isOrch {
+			const orchBase = "gemini-pro-orchestrator"
+			entry, seen := families[orchBase]
+			if !seen {
+				entry = &family{base: orchBase, name: "Orchestrator"}
+				families[orchBase] = entry
+				order = append(order, orchBase)
+			}
+			dup := false
+			for _, existing := range entry.planners {
+				if existing.ID == variantID {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				entry.planners = append(entry.planners, domain.OptionChoice{
+					ID: variantID, Label: variantLabel, Default: variantID == "neon",
+				})
+			}
+			continue
 		}
 
 		base, effort, label := splitEffort(id)
@@ -84,7 +109,14 @@ func ParseModels(stdout string) []domain.Model {
 		entry := families[base]
 		model := domain.Model{ID: entry.base, DisplayName: entry.name}
 
-		if len(entry.efforts) > 0 {
+		if len(entry.planners) > 0 {
+			sortPlanners(entry.planners)
+			ensureDefault(entry.planners)
+			model.Options = append(model.Options, domain.OptionDescriptor{
+				ID: domain.OptionPlannerModel, Label: "Planner", Type: domain.OptionSelect,
+				Choices: entry.planners, Default: defaultChoice(entry.planners),
+			})
+		} else if len(entry.efforts) > 0 {
 			sortEfforts(entry.efforts)
 			ensureDefault(entry.efforts)
 			model.Options = append(model.Options, domain.OptionDescriptor{
@@ -101,11 +133,70 @@ var effortRank = map[string]int{
 	"low": 0, "medium": 1, "high": 2, "xhigh": 3, "max": 4, "ultra": 5,
 }
 
+var plannerRank = map[string]int{
+	"neon": 0, "carbon": 1, "argon": 2,
+}
+
+func orchestratorPlannerVariant(id string) (variantID, label string, ok bool) {
+	if id == "gemini-pro-orchestrator" {
+		return "carbon", "Carbon", true
+	}
+	suffix, hasPrefix := strings.CutPrefix(id, "gemini-pro-orchestrator-")
+	if !hasPrefix || suffix == "" {
+		return "", "", false
+	}
+	switch strings.ToLower(suffix) {
+	case "neon":
+		return "neon", "Neon", true
+	case "carbon":
+		return "carbon", "Carbon", true
+	case "argon":
+		return "argon", "Argon", true
+	default:
+		low := strings.ToLower(suffix)
+		return low, strings.ToUpper(low[:1]) + low[1:], true
+	}
+}
+
+func sortPlanners(choices []domain.OptionChoice) {
+	rank := func(id string) int {
+		if r, ok := plannerRank[id]; ok {
+			return r
+		}
+		return 100
+	}
+	sort.SliceStable(choices, func(i, j int) bool {
+		return rank(choices[i].ID) < rank(choices[j].ID)
+	})
+}
+
 // sortEfforts orders tiers low→high; `agy models` lists them high-first.
 func sortEfforts(choices []domain.OptionChoice) {
 	sort.SliceStable(choices, func(i, j int) bool {
 		return effortRank[choices[i].ID] < effortRank[choices[j].ID]
 	})
+}
+
+// ResolveOrchestratorModel translates a consolidated `gemini-pro-orchestrator` selection
+// and plannerModel option back to the concrete ACP model slug (`-neon`, bare Carbon, `-argon`).
+func ResolveOrchestratorModel(model string, options domain.ModelOptions) (string, bool) {
+	trimmed := strings.TrimSpace(model)
+	if trimmed != "gemini-pro-orchestrator" && !strings.HasPrefix(trimmed, "gemini-pro-orchestrator-") {
+		return "", false
+	}
+	planner := strings.ToLower(strings.TrimSpace(options.String(domain.OptionPlannerModel)))
+	switch planner {
+	case "":
+		return trimmed, true
+	case "carbon":
+		return "gemini-pro-orchestrator", true
+	case "neon":
+		return "gemini-pro-orchestrator-neon", true
+	case "argon":
+		return "gemini-pro-orchestrator-argon", true
+	default:
+		return "gemini-pro-orchestrator-" + planner, true
+	}
 }
 
 // SplitModelSelection separates the base model id from its effort tier.
@@ -116,6 +207,9 @@ func sortEfforts(choices []domain.OptionChoice) {
 // in the catalog advertises a default choice, so a UI-driven selection always
 // supplies one; nothing is inferred from the id here.
 func SplitModelSelection(model string, options domain.ModelOptions) (string, string) {
+	if resolved, ok := ResolveOrchestratorModel(model, options); ok {
+		return resolved, ""
+	}
 	base, suffixEffort, _ := splitEffort(model)
 
 	if effort := options.String(domain.OptionEffort); effort != "" {
@@ -213,12 +307,76 @@ func InitAccountModelsCache(path string) {
 	}
 }
 
+func accountCacheKey(accountID, authMode string) string {
+	normID := domain.NormalizeAccount(accountID)
+	if authMode == "api_key" {
+		return "api:" + normID
+	}
+	return normID
+}
+
+// CachedAccountModels returns cached models for the given account without triggering a CLI query.
+func CachedAccountModels(accountID, authMode string) []domain.Model {
+	cacheKey := accountCacheKey(accountID, authMode)
+	accountModelsMu.Lock()
+	defer accountModelsMu.Unlock()
+	if cached, ok := accountModelsCache[cacheKey]; ok && len(cached.Models) > 0 {
+		out := make([]domain.Model, len(cached.Models))
+		copy(out, cached.Models)
+		return out
+	}
+	return nil
+}
+
+// IsAccountModelsFresh reports whether cached models for the account are still within TTL.
+func IsAccountModelsFresh(accountID, authMode string) bool {
+	cacheKey := accountCacheKey(accountID, authMode)
+	accountModelsMu.Lock()
+	defer accountModelsMu.Unlock()
+	cached, ok := accountModelsCache[cacheKey]
+	return ok && len(cached.Models) > 0 && cached.FetchedAt > 0 && time.Since(time.UnixMilli(cached.FetchedAt)) < accountModelsTTL
+}
+
 func saveAccountModelsLocked() {
 	if accountModelsFilePath == "" {
 		return
 	}
-	if data, err := json.Marshal(accountModelsCache); err == nil {
-		_ = os.WriteFile(accountModelsFilePath, data, 0o644)
+	data, err := json.Marshal(accountModelsCache)
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(accountModelsFilePath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".account-models-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := os.Rename(tmpName, accountModelsFilePath); err == nil {
+			cleanup = false
+			return
+		}
+		time.Sleep(time.Duration(attempt+1) * 15 * time.Millisecond)
 	}
 }
 
@@ -278,7 +436,14 @@ func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, auth
 			defer func() { _ = DefaultKeyringStore.RestoreDefault() }()
 		}
 
-		res := provider.RunCommand(ctx, binary, []string{"models"}, nil, "")
+		env := provider.Without(
+			shell.BaseEnvironment(),
+			"GEMINI_API_KEY",
+			"GOOGLE_API_KEY",
+			"GOOGLE_GENERATIVE_AI_API_KEY",
+			"ANTIGRAVITY_API_KEY",
+		)
+		res := provider.RunCommand(ctx, binary, []string{"models"}, env, "")
 		runErr = res.Err
 		stdout = res.Stdout
 	}

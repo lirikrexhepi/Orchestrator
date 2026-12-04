@@ -60,6 +60,18 @@ export function toModel(snapshot: domain.ProviderSnapshot, model: domain.Model):
   };
 }
 
+export function hasConfigurableOptions(model?: AIModel): boolean {
+  if (!model) return false;
+  if ((model.effortLevels && model.effortLevels.length > 0) || model.supportsThinking) {
+    return true;
+  }
+  return Boolean(
+    model.options?.some(
+      (opt) => opt.id !== EFFORT_OPTION && opt.type === 'select' && (opt.choices?.length ?? 0) > 1,
+    ),
+  );
+}
+
 /**
  * Translates the picker's label-based selections back into the backend option
  * ids that become CLI flags. Options the UI does not surface (context window)
@@ -74,8 +86,12 @@ export function toModelOptions(
   const payload: Record<string, unknown> = {};
   for (const option of model.options) {
     if (option.type === 'boolean') {
+      const explicitBool = settings.options?.[option.id];
       if (option.id === THINKING_OPTION) {
-        payload[option.id] = settings.mode === 'thinking';
+        payload[option.id] =
+          typeof explicitBool === 'boolean' ? explicitBool : settings.mode === 'thinking';
+      } else if (typeof explicitBool === 'boolean') {
+        payload[option.id] = explicitBool;
       } else if (typeof option.default === 'boolean') {
         payload[option.id] = option.default;
       }
@@ -84,13 +100,20 @@ export function toModelOptions(
 
     if (option.id === EFFORT_OPTION) {
       const match =
-        option.choices?.find((choice) => choice.label === settings.effort) ??
+        option.choices?.find((choice) => choice.label === settings.effort || choice.id === settings.effort) ??
         option.choices?.find((choice) => choice.default);
       if (match) payload[option.id] = match.id;
       continue;
     }
 
-    const fallback = option.choices?.find((choice) => choice.default);
+    const explicitChoice = settings.options?.[option.id];
+    const selected =
+      typeof explicitChoice === 'string'
+        ? option.choices?.find(
+            (choice) => choice.id === explicitChoice || choice.label === explicitChoice,
+          )
+        : undefined;
+    const fallback = selected ?? option.choices?.find((choice) => choice.default) ?? option.choices?.[0];
     if (fallback) payload[option.id] = fallback.id;
   }
   return payload;

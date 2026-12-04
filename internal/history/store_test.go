@@ -2,9 +2,11 @@ package history
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -582,5 +584,149 @@ func TestLoadMergesAndRemovesOpenContinuationHandle(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, wsID, contID+transcriptExt)); !os.IsNotExist(err) {
 		t.Fatalf("expected continuation file to be removed, stat err = %v", err)
+	}
+}
+
+func TestConcurrentSaveMetaAndListNeverLosesMeta(t *testing.T) {
+	root := t.TempDir()
+	projectDir := t.TempDir()
+	store := New(root)
+	defer store.Close()
+
+	base := Meta{
+		Workspace: domain.Workspace{
+			ID:        "ws-concurrent",
+			Title:     "Concurrent save test",
+			Cwd:       projectDir,
+			CreatedAt: 1700000000000,
+			UpdatedAt: 1700000000000,
+		},
+		Tasks: []domain.Task{
+			{
+				ID:          "task-1",
+				WorkspaceID: "ws-concurrent",
+				ThreadID:    "t-1",
+				Title:       "Chat",
+				Driver:      domain.DriverAntigravity,
+				Account:     "lirikrexhepiii-neon",
+				Model:       "gemini-pro-orchestrator",
+				Cwd:         projectDir,
+				State:       domain.TaskComplete,
+			},
+		},
+		Resume: map[string]string{"t-1": "agy-sess-123"},
+	}
+	if err := store.SaveMeta(base); err != nil {
+		t.Fatalf("initial SaveMeta: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 64)
+	for w := 0; w < 6; w++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < 30; i++ {
+				m := base
+				m.Workspace.UpdatedAt = int64(1700000000000 + worker*1000 + i)
+				if err := store.SaveMeta(m); err != nil {
+					errCh <- fmt.Errorf("worker %d SaveMeta: %w", worker, err)
+					return
+				}
+			}
+		}(w)
+	}
+	for r := 0; r < 6; r++ {
+		wg.Add(1)
+		go func(reader int) {
+			defer wg.Done()
+			for i := 0; i < 30; i++ {
+				got, err := store.LoadMeta("ws-concurrent")
+				if err != nil {
+					errCh <- fmt.Errorf("reader %d LoadMeta: %w", reader, err)
+					return
+				}
+				if got.Workspace.Cwd != projectDir || len(got.Tasks) != 1 || got.Tasks[0].Account != "lirikrexhepiii-neon" || got.Resume["t-1"] != "agy-sess-123" {
+					errCh <- fmt.Errorf("reader %d corrupted meta: %+v", reader, got)
+					return
+				}
+				list, err := store.List()
+				if err != nil {
+					errCh <- fmt.Errorf("reader %d List: %w", reader, err)
+					return
+				}
+				if len(list) != 1 || list[0].Workspace.ID != "ws-concurrent" {
+					errCh <- fmt.Errorf("reader %d missing workspace in List: %+v", reader, list)
+					return
+				}
+			}
+		}(r)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+}
+
+func TestHealMetaRecoversLatestDriverAccountAndFallbackCwd(t *testing.T) {
+	root := t.TempDir()
+	fallbackCwd := t.TempDir()
+	store := New(root)
+	defer store.Close()
+
+	store.SetMetadataFallback(func(threadID string) (SessionFallback, bool) {
+		if threadID == "task-123" {
+			return SessionFallback{
+				Cwd:      fallbackCwd,
+				Driver:   domain.DriverAntigravity,
+				Model:    "gemini-4-neon",
+				ResumeID: "fallback-resume-id",
+				Title:    "Fallback recovered chat",
+			}, true
+		}
+		return SessionFallback{}, false
+	})
+
+	wsDir := filepath.Join(root, "ws-heal")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := []domain.RuntimeEvent{
+		{Kind: domain.EventSessionStarted, ThreadID: "task-123", Driver: domain.DriverClaude, Account: "default", Text: "claude-old-id", At: 1700000001000},
+		{Kind: domain.EventUserMessage, ThreadID: "task-123", Driver: domain.DriverClaude, Text: "initial ask", At: 1700000002000},
+		{Kind: domain.EventNotice, ThreadID: "task-123", Text: "Switched from Claude Code: claude-opus-5-5 to Antigravity (lirikrexhepiii): gemini-4-neon", At: 1700000003000},
+		{Kind: domain.EventSessionStarted, ThreadID: "task-123", Driver: domain.DriverAntigravity, Account: "lirikrexhepiii-neon", Text: "agy-new-id", At: 1700000004000},
+		{Kind: domain.EventAgentMessage, ThreadID: "task-123", Driver: domain.DriverAntigravity, Account: "lirikrexhepiii-neon", Text: "done", At: 1700000005000},
+	}
+	var raw strings.Builder
+	for _, ev := range lines {
+		b, _ := json.Marshal(ev)
+		raw.Write(b)
+		raw.WriteByte('\n')
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "task-123.jsonl"), []byte(raw.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	healed, err := store.LoadMeta("ws-heal")
+	if err != nil {
+		t.Fatalf("LoadMeta heal: %v", err)
+	}
+	if healed.Workspace.Cwd != fallbackCwd {
+		t.Fatalf("healed Workspace.Cwd = %q, want %q", healed.Workspace.Cwd, fallbackCwd)
+	}
+	if len(healed.Tasks) != 1 {
+		t.Fatalf("expected 1 healed task, got %d", len(healed.Tasks))
+	}
+	task := healed.Tasks[0]
+	if task.ID != "task-123" {
+		t.Fatalf("task.ID = %q, want non-doubled %q", task.ID, "task-123")
+	}
+	if task.Driver != domain.DriverAntigravity || task.Account != "lirikrexhepiii-neon" || task.Model != "gemini-4-neon" {
+		t.Fatalf("healed task = %+v, want antigravity/lirikrexhepiii-neon/gemini-4-neon", task)
+	}
+	if healed.Resume["task-123"] != "agy-new-id" {
+		t.Fatalf("healed Resume = %q, want agy-new-id", healed.Resume["task-123"])
 	}
 }

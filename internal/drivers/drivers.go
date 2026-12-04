@@ -81,8 +81,13 @@ func (d *antigravityDriver) Probe(ctx context.Context, settings domain.ProviderS
 	if snapshot.Availability != domain.AvailabilityReady {
 		return snapshot
 	}
-	if result := provider.RunCommand(ctx, binary, []string{"models"}, nil, ""); result.Err == nil {
-		snapshot.Models = antigravity.ParseModels(result.Stdout)
+	authMode := "keyring"
+	apiKey := strings.TrimSpace(settings.Env["GEMINI_API_KEY"])
+	if apiKey != "" {
+		authMode = "api_key"
+	}
+	if models, err := antigravity.FetchAccountModels(ctx, binary, domain.DefaultAccountID, authMode, apiKey); err == nil {
+		snapshot.Models = models
 	}
 	return snapshot
 }

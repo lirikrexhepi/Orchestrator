@@ -71,7 +71,80 @@ func (a *App) ListProviders(force bool) []domain.ProviderSnapshot {
 	if force {
 		antigravity.InvalidateAccountModels("")
 	}
-	return a.registry.Probe(a.ctx, force)
+	return a.enrichProviderSnapshots(a.registry.Probe(a.ctx, force))
+}
+
+// enrichProviderSnapshots populates per-account Antigravity models from the local
+// cache without blocking and triggers background warming for any missing accounts.
+func (a *App) enrichProviderSnapshots(snaps []domain.ProviderSnapshot) []domain.ProviderSnapshot {
+	if len(snaps) == 0 {
+		return snaps
+	}
+	out := make([]domain.ProviderSnapshot, len(snaps))
+	needWarm := false
+	for i, snap := range snaps {
+		out[i] = snap
+		if snap.Driver != domain.DriverAntigravity || len(snap.Accounts) == 0 {
+			continue
+		}
+		accounts := make([]domain.Account, len(snap.Accounts))
+		for j, acc := range snap.Accounts {
+			accounts[j] = acc
+			authMode := acc.AuthMode
+			if authMode == "" {
+				authMode = "keyring"
+			}
+			cached := antigravity.CachedAccountModels(acc.ID, authMode)
+			if len(cached) > 0 {
+				accounts[j].Models = cached
+				if acc.IsDefault() && len(out[i].Models) == 0 {
+					out[i].Models = cached
+				}
+				continue
+			}
+			if acc.IsDefault() && len(snap.Models) > 0 {
+				accounts[j].Models = snap.Models
+				continue
+			}
+			needWarm = true
+		}
+		out[i].Accounts = accounts
+	}
+	if needWarm && a.ctx != nil && a.ctx.Err() == nil {
+		go a.warmAntigravityAccountModels(a.ctx)
+	}
+	return out
+}
+
+func (a *App) warmAntigravityAccountModels(ctx context.Context) {
+	if a.registry == nil {
+		return
+	}
+	if !a.warmingAgModels.CompareAndSwap(false, true) {
+		return
+	}
+	defer a.warmingAgModels.Store(false)
+
+	accounts := a.registry.Accounts(domain.DriverAntigravity)
+	updated := false
+	for _, acc := range accounts {
+		if ctx.Err() != nil {
+			return
+		}
+		authMode := acc.AuthMode
+		if authMode == "" {
+			authMode = "keyring"
+		}
+		if antigravity.IsAccountModelsFresh(acc.ID, authMode) {
+			continue
+		}
+		if models, err := a.GetAccountModels(string(domain.DriverAntigravity), acc.ID); err == nil && len(models) > 0 {
+			updated = true
+		}
+	}
+	if updated {
+		a.emit(providersChangedChannel)
+	}
 }
 
 func (a *App) GetProviderSettings(driver string) domain.ProviderSettings {

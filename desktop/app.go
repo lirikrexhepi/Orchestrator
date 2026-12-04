@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"composer/internal/activity"
@@ -103,8 +104,9 @@ type App struct {
 	activityRepo   *sqlite.ActivityRepo
 	prefRepo       *sqlite.PreferenceRepo
 	activity       *activity.Tracker
-	titles         chatTitles
-	appUpdater     *appUpdaterState
+	titles          chatTitles
+	appUpdater      *appUpdaterState
+	warmingAgModels atomic.Bool
 }
 
 func NewApp() *App {
@@ -160,6 +162,23 @@ func NewApp() *App {
 	}
 
 	if sessionService != nil {
+		store.SetMetadataFallback(func(threadID string) (history.SessionFallback, bool) {
+			rec, err := sessionService.GetSession(context.Background(), threadID)
+			if err != nil || rec == nil {
+				return history.SessionFallback{}, false
+			}
+			title := rec.CustomName
+			if title == "" {
+				title = rec.Title
+			}
+			return history.SessionFallback{
+				Cwd:      rec.ProjectPath,
+				Driver:   domain.DriverKind(rec.Driver),
+				Model:    rec.Model,
+				ResumeID: rec.CLISessionID,
+				Title:    title,
+			}, true
+		})
 		recorder.OnProviderSession(func(threadID, providerSessionID string) {
 			_ = sessionService.UpdateCLISession(context.Background(), threadID, providerSessionID)
 		})
@@ -329,13 +348,7 @@ func (a *App) prewarmAccountModels(ctx context.Context) {
 	case <-ctx.Done():
 		return
 	}
-	accounts := a.registry.Accounts(domain.DriverAntigravity)
-	for _, acc := range accounts {
-		if ctx.Err() != nil {
-			return
-		}
-		_, _ = a.GetAccountModels(string(domain.DriverAntigravity), acc.ID)
-	}
+	a.warmAntigravityAccountModels(ctx)
 }
 
 type streamKey struct {

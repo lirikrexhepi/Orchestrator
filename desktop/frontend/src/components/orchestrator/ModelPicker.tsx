@@ -10,7 +10,7 @@ import { useTheme } from '../../themes';
 import { ActiveProject, GetProviderSettings, UpdateProviderSettings } from '../../../wailsjs/go/main/App';
 import { domain } from '../../../wailsjs/go/models';
 import { CLIAccount } from './types';
-import { toModelOptions } from './orchestratorData';
+import { hasConfigurableOptions, toModelOptions } from './orchestratorData';
 
 interface AccountRowProps {
   accounts: CLIAccount[];
@@ -146,9 +146,7 @@ const ModelRows: React.FC<ModelRowsProps> = ({
     const isDefault = Boolean(defaultModelId && model.id === defaultModelId);
     const provider = providers.find((p) => p.id === model.providerId);
     const iconSrc = providerIcon(model.providerId, isLight) || model.icon || provider?.icon;
-    const hasEfforts = Boolean(
-      (model.effortLevels && model.effortLevels.length > 0) || model.supportsThinking,
-    );
+    const hasEfforts = hasConfigurableOptions(model);
 
     return (
       <div
@@ -252,7 +250,10 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
   const selectedModelId = propModelId !== undefined ? propModelId : store.selectedModelId;
   const [localProviderId, setLocalProviderId] = useState<string | null>(null);
 
-  const modelProviderId = store.models.find((m) => m.id === selectedModelId)?.providerId;
+  const modelProviderId =
+    propProviderId || store.selectedProviderId
+      ? undefined
+      : store.findModel(selectedModelId)?.providerId;
 
   // The explicitly chosen provider wins over the one inferred from the model:
   // Antigravity also serves Claude-named models, so inferring from the model id
@@ -278,7 +279,9 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
   const accountLabel = (id: string) => accounts.find((account) => account.id === id)?.name || id;
 
   useEffect(() => {
-    if (selectedProviderId && currentAccount) {
+    const key = `${selectedProviderId}:${currentAccount}`;
+    const hasCached = (store.accountModels[key]?.length ?? 0) > 0;
+    if (selectedProviderId && currentAccount && !hasCached) {
       void store.loadAccountModels(selectedProviderId, currentAccount);
     }
   }, [selectedProviderId, currentAccount]);
@@ -331,7 +334,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
   const handleToggleDefault = async (model: AIModel) => {
     const isAlreadyDefault = currentDefaultModelId === model.id;
     const nextModelId = isAlreadyDefault ? '' : model.id;
-    const opts = nextModelId ? toModelOptions(model, store.getCurrentModelSettings(model.id)) : {};
+    const opts = nextModelId ? toModelOptions(model, store.getCurrentModelSettings(model.id, selectedProviderId)) : {};
     const effortId = typeof opts.effort === 'string' ? opts.effort : '';
 
     store.setPreferredAccountModel(selectedProviderId, currentAccount, nextModelId, effortId);

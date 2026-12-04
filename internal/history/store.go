@@ -68,6 +68,20 @@ type Session struct {
 	Truncated   map[string]int                   `json:"truncated,omitempty"`
 }
 
+// SessionFallback carries supplementary metadata recovered from the SQLite
+// session index when meta.json or transcripts lack fields such as Cwd or Model.
+type SessionFallback struct {
+	Cwd      string
+	Driver   domain.DriverKind
+	Model    string
+	ResumeID string
+	Title    string
+}
+
+// SessionMetadataFallback resolves metadata for a thread ID when meta.json is
+// missing or incomplete.
+type SessionMetadataFallback func(threadID string) (SessionFallback, bool)
+
 // Store owns the on-disk history tree.
 //
 // Writes are serialised through a single mutex. Event append is the hot path —
@@ -76,10 +90,13 @@ type Session struct {
 type Store struct {
 	root string
 
-	mu       sync.Mutex
-	open     map[string]*openFile
-	counts   map[string]int
-	disabled bool
+	mu        sync.Mutex
+	open      map[string]*openFile
+	counts    map[string]int
+	disabled  bool
+	metaMu    sync.Mutex
+	metaLocks map[string]*sync.Mutex
+	fallback  SessionMetadataFallback
 }
 
 type openFile struct {
@@ -94,14 +111,58 @@ type openFile struct {
 // agents, which is the thing the user actually asked for.
 func New(root string) *Store {
 	store := &Store{
-		root:   root,
-		open:   make(map[string]*openFile),
-		counts: make(map[string]int),
+		root:      root,
+		open:      make(map[string]*openFile),
+		counts:    make(map[string]int),
+		metaLocks: make(map[string]*sync.Mutex),
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		store.disabled = true
 	}
 	return store
+}
+
+// SetMetadataFallback attaches an optional index lookup used to recover missing
+// workspace directories, models, or resume IDs when healing or repairing meta.json.
+func (s *Store) SetMetadataFallback(fn SessionMetadataFallback) {
+	s.metaMu.Lock()
+	s.fallback = fn
+	s.metaMu.Unlock()
+}
+
+func (s *Store) lookupFallback(threadID string) (SessionFallback, bool) {
+	if threadID == "" {
+		return SessionFallback{}, false
+	}
+	s.metaMu.Lock()
+	fn := s.fallback
+	s.metaMu.Unlock()
+	if fn == nil {
+		return SessionFallback{}, false
+	}
+	if fb, ok := fn(threadID); ok {
+		return fb, true
+	}
+	if root := RootThreadID(threadID); root != "" && root != threadID {
+		return fn(root)
+	}
+	return SessionFallback{}, false
+}
+
+func (s *Store) lockWorkspace(workspaceID string) func() {
+	key := safeName(workspaceID)
+	s.metaMu.Lock()
+	if s.metaLocks == nil {
+		s.metaLocks = make(map[string]*sync.Mutex)
+	}
+	mu, ok := s.metaLocks[key]
+	if !ok {
+		mu = &sync.Mutex{}
+		s.metaLocks[key] = mu
+	}
+	s.metaMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
 }
 
 // Root reports where history is being written, for diagnostics.
@@ -117,6 +178,18 @@ func (s *Store) workspaceDir(workspaceID string) string {
 // that changes shape as tasks complete, and a half-written meta.json would make
 // the whole workspace unreadable.
 func (s *Store) SaveMeta(meta Meta) error {
+	if s.disabled {
+		return nil
+	}
+	if meta.Workspace.ID == "" {
+		return errors.New("workspace id is required")
+	}
+	unlock := s.lockWorkspace(meta.Workspace.ID)
+	defer unlock()
+	return s.saveMetaLocked(meta)
+}
+
+func (s *Store) saveMetaLocked(meta Meta) error {
 	if s.disabled {
 		return nil
 	}
@@ -139,16 +212,24 @@ func (s *Store) SaveMeta(meta Meta) error {
 
 // LoadMeta reads one workspace's metadata, recovering from .tmp or transcripts if damaged.
 func (s *Store) LoadMeta(workspaceID string) (Meta, error) {
+	unlock := s.lockWorkspace(workspaceID)
+	defer unlock()
+	return s.loadMetaLocked(workspaceID)
+}
+
+func (s *Store) loadMetaLocked(workspaceID string) (Meta, error) {
 	var meta Meta
 	metaPath := filepath.Join(s.workspaceDir(workspaceID), metaFile)
 	tmpPath := metaPath + ".tmp"
 
 	payload, err := os.ReadFile(metaPath)
+	recoveredFromTmp := false
 	if err != nil || len(payload) == 0 {
-		// Try reading temp file if main file is missing or empty
+		// Try reading legacy temp file if main file is missing or empty.
 		if tmpBytes, tmpErr := os.ReadFile(tmpPath); tmpErr == nil && len(tmpBytes) > 0 {
 			payload = tmpBytes
 			err = nil
+			recoveredFromTmp = true
 		}
 	}
 
@@ -162,8 +243,8 @@ func (s *Store) LoadMeta(workspaceID string) (Meta, error) {
 	}
 
 	if !valid {
-		// Attempt auto-healing from transcripts so chats never disappear on crashes
-		healed, hErr := s.healMetaFromTranscripts(workspaceID)
+		// Attempt auto-healing from transcripts so chats never disappear on crashes.
+		healed, hErr := s.healMetaFromTranscriptsLocked(workspaceID)
 		if hErr == nil {
 			return healed, nil
 		}
@@ -173,13 +254,13 @@ func (s *Store) LoadMeta(workspaceID string) (Meta, error) {
 		return meta, errors.New("invalid or empty metadata")
 	}
 
-	metaModified := false
+	metaModified := recoveredFromTmp
 	if meta.Workspace.ID == "" {
 		meta.Workspace.ID = workspaceID
 		metaModified = true
 	}
 
-	// Resolve actual repository path if Cwd points to a worktree or is empty
+	// Resolve actual repository path if Cwd points to a worktree or is empty.
 	if meta.Workspace.Cwd != "" && strings.Contains(strings.ToLower(meta.Workspace.Cwd), "worktrees") {
 		if repo := resolveRepoFromWorktree(meta.Workspace.Cwd); repo != "" {
 			meta.Workspace.Cwd = repo
@@ -206,7 +287,11 @@ func (s *Store) LoadMeta(workspaceID string) (Meta, error) {
 		}
 	}
 
-	// Ensure title is present and meaningful
+	if s.backfillMetaLocked(&meta) {
+		metaModified = true
+	}
+
+	// Ensure title is present and meaningful.
 	if meta.Workspace.Title == "" || meta.Workspace.Title == "Session" {
 		if meta.Workspace.Prompt != "" {
 			meta.Workspace.Title = shortenText(meta.Workspace.Prompt, 40)
@@ -226,7 +311,7 @@ func (s *Store) LoadMeta(workspaceID string) (Meta, error) {
 		}
 	}
 
-	// Ensure UpdatedAt is accurate for chronological sorting
+	// Ensure UpdatedAt is accurate for chronological sorting.
 	if meta.Workspace.UpdatedAt == 0 {
 		for _, t := range meta.Tasks {
 			if t.UpdatedAt > meta.Workspace.UpdatedAt {
@@ -244,8 +329,9 @@ func (s *Store) LoadMeta(workspaceID string) (Meta, error) {
 		}
 	}
 
-	// Enrich tasks with multi-model / multi-driver history if not already recorded,
-	// and refresh UpdatedAt from transcript file mtime when newer.
+	// Enrich tasks with multi-model / multi-driver history if newly discovered,
+	// and reflect fresher transcript mtimes in the returned copy WITHOUT rewriting
+	// meta.json on disk on every List() read.
 	const minRealEpochMs int64 = 1_000_000_000_000
 	dir := s.workspaceDir(workspaceID)
 	for i := range meta.Tasks {
@@ -255,11 +341,9 @@ func (s *Store) LoadMeta(workspaceID string) (Meta, error) {
 			mtime := info.ModTime().UnixMilli()
 			if (t.UpdatedAt == 0 || t.UpdatedAt >= minRealEpochMs) && mtime > t.UpdatedAt {
 				t.UpdatedAt = mtime
-				metaModified = true
 			}
 			if (meta.Workspace.UpdatedAt == 0 || meta.Workspace.UpdatedAt >= minRealEpochMs) && mtime > meta.Workspace.UpdatedAt {
 				meta.Workspace.UpdatedAt = mtime
-				metaModified = true
 			}
 		}
 		if len(t.Drivers) <= 1 {
@@ -280,7 +364,7 @@ func (s *Store) LoadMeta(workspaceID string) (Meta, error) {
 		}
 	}
 	if metaModified {
-		_ = s.SaveMeta(meta)
+		_ = s.saveMetaLocked(meta)
 	}
 
 	return meta, nil
@@ -722,14 +806,17 @@ func (s *Store) DeleteTask(workspaceID, threadID string) error {
 		return nil
 	}
 
-	meta, err := s.LoadMeta(workspaceID)
+	unlock := s.lockWorkspace(workspaceID)
+	defer unlock()
+
+	meta, err := s.loadMetaLocked(workspaceID)
 	if err != nil {
 		return err
 	}
 	MergeContinuations(&meta)
 
 	if len(meta.Tasks) <= 1 {
-		return s.Delete(workspaceID)
+		return s.deleteLocked(workspaceID)
 	}
 
 	rootID := RootThreadID(threadID)
@@ -771,7 +858,7 @@ func (s *Store) DeleteTask(workspaceID, threadID string) error {
 		_ = os.Remove(filepath.Join(dir, safeName(rootID)+transcriptExt))
 	}
 
-	return s.SaveMeta(meta)
+	return s.saveMetaLocked(meta)
 }
 
 func (s *Store) RemoveTurn(workspaceID, threadID, turnID string) error {
@@ -815,11 +902,7 @@ func (s *Store) RemoveTurn(workspaceID, threadID, turnID string) error {
 		out.WriteByte('\n')
 		count++
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out.Bytes(), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := writeAtomic(path, out.Bytes()); err != nil {
 		return err
 	}
 	s.counts[key] = count
@@ -831,7 +914,12 @@ func (s *Store) Delete(workspaceID string) error {
 	if s.disabled || workspaceID == "" {
 		return nil
 	}
+	unlock := s.lockWorkspace(workspaceID)
+	defer unlock()
+	return s.deleteLocked(workspaceID)
+}
 
+func (s *Store) deleteLocked(workspaceID string) error {
 	s.mu.Lock()
 	prefix := workspaceID + "/"
 	for key, handle := range s.open {
@@ -940,10 +1028,197 @@ func readTranscriptTail(path string, maxBytes int) ([]domain.RuntimeEvent, int, 
 	return events, start, nil
 }
 
-// healMetaFromTranscripts reconstructs a valid Meta object from any .jsonl transcripts
+type transcriptRecovery struct {
+	createdAt       int64
+	updatedAt       int64
+	prompt          string
+	title           string
+	latestDriver    domain.DriverKind
+	latestModel     string
+	latestAccount   string
+	accountByDriver map[domain.DriverKind]string
+	latestResume    string
+	resumeByDriver  map[domain.DriverKind]string
+	drivers         []domain.DriverKind
+	models          []string
+	failed          bool
+}
+
+func recoverFromEvents(events []domain.RuntimeEvent) transcriptRecovery {
+	rec := transcriptRecovery{
+		accountByDriver: make(map[domain.DriverKind]string),
+		resumeByDriver:  make(map[domain.DriverKind]string),
+	}
+	for _, ev := range events {
+		if ev.At > 0 {
+			if rec.createdAt == 0 || ev.At < rec.createdAt {
+				rec.createdAt = ev.At
+			}
+			if ev.At > rec.updatedAt {
+				rec.updatedAt = ev.At
+			}
+		}
+		if ev.Kind == domain.EventUserMessage && rec.prompt == "" && ev.Text != "" {
+			rec.prompt = ev.Text
+			rec.title = shortenText(ev.Text, 35)
+		}
+		if ev.Driver != "" {
+			dKind := domain.DriverKind(strings.ToLower(strings.TrimSpace(string(ev.Driver))))
+			if dKind != "" {
+				rec.latestDriver = dKind
+				if !containsDriver(rec.drivers, dKind) {
+					rec.drivers = append(rec.drivers, dKind)
+				}
+				if ev.Account != "" {
+					rec.accountByDriver[dKind] = ev.Account
+				}
+				if ev.Kind == domain.EventSessionStarted && ev.Text != "" {
+					rec.resumeByDriver[dKind] = ev.Text
+				}
+			}
+		}
+		if ev.Model != "" {
+			rec.latestModel = ev.Model
+			if !containsString(rec.models, ev.Model) {
+				rec.models = append(rec.models, ev.Model)
+			}
+		}
+		if ev.Account != "" {
+			rec.latestAccount = ev.Account
+		}
+		if ev.Kind == domain.EventSessionStarted && ev.Text != "" {
+			rec.latestResume = ev.Text
+		}
+		if ev.Kind == domain.EventTurnFailed {
+			rec.failed = true
+		}
+	}
+	if rec.latestDriver != "" {
+		if acc := rec.accountByDriver[rec.latestDriver]; acc != "" {
+			rec.latestAccount = acc
+		}
+		if res := rec.resumeByDriver[rec.latestDriver]; res != "" {
+			rec.latestResume = res
+		}
+	}
+	return rec
+}
+
+func canonicalTaskID(threadID string) string {
+	safe := safeName(threadID)
+	if strings.HasPrefix(safe, "task-") {
+		return safe
+	}
+	return "task-" + safe
+}
+
+// backfillMetaLocked repairs broken/stripped fields (empty workspace Cwd, missing
+// task model/account/resume/driver) on an existing meta record using its
+// JSONL transcripts and optional SQLite session fallback.
+func (s *Store) backfillMetaLocked(meta *Meta) bool {
+	if meta == nil || len(meta.Tasks) == 0 {
+		return false
+	}
+	needsWorkspaceCwd := meta.Workspace.Cwd == ""
+	needsTaskRepair := false
+	for _, t := range meta.Tasks {
+		resumeID := ""
+		if meta.Resume != nil {
+			resumeID = meta.Resume[t.ThreadID]
+		}
+		if t.Driver == "" || t.Model == "" || t.Account == "" || t.Cwd == "" || resumeID == "" || t.Title == "" || t.Title == "Agent" {
+			needsTaskRepair = true
+			break
+		}
+	}
+	if !needsWorkspaceCwd && !needsTaskRepair {
+		return false
+	}
+
+	modified := false
+	dir := s.workspaceDir(meta.Workspace.ID)
+	for i := range meta.Tasks {
+		t := &meta.Tasks[i]
+		resumeID := ""
+		if meta.Resume != nil {
+			resumeID = meta.Resume[t.ThreadID]
+		}
+		if t.Driver == "" || t.Model == "" || t.Account == "" || resumeID == "" || len(t.Drivers) == 0 || len(t.Models) == 0 {
+			tPath := filepath.Join(dir, safeName(t.ThreadID)+transcriptExt)
+			if events, err := readTranscript(tPath); err == nil && len(events) > 0 {
+				rec := recoverFromEvents(events)
+				if t.Driver == "" && rec.latestDriver != "" {
+					t.Driver = rec.latestDriver
+					modified = true
+				}
+				if t.Model == "" && rec.latestModel != "" {
+					t.Model = rec.latestModel
+					modified = true
+				}
+				if t.Account == "" && rec.latestAccount != "" {
+					t.Account = rec.latestAccount
+					modified = true
+				}
+				if resumeID == "" && rec.latestResume != "" {
+					if meta.Resume == nil {
+						meta.Resume = make(map[string]string)
+					}
+					meta.Resume[t.ThreadID] = rec.latestResume
+					resumeID = rec.latestResume
+					modified = true
+				}
+				for _, d := range rec.drivers {
+					if !containsDriver(t.Drivers, d) {
+						t.Drivers = append(t.Drivers, d)
+						modified = true
+					}
+				}
+				for _, m := range rec.models {
+					if !containsString(t.Models, m) {
+						t.Models = append(t.Models, m)
+						modified = true
+					}
+				}
+			}
+		}
+
+		if fb, ok := s.lookupFallback(t.ThreadID); ok {
+			if t.Cwd == "" && fb.Cwd != "" {
+				t.Cwd = fb.Cwd
+				modified = true
+			}
+			if meta.Workspace.Cwd == "" && fb.Cwd != "" {
+				meta.Workspace.Cwd = fb.Cwd
+				modified = true
+			}
+			if t.Driver == "" && fb.Driver != "" {
+				t.Driver = fb.Driver
+				modified = true
+			}
+			if t.Model == "" && fb.Model != "" {
+				t.Model = fb.Model
+				modified = true
+			}
+			if (meta.Resume == nil || meta.Resume[t.ThreadID] == "") && fb.ResumeID != "" {
+				if meta.Resume == nil {
+					meta.Resume = make(map[string]string)
+				}
+				meta.Resume[t.ThreadID] = fb.ResumeID
+				modified = true
+			}
+			if (t.Title == "" || t.Title == "Agent") && fb.Title != "" && fb.Title != t.ThreadID {
+				t.Title = fb.Title
+				modified = true
+			}
+		}
+	}
+	return modified
+}
+
+// healMetaFromTranscriptsLocked reconstructs a valid Meta object from any .jsonl transcripts
 // present in the workspace directory. This guarantees that even if meta.json was wiped,
 // zero-filled, or corrupted by an abrupt crash/kill, the session remains visible and recoverable.
-func (s *Store) healMetaFromTranscripts(workspaceID string) (Meta, error) {
+func (s *Store) healMetaFromTranscriptsLocked(workspaceID string) (Meta, error) {
 	var meta Meta
 	dir := s.workspaceDir(workspaceID)
 	entries, err := os.ReadDir(dir)
@@ -976,36 +1251,46 @@ func (s *Store) healMetaFromTranscripts(workspaceID string) (Meta, error) {
 			continue
 		}
 
+		rec := recoverFromEvents(events)
 		task := &domain.Task{
-			ID:          "task-" + safeName(tID),
+			ID:          canonicalTaskID(tID),
 			WorkspaceID: workspaceID,
 			ThreadID:    tID,
+			Title:       rec.title,
+			Prompt:      rec.prompt,
+			Driver:      rec.latestDriver,
+			Account:     rec.latestAccount,
+			Model:       rec.latestModel,
+			Drivers:     rec.drivers,
+			Models:      rec.models,
 			State:       domain.TaskComplete,
+			CreatedAt:   rec.createdAt,
+			UpdatedAt:   rec.updatedAt,
 		}
-		for _, ev := range events {
-			if ev.At > 0 {
-				if task.CreatedAt == 0 || ev.At < task.CreatedAt {
-					task.CreatedAt = ev.At
-				}
-				if ev.At > task.UpdatedAt {
-					task.UpdatedAt = ev.At
-				}
+		if rec.failed {
+			task.State = domain.TaskFailed
+		}
+		if rec.latestResume != "" {
+			meta.Resume[tID] = rec.latestResume
+		}
+		if fb, ok := s.lookupFallback(tID); ok {
+			if task.Cwd == "" && fb.Cwd != "" {
+				task.Cwd = fb.Cwd
 			}
-			if ev.Kind == domain.EventUserMessage && task.Prompt == "" && ev.Text != "" {
-				task.Prompt = ev.Text
-				task.Title = shortenText(ev.Text, 35)
+			if meta.Workspace.Cwd == "" && fb.Cwd != "" {
+				meta.Workspace.Cwd = fb.Cwd
 			}
-			if ev.Driver != "" {
-				dKind := domain.DriverKind(strings.ToLower(string(ev.Driver)))
-				if task.Driver == "" {
-					task.Driver = dKind
-				}
-				if !containsDriver(task.Drivers, dKind) {
-					task.Drivers = append(task.Drivers, dKind)
-				}
+			if task.Driver == "" && fb.Driver != "" {
+				task.Driver = fb.Driver
 			}
-			if ev.Kind == domain.EventTurnFailed {
-				task.State = domain.TaskFailed
+			if task.Model == "" && fb.Model != "" {
+				task.Model = fb.Model
+			}
+			if meta.Resume[tID] == "" && fb.ResumeID != "" {
+				meta.Resume[tID] = fb.ResumeID
+			}
+			if (task.Title == "" || task.Title == "Agent") && fb.Title != "" && fb.Title != tID {
+				task.Title = fb.Title
 			}
 		}
 		if task.Title == "" {
@@ -1054,10 +1339,14 @@ func (s *Store) healMetaFromTranscripts(workspaceID string) (Meta, error) {
 					break
 				}
 			}
+			if t.Cwd != "" {
+				meta.Workspace.Cwd = t.Cwd
+				break
+			}
 		}
 	}
 
-	_ = s.SaveMeta(meta)
+	_ = s.saveMetaLocked(meta)
 	return meta, nil
 }
 
@@ -1101,42 +1390,40 @@ func resolveRepoFromWorktree(wtPath string) string {
 	return ""
 }
 
-// writeAtomic replaces a file via a temp file and rename, forcing a disk sync
-// so that NTFS never commits a zero-length or null-filled directory entry on power loss or crash.
+// writeAtomic replaces a file via a unique temp file and atomic OS replacement,
+// forcing a disk sync so that NTFS never commits a zero-length or null-filled
+// directory entry on power loss or crash, and never deletes the existing file
+// before replacement succeeds.
 func writeAtomic(path string, payload []byte) error {
-	temp := path + ".tmp"
-	f, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}
+	temp := f.Name()
+	cleanupTemp := true
+	defer func() {
+		if cleanupTemp {
+			_ = os.Remove(temp)
+		}
+	}()
+
+	_ = f.Chmod(0o644)
 	if _, err := f.Write(payload); err != nil {
 		_ = f.Close()
-		_ = os.Remove(temp)
 		return err
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		_ = os.Remove(temp)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(temp)
 		return err
 	}
-
-	var renameErr error
-	for attempt := 0; attempt < 5; attempt++ {
-		renameErr = os.Rename(temp, path)
-		if renameErr == nil {
-			return nil
-		}
-		time.Sleep(20 * time.Millisecond)
+	if err := replaceFile(temp, path); err != nil {
+		return err
 	}
-	_ = os.Remove(path)
-	if err := os.Rename(temp, path); err != nil {
-		_ = os.Remove(temp)
-		return renameErr
-	}
+	cleanupTemp = false
 	return nil
 }
 

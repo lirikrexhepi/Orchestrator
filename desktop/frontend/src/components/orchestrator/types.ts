@@ -51,6 +51,7 @@ export interface CLIProvider {
 export interface ModelSettings {
   effort: ThinkingEffort;
   mode: ThinkingMode;
+  options?: Record<string, string | boolean>;
 }
 
 export interface OrchestratorState {

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { AIModel, CLIProvider, ModelSettings, ThinkingEffort, ThinkingMode } from './types';
-import { DEFAULT_MODELS, DEFAULT_PROVIDERS, toModel, toProvider } from './orchestratorData';
+import { DEFAULT_MODELS, DEFAULT_PROVIDERS, hasConfigurableOptions, toModel, toProvider } from './orchestratorData';
 import { GetAccountModels, ListProviders } from '../../../wailsjs/go/main/App';
 import { domain } from '../../../wailsjs/go/models';
 
@@ -28,6 +28,7 @@ interface OrchestratorStore {
   isModelPickerOpen: boolean;
   isEffortPickerOpen: boolean;
   activeConfiguringModelId: string | null;
+  activeConfiguringProviderId: string | null;
   isLoadingProviders: boolean;
   providersError: string | null;
   autoStartAgents: boolean;
@@ -70,23 +71,88 @@ interface OrchestratorStore {
   /** Selects without opening the effort picker, for changes the user did not
    *  make from the picker itself. */
   selectModelSilently: (modelId: string, providerId?: string) => void;
-  setModelSettings: (modelId: string, settings: Partial<ModelSettings>) => void;
+  setModelSettings: (modelId: string, settings: Partial<ModelSettings>, providerId?: string) => void;
   setMessageText: (text: string) => void;
   setModelPickerOpen: (open: boolean) => void;
   setEffortPickerOpen: (open: boolean) => void;
   toggleModelPicker: () => void;
   closeAllPickers: () => void;
-  openEffortForModel: (modelId: string) => void;
+  openEffortForModel: (modelId: string, providerId?: string) => void;
 
   // Selectors / Helpers
+  findModel: (modelId: string, providerId?: string, accountId?: string) => AIModel | undefined;
   getSelectedModel: () => AIModel | undefined;
   getSelectedProvider: () => CLIProvider | undefined;
   getConfiguringModel: () => AIModel | undefined;
   getModelsForProvider: (providerId: string, accountId?: string) => AIModel[];
-  getCurrentModelSettings: (modelId?: string) => ModelSettings;
+  getCurrentModelSettings: (modelId?: string, providerId?: string) => ModelSettings;
 }
 
 const initialSettings: Record<string, ModelSettings> = {};
+const inFlightAccountLoads = new Map<string, Promise<AIModel[]>>();
+
+export const modelSettingsKey = (providerId: string | undefined, modelId: string): string =>
+  providerId ? `${providerId}:${modelId}` : modelId;
+
+function defaultModelSettings(model?: AIModel, savedOpts?: Record<string, unknown>): ModelSettings {
+  const savedEffortId = typeof savedOpts?.['effort'] === 'string' ? savedOpts['effort'] : '';
+  const savedEffortLabel = savedEffortId
+    ? model?.options
+        ?.find((option) => option.id === 'effort')
+        ?.choices?.find((choice) => choice.id === savedEffortId)?.label
+    : undefined;
+  const extraOpts: Record<string, string | boolean> = {};
+  for (const opt of model?.options ?? []) {
+    if (opt.id === 'effort' || opt.id === 'thinking') continue;
+    if (opt.type === 'boolean') {
+      const savedBool = savedOpts?.[opt.id];
+      if (typeof savedBool === 'boolean') {
+        extraOpts[opt.id] = savedBool;
+      } else if (typeof opt.default === 'boolean') {
+        extraOpts[opt.id] = opt.default;
+      }
+      continue;
+    }
+    const savedVal = typeof savedOpts?.[opt.id] === 'string' ? (savedOpts[opt.id] as string) : '';
+    const matched = savedVal
+      ? opt.choices?.find((c) => c.id === savedVal || c.label === savedVal)
+      : undefined;
+    const def = matched ?? opt.choices?.find((c) => c.default) ?? opt.choices?.[0];
+    if (def) extraOpts[opt.id] = def.id;
+  }
+  return {
+    effort: savedEffortLabel || model?.defaultEffort || model?.effortLevels?.[0] || 'Medium',
+    mode: model?.defaultMode || 'normal',
+    ...(Object.keys(extraOpts).length > 0 ? { options: extraOpts } : {}),
+  };
+}
+
+function legacyPlannerFromModelId(id?: string): string | undefined {
+  const lower = (id || '').trim().toLowerCase();
+  if (lower === 'gemini-pro-orchestrator-neon') return 'neon';
+  if (lower === 'gemini-pro-orchestrator-argon') return 'argon';
+  return undefined;
+}
+
+function findAccountModelMatch(list: AIModel[], rawTarget: string): AIModel | undefined {
+  const target = rawTarget.trim();
+  const targetLower = target.toLowerCase();
+  const exact = list.find((m) => m.id === target);
+  if (exact) return exact;
+  const ci = list.find((m) => m.id.toLowerCase() === targetLower || m.name.toLowerCase() === targetLower);
+  if (ci) return ci;
+  if (targetLower === 'gemini-pro-orchestrator' || targetLower.startsWith('gemini-pro-orchestrator-')) {
+    const orch = list.find((m) => m.id === 'gemini-pro-orchestrator');
+    if (orch) return orch;
+  }
+  return list.find(
+    (m) =>
+      m.id.toLowerCase().includes(targetLower) ||
+      targetLower.includes(m.id.toLowerCase()) ||
+      m.name.toLowerCase().includes(targetLower) ||
+      targetLower.includes(m.name.toLowerCase()),
+  );
+}
 
 const normalizePath = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
@@ -105,6 +171,7 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
   isModelPickerOpen: false,
   isEffortPickerOpen: false,
   activeConfiguringModelId: null,
+  activeConfiguringProviderId: null,
   isLoadingProviders: false,
   providersError: null,
   autoStartAgents:
@@ -156,6 +223,10 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
     const nextChosen = { ...get().chosenAccounts, [providerId]: accountId };
     if (!focused) {
       set({ chosenAccounts: nextChosen });
+    } else if (focused.providerId === providerId && (focused.account || 'default') === accountId) {
+      const nextPending = { ...get().pendingAccounts };
+      delete nextPending[focused.threadId];
+      set({ chosenAccounts: nextChosen, pendingAccounts: nextPending });
     } else {
       set({
         chosenAccounts: nextChosen,
@@ -169,33 +240,13 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
     const key = `${providerId}:${accountId}`;
     const pick = (list: AIModel[]) => {
       if (preserveModelId) {
-        const target = preserveModelId.trim().toLowerCase();
-        const preserved = list.find(
-          (m) =>
-            m.id === preserveModelId ||
-            m.id.toLowerCase() === target ||
-            m.name.toLowerCase() === target ||
-            m.id.toLowerCase().includes(target) ||
-            target.includes(m.id.toLowerCase()) ||
-            m.name.toLowerCase().includes(target) ||
-            target.includes(m.name.toLowerCase()),
-        );
+        const preserved = findAccountModelMatch(list, preserveModelId);
         if (preserved) return preserved;
       }
       const { preferredAccountModels, preferredModels } = get();
       const ids = [preferredAccountModels[key], preferredModels[providerId]].filter(Boolean);
       for (const id of ids) {
-        const idLower = id.trim().toLowerCase();
-        const match = list.find(
-          (m) =>
-            m.id === id ||
-            m.id.toLowerCase() === idLower ||
-            m.name.toLowerCase() === idLower ||
-            m.id.toLowerCase().includes(idLower) ||
-            idLower.includes(m.id.toLowerCase()) ||
-            m.name.toLowerCase().includes(idLower) ||
-            idLower.includes(m.name.toLowerCase()),
-        );
+        const match = findAccountModelMatch(list, id);
         if (match) return match;
       }
       return undefined;
@@ -203,25 +254,64 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
     const stillShown = () =>
       get().selectedProviderId === providerId && get().shownAccount(providerId) === accountId;
     const select = (model: AIModel) => {
-      set({ selectedModelId: model.id, activeConfiguringModelId: model.id });
+      set({
+        selectedModelId: model.id,
+        activeConfiguringModelId: model.id,
+        activeConfiguringProviderId: providerId,
+      });
+      const legacyPlanner = legacyPlannerFromModelId(preserveModelId);
+      if (legacyPlanner && model.id === 'gemini-pro-orchestrator') {
+        get().setModelSettings(model.id, { options: { plannerModel: legacyPlanner } }, providerId);
+      }
       const effortId = get().preferredAccountEfforts[key];
       if (!effortId) return;
       const label = model.options
         ?.find((opt) => opt.id === 'effort')
         ?.choices?.find((choice) => choice.id === effortId)?.label;
-      if (label) get().setModelSettings(model.id, { effort: label });
+      if (label) get().setModelSettings(model.id, { effort: label }, providerId);
     };
+
+    const cachedList = get().accountModels[key];
+    const snapshotAccModels = get()
+      .providers.find((p) => p.id === providerId)
+      ?.accounts?.find((a) => a.id === accountId)?.models;
+    const knownList =
+      cachedList && cachedList.length > 0
+        ? cachedList
+        : snapshotAccModels && snapshotAccModels.length > 0
+          ? snapshotAccModels
+          : get().getModelsForProvider(providerId, accountId);
+
+    if ((!cachedList || cachedList.length === 0) && snapshotAccModels && snapshotAccModels.length > 0) {
+      set((state) => ({
+        accountModels: { ...state.accountModels, [key]: snapshotAccModels },
+      }));
+    }
 
     // Apply right away when the account's list is already known, so the
     // switch does not flash the previous account's model.
-    const known = pick(get().getModelsForProvider(providerId, accountId));
-    if (known && stillShown()) select(known);
+    if (knownList.length > 0 && stillShown()) {
+      const known = pick(knownList);
+      if (known) {
+        select(known);
+      } else if (cachedList && cachedList.length > 0) {
+        const keepCurrent = get().selectedModelId
+          ? cachedList.find((m) => m.id === get().selectedModelId)
+          : undefined;
+        select(keepCurrent ?? cachedList[0]);
+      }
+    }
+
+    // If this account's models are already cached in memory, don't block or thrash the backend.
+    if ((cachedList && cachedList.length > 0) || (snapshotAccModels && snapshotAccModels.length > 0)) {
+      return;
+    }
 
     const loaded = await get().loadAccountModels(providerId, accountId);
     if (!stillShown() || loaded.length === 0) return;
     const preferred = pick(loaded);
     if (preserveModelId) {
-      const preserved = pick(loaded);
+      const preserved = findAccountModelMatch(loaded, preserveModelId);
       if (preserved) {
         select(preserved);
         return;
@@ -240,31 +330,50 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
 
   loadAccountModels: async (providerId: string, accountId: string) => {
     const key = `${providerId}:${accountId}`;
+    const inflight = inFlightAccountLoads.get(key);
+    if (inflight) return inflight;
+
     const cached = get().accountModels[key];
-    try {
-      const raw = await GetAccountModels(providerId, accountId);
-      if (raw && raw.length > 0) {
-        const dummySnapshot = { driver: providerId } as domain.ProviderSnapshot;
-        const parsed = raw.map((m) => toModel(dummySnapshot, m));
-        const uniqueParsed = parsed.filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
-        set((state) => ({
-          accountModels: { ...state.accountModels, [key]: uniqueParsed },
-          // Only replace this provider's entries: Antigravity also lists
-          // Claude/GPT models, and dropping same-id models from other
-          // providers emptied Claude's own list.
-          models: [
-            ...state.models.filter(
-              (m) => !(m.providerId === providerId && uniqueParsed.some((p) => p.id === m.id)),
-            ),
-            ...uniqueParsed,
-          ],
-        }));
-        return uniqueParsed;
+    const req = (async () => {
+      try {
+        const raw = await GetAccountModels(providerId, accountId);
+        if (raw && raw.length > 0) {
+          const dummySnapshot = { driver: providerId } as domain.ProviderSnapshot;
+          const parsed = raw.map((m) => toModel(dummySnapshot, m));
+          const uniqueParsed = parsed.filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
+          set((state) => {
+            const nextSettings = { ...state.modelSettings };
+            for (const m of uniqueParsed) {
+              const sKey = modelSettingsKey(providerId, m.id);
+              if (!nextSettings[sKey]) {
+                nextSettings[sKey] = defaultModelSettings(m);
+              }
+            }
+            return {
+              accountModels: { ...state.accountModels, [key]: uniqueParsed },
+              modelSettings: nextSettings,
+              // Only replace this provider's entries: Antigravity also lists
+              // Claude/GPT models, and dropping same-id models from other
+              // providers emptied Claude's own list.
+              models: [
+                ...state.models.filter(
+                  (m) => !(m.providerId === providerId && uniqueParsed.some((p) => p.id === m.id)),
+                ),
+                ...uniqueParsed,
+              ],
+            };
+          });
+          return uniqueParsed;
+        }
+      } catch (err) {
+        console.warn(`Failed to load models for ${providerId}:${accountId}`, err);
       }
-    } catch (err) {
-      console.warn(`Failed to load models for ${providerId}:${accountId}`, err);
-    }
-    return cached ?? [];
+      return cached ?? [];
+    })().finally(() => {
+      inFlightAccountLoads.delete(key);
+    });
+    inFlightAccountLoads.set(key, req);
+    return req;
   },
 
   accountFor: (providerId, projectPath) => {
@@ -363,37 +472,68 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
           : snapshots.filter((snapshot) => snapshot.availability === 'ready');
 
       const providers = effectiveReady.map(toProvider);
-      const models = effectiveReady.flatMap((snapshot) =>
+      const nextAccountModels: Record<string, AIModel[]> = force ? {} : { ...get().accountModels };
+      for (const snapshot of effectiveReady) {
+        for (const acc of snapshot.accounts ?? []) {
+          if (acc.models && acc.models.length > 0) {
+            const accModels = acc.models
+              .map((m) => toModel(snapshot, m))
+              .filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
+            nextAccountModels[`${snapshot.driver}:${acc.id}`] = accModels;
+          }
+        }
+      }
+
+      const combinedModels: AIModel[] = effectiveReady.flatMap((snapshot) =>
         (snapshot.models ?? []).map((model) => toModel(snapshot, model)),
       );
+      const seenPair = new Set(combinedModels.map((m) => `${m.providerId}:${m.id}`));
+      for (const accList of Object.values(nextAccountModels)) {
+        for (const m of accList) {
+          const pk = `${m.providerId}:${m.id}`;
+          if (!seenPair.has(pk)) {
+            seenPair.add(pk);
+            combinedModels.push(m);
+          }
+        }
+      }
+      const models = combinedModels;
 
       const settings = { ...get().modelSettings };
-      const savedEffortByModel = new Map<string, string>();
+      const savedOptsByProviderModel = new Map<string, Record<string, unknown>>();
       for (const snapshot of effectiveReady) {
         const savedModel = snapshot.settings?.model;
-        const savedEffort = (snapshot.settings as unknown as { options?: Record<string, unknown> })
-          ?.options?.['effort'];
-        if (typeof savedModel === 'string' && savedModel !== '' && typeof savedEffort === 'string' && savedEffort !== '') {
-          savedEffortByModel.set(savedModel, savedEffort);
+        const savedOpts = (snapshot.settings as unknown as { options?: Record<string, unknown> })?.options;
+        if (typeof savedModel === 'string' && savedModel !== '' && savedOpts) {
+          savedOptsByProviderModel.set(modelSettingsKey(snapshot.driver, savedModel), savedOpts);
+          if (savedModel.startsWith('gemini-pro-orchestrator-')) {
+            savedOptsByProviderModel.set(modelSettingsKey(snapshot.driver, 'gemini-pro-orchestrator'), savedOpts);
+          }
         }
       }
       for (const model of models) {
-        if (!settings[model.id]) {
-          const savedEffortId = savedEffortByModel.get(model.id);
-          const savedLabel = savedEffortId
-            ? model.options
-                ?.find((option) => option.id === 'effort')
-                ?.choices?.find((choice) => choice.id === savedEffortId)?.label
-            : undefined;
-          settings[model.id] = {
-            effort: savedLabel || model.defaultEffort || model.effortLevels?.[0] || 'Medium',
-            mode: model.defaultMode || 'normal',
-          };
+        const sKey = modelSettingsKey(model.providerId, model.id);
+        if (!settings[sKey]) {
+          settings[sKey] = defaultModelSettings(model, savedOptsByProviderModel.get(sKey));
         }
       }
 
+      const previousProvider = get().selectedProviderId;
       const previous = get().selectedModelId;
-      const keep = models.find((model) => model.id === previous);
+      const prevProviderStillReady = Boolean(
+        previousProvider && providers.some((p) => p.id === previousProvider),
+      );
+      const prevAccountKey = previousProvider
+        ? `${previousProvider}:${get().shownAccount(previousProvider)}`
+        : '';
+      const prevAccountPool = prevAccountKey ? (nextAccountModels[prevAccountKey] ?? []) : [];
+      const keep = previousProvider
+        ? prevAccountPool.find((m) => m.id === previous) ||
+          models.find((m) => m.id === previous && m.providerId === previousProvider) ||
+          (prevProviderStillReady
+            ? prevAccountPool[0] || models.find((m) => m.providerId === previousProvider)
+            : models.find((m) => m.id === previous))
+        : models.find((m) => m.id === previous);
 
       const preferredModels: Record<string, string> = {};
       const preferredAccountModels: Record<string, string> = {};
@@ -414,13 +554,19 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
         }
       }
 
-      // A model the user pinned in Settings wins the initial choice. `defaultModel`
-      // comes from the provider's saved settings, so a fresh run opens on the CLI
-      // and model they chose rather than on whichever happens to sort first.
+      // A model the user pinned in Settings wins the initial choice, strictly scoped to its provider.
       const preferred = effectiveReady
-        .map((snapshot) => snapshot.settings?.model)
-        .filter((id): id is string => !!id)
-        .map((id) => models.find((model) => model.id === id))
+        .map((snapshot) => {
+          const id = snapshot.settings?.model;
+          if (!id) return undefined;
+          return (
+            models.find((model) => model.providerId === snapshot.driver && model.id === id) ||
+            findAccountModelMatch(
+              models.filter((model) => model.providerId === snapshot.driver),
+              id,
+            )
+          );
+        })
         .find((model): model is typeof models[number] => !!model);
 
       const fallback =
@@ -430,7 +576,7 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
       set({
         providers,
         models,
-        ...(force ? { accountModels: {} } : {}),
+        accountModels: nextAccountModels,
         preferredModels,
         preferredAccountModels,
         preferredAccountEfforts,
@@ -483,15 +629,15 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
 
   addModel: (model) =>
     set((state) => {
-      const exists = state.models.some((m) => m.id === model.id);
+      const exists = state.models.some((m) => m.id === model.id && m.providerId === model.providerId);
+      const sKey = modelSettingsKey(model.providerId, model.id);
       return {
-        models: exists ? state.models.map((m) => (m.id === model.id ? model : m)) : [...state.models, model],
+        models: exists
+          ? state.models.map((m) => (m.id === model.id && m.providerId === model.providerId ? model : m))
+          : [...state.models, model],
         modelSettings: {
           ...state.modelSettings,
-          [model.id]: state.modelSettings[model.id] || {
-            effort: model.defaultEffort || 'Medium',
-            mode: model.defaultMode || (model.supportsThinking ? 'thinking' : 'normal'),
-          },
+          [sKey]: state.modelSettings[sKey] || defaultModelSettings(model),
         },
       };
     }),
@@ -501,12 +647,14 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
     const providerModels = get().getModelsForProvider(providerId, accountId);
     const preferredId =
       get().preferredAccountModels[`${providerId}:${accountId}`] || get().preferredModels[providerId];
-    const preferredModel = preferredId ? providerModels.find((m) => m.id === preferredId) : undefined;
-    const newSelectedModelId = preferredModel?.id || providerModels[0]?.id || get().selectedModelId;
+    const preferredModel = preferredId ? findAccountModelMatch(providerModels, preferredId) : undefined;
+    const newSelectedModelId = preferredModel?.id || providerModels[0]?.id || '';
     set({
       selectedProviderId: providerId,
       selectedModelId: newSelectedModelId,
-      activeConfiguringModelId: newSelectedModelId,
+      activeConfiguringModelId: newSelectedModelId || null,
+      activeConfiguringProviderId: providerId,
+      isEffortPickerOpen: false,
     });
     void get().applyAccountDefault(providerId, accountId);
   },
@@ -514,26 +662,21 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
   selectModel: (modelId, providerId) => {
     const targetProvider = providerId || get().selectedProviderId;
     const currentAccount = get().shownAccount(targetProvider);
-    const accountSpecific = get().getModelsForProvider(targetProvider, currentAccount);
-    const models = [...accountSpecific, ...get().models];
-    const model =
-      (targetProvider ? models.find((m) => m.id === modelId && m.providerId === targetProvider) : undefined) ||
-      models.find((m) => m.id === modelId);
+    const model = get().findModel(modelId, targetProvider, currentAccount);
     if (!model) return;
     const { selectedModelId, selectedProviderId, isEffortPickerOpen } = get();
-    const hasEfforts = Boolean(
-      (model.effortLevels && model.effortLevels.length > 0) || model.supportsThinking,
-    );
+    const hasOptions = hasConfigurableOptions(model);
 
-    // Toggle effort modal: if clicking the active model on the same provider and effort modal is open, close it
-    if (selectedModelId === modelId && selectedProviderId === model.providerId && isEffortPickerOpen) {
+    // Toggle effort/options modal: if clicking the active model on the same provider and modal is open, close it
+    if (selectedModelId === model.id && selectedProviderId === model.providerId && isEffortPickerOpen) {
       set({ isEffortPickerOpen: false });
     } else {
       set({
-        selectedModelId: modelId,
+        selectedModelId: model.id,
         selectedProviderId: model.providerId,
-        activeConfiguringModelId: modelId,
-        isEffortPickerOpen: hasEfforts,
+        activeConfiguringModelId: model.id,
+        activeConfiguringProviderId: model.providerId,
+        isEffortPickerOpen: hasOptions,
       });
     }
   },
@@ -541,40 +684,48 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
   selectModelSilently: (modelId, providerId) => {
     const targetProvider = providerId || get().selectedProviderId;
     const currentAccount = get().shownAccount(targetProvider);
-    const accountSpecific = get().getModelsForProvider(targetProvider, currentAccount);
-    const models = [...accountSpecific, ...get().models];
-    const model =
-      (targetProvider ? models.find((m) => m.id === modelId && m.providerId === targetProvider) : undefined) ||
-      models.find((m) => m.id === modelId);
+    const model = get().findModel(modelId, targetProvider, currentAccount);
     if (!model) return;
-    set({ selectedModelId: modelId, selectedProviderId: model.providerId });
+    set({
+      selectedModelId: model.id,
+      selectedProviderId: model.providerId,
+      activeConfiguringModelId: model.id,
+      activeConfiguringProviderId: model.providerId,
+    });
   },
 
-  openEffortForModel: (modelId) => {
-    const { models, selectedProviderId } = get();
-    const model =
-      models.find((m) => m.id === modelId && m.providerId === selectedProviderId) ||
-      models.find((m) => m.id === modelId);
-    const hasEfforts = Boolean(
-      model && ((model.effortLevels && model.effortLevels.length > 0) || model.supportsThinking),
-    );
-    if (!hasEfforts) return;
+  openEffortForModel: (modelId, providerId) => {
+    const targetProvider = providerId || get().selectedProviderId;
+    const model = get().findModel(modelId, targetProvider);
+    if (!hasConfigurableOptions(model)) return;
     set({
-      activeConfiguringModelId: modelId,
+      activeConfiguringModelId: model!.id,
+      activeConfiguringProviderId: model!.providerId,
       isEffortPickerOpen: true,
     });
   },
 
-  setModelSettings: (modelId, newSettings) => {
-    set((state) => ({
-      modelSettings: {
-        ...state.modelSettings,
-        [modelId]: {
-          ...(state.modelSettings[modelId] || { effort: 'Medium', mode: 'normal' }),
-          ...newSettings,
+  setModelSettings: (modelId, newSettings, providerId) => {
+    const resolvedProvider =
+      providerId || get().findModel(modelId, get().selectedProviderId)?.providerId || get().selectedProviderId;
+    const sKey = modelSettingsKey(resolvedProvider, modelId);
+    set((state) => {
+      const prev = state.modelSettings[sKey] || state.modelSettings[modelId] || { effort: 'Medium', mode: 'normal' };
+      const mergedOptions =
+        prev.options || newSettings.options
+          ? { ...(prev.options ?? {}), ...(newSettings.options ?? {}) }
+          : undefined;
+      return {
+        modelSettings: {
+          ...state.modelSettings,
+          [sKey]: {
+            ...prev,
+            ...newSettings,
+            ...(mergedOptions ? { options: mergedOptions } : {}),
+          },
         },
-      },
-    }));
+      };
+    });
   },
 
   setMessageText: (messageText) => set({ messageText }),
@@ -588,11 +739,9 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
   setEffortPickerOpen: (isEffortPickerOpen) => {
     if (isEffortPickerOpen) {
       const activeId = get().activeConfiguringModelId || get().selectedModelId;
-      const model = get().models.find((m) => m.id === activeId);
-      const hasEfforts = Boolean(
-        model && ((model.effortLevels && model.effortLevels.length > 0) || model.supportsThinking),
-      );
-      if (!hasEfforts) {
+      const activeProvider = get().activeConfiguringProviderId || get().selectedProviderId;
+      const model = activeId ? get().findModel(activeId, activeProvider) : undefined;
+      if (!hasConfigurableOptions(model)) {
         set({ isEffortPickerOpen: false });
         return;
       }
@@ -605,8 +754,9 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
       const nextOpen = !state.isModelPickerOpen;
       return {
         isModelPickerOpen: nextOpen,
-        isEffortPickerOpen: nextOpen ? false : false,
+        isEffortPickerOpen: false,
         activeConfiguringModelId: nextOpen ? state.selectedModelId : null,
+        activeConfiguringProviderId: nextOpen ? state.selectedProviderId : null,
       };
     }),
 
@@ -616,18 +766,48 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
       isEffortPickerOpen: false,
     }),
 
+  findModel: (modelId, providerId, accountId) => {
+    if (!modelId) return undefined;
+    const { models, selectedProviderId, shownAccount, getModelsForProvider } = get();
+    const matchIn = (list: AIModel[]) =>
+      list.find((m) => m.id === modelId) ||
+      (modelId.toLowerCase().startsWith('gemini-pro-orchestrator-')
+        ? list.find((m) => m.id === 'gemini-pro-orchestrator')
+        : undefined);
+
+    if (providerId) {
+      const acct = accountId || shownAccount(providerId);
+      const acctModels = getModelsForProvider(providerId, acct);
+      const inAcct = matchIn(acctModels);
+      if (inAcct) return inAcct;
+      return matchIn(models.filter((m) => m.providerId === providerId));
+    }
+
+    if (selectedProviderId) {
+      const acctModels = getModelsForProvider(selectedProviderId, accountId || shownAccount(selectedProviderId));
+      const inAcct = matchIn(acctModels);
+      if (inAcct) return inAcct;
+      const inSelected = matchIn(models.filter((m) => m.providerId === selectedProviderId));
+      if (inSelected) return inSelected;
+    }
+    return matchIn(models);
+  },
+
   getSelectedModel: () => {
-    const { models, selectedModelId, selectedProviderId, shownAccount } = get();
-    const accountSpecific = selectedProviderId ? get().getModelsForProvider(selectedProviderId, shownAccount(selectedProviderId)) : [];
-    const all = [...accountSpecific, ...models];
-    return (
-      (selectedProviderId
-        ? all.find((m) => m.id === selectedModelId && m.providerId === selectedProviderId)
-        : undefined) ||
-      all.find((m) => m.id === selectedModelId) ||
-      accountSpecific[0] ||
-      models[0]
-    );
+    const { models, selectedModelId, selectedProviderId, shownAccount, getModelsForProvider } = get();
+    const accountSpecific = selectedProviderId
+      ? getModelsForProvider(selectedProviderId, shownAccount(selectedProviderId))
+      : [];
+    if (selectedProviderId) {
+      return (
+        accountSpecific.find((m) => m.id === selectedModelId) ||
+        models.find((m) => m.id === selectedModelId && m.providerId === selectedProviderId) ||
+        accountSpecific[0] ||
+        models.find((m) => m.providerId === selectedProviderId) ||
+        models[0]
+      );
+    }
+    return models.find((m) => m.id === selectedModelId) || models[0];
   },
 
   getSelectedProvider: () => {
@@ -636,16 +816,17 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
   },
 
   getConfiguringModel: () => {
-    const { models, activeConfiguringModelId, selectedModelId, selectedProviderId, shownAccount } = get();
-    const accountSpecific = selectedProviderId ? get().getModelsForProvider(selectedProviderId, shownAccount(selectedProviderId)) : [];
-    const all = [...accountSpecific, ...models];
+    const {
+      activeConfiguringModelId,
+      activeConfiguringProviderId,
+      selectedModelId,
+      selectedProviderId,
+      findModel,
+      getSelectedModel,
+    } = get();
     const id = activeConfiguringModelId || selectedModelId;
-    return (
-      (selectedProviderId ? all.find((m) => m.id === id && m.providerId === selectedProviderId) : undefined) ||
-      all.find((m) => m.id === id) ||
-      accountSpecific[0] ||
-      models[0]
-    );
+    const provider = activeConfiguringProviderId || selectedProviderId;
+    return (id ? findModel(id, provider) : undefined) || getSelectedModel();
   },
 
   getModelsForProvider: (providerId, accountId) => {
@@ -667,14 +848,20 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
     return list.filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
   },
 
-  getCurrentModelSettings: (modelId) => {
+  getCurrentModelSettings: (modelId, providerId) => {
     const id = modelId || get().selectedModelId;
-    const model = get().models.find((m) => m.id === id);
-    const existing = get().modelSettings[id];
-    if (existing) return existing;
-    return {
-      effort: model?.defaultEffort || 'Medium',
-      mode: model?.defaultMode || (model?.supportsThinking ? 'thinking' : 'normal'),
-    };
+    const targetProvider = providerId || get().selectedProviderId;
+    const model = id ? get().findModel(id, targetProvider) : undefined;
+    const resolvedProvider = providerId || model?.providerId || targetProvider;
+    const sKey = modelSettingsKey(resolvedProvider, id);
+    const existing = get().modelSettings[sKey] || (!providerId ? get().modelSettings[id] : undefined);
+    if (existing) {
+      const defaults = defaultModelSettings(model);
+      if (defaults.options && !existing.options) {
+        return { ...existing, options: defaults.options };
+      }
+      return existing;
+    }
+    return defaultModelSettings(model);
   },
 }));

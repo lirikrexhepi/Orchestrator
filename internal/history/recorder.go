@@ -31,6 +31,12 @@ type Recorder struct {
 	// so transcripts stay small and replay does not re-assemble every token.
 	streamMu  sync.Mutex
 	streaming map[string]*pendingDelta
+
+	// saveMu / saveLocks serialize metadata persistence per workspace outside r.mu
+	// so concurrent mutations always flush the newest state rather than overwriting
+	// newer fields with an older cloned snapshot.
+	saveMu    sync.Mutex
+	saveLocks map[string]*sync.Mutex
 }
 
 type pendingDelta struct {
@@ -45,7 +51,53 @@ func NewRecorder(store *Store) *Recorder {
 		metas:       make(map[string]*Meta),
 		dirty:       make(map[string]bool),
 		streaming:   make(map[string]*pendingDelta),
+		saveLocks:   make(map[string]*sync.Mutex),
 	}
+}
+
+func (r *Recorder) lockPersist(workspaceID string) func() {
+	r.saveMu.Lock()
+	if r.saveLocks == nil {
+		r.saveLocks = make(map[string]*sync.Mutex)
+	}
+	mu, ok := r.saveLocks[workspaceID]
+	if !ok {
+		mu = &sync.Mutex{}
+		r.saveLocks[workspaceID] = mu
+	}
+	r.saveMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+func (r *Recorder) persistWorkspace(workspaceID string) error {
+	unlock := r.lockPersist(workspaceID)
+	defer unlock()
+
+	r.mu.RLock()
+	meta, ok := r.metas[workspaceID]
+	if !ok {
+		r.mu.RUnlock()
+		return nil
+	}
+	snapshot := cloneMeta(meta)
+	r.mu.RUnlock()
+
+	if err := r.store.SaveMeta(snapshot); err != nil {
+		r.mu.Lock()
+		if current, exists := r.metas[workspaceID]; exists && current == meta {
+			r.dirty[workspaceID] = true
+		}
+		r.mu.Unlock()
+		return err
+	}
+
+	r.mu.Lock()
+	if current, exists := r.metas[workspaceID]; exists && current == meta {
+		delete(r.dirty, workspaceID)
+	}
+	r.mu.Unlock()
+	return nil
 }
 
 // OnChanged registers a callback that fires whenever sessions or tasks change.
@@ -77,10 +129,10 @@ func (r *Recorder) OpenWorkspace(workspace domain.Workspace, coordinatorThreadID
 		meta.CoordinatorThreadID = coordinatorThreadID
 		r.workspaceOf[coordinatorThreadID] = workspace.ID
 	}
-	snapshot := cloneMeta(meta)
+	r.dirty[workspace.ID] = true
 	r.mu.Unlock()
 
-	_ = r.store.SaveMeta(snapshot)
+	_ = r.persistWorkspace(workspace.ID)
 	r.notifyChanged()
 }
 
@@ -213,10 +265,10 @@ func (r *Recorder) TrackTask(task domain.Task) {
 	if !replaced {
 		meta.Tasks = append(meta.Tasks, task)
 	}
-	snapshot := cloneMeta(meta)
+	r.dirty[task.WorkspaceID] = true
 	r.mu.Unlock()
 
-	_ = r.store.SaveMeta(snapshot)
+	_ = r.persistWorkspace(task.WorkspaceID)
 	r.notifyChanged()
 }
 
@@ -316,16 +368,9 @@ func (r *Recorder) touchTask(workspaceID, threadID string, at int64) {
 		return
 	}
 	r.dirty[workspaceID] = true
-	snapshot := cloneMeta(meta)
 	r.mu.Unlock()
 
-	if err := r.store.SaveMeta(snapshot); err == nil {
-		r.mu.Lock()
-		if current, ok := r.metas[workspaceID]; ok && current == meta {
-			delete(r.dirty, workspaceID)
-		}
-		r.mu.Unlock()
-	}
+	_ = r.persistWorkspace(workspaceID)
 	r.notifyChanged()
 }
 
@@ -403,20 +448,9 @@ func (r *Recorder) NoteProviderSession(threadID, providerSessionID string) {
 	}
 	meta.Resume[threadID] = providerSessionID
 	r.dirty[workspaceID] = true
-	snapshot := cloneMeta(meta)
 	r.mu.Unlock()
 
-	if err := r.store.SaveMeta(snapshot); err != nil {
-		r.mu.Lock()
-		r.dirty[workspaceID] = true
-		r.mu.Unlock()
-	} else {
-		r.mu.Lock()
-		if r.metas[workspaceID] == meta {
-			delete(r.dirty, workspaceID)
-		}
-		r.mu.Unlock()
-	}
+	_ = r.persistWorkspace(workspaceID)
 
 	if cb != nil {
 		cb(threadID, providerSessionID)
@@ -443,9 +477,9 @@ func (r *Recorder) ForgetProviderSession(threadID string) {
 		return
 	}
 	delete(meta.Resume, threadID)
-	snapshot := cloneMeta(meta)
+	r.dirty[workspaceID] = true
 	r.mu.Unlock()
-	_ = r.store.SaveMeta(snapshot)
+	_ = r.persistWorkspace(workspaceID)
 }
 
 // UpdateTaskState keeps the stored task list in step with the live one, so a
@@ -491,16 +525,9 @@ func (r *Recorder) Touch(workspaceID string, at int64) {
 	}
 	meta.Workspace.UpdatedAt = at
 	r.dirty[workspaceID] = true
-	snapshot := cloneMeta(meta)
 	r.mu.Unlock()
 
-	if err := r.store.SaveMeta(snapshot); err == nil {
-		r.mu.Lock()
-		if current, ok := r.metas[workspaceID]; ok && current == meta {
-			delete(r.dirty, workspaceID)
-		}
-		r.mu.Unlock()
-	}
+	_ = r.persistWorkspace(workspaceID)
 	r.notifyChanged()
 }
 
@@ -570,52 +597,28 @@ func (r *Recorder) WorkspaceCwd(threadID string) string {
 }
 
 func (r *Recorder) flushMeta(workspaceID string) {
-	r.mu.Lock()
-	if !r.dirty[workspaceID] {
-		r.mu.Unlock()
+	r.mu.RLock()
+	dirty := r.dirty[workspaceID]
+	r.mu.RUnlock()
+	if !dirty {
 		return
 	}
-	meta, ok := r.metas[workspaceID]
-	if !ok {
-		delete(r.dirty, workspaceID)
-		r.mu.Unlock()
-		return
-	}
-	snapshot := cloneMeta(meta)
-	r.mu.Unlock()
-
-	if err := r.store.SaveMeta(snapshot); err != nil {
-		return
-	}
-	r.mu.Lock()
-	if current, ok := r.metas[workspaceID]; ok && current == meta {
-		delete(r.dirty, workspaceID)
-	}
-	r.mu.Unlock()
+	_ = r.persistWorkspace(workspaceID)
 }
 
 // FlushAll makes every open workspace durable without closing the store, so a
 // session can be left behind mid-run with nothing still buffered.
 func (r *Recorder) FlushAll() error {
 	r.flushAllStreams()
-	r.mu.Lock()
-	pending := make([]Meta, 0, len(r.dirty))
+	r.mu.RLock()
 	ids := make([]string, 0, len(r.dirty))
 	for workspaceID := range r.dirty {
-		if meta, ok := r.metas[workspaceID]; ok {
-			pending = append(pending, cloneMeta(meta))
-			ids = append(ids, workspaceID)
-		}
+		ids = append(ids, workspaceID)
 	}
-	r.mu.Unlock()
+	r.mu.RUnlock()
 
-	for i, meta := range pending {
-		if err := r.store.SaveMeta(meta); err != nil {
-			continue
-		}
-		r.mu.Lock()
-		delete(r.dirty, ids[i])
-		r.mu.Unlock()
+	for _, id := range ids {
+		_ = r.persistWorkspace(id)
 	}
 	return r.store.Flush("")
 }
@@ -623,24 +626,15 @@ func (r *Recorder) FlushAll() error {
 // Close flushes every pending meta and transcript.
 func (r *Recorder) Close() error {
 	r.flushAllStreams()
-	r.mu.Lock()
-	pending := make([]Meta, 0, len(r.dirty))
+	r.mu.RLock()
 	ids := make([]string, 0, len(r.dirty))
 	for workspaceID := range r.dirty {
-		if meta, ok := r.metas[workspaceID]; ok {
-			pending = append(pending, cloneMeta(meta))
-			ids = append(ids, workspaceID)
-		}
+		ids = append(ids, workspaceID)
 	}
-	r.mu.Unlock()
+	r.mu.RUnlock()
 
-	for i, meta := range pending {
-		if err := r.store.SaveMeta(meta); err != nil {
-			continue
-		}
-		r.mu.Lock()
-		delete(r.dirty, ids[i])
-		r.mu.Unlock()
+	for _, id := range ids {
+		_ = r.persistWorkspace(id)
 	}
 	return r.store.Close()
 }
@@ -661,14 +655,14 @@ func (r *Recorder) RecordCoordinator(workspaceID, threadID string, events []doma
 	}
 	meta.CoordinatorThreadID = threadID
 	r.workspaceOf[threadID] = workspaceID
-	snapshot := cloneMeta(meta)
+	r.dirty[workspaceID] = true
 	r.mu.Unlock()
 
 	for _, event := range events {
 		_ = r.store.Append(workspaceID, threadID, event)
 	}
 	_ = r.store.Flush(workspaceID)
-	_ = r.store.SaveMeta(snapshot)
+	_ = r.persistWorkspace(workspaceID)
 	r.notifyChanged()
 }
 
@@ -779,9 +773,9 @@ func (r *Recorder) MoveWorkspace(workspaceID, cwd string) error {
 			meta.Tasks[i].Cwd = cwd
 		}
 	}
-	snapshot := cloneMeta(meta)
+	r.dirty[workspaceID] = true
 	r.mu.Unlock()
-	if err := r.store.SaveMeta(snapshot); err != nil {
+	if err := r.persistWorkspace(workspaceID); err != nil {
 		return err
 	}
 	r.notifyChanged()

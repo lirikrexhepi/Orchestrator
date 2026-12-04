@@ -2,11 +2,155 @@ package antigravity
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"composer/internal/domain"
 )
+
+func TestParseModelsConsolidatesOrchestratorVariants(t *testing.T) {
+	stdout := strings.Join([]string{
+		"Fetching models...",
+		"gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+		"gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
+		"gemini-pro-orchestrator-argon\tOrchestrator (Argon)",
+		"gemini-pro-orchestrator\tOrchestrator (Carbon)",
+		"gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+		"claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+	}, "\n")
+
+	models := ParseModels(stdout)
+	if len(models) != 3 {
+		t.Fatalf("len(models) = %d, want 3: %+v", len(models), models)
+	}
+	if models[0].ID != "gemini-4-hydrogen" || models[1].ID != "gemini-pro-orchestrator" || models[2].ID != "claude-opus-5-5" {
+		t.Fatalf("unexpected model order/ids: %+v", models)
+	}
+	orch := models[1]
+	if orch.DisplayName != "Orchestrator" {
+		t.Fatalf("DisplayName = %q, want Orchestrator", orch.DisplayName)
+	}
+	if len(orch.Options) != 1 || orch.Options[0].ID != domain.OptionPlannerModel {
+		t.Fatalf("expected single plannerModel option on Orchestrator, got %+v", orch.Options)
+	}
+	choices := orch.Options[0].Choices
+	if len(choices) != 3 {
+		t.Fatalf("expected 3 planner choices, got %+v", choices)
+	}
+	if choices[0].ID != "neon" || !choices[0].Default || choices[1].ID != "carbon" || choices[2].ID != "argon" {
+		t.Fatalf("unexpected planner choices: %+v", choices)
+	}
+}
+
+func TestSplitModelSelectionOrchestratorAndLegacy(t *testing.T) {
+	cases := []struct {
+		name       string
+		model      string
+		opts       domain.ModelOptions
+		wantBase   string
+		wantEffort string
+	}{
+		{
+			name:     "neon option",
+			model:    "gemini-pro-orchestrator",
+			opts:     domain.ModelOptions{domain.OptionPlannerModel: "neon", domain.OptionEffort: "high"},
+			wantBase: "gemini-pro-orchestrator-neon",
+		},
+		{
+			name:     "carbon option",
+			model:    "gemini-pro-orchestrator",
+			opts:     domain.ModelOptions{domain.OptionPlannerModel: "carbon"},
+			wantBase: "gemini-pro-orchestrator",
+		},
+		{
+			name:     "argon option",
+			model:    "gemini-pro-orchestrator",
+			opts:     domain.ModelOptions{domain.OptionPlannerModel: "argon"},
+			wantBase: "gemini-pro-orchestrator-argon",
+		},
+		{
+			name:     "legacy argon without planner option stays intact",
+			model:    "gemini-pro-orchestrator-argon",
+			wantBase: "gemini-pro-orchestrator-argon",
+		},
+		{
+			name:       "regular tiered model keeps effort",
+			model:      "gemini-4-neon",
+			opts:       domain.ModelOptions{domain.OptionEffort: "xhigh"},
+			wantBase:   "gemini-4-neon",
+			wantEffort: "xhigh",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotBase, gotEffort := SplitModelSelection(tc.model, tc.opts)
+			if gotBase != tc.wantBase || gotEffort != tc.wantEffort {
+				t.Fatalf("got (%q, %q), want (%q, %q)", gotBase, gotEffort, tc.wantBase, tc.wantEffort)
+			}
+		})
+	}
+}
+
+func TestAccountModelsCacheIsolationAndFreshness(t *testing.T) {
+	cacheFile := filepath.Join(t.TempDir(), "account_models.json")
+	t.Cleanup(func() {
+		InitAccountModelsCache("")
+		InvalidateAccountModels("")
+	})
+
+	now := time.Now().UnixMilli()
+	stale := time.Now().Add(-2 * accountModelsTTL).UnixMilli()
+	seed := map[string]cachedAccountModels{
+		"default": {
+			Models:    []domain.Model{{ID: "gemini-4-hydrogen", DisplayName: "Gemini 4 Hydrogen"}},
+			FetchedAt: now,
+		},
+		"work": {
+			Models: []domain.Model{
+				{ID: "gemini-4-neon", DisplayName: "Gemini 4 Neon"},
+				{ID: "gemini-pro-orchestrator", DisplayName: "Orchestrator"},
+			},
+			FetchedAt: stale,
+		},
+		"api:default": {
+			Models:    []domain.Model{{ID: "gemini-2.5-pro", DisplayName: "Gemini 2.5 Pro"}},
+			FetchedAt: now,
+		},
+	}
+	data, err := json.Marshal(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cacheFile, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	InitAccountModelsCache(cacheFile)
+
+	defModels := CachedAccountModels("", "keyring")
+	if len(defModels) != 1 || defModels[0].ID != "gemini-4-hydrogen" {
+		t.Fatalf("default keyring cache mismatch: %+v", defModels)
+	}
+	workModels := CachedAccountModels("work", "keyring")
+	if len(workModels) != 2 || workModels[0].ID != "gemini-4-neon" {
+		t.Fatalf("work keyring cache mismatch: %+v", workModels)
+	}
+	apiModels := CachedAccountModels("default", "api_key")
+	if len(apiModels) != 1 || apiModels[0].ID != "gemini-2.5-pro" {
+		t.Fatalf("api_key cache leaked: %+v", apiModels)
+	}
+	if !IsAccountModelsFresh("default", "keyring") {
+		t.Fatal("expected fresh default cache")
+	}
+	if IsAccountModelsFresh("work", "keyring") {
+		t.Fatal("expected stale work cache to report not fresh")
+	}
+}
 
 func TestCatalogWithRealProfile(t *testing.T) {
 	if os.Getenv("CI") != "" || testing.Short() {

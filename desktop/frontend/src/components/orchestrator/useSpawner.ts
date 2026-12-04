@@ -72,6 +72,8 @@ export interface Spawner {
     text: string,
     files?: domain.FileRef[],
     modelId?: string,
+    providerId?: string,
+    accountId?: string,
   ) => Promise<string | undefined>;
   interrupt: (threadId: string) => Promise<void>;
   close: (threadId: string) => Promise<void>;
@@ -84,6 +86,8 @@ export interface Spawner {
     project?: { name: string; path: string },
     files?: domain.FileRef[],
     replaceDraftId?: string,
+    providerId?: string,
+    accountId?: string,
   ) => Promise<string | undefined>;
   /** Opens a blank local tab. Project/CLI are decided on first send. */
   openDraft: () => string;
@@ -439,6 +443,8 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
       text: string,
       files: domain.FileRef[] = [],
       modelId?: string,
+      providerId?: string,
+      accountId?: string,
     ): Promise<string | undefined> => {
       const trimmed = text.trim();
       if (!trimmed && files.length === 0) return undefined;
@@ -448,19 +454,22 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
       if (currentTask?.isDraft) return undefined;
 
       const desired = modelId
-        ? store.models.find((m) => m.id === modelId && m.providerId === store.selectedProviderId) ??
-          store.models.find((m) => m.id === modelId) ??
-          store.getSelectedModel()
+        ? store.findModel(modelId, providerId || store.selectedProviderId, accountId)
         : undefined;
       const prevDriver = currentTask?.driver;
       const prevModelId = currentTask?.model;
       const prevModelName =
-        store.models.find((m) => m.id === prevModelId)?.name || prevModelId;
+        (prevModelId ? store.findModel(prevModelId, prevDriver)?.name : undefined) || prevModelId;
 
       const providerChanges = Boolean(desired && desired.providerId !== (prevDriver || desired.providerId));
       const pendingAccount = desired ? store.pendingAccount(threadId, desired.providerId) : '';
+      const explicitAccountChange =
+        !pendingAccount && accountId && accountId !== (currentTask?.account || 'default') ? accountId : '';
       const wantedAccount =
-        desired && providerChanges ? pendingAccount || store.shownAccount(desired.providerId) : pendingAccount;
+        pendingAccount ||
+        (desired && providerChanges
+          ? accountId || store.shownAccount(desired.providerId)
+          : explicitAccountChange);
       const accountChanges =
         Boolean(wantedAccount) && !providerChanges && wantedAccount !== (currentTask?.account || 'default');
       let optimisticUserBlockAdded = false;
@@ -469,17 +478,18 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
         // Imported outside chats are read-only context: messaging one starts a
         // fresh agent in the same folder with the transcript attached, rather
         // than resuming a conversation the CLI never had.
-        const importTarget = modelId
-          ? (store.models.find((m) => m.id === modelId) ?? store.getSelectedModel())?.providerId
-          : currentTask.driver;
+        const importDesired = modelId
+          ? (store.findModel(modelId, providerId || store.selectedProviderId, accountId) ??
+            store.getSelectedModel())
+          : undefined;
+        const importTarget = importDesired?.providerId ?? currentTask.driver;
         const continuesClaude =
           currentTask.importedFrom === 'claude-code' && (importTarget || 'claude') === 'claude';
         if (currentTask.importedFrom && !continuesClaude) {
           try {
-            const store = useOrchestratorStore.getState();
-            const desired = modelId
-              ? store.models.find((m) => m.id === modelId) ?? store.getSelectedModel()
-              : undefined;
+            const importOpts = importDesired
+              ? toModelOptions(importDesired, store.getCurrentModelSettings(importDesired.id, importDesired.providerId))
+              : null;
             const promptText =
               files.length > 0
                 ? `${trimmed}${files.map((f) => `\n@${f.path}`).join('')}`
@@ -487,28 +497,22 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
             const result = await SpawnFromImported(
               currentTask.workspaceId,
               promptText,
-              desired?.providerId || currentTask.driver || 'claude',
-              desired?.id || currentTask.model || '',
-              desired ? toModelOptions(desired, store.getCurrentModelSettings(desired.id)) : null,
+              importDesired?.providerId || currentTask.driver || 'claude',
+              importDesired?.id || currentTask.model || '',
+              importOpts,
             );
             const spawned = result.tasks?.[0];
             if (!spawned) throw new Error('spawn returned no tasks');
-            if (desired) {
-              lastSentOptions.current[spawned.threadId] = JSON.stringify(
-                toModelOptions(desired, store.getCurrentModelSettings(desired.id)),
-              );
+            if (importDesired && importOpts) {
+              lastSentOptions.current[spawned.threadId] = JSON.stringify(importOpts);
             }
             threads.current.delete(currentTask.threadId);
             const stamp = Date.now();
-            const prevDriver = currentTask.driver;
-            const prevModelId = currentTask.model;
-            const prevModelName =
-              store.models.find((m) => m.id === prevModelId)?.name || prevModelId;
             const nextDriver = spawned.driver;
             const nextModel = spawned.model;
             const nextProvider = store.providers.find((p) => p.id === nextDriver);
             const nextProviderName = nextProvider?.name || providerDisplayName(nextDriver);
-            const nextModelName = desired?.name || nextModel || 'model';
+            const nextModelName = importDesired?.name || nextModel || 'model';
             const isDifferent =
               (prevDriver && prevDriver !== nextDriver) ||
               (prevModelId && prevModelId !== nextModel);
@@ -520,7 +524,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
                   nextModelName,
                 )
               : '';
-            const icon = desired?.icon || nextProvider?.icon || '';
+            const icon = importDesired?.icon || nextProvider?.icon || '';
 
             const prevDrivers =
               (currentTask as any).drivers || (currentTask.driver ? [currentTask.driver] : []);
@@ -619,7 +623,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
         // Cross-provider switch reuses the same thread: the card, its size,
         // its transcript and its history all stay one continuous conversation.
         // The backend folds the handoff plus this message into a single turn.
-        const options = toModelOptions(desired, store.getCurrentModelSettings(desired.id));
+        const options = toModelOptions(desired, store.getCurrentModelSettings(desired.id, desired.providerId));
         const prevProvider = store.providers.find((p) => p.id === prevDriver);
         const nextProvider =
           store.providers.find((p) => p.id === desired.providerId);
@@ -638,6 +642,8 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
         const notice = describeSwitch(prevProviderName, prevModelName, nextProviderName, desired.name);
         const icon = desired.icon || nextProvider?.icon || '';
         const stamp = Date.now();
+        const addUserBubble = !optimisticUserBlockAdded;
+        optimisticUserBlockAdded = true;
         setTasks((previous) =>
           previous.map((task) =>
             task.threadId === threadId
@@ -654,7 +660,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
                       label: notice,
                       icon: icon || undefined,
                     },
-                    userBlock(trimmed, `user-${stamp}`, files, stamp),
+                    ...(addUserBubble ? [userBlock(trimmed, `user-${stamp}`, files, stamp)] : []),
                   ],
                 }
               : task,
@@ -674,6 +680,11 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
           );
           lastSentOptions.current[threadId] = JSON.stringify(options);
           store.clearPendingAccount(threadId);
+          store.focusSession({
+            threadId,
+            providerId: switched.driver,
+            account: switched.account || wantedAccount || 'default',
+          });
           setTasks((previous) =>
             previous.map((task) => {
               if (task.threadId !== threadId) return task;
@@ -702,11 +713,13 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
       }
 
       if (desired && currentTask && desired.id !== prevModelId) {
-        const options = toModelOptions(desired, store.getCurrentModelSettings(desired.id));
+        const options = toModelOptions(desired, store.getCurrentModelSettings(desired.id, desired.providerId));
         const providerName = providerDisplayName(desired.providerId);
         const notice = prevModelId ? describeSwitch(providerName, prevModelName, providerName, desired.name) : '';
         const icon = desired.icon || '';
         const stamp = Date.now();
+        const addUserBubble = !optimisticUserBlockAdded;
+        optimisticUserBlockAdded = true;
         setTasks((previous) =>
           previous.map((task) =>
             task.threadId === threadId
@@ -727,7 +740,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
                           },
                         ]
                       : []),
-                    userBlock(trimmed, `user-${stamp}`, files, stamp),
+                    ...(addUserBubble ? [userBlock(trimmed, `user-${stamp}`, files, stamp)] : []),
                   ],
                 }
               : task,
@@ -744,11 +757,17 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
           );
           lastSentOptions.current[threadId] = JSON.stringify(options);
           setTasks((previous) =>
-            previous.map((task) =>
-              task.threadId === threadId
-                ? { ...task, model: updated.model, driver: updated.driver }
-                : task,
-            ),
+            previous.map((task) => {
+              if (task.threadId !== threadId) return task;
+              const prevModels = (task as any).models || (task.model ? [task.model] : []);
+              return {
+                ...task,
+                model: updated.model,
+                driver: updated.driver,
+                account: updated.account || task.account,
+                models: Array.from(new Set([...prevModels, updated.model].filter(Boolean))),
+              };
+            }),
           );
         } catch (cause) {
           setTasks((previous) =>
@@ -758,13 +777,15 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
           return undefined;
         }
       } else if (desired && currentTask) {
-        const options = toModelOptions(desired, store.getCurrentModelSettings(desired.id));
+        const options = toModelOptions(desired, store.getCurrentModelSettings(desired.id, desired.providerId));
         const key = JSON.stringify(options);
         if (lastSentOptions.current[threadId] && lastSentOptions.current[threadId] !== key) {
           const providerName = providerDisplayName(desired.providerId);
           const notice = `Effort changed for ${providerName}: ${desired.name}`;
           const icon = desired.icon || '';
           const stamp = Date.now();
+          const addUserBubble = !optimisticUserBlockAdded;
+          optimisticUserBlockAdded = true;
           setTasks((previous) =>
             previous.map((task) =>
               task.threadId === threadId
@@ -780,7 +801,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
                         label: notice,
                         icon: icon || undefined,
                       },
-                      userBlock(trimmed, `user-${stamp}`, files, stamp),
+                      ...(addUserBubble ? [userBlock(trimmed, `user-${stamp}`, files, stamp)] : []),
                     ],
                   }
                 : task,
@@ -949,12 +970,17 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
       project?: { name: string; path: string },
       files: domain.FileRef[] = [],
       replaceDraftId?: string,
+      providerId?: string,
+      accountId?: string,
     ) => {
       const trimmed = prompt.trim();
       if (!trimmed && files.length === 0) return;
 
       const store = useOrchestratorStore.getState();
-      const chosen = store.models.find((m) => m.id === modelId) ?? store.getSelectedModel();
+      const chosen = modelId
+        ? (store.findModel(modelId, providerId || store.selectedProviderId, accountId) ??
+          store.getSelectedModel())
+        : store.getSelectedModel();
       if (!chosen) {
         setError('No agent CLI available');
         return;
@@ -971,6 +997,10 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
           return;
         }
 
+        const resolvedAccount =
+          accountId || store.accountFor(chosen.providerId, projCwd) || store.shownAccount(chosen.providerId);
+        const chosenOptions = toModelOptions(chosen, store.getCurrentModelSettings(chosen.id, chosen.providerId));
+
         // Insert an optimistic chat card immediately so the user's message and
         // working state appear at 0ms while the CLI process boots.
         const pendingId = replaceDraftId || `pending-${Date.now()}`;
@@ -981,7 +1011,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
           title: taskTitle,
           model: chosen.id,
           driver: chosen.providerId,
-          account: store.accountFor(chosen.providerId, projCwd),
+          account: resolvedAccount,
           blocks: [userBlock(trimmed, `orch-prompt-${pendingId}`, files, pendingStamp)],
           isBusy: true,
           isLive: true,
@@ -1007,17 +1037,17 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
               prompt: trimmed,
               cwd: projCwd,
               driver: chosen.providerId,
-              account: store.accountFor(chosen.providerId, projCwd),
+              account: resolvedAccount,
               model: chosen.id,
-              options: toModelOptions(chosen, store.getCurrentModelSettings(chosen.id)),
+              options: chosenOptions,
               files,
             }),
           ],
           {
             driver: chosen.providerId,
-            account: store.accountFor(chosen.providerId, projCwd),
+            account: resolvedAccount,
             model: chosen.id,
-            options: toModelOptions(chosen, store.getCurrentModelSettings(chosen.id)),
+            options: chosenOptions,
             cwd: projCwd,
             useWorktree: false,
             title: taskTitle,
@@ -1032,9 +1062,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
           setWorkspaceId(result.workspace.id);
         }
 
-        lastSentOptions.current[result.tasks[0].threadId] = JSON.stringify(
-          toModelOptions(chosen, store.getCurrentModelSettings(chosen.id)),
-        );
+        lastSentOptions.current[result.tasks[0].threadId] = JSON.stringify(chosenOptions);
 
         const created = result.tasks.map((task, index) =>
           withEarlyEvents({

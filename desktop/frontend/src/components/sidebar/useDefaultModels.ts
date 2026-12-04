@@ -276,11 +276,11 @@ export function useDefaultModels(isOpen: boolean): DefaultModels {
           store.selectedProviderId === providerId &&
           store.shownAccount(providerId) === accountId
         ) {
-          store.selectModelSilently(modelId);
+          store.selectModelSilently(modelId, providerId);
         }
         if (model && effortId) {
           const label = effortLabel(model, effortId);
-          if (label) store.setModelSettings(modelId, { effort: label });
+          if (label) store.setModelSettings(modelId, { effort: label }, providerId);
         }
         setError(null);
       } catch (cause) {
@@ -348,7 +348,7 @@ export function useDefaultModels(isOpen: boolean): DefaultModels {
         const model = modelList.find((m) => m.id === modelId);
         const label = model ? effortLabel(model, effortId) : null;
         if (model && label) {
-          store.setModelSettings(model.id, { effort: label });
+          store.setModelSettings(model.id, { effort: label }, providerId);
         }
         setError(null);
       } catch (cause) {

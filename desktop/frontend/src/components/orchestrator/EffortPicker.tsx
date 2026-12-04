@@ -4,6 +4,7 @@ import { useOrchestratorStore } from './useOrchestratorStore';
 import { LiquidGlass } from '../../liquid-glass';
 import { ThinkingEffort, ThinkingMode } from './types';
 import { useTheme } from '../../themes';
+import { hasConfigurableOptions } from './orchestratorData';
 
 export interface EffortPickerProps {
   configuringModelId?: string;
@@ -16,36 +17,31 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
   configuringModelId: propModelId,
   onSelectEffort: propOnSelectEffort,
   onSelectMode: propOnSelectMode,
-  isFloatingPopup = false,
 }) => {
   const store = useOrchestratorStore();
   const { currentTheme } = useTheme();
   const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';
 
   const model = propModelId
-    ? store.models.find((m) => m.id === propModelId) || store.getConfiguringModel()
+    ? store.findModel(propModelId) || store.getConfiguringModel()
     : store.getConfiguringModel();
 
-  if (!model) return null;
-
-  const hasEfforts = Boolean(
-    (model.effortLevels && model.effortLevels.length > 0) || model.supportsThinking,
-  );
-  if (!hasEfforts) return null;
+  if (!model || !hasConfigurableOptions(model)) return null;
 
   const provider = store.providers.find((p) => p.id === model.providerId);
   const iconSrc = model.icon || provider?.icon;
-  const settings = store.getCurrentModelSettings(model.id);
-  const effortLevels = model.effortLevels && model.effortLevels.length > 0
-    ? model.effortLevels
-    : ['Low', 'Medium', 'High', 'Ultra'];
-  const supportsThinking = model.supportsThinking !== false;
+  const settings = store.getCurrentModelSettings(model.id, model.providerId);
+  const effortLevels = model.effortLevels ?? [];
+  const supportsThinking = model.supportsThinking === true;
+  const extraSelectOptions = (model.options ?? []).filter(
+    (opt) => opt.id !== 'effort' && opt.type === 'select' && (opt.choices?.length ?? 0) > 1,
+  );
 
   const handleSelectEffort = (effort: ThinkingEffort) => {
     if (propOnSelectEffort) {
       propOnSelectEffort(effort);
     } else {
-      store.setModelSettings(model.id, { effort });
+      store.setModelSettings(model.id, { effort }, model.providerId);
     }
   };
 
@@ -53,13 +49,13 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
     if (propOnSelectMode) {
       propOnSelectMode(mode);
     } else {
-      store.setModelSettings(model.id, { mode });
+      store.setModelSettings(model.id, { mode }, model.providerId);
     }
   };
 
-  const effortIndex = effortLevels.indexOf(settings.effort);
-  const effortRow = effortIndex >= 0 ? Math.floor(effortIndex / 2) : 0;
-  const effortCol = effortIndex >= 0 ? effortIndex % 2 : 0;
+  const handleSelectExtraOption = (optId: string, choiceId: string) => {
+    store.setModelSettings(model.id, { options: { [optId]: choiceId } }, model.providerId);
+  };
 
   return (
     <LiquidGlass
@@ -76,7 +72,7 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
       tint="var(--theme-input-bg, rgba(10, 10, 10, 0.96))"
       shadow={isLight ? 'subtle' : 'apple'}
       border="1px solid var(--theme-input-border, rgba(255, 255, 255, 0.08))"
-      className="w-[230px] p-3 text-white shadow-2xl"
+      className={`w-[230px] p-3 shadow-2xl ${isLight ? 'text-black' : 'text-white'}`}
       frost={24}
       frostSaturation={isLight ? 110 : 130}
       style={{
@@ -95,47 +91,105 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
             draggable={false}
           />
         )}
-        <span className="text-[13px] font-medium text-white font-(family-name:--app-font) tracking-tight truncate">
+        <span
+          className={`text-[13px] font-medium font-(family-name:--app-font) tracking-tight truncate ${
+            isLight ? 'text-black' : 'text-white'
+          }`}
+        >
           {model.name}
         </span>
       </div>
 
-      {/* Effort Level 2x2 Grid with Physical Sliding Glass Indicator */}
-      <div className="relative grid grid-cols-2 gap-2 my-2.5">
-        {effortLevels.map((lvl) => {
-          const isSelected = settings.effort === lvl;
+      {/* Extra model select options (e.g. Orchestrator Planner: Neon / Carbon / Argon) */}
+      {extraSelectOptions.map((opt) => {
+        const chosenId = settings.options?.[opt.id];
+        const activeChoice =
+          (typeof chosenId === 'string'
+            ? opt.choices?.find((c) => c.id === chosenId || c.label === chosenId)?.id
+            : undefined) ??
+          opt.choices?.find((c) => c.default)?.id ??
+          opt.choices?.[0]?.id;
 
-          return (
-            <button
-              key={lvl}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleSelectEffort(lvl);
-              }}
-              className={`relative z-10 h-[30px] rounded-[8px] text-[12px] font-(family-name:--app-font) flex items-center justify-center cursor-pointer active:scale-95 border transition-all ${
-                isSelected
-                  ? 'text-white font-medium border-transparent'
-                  : 'text-white/70 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.06]'
+        return (
+          <div
+            key={opt.id}
+            className={`mt-2 pt-2 border-t px-0.5 ${isLight ? 'border-black/[0.08]' : 'border-white/[0.08]'}`}
+          >
+            <div
+              className={`text-[10px] font-medium uppercase tracking-wider mb-1.5 ${
+                isLight ? 'text-black/40' : 'text-white/40'
               }`}
             >
-              {isSelected && (
-                <motion.div
-                  layoutId="effort-level-highlight"
-                  className="absolute inset-0 rounded-[8px] bg-white/[0.12] border border-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] pointer-events-none"
-                  transition={{
-                    type: 'spring',
-                    stiffness: 440,
-                    damping: 30,
-                    mass: 0.8,
-                  }}
-                />
-              )}
-              <span className="relative z-10">{lvl}</span>
-            </button>
-          );
-        })}
-      </div>
+              {opt.label}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+              {(opt.choices ?? []).map((choice) => {
+                const isSelected = activeChoice === choice.id;
+                return (
+                  <button
+                    key={choice.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSelectExtraOption(opt.id, choice.id);
+                    }}
+                    className={`text-[12px] font-(family-name:--app-font) tracking-tight transition-colors duration-150 cursor-pointer ${
+                      isSelected
+                        ? isLight
+                          ? 'text-black font-medium'
+                          : 'text-white font-medium'
+                        : isLight
+                          ? 'text-black/40 hover:text-black/70'
+                          : 'text-white/40 hover:text-white/70'
+                    }`}
+                  >
+                    {choice.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+
+      {/* Effort Level 2x2 Grid with Physical Sliding Glass Indicator */}
+      {effortLevels.length > 0 && (
+        <div className="relative grid grid-cols-2 gap-2 my-2.5">
+          {effortLevels.map((lvl) => {
+            const isSelected = settings.effort === lvl;
+
+            return (
+              <button
+                key={lvl}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSelectEffort(lvl);
+                }}
+                className={`relative z-10 h-[30px] rounded-[8px] text-[12px] font-(family-name:--app-font) flex items-center justify-center cursor-pointer active:scale-95 border transition-all ${
+                  isSelected
+                    ? 'text-white font-medium border-transparent'
+                    : 'text-white/70 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.06]'
+                }`}
+              >
+                {isSelected && (
+                  <motion.div
+                    layoutId="effort-level-highlight"
+                    className="absolute inset-0 rounded-[8px] bg-white/[0.12] border border-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] pointer-events-none"
+                    transition={{
+                      type: 'spring',
+                      stiffness: 440,
+                      damping: 30,
+                      mass: 0.8,
+                    }}
+                  />
+                )}
+                <span className="relative z-10">{lvl}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Thinking Mode Segmented Control with Physical Sliding Glass Indicator */}
       {supportsThinking && (

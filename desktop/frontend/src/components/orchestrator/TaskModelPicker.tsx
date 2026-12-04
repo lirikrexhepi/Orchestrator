@@ -8,7 +8,8 @@ import { useTheme } from '../../themes';
 
 export interface TaskModelPickerProps {
   selectedModelId: string;
-  onSelectModel: (modelId: string) => void;
+  selectedProviderId?: string;
+  onSelectModel: (modelId: string, providerId?: string) => void;
   isOpen: boolean;
   onToggle: () => void;
   onClose: () => void;
@@ -16,6 +17,7 @@ export interface TaskModelPickerProps {
 
 export const TaskModelPicker: React.FC<TaskModelPickerProps> = ({
   selectedModelId,
+  selectedProviderId,
   onSelectModel,
   isOpen,
   onToggle,
@@ -27,7 +29,10 @@ export const TaskModelPicker: React.FC<TaskModelPickerProps> = ({
   const { currentTheme } = useTheme();
   const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';
 
-  const currentModel = models.find((m) => m.id === selectedModelId);
+  const currentModel =
+    (selectedProviderId
+      ? models.find((m) => m.id === selectedModelId && m.providerId === selectedProviderId)
+      : undefined) ?? models.find((m) => m.id === selectedModelId);
   const currentProvider = providers.find((p) => p.id === currentModel?.providerId);
   const iconSrc = currentModel?.icon || currentProvider?.icon;
 
@@ -122,16 +127,17 @@ export const TaskModelPicker: React.FC<TaskModelPickerProps> = ({
             >
               <ScrollArea maxHeight={200} className="flex flex-col gap-0.5 pr-0.5">
                 {models.map((model) => {
-                  const isSelected = model.id === selectedModelId;
+                  const isSelected =
+                    model.id === selectedModelId && (!selectedProviderId || model.providerId === selectedProviderId);
                   const provider = providers.find((p) => p.id === model.providerId);
                   const mIcon = model.icon || provider?.icon;
 
                   return (
                     <button
-                      key={model.id}
+                      key={`${model.providerId}:${model.id}`}
                       type="button"
                       onClick={() => {
-                        onSelectModel(model.id);
+                        onSelectModel(model.id, model.providerId);
                         onClose();
                       }}
                       className={`w-full h-[30px] px-2 rounded-[8px] flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer active:scale-[0.98] ${

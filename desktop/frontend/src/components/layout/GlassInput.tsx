@@ -33,9 +33,15 @@ export function resolveMatchingModel(
   const providerModels = driverLower
     ? models.filter((m) => m.providerId.toLowerCase() === driverLower)
     : [];
-  const pools = providerModels.length > 0 ? [providerModels, models] : [models];
+  const pools = driverLower ? [providerModels] : [models];
 
-  // 1-3. Exact ID, case-insensitive ID, or display name match (driver-scoped first)
+  const isLegacyOrchestrator =
+    lower === 'gemini-pro-orchestrator' ||
+    lower.startsWith('gemini-pro-orchestrator-') ||
+    lower === 'orchestrator' ||
+    lower.startsWith('orchestrator (');
+
+  // 1-3. Exact ID, case-insensitive ID, display name, or legacy orchestrator mapping (strictly driver-scoped when taskDriver is set)
   if (raw) {
     for (const pool of pools) {
       const exact = pool.find((m) => m.id === raw || strip(m.id) === strip(raw));
@@ -46,13 +52,18 @@ export function resolveMatchingModel(
 
       const nameMatch = pool.find((m) => m.name.toLowerCase() === lower);
       if (nameMatch) return nameMatch;
+
+      if (isLegacyOrchestrator) {
+        const orch = pool.find((m) => m.id === 'gemini-pro-orchestrator');
+        if (orch) return orch;
+      }
     }
   }
 
-  const candidatePool = providerModels.length > 0 ? providerModels : models;
+  const candidatePool = driverLower ? providerModels : models;
 
   // Check specific keywords (neon, carbon, argon, hydrogen, opus, sonnet, haiku, flash, pro, gpt-4o, o3-mini, o1, muse)
-  if (lower) {
+  if (lower && candidatePool.length > 0) {
     const keywords = [
       'neon',
       'carbon',
@@ -70,19 +81,17 @@ export function resolveMatchingModel(
     ];
     for (const kw of keywords) {
       if (lower.includes(kw)) {
-        const match =
-          candidatePool.find((m) => m.id.toLowerCase().includes(kw) || m.name.toLowerCase().includes(kw)) ||
-          models.find((m) => m.id.toLowerCase().includes(kw) || m.name.toLowerCase().includes(kw));
+        const match = candidatePool.find(
+          (m) => m.id.toLowerCase().includes(kw) || m.name.toLowerCase().includes(kw),
+        );
         if (match) return match;
       }
     }
 
-    // 5. Contains match on id or name
+    // 5. Contains match on id or name (inside candidatePool only — never cross-provider when taskDriver is specified)
     const containsMatch =
       candidatePool.find((m) => m.id.toLowerCase().includes(lower) || lower.includes(m.id.toLowerCase())) ||
-      candidatePool.find((m) => m.name.toLowerCase().includes(lower) || lower.includes(m.name.toLowerCase())) ||
-      models.find((m) => m.id.toLowerCase().includes(lower) || lower.includes(m.id.toLowerCase())) ||
-      models.find((m) => m.name.toLowerCase().includes(lower) || lower.includes(m.name.toLowerCase()));
+      candidatePool.find((m) => m.name.toLowerCase().includes(lower) || lower.includes(m.name.toLowerCase()));
 
     if (containsMatch) return containsMatch;
   }
@@ -94,7 +103,7 @@ export function resolveMatchingModel(
 }
 
 export interface GlassInputProps {
-  onSubmit: (prompt: string, modelId?: string) => void;
+  onSubmit: (prompt: string, modelId?: string, providerId?: string, accountId?: string) => void;
   onInterrupt?: () => void;
   onNewChat?: () => void;
   isBusy?: boolean;
@@ -185,6 +194,21 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   const selectedModelId = selectedModel?.id;
   const provider = selectedModel?.providerId ?? 'antigravity';
   const icon = providerIcon(provider, isLight);
+  const selectedSettings = selectedModel ? store.getCurrentModelSettings(selectedModel.id, provider) : undefined;
+  const variantLabel = (() => {
+    const opt = selectedModel?.options?.find(
+      (o) => o.id !== 'effort' && o.type === 'select' && (o.choices?.length ?? 0) > 1,
+    );
+    if (!opt?.choices?.length) return '';
+    const chosenId = selectedSettings?.options?.[opt.id];
+    const choice =
+      (typeof chosenId === 'string'
+        ? opt.choices.find((c) => c.id === chosenId || c.label === chosenId)
+        : undefined) ??
+      opt.choices.find((c) => c.default) ??
+      opt.choices[0];
+    return choice?.label || '';
+  })();
   const accountName = useOrchestratorStore((state) => {
     const p = state.providers.find((item) => item.id === provider);
     if (!p?.accounts || p.accounts.length < 2) return '';
@@ -224,24 +248,30 @@ export const GlassInput: React.FC<GlassInputProps> = ({
     };
   }, [activeChatKey]);
 
-  // Sync selected model and account to current chat ONLY when switching to a DIFFERENT chat tab
+  // Sync selected model to current chat ONLY when switching to a DIFFERENT chat tab.
+  // Passive tab sync never calls selectAccount(); Scene.tsx focusSession drives shownAccount.
   useEffect(() => {
     if (!activeChatKey || activeChatKey === '__home__') {
       lastSyncedChatKey = activeChatKey ?? null;
       return;
     }
 
-    const models = store.models;
-    if (!models || models.length === 0) return;
+    const driverId = activeChatDriver || store.selectedProviderId;
+    const accountPool = driverId ? store.getModelsForProvider(driverId, activeChatAccount || undefined) : [];
+    const pool = [
+      ...accountPool,
+      ...store.models.filter((m) => !accountPool.some((am) => am.id === m.id && am.providerId === m.providerId)),
+    ];
+    if (pool.length === 0) return;
 
-    const target = resolveMatchingModel(models, activeChatModel, activeChatDriver);
-    const targetProviderId = target?.providerId || activeChatDriver || store.selectedProviderId;
+    const target = resolveMatchingModel(pool, activeChatModel, driverId);
+    const targetProviderId = target?.providerId || driverId || store.selectedProviderId;
     const targetModelId = target?.id || activeChatModel;
 
-    // If a specific chat model was requested but hasn't arrived in models yet (e.g. account models still loading on boot),
+    // If a specific chat model was requested for an account whose models aren't cached yet,
     // trigger loading and do NOT lock lastSyncedChatKey yet so it can sync once models arrive.
     if (activeChatModel && !target) {
-      if (activeChatAccount && targetProviderId) {
+      if (activeChatAccount && targetProviderId && !store.accountModels[`${targetProviderId}:${activeChatAccount}`]) {
         void store.loadAccountModels(targetProviderId, activeChatAccount);
       }
       return;
@@ -254,12 +284,22 @@ export const GlassInput: React.FC<GlassInputProps> = ({
     }
     lastSyncedChatKey = activeChatKey;
 
-    if (activeChatAccount && store.shownAccount(targetProviderId) !== activeChatAccount) {
-      store.selectAccount(targetProviderId, activeChatAccount, targetModelId);
-    } else if (targetModelId) {
+    if (targetModelId) {
       store.selectModelSilently(targetModelId, targetProviderId);
+      const rawLower = (activeChatModel || '').trim().toLowerCase();
+      if (target?.id === 'gemini-pro-orchestrator') {
+        const legacyPlanner =
+          rawLower === 'gemini-pro-orchestrator-neon'
+            ? 'neon'
+            : rawLower === 'gemini-pro-orchestrator-argon'
+              ? 'argon'
+              : undefined;
+        if (legacyPlanner) {
+          store.setModelSettings(target.id, { options: { plannerModel: legacyPlanner } }, targetProviderId);
+        }
+      }
     }
-  }, [activeChatKey, activeChatModel, activeChatDriver, activeChatAccount, store.models]);
+  }, [activeChatKey, activeChatModel, activeChatDriver, activeChatAccount, store.models, store.accountModels]);
 
   // Auto-resize textarea
   useEffect(() => {
@@ -324,7 +364,9 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   const handleSend = () => {
     const trimmed = text.trim();
     if (!trimmed && (!attachments || attachments.items.length === 0)) return;
-    onSubmit(trimmed, selectedModelId);
+    const activeProvider = selectedModel?.providerId || store.selectedProviderId || undefined;
+    const activeAccount = activeProvider ? store.shownAccount(activeProvider) : undefined;
+    onSubmit(trimmed, selectedModelId, activeProvider, activeAccount);
     setText('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
@@ -567,6 +609,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               )}
               <span className="text-[12px] font-medium tracking-tight">
                 {selectedModel?.name ?? 'Gemini Carbon'}
+                {variantLabel ? ` · ${variantLabel}` : ''}
               </span>
               {accountName && (
                 <span className="text-[11px] font-medium tracking-tight opacity-50 truncate max-w-[100px]">

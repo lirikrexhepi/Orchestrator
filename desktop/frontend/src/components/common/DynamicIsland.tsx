@@ -35,6 +35,7 @@ export interface DynamicIslandProps {
   usageReport?: session.UsageReport | null;
   usageError?: string | null;
   activeTasks?: Array<{
+    workspaceId?: string;
     threadId: string;
     title: string;
     branch?: string;
@@ -42,6 +43,7 @@ export interface DynamicIslandProps {
     driver?: string;
     isBusy?: boolean;
     projectName?: string;
+    projectPath?: string;
     blocks?: any[];
   }>;
   openTasks?: Array<{
@@ -93,27 +95,30 @@ function isSamePath(p1?: string, p2?: string): boolean {
   return n1 === n2;
 }
 
-// Check if a workspace history item belongs to or relates to the active project
-function matchesProject(meta: history.Meta, projectPath?: string): boolean {
+function normDir(p: string): string {
+  return p.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+}
+
+function belongsToProject(candidate?: string, projectPath?: string): boolean {
+  if (!candidate || !projectPath) return false;
+  if (isSamePath(candidate, projectPath)) return true;
+  const c = normDir(candidate);
+  const p = normDir(projectPath);
+  return c.startsWith(p + '/');
+}
+
+// Check if a workspace history item belongs to the active project.
+// Empty/unbound workspaces stay in Recent Chats rather than cloning into every project folder,
+// and parent folders never match child project folders.
+export function matchesProject(meta: history.Meta, projectPath?: string): boolean {
   if (!projectPath) return true;
-  // If the workspace has no cwd recorded (e.g. legacy/unbound session),
-  // NEVER hide it! Hiding it causes chats to appear missing to the user.
-  if (!meta.workspace?.cwd) return true;
 
-  if (isSamePath(meta.workspace.cwd, projectPath)) return true;
+  if (belongsToProject(meta.workspace?.cwd, projectPath)) return true;
 
-  const n1 = meta.workspace.cwd.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
-  const n2 = projectPath.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
-  // Match parent or child folder relationships
-  if (n1.startsWith(n2 + '/') || n2.startsWith(n1 + '/')) return true;
-
-  // Check task worktrees
   if (meta.tasks && meta.tasks.length > 0) {
     for (const t of meta.tasks) {
-      if (t.worktree?.path) {
-        const wt = t.worktree.path.replace(/\\/g, '/').toLowerCase();
-        if (wt.includes(n2) || isSamePath(t.worktree.path, projectPath)) return true;
-      }
+      if (belongsToProject(t.cwd, projectPath)) return true;
+      if (belongsToProject(t.worktree?.path, projectPath)) return true;
     }
   }
 
@@ -283,13 +288,21 @@ export function extractChatHistoryItems(
 
         // Fallback: check if switch notice is mentioned in prompt or summary
         if (drivers.length <= 1) {
+          const normDrv = (s: string) => {
+            const l = s.toLowerCase();
+            if (l.startsWith('claude')) return 'claude';
+            if (l.startsWith('antigravity')) return 'antigravity';
+            if (l.startsWith('opencode')) return 'opencode';
+            if (l.startsWith('codex')) return 'codex';
+            return l;
+          };
           const scanText = `${primary.summary || ''} ${primary.prompt || ''} ${meta.workspace?.prompt || ''}`;
           if (scanText.includes('Switched from ')) {
-            const match = scanText.match(/Switched from ([a-zA-Z0-9_\-]+)(?:: ([^t]+?))? to ([a-zA-Z0-9_\-]+)(?:: (.+?))?(?:\n|$)/);
+            const match = scanText.match(/Switched from ([^:]+?)(?:: ([^t]+?))? to ([^:]+?)(?:: (.+?))?(?:\n|$)/);
             if (match) {
-              const d1 = match[1].toLowerCase();
+              const d1 = normDrv(match[1].trim());
               const m1 = match[2]?.trim();
-              const d2 = match[3].toLowerCase();
+              const d2 = normDrv(match[3].trim());
               const m2 = match[4]?.trim();
               if (d1 && !drivers.includes(d1)) drivers.unshift(d1);
               if (d2 && !drivers.includes(d2)) drivers.push(d2);
@@ -298,6 +311,9 @@ export function extractChatHistoryItems(
             }
           }
         }
+
+        const effectiveDriver = latest.driver || (drivers.length > 0 ? drivers[drivers.length - 1] : undefined) || primary.driver;
+        const effectiveModel = latest.model || (models.length > 0 ? models[models.length - 1] : undefined) || primary.model;
 
         items.push({
           id: rootId,
@@ -309,8 +325,8 @@ export function extractChatHistoryItems(
             primary.prompt?.slice(0, 40) ||
             meta.workspace?.prompt?.slice(0, 40) ||
             'Agent',
-          model: latest.model || primary.model,
-          driver: latest.driver || primary.driver,
+          model: effectiveModel,
+          driver: effectiveDriver,
           drivers,
           models,
           updatedAt:
@@ -318,7 +334,7 @@ export function extractChatHistoryItems(
             meta.workspace?.createdAt ||
             0,
           archived: Boolean(meta.workspace?.archived) || groupTasks.every((gt: any) => gt.archived),
-          projectPath: cwd || primary.worktree?.path,
+          projectPath: cwd || latest.cwd || primary.cwd || primary.worktree?.path,
           projectName: projName,
         });
       }
@@ -332,9 +348,16 @@ export function extractChatHistoryItems(
 
 export function formatModelBadge(model?: string, driver?: string): string {
   if (!model && !driver) return 'Agent';
-  const known = model ? useOrchestratorStore.getState().models.find((entry) => entry.id === model)?.name : undefined;
-  if (known) return known;
+  const storeModels = useOrchestratorStore.getState().models;
+  const known = model
+    ? storeModels.find((entry) => entry.id === model && (!driver || entry.providerId === driver)) ??
+      storeModels.find((entry) => entry.id === model)
+    : undefined;
+  if (known) return known.name;
   const m = (model || '').toLowerCase();
+  if (m === 'gemini-pro-orchestrator') return 'Orchestrator';
+  if (m === 'gemini-pro-orchestrator-neon') return 'Orchestrator (Neon)';
+  if (m === 'gemini-pro-orchestrator-argon') return 'Orchestrator (Argon)';
   if (m.includes('gemini-4-neon')) return 'Gemini 4 Neon';
   if (m.includes('gemini-4-hydrogen')) return 'Gemini 4 Hydrogen';
   if (m.includes('gemini-4-argon')) return 'Gemini 4 Argon';
@@ -372,12 +395,13 @@ export function formatChatSubtitle(chat: ChatHistoryItem): string {
 }
 
 export function renderChatIcon(driver?: string, model?: string, isLight?: boolean, sizeClass: string = 'w-[13px] h-[13px]') {
-  const d = (driver || '').toLowerCase();
+  const d = (driver || '').toLowerCase().trim();
   const m = (model || '').toLowerCase();
-  if (d === 'claude' || m.includes('claude')) {
+  // Explicit driver always wins: Antigravity also serves claude-opus-5-5 / claude-sonnet-5-5 models.
+  if (d === 'claude') {
     return <img src={claudeLogo} alt="Claude" className={`${sizeClass} object-contain shrink-0`} />;
   }
-  if (d === 'opencode' || m.includes('opencode') || m.includes('muse')) {
+  if (d === 'opencode') {
     return (
       <img
         src={providerIcon('opencode', isLight)}
@@ -386,10 +410,28 @@ export function renderChatIcon(driver?: string, model?: string, isLight?: boolea
       />
     );
   }
-  if (d === 'antigravity' || m.includes('gemini') || m.includes('antigravity')) {
+  if (d === 'antigravity') {
     return <img src={antigravityLogo} alt="Antigravity" className={`${sizeClass} object-contain shrink-0`} />;
   }
-  if (d === 'codex' || m.includes('gpt') || m.includes('openai')) {
+  if (d === 'codex') {
+    return <OpenAISwirlIcon className={`${sizeClass} shrink-0 ${isLight ? 'text-black' : 'text-white'}`} />;
+  }
+  if (m.includes('claude')) {
+    return <img src={claudeLogo} alt="Claude" className={`${sizeClass} object-contain shrink-0`} />;
+  }
+  if (m.includes('opencode') || m.includes('muse')) {
+    return (
+      <img
+        src={providerIcon('opencode', isLight)}
+        alt="OpenCode"
+        className={`${sizeClass} object-contain rounded-[2px] shrink-0`}
+      />
+    );
+  }
+  if (m.includes('gemini') || m.includes('antigravity')) {
+    return <img src={antigravityLogo} alt="Antigravity" className={`${sizeClass} object-contain shrink-0`} />;
+  }
+  if (m.includes('gpt') || m.includes('openai')) {
     return <OpenAISwirlIcon className={`${sizeClass} shrink-0 ${isLight ? 'text-black' : 'text-white'}`} />;
   }
   return (
@@ -638,7 +680,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
       if (t.threadId && !historyThreadIds.has(t.threadId)) {
         activeUnsaved.push({
           id: t.threadId,
-          workspaceId: activeWorkspaceId || '',
+          workspaceId: t.workspaceId || activeWorkspaceId || '',
           threadId: t.threadId,
           title: t.title || 'Agent',
           model: t.model,
@@ -646,6 +688,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
           drivers: t.driver ? [t.driver] : [],
           models: t.model ? [t.model] : [],
           updatedAt: Date.now(),
+          projectPath: t.projectPath,
           projectName: t.projectName,
         });
       }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"composer/internal/antigravity"
 	"composer/internal/domain"
 	"composer/internal/git"
 	"composer/internal/logger"
@@ -99,7 +100,10 @@ func (a *App) wireRemote() {
 			// and leave the phone with no providers at all.
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			return a.registry.Probe(ctx, force)
+			if force {
+				antigravity.InvalidateAccountModels("")
+			}
+			return a.enrichProviderSnapshots(a.registry.Probe(ctx, force))
 		},
 		SendAgent:     a.remoteSendAgent,
 		NewAgent:      a.remoteNewAgent,

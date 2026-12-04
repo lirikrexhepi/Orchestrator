@@ -708,10 +708,30 @@ export function ProjectsView({
                   ? subtitle(chat)
                   : `${chat.projectName ? `${chat.projectName} · ` : ''}${relativeTime ? relativeTime(chat.updatedAt) : ''}`;
                 return (
-                  <button
+                  <div
                     key={chat.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
+                    draggable
+                    onDragStartCapture={(event: React.DragEvent) => {
+                      beginChatDrag(event, {
+                        workspaceId: chat.workspaceId,
+                        threadId: chat.threadId,
+                        title: chat.title,
+                        subtitle: sub,
+                        driver: chat.driver,
+                        model: chat.model,
+                        projectPath: chat.projectPath,
+                      });
+                    }}
+                    title="Drag into a message to give an agent this chat, or onto a project to move it"
                     onClick={() => onOpenChat?.(chat)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onOpenChat?.(chat);
+                      }
+                    }}
                     className={`w-full group flex items-center gap-2.5 h-[40px] px-2 rounded-[11px] text-left transition-colors duration-150 cursor-pointer ${tone.hover}`}
                   >
                     <span className="shrink-0">
@@ -733,7 +753,7 @@ export function ProjectsView({
                         <span className="truncate">{sub}</span>
                       </span>
                     </span>
-                  </button>
+                  </div>
                 );
               })}
             </div>

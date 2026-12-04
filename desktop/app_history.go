@@ -123,32 +123,28 @@ func (a *App) ResumeHistoryThread(workspaceID, threadID string) (session.ResumeR
 	}
 
 	requests := make([]session.ResumeRequest, 0, len(loaded.Meta.Tasks))
-	for _, task := range loaded.Meta.Tasks {
+	for idx := range loaded.Meta.Tasks {
+		task := &loaded.Meta.Tasks[idx]
 		if threadID != "" && task.ThreadID != threadID && history.RootThreadID(task.ThreadID) != threadID {
 			continue
 		}
-		cwd := resolveResumeCwd(task, loaded.Meta.Workspace.Cwd)
+		cwd := resolveResumeCwd(*task, loaded.Meta.Workspace.Cwd)
 		fellBack := cwd != task.Dir(loaded.Meta.Workspace.Cwd)
-		// Only fill in the active project when a legacy record has no stored
-		// directory at all. If a chat has a stored directory that is missing or
-		// unavailable, never silently hijack it into a different active project;
-		// spawner.Resume will surface a clear error for the missing path.
+		// Only use the active project in memory when a legacy record has no stored
+		// directory at all; never overwrite meta.json with an unrelated project's folder.
 		if cwd == "" {
 			if fallback := a.resolveCwd(""); isLiveDir(fallback) {
 				cwd = fallback
 				fellBack = true
-				task.Cwd = cwd
-				if loaded.Meta.Workspace.Cwd == "" {
-					loaded.Meta.Workspace.Cwd = cwd
-					if a.workspaces != nil {
-						a.workspaces.Restore(loaded.Meta.Workspace)
-					}
-					if a.recorder != nil {
-						a.recorder.Restore(loaded.Meta)
-					}
-				}
-				if a.recorder != nil {
-					a.recorder.TrackTask(task)
+			}
+		}
+		if task.Account == "" {
+			events := loaded.Transcripts[task.ThreadID]
+			for i := len(events) - 1; i >= 0; i-- {
+				ev := events[i]
+				if ev.Account != "" && (ev.Driver == "" || ev.Driver == task.Driver) {
+					task.Account = ev.Account
+					break
 				}
 			}
 		}
@@ -159,7 +155,9 @@ func (a *App) ResumeHistoryThread(workspaceID, threadID string) (session.ResumeR
 			events := loaded.Transcripts[task.ThreadID]
 			for i := len(events) - 1; i >= 0; i-- {
 				ev := events[i]
-				if ev.Kind == domain.EventSessionStarted && ev.Text != "" && (ev.Driver == "" || ev.Driver == task.Driver) {
+				if ev.Kind == domain.EventSessionStarted && ev.Text != "" &&
+					(ev.Driver == "" || ev.Driver == task.Driver) &&
+					(task.Account == "" || ev.Account == "" || domain.NormalizeAccount(ev.Account) == domain.NormalizeAccount(task.Account)) {
 					resumeID = ev.Text
 					if a.recorder != nil {
 						a.recorder.NoteProviderSession(task.ThreadID, resumeID)
@@ -168,7 +166,7 @@ func (a *App) ResumeHistoryThread(workspaceID, threadID string) (session.ResumeR
 				}
 			}
 		}
-		logger.Infof("App", "ResumeHistoryThread: thread=%s cwd=%q fellBack=%v hasResumeID=%v", task.ThreadID, cwd, fellBack, resumeID != "")
+		logger.Infof("App", "ResumeHistoryThread: thread=%s cwd=%q account=%q fellBack=%v hasResumeID=%v", task.ThreadID, cwd, task.Account, fellBack, resumeID != "")
 		fork := false
 		if loaded.Meta.Workspace.ImportedFrom == "claude-code" {
 			original := importedClaudeSession(loaded.Meta.Workspace, task.ThreadID)
@@ -195,14 +193,20 @@ func (a *App) ResumeHistoryThread(workspaceID, threadID string) (session.ResumeR
 	result := a.spawner.Resume(a.ctx, requests)
 	result.WorkspaceID = workspaceID
 
-	// Re-register the revived threads so their new events append to the same
-	// session rather than starting a second copy of it.
+	// Re-register the workspace & revived threads so their new events append to
+	// the same session and SwitchTaskAccount/UpdateTaskModel can always find them.
 	for _, outcome := range result.Outcomes {
 		if !outcome.Live {
 			continue
 		}
+		if a.workspaces != nil {
+			a.workspaces.Restore(loaded.Meta.Workspace)
+		}
 		for _, task := range loaded.Meta.Tasks {
 			if task.ThreadID == outcome.ThreadID {
+				if a.workspaces != nil {
+					_, _ = a.workspaces.RestoreTask(task)
+				}
 				a.recorder.TrackTask(task)
 				break
 			}

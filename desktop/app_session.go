@@ -212,6 +212,17 @@ func (a *App) SwitchTaskAccountWithOptions(oldThreadID, driver, account, model s
 	}
 	oldTask, ok := a.workspaces.TaskByThread(oldThreadID)
 	if !ok {
+		if workspaceID, found := a.recorder.WorkspaceOf(oldThreadID); found && a.historyStore != nil {
+			if meta, loadErr := a.historyStore.LoadMeta(workspaceID); loadErr == nil {
+				a.workspaces.Restore(meta.Workspace)
+				for _, t := range meta.Tasks {
+					_, _ = a.workspaces.RestoreTask(t)
+				}
+				oldTask, ok = a.workspaces.TaskByThread(oldThreadID)
+			}
+		}
+	}
+	if !ok {
 		return domain.Task{}, fmt.Errorf("no task for thread %s", oldThreadID)
 	}
 	workspace := a.workspaces.Get(oldTask.WorkspaceID)
@@ -238,6 +249,7 @@ func (a *App) SwitchTaskAccountWithOptions(oldThreadID, driver, account, model s
 	events := a.threadTranscript(oldTask)
 	handoff := session.BuildHandoffPromptForThread(oldTask.Driver, newDriver, oldThreadID, events, cwd)
 
+	a.recorder.ForgetProviderSession(oldThreadID)
 	_ = a.manager.Stop(a.ctx, oldThreadID)
 	if _, err := a.manager.Start(a.ctx, newDriver, domain.SessionStartInput{
 		ThreadID:   oldThreadID,
@@ -310,36 +322,49 @@ func (a *App) SwitchTaskAccountWithOptions(oldThreadID, driver, account, model s
 func (a *App) UpdateTaskModel(threadID, driver, model string, options domain.ModelOptions, notice, icon string) (domain.Task, error) {
 	task, ok := a.workspaces.TaskByThread(threadID)
 	if !ok {
+		if workspaceID, found := a.recorder.WorkspaceOf(threadID); found && a.historyStore != nil {
+			if meta, loadErr := a.historyStore.LoadMeta(workspaceID); loadErr == nil {
+				a.workspaces.Restore(meta.Workspace)
+				for _, t := range meta.Tasks {
+					_, _ = a.workspaces.RestoreTask(t)
+				}
+				task, ok = a.workspaces.TaskByThread(threadID)
+			}
+		}
+	}
+	if !ok {
 		return domain.Task{}, fmt.Errorf("no task for thread %s", threadID)
 	}
 	live, alive := a.manager.ThreadSession(threadID)
-	if !alive {
-		return domain.Task{}, fmt.Errorf("no active session for thread %s", threadID)
+	liveDriver := task.Driver
+	liveAccount := domain.NormalizeAccount(task.Account)
+	oldModel := task.Model
+	if alive {
+		if live.Driver != "" {
+			liveDriver = live.Driver
+		}
+		if live.Account != "" {
+			liveAccount = domain.NormalizeAccount(live.Account)
+		}
+		if live.Model != "" {
+			oldModel = live.Model
+		}
 	}
 	newDriver := domain.DriverKind(driver)
-	if newDriver != "" && newDriver != live.Driver {
+	if newDriver != "" && liveDriver != "" && newDriver != liveDriver {
 		return domain.Task{}, fmt.Errorf("provider changed: use SwitchTaskProvider")
 	}
-	oldModel := live.Model
-	if oldModel == "" {
-		oldModel = task.Model
+	if liveDriver == "" {
+		liveDriver = newDriver
 	}
 	if model != "" && model == oldModel && sameModelOptions(task.Options, options) {
 		return *task, nil
 	}
 	if notice == "" {
-		notice = fmt.Sprintf("Switched from %s: %s to %s: %s", domain.DriverLabel(live.Driver), oldModel, domain.DriverLabel(live.Driver), model)
+		notice = fmt.Sprintf("Switched from %s: %s to %s: %s", domain.DriverLabel(liveDriver), oldModel, domain.DriverLabel(liveDriver), model)
 	}
-	if a.manager.UpdateModel(threadID, model, options) {
-		a.workspaces.SetTaskModel(threadID, live.Driver, model, options)
-		if updated, found := a.workspaces.TaskByThread(threadID); found && updated != nil {
-			a.recorder.TrackTask(*updated)
-		}
-		a.manager.RecordNotice(threadID, notice, icon)
-		if updated, found := a.workspaces.TaskByThread(threadID); found && updated != nil {
-			return *updated, nil
-		}
-		return *task, nil
+	if alive && a.manager.UpdateModel(threadID, model, options) {
+		return a.persistTaskModelUpdate(task, threadID, strings.TrimSpace(a.liveTaskCwd(task)), liveDriver, model, options, notice, icon), nil
 	}
 	taskCwd := strings.TrimSpace(a.liveTaskCwd(task))
 	if taskCwd == "" {
@@ -350,11 +375,16 @@ func (a *App) UpdateTaskModel(threadID, driver, model string, options domain.Mod
 		return domain.Task{}, err
 	}
 	resume := a.manager.ProviderSessionID(threadID)
+	if resume == "" {
+		resume = a.recorder.ResumeID(threadID)
+	}
 	transcript := a.threadTranscript(task)
-	_ = a.manager.Stop(a.ctx, threadID)
-	if _, err := a.manager.StartResumed(a.ctx, live.Driver, domain.SessionStartInput{
+	if alive {
+		_ = a.manager.Stop(a.ctx, threadID)
+	}
+	if _, err := a.manager.StartResumed(a.ctx, liveDriver, domain.SessionStartInput{
 		ThreadID:   threadID,
-		Account:    domain.NormalizeAccount(live.Account),
+		Account:    liveAccount,
 		Cwd:        cwd,
 		Model:      model,
 		Options:    options,
@@ -363,16 +393,33 @@ func (a *App) UpdateTaskModel(threadID, driver, model string, options domain.Mod
 	}, transcript); err != nil {
 		return *task, err
 	}
-	a.workspaces.SetTaskCwd(threadID, cwd)
-	a.workspaces.SetTaskModel(threadID, live.Driver, model, options)
+	return a.persistTaskModelUpdate(task, threadID, cwd, liveDriver, model, options, notice, icon), nil
+}
+
+func (a *App) persistTaskModelUpdate(task *domain.Task, threadID, cwd string, driver domain.DriverKind, model string, options domain.ModelOptions, notice, icon string) domain.Task {
+	if cwd != "" {
+		a.workspaces.SetTaskCwd(threadID, cwd)
+	}
+	a.workspaces.SetTaskModel(threadID, driver, model, options)
 	if updated, found := a.workspaces.TaskByThread(threadID); found && updated != nil {
 		a.recorder.TrackTask(*updated)
 	}
 	a.manager.RecordNotice(threadID, notice, icon)
-	if updated, found := a.workspaces.TaskByThread(threadID); found && updated != nil {
-		return *updated, nil
+	if a.sessionService != nil {
+		branch := ""
+		if task.Worktree != nil {
+			branch = task.Worktree.Branch
+		}
+		sessionCwd := cwd
+		if sessionCwd == "" {
+			sessionCwd = task.Cwd
+		}
+		_ = a.sessionService.CreateSession(a.ctx, threadID, task.Title, sessionCwd, string(driver), model, branch)
 	}
-	return *task, nil
+	if updated, found := a.workspaces.TaskByThread(threadID); found && updated != nil {
+		return *updated
+	}
+	return *task
 }
 
 func (a *App) liveTaskCwd(task *domain.Task) string {

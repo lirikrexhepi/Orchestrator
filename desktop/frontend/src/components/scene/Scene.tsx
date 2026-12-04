@@ -79,6 +79,16 @@ const chatSlideVariants: Variants = {
   }),
 };
 
+export function normalizeDriverId(raw?: string): string {
+  const clean = (raw || '').replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase();
+  if (!clean) return '';
+  if (clean === 'claude code' || clean.startsWith('claude')) return 'claude';
+  if (clean.startsWith('antigravity')) return 'antigravity';
+  if (clean.startsWith('opencode')) return 'opencode';
+  if (clean.startsWith('codex')) return 'codex';
+  return clean;
+}
+
 export interface SceneProps {
   children?: React.ReactNode;
 }
@@ -300,23 +310,49 @@ export const Scene: React.FC<SceneProps> = () => {
         const b = activeTask.blocks[i];
         if (b.type === 'notice' && b.label) {
           const parsed = parseSwitchNotice(b.label);
-          if (parsed?.toDriver) return parsed.toDriver;
+          if (parsed?.toDriver) return normalizeDriverId(parsed.toDriver) || parsed.toDriver;
         }
         if ((b as any).driver) {
-          return (b as any).driver;
+          return normalizeDriverId((b as any).driver) || (b as any).driver;
         }
       }
     }
     const drivers = activeTask.drivers;
-    if (drivers && drivers.length > 0) return drivers[drivers.length - 1];
-    return activeTask.driver;
+    if (drivers && drivers.length > 0) {
+      const last = drivers[drivers.length - 1];
+      return normalizeDriverId(last) || last;
+    }
+    return normalizeDriverId(activeTask.driver) || activeTask.driver;
   }, [activeTask]);
+
+  // Keep the store's focused session synchronized with the visible chat so account
+  // switches prompt for confirmation and set pendingAccounts[threadId] properly.
+  useEffect(() => {
+    const focus = useOrchestratorStore.getState().focusSession;
+    if (activeView === 'chat' && activeTask && !activeTask.isDraft) {
+      focus({
+        threadId: activeTask.threadId,
+        providerId: normalizeDriverId(activeTaskDriver || activeTask.driver),
+        account: activeTaskAccount || activeTask.account || 'default',
+      });
+    } else {
+      focus(null);
+    }
+  }, [
+    activeView,
+    activeTask?.threadId,
+    activeTask?.isDraft,
+    activeTaskDriver,
+    activeTask?.driver,
+    activeTaskAccount,
+    activeTask?.account,
+  ]);
 
   // Initial provider discovery and live listener
   useEffect(() => {
     void useOrchestratorStore.getState().loadProviders();
     const off = EventsOn('providers:changed', () => {
-      void useOrchestratorStore.getState().loadProviders(true);
+      void useOrchestratorStore.getState().loadProviders(false);
     });
     return () => {
       off();
@@ -528,14 +564,19 @@ export const Scene: React.FC<SceneProps> = () => {
   );
 
   // Submit prompt from GlassInput (Home view or Chat view)
-  const handleSubmitPrompt = async (promptText: string, modelId?: string) => {
+  const handleSubmitPrompt = async (
+    promptText: string,
+    modelId?: string,
+    providerId?: string,
+    accountId?: string,
+  ) => {
     const trimmed = promptText.trim();
     const refs = attachments.toRefs();
     if (!trimmed && refs.length === 0) return;
 
     if (activeView === 'chat' && activeTask) {
       attachments.release();
-      await spawner.sendWithModel(activeTask.threadId, trimmed, refs, modelId);
+      await spawner.sendWithModel(activeTask.threadId, trimmed, refs, modelId, providerId, accountId);
       return;
     }
 
@@ -546,6 +587,9 @@ export const Scene: React.FC<SceneProps> = () => {
       modelId,
       projects.active ? { name: projects.active.name, path: projects.active.path } : undefined,
       refs,
+      undefined,
+      providerId,
+      accountId,
     );
     attachments.release();
     if (threadId) {
