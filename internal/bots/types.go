@@ -168,3 +168,30 @@ type Overview struct {
 	Digest       []DigestRow       `json:"digest"`
 	QuotaQueue   []QuotaResumeItem `json:"quotaQueue"`
 }
+
+// ParkedInput represents a live approval or question request waiting on the owner.
+type ParkedInput struct {
+	RunID     string   `json:"runId"`
+	BotID     string   `json:"botId"`
+	ThreadID  string   `json:"threadId"`
+	RequestID string   `json:"requestId"`
+	Kind      string   `json:"kind"` // "approval" | "question"
+	Title     string   `json:"title"`
+	Detail    string   `json:"detail,omitempty"`
+	Options   []string `json:"options,omitempty"`
+	At        int64    `json:"at"`
+}
+
+// RunEvent is one live streamed or persisted transcript item for a bot run.
+type RunEvent struct {
+	RunID      string `json:"runId"`
+	BotID      string `json:"botId"`
+	Kind       string `json:"kind"` // "message" | "thought" | "tool_call" | "tool_result" | "needs_input" | "status" | "error"
+	Text       string `json:"text,omitempty"`
+	ToolName   string `json:"toolName,omitempty"`
+	ToolTarget string `json:"toolTarget,omitempty"`
+	ToolStatus string `json:"toolStatus,omitempty"`
+	Delta      bool   `json:"delta,omitempty"`
+	At         int64  `json:"at"`
+}
+

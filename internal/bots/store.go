@@ -269,6 +269,88 @@ func (s *Store) ListMemory(ctx context.Context, botID string) ([]BotMemoryEntry,
 	return out, rows.Err()
 }
 
+func (s *Store) DeleteMemory(ctx context.Context, botID, key string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM bot_memory WHERE bot_id = ? AND key = ?`, botID, key)
+	return err
+}
+
+func (s *Store) SaveTrigger(ctx context.Context, trig BotTrigger) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("bot store unavailable")
+	}
+	enabled := 0
+	if trig.Enabled {
+		enabled = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO bot_triggers (id, bot_id, kind, label, config_json, last_state_hash, last_checked_at, next_run_at, enabled, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			kind = excluded.kind,
+			label = excluded.label,
+			config_json = excluded.config_json,
+			last_state_hash = excluded.last_state_hash,
+			last_checked_at = excluded.last_checked_at,
+			next_run_at = excluded.next_run_at,
+			enabled = excluded.enabled`,
+		trig.ID, trig.BotID, trig.Kind, trig.Label, trig.ConfigJSON, trig.LastStateHash,
+		nullTime(trig.LastCheckedAt), nullTime(trig.NextRunAt), enabled, trig.CreatedAt.UTC(),
+	)
+	return err
+}
+
+func (s *Store) ListTriggers(ctx context.Context, botID string) ([]BotTrigger, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	var rows *sql.Rows
+	var err error
+	if botID != "" {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id, bot_id, kind, label, config_json, last_state_hash, last_checked_at, next_run_at, enabled, created_at
+			FROM bot_triggers WHERE bot_id = ? ORDER BY created_at ASC`, botID)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id, bot_id, kind, label, config_json, last_state_hash, last_checked_at, next_run_at, enabled, created_at
+			FROM bot_triggers ORDER BY created_at ASC`)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BotTrigger
+	for rows.Next() {
+		var t BotTrigger
+		var lastChecked, nextRun sql.NullTime
+		var enabled int
+		if err := rows.Scan(&t.ID, &t.BotID, &t.Kind, &t.Label, &t.ConfigJSON, &t.LastStateHash, &lastChecked, &nextRun, &enabled, &t.CreatedAt); err != nil {
+			return nil, err
+		}
+		if lastChecked.Valid {
+			v := lastChecked.Time
+			t.LastCheckedAt = &v
+		}
+		if nextRun.Valid {
+			v := nextRun.Time
+			t.NextRunAt = &v
+		}
+		t.Enabled = enabled != 0
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteTrigger(ctx context.Context, id string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM bot_triggers WHERE id = ?`, id)
+	return err
+}
+
 func (s *Store) SaveQuotaResume(ctx context.Context, item QuotaResumeItem) error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("bot store unavailable")

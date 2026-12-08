@@ -1,0 +1,906 @@
+import React, { useMemo, useState } from 'react';
+import { Folder, KeyRound, Plus, Trash2, X } from 'lucide-react';
+import { ScrollArea } from '../common/ScrollArea';
+import {
+  BotMemoryEntryModel,
+  BotModel,
+  BotTriggerModel,
+  PresenceSlotModel,
+  PresenceStatusModel,
+  ProviderOption,
+  UsageDriverSnapshot,
+  botsApi,
+} from './types';
+
+const ToggleSwitch: React.FC<{ checked: boolean; onChange: (v: boolean) => void; isLight: boolean }> = ({
+  checked,
+  onChange,
+  isLight,
+}) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={() => onChange(!checked)}
+    className={`w-[32px] h-[18px] rounded-full transition-colors relative cursor-pointer shrink-0 ${
+      checked
+        ? isLight
+          ? 'bg-black/85'
+          : 'bg-white/90'
+        : isLight
+          ? 'bg-black/15'
+          : 'bg-white/15'
+    }`}
+  >
+    <span
+      className={`block w-[14px] h-[14px] rounded-full transition-transform absolute top-[2px] left-[2px] ${
+        checked ? 'translate-x-[14px]' : 'translate-x-0'
+      } ${checked ? (isLight ? 'bg-white' : 'bg-[#0b0b0d]') : isLight ? 'bg-white' : 'bg-white/70'}`}
+    />
+  </button>
+);
+
+interface BotInspectorProps {
+  isLight: boolean;
+  creating: boolean;
+  selectedBot: BotModel | null;
+  draft: BotModel;
+  onDraftChange: React.Dispatch<React.SetStateAction<BotModel>>;
+  providers: ProviderOption[];
+  usageDrivers: UsageDriverSnapshot[];
+  triggers: BotTriggerModel[];
+  memoryFile: string;
+  memoryEntries: BotMemoryEntryModel[];
+  secretNames: string[];
+  presence: PresenceStatusModel;
+  presenceSlots: PresenceSlotModel[];
+  saving: boolean;
+  onSaveBot: () => void;
+  onDeleteBot: (id: string) => void;
+  onRefresh: () => void;
+}
+
+export const BotInspector: React.FC<BotInspectorProps> = ({
+  isLight,
+  creating,
+  selectedBot,
+  draft,
+  onDraftChange,
+  providers,
+  usageDrivers,
+  triggers,
+  memoryFile,
+  memoryEntries,
+  secretNames,
+  presence,
+  presenceSlots,
+  saving,
+  onSaveBot,
+  onDeleteBot,
+  onRefresh,
+}) => {
+  const [tab, setTab] = useState<'details' | 'routines' | 'workspace' | 'memory'>('details');
+  const [addingRoutine, setAddingRoutine] = useState(false);
+  const [routineKind, setRoutineKind] = useState<BotTriggerModel['kind']>('falacy_board');
+  const [routineLabel, setRoutineLabel] = useState('');
+  const [routineCron, setRoutineCron] = useState('0 8 * * 1-5');
+  const [routineBoard, setRoutineBoard] = useState('falacy');
+  const [routineCmd, setRoutineCmd] = useState('');
+  const [routineDir, setRoutineDir] = useState('');
+  const [routineMins, setRoutineMins] = useState(15);
+
+  const [memDraft, setMemDraft] = useState(memoryFile);
+  const [memDirty, setMemDirty] = useState(false);
+  const [secretName, setSecretName] = useState('FALACY_API_KEY');
+  const [secretValue, setSecretValue] = useState('');
+  const [addingSecret, setAddingSecret] = useState(false);
+
+  React.useEffect(() => {
+    setMemDraft(memoryFile);
+    setMemDirty(false);
+  }, [memoryFile, selectedBot?.id]);
+
+  const fg = isLight ? 'text-black/90' : 'text-white/90';
+  const muted = isLight ? 'text-black/45' : 'text-white/40';
+  const subtle = isLight ? 'text-black/65' : 'text-white/60';
+  const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
+  const panelBg = isLight ? 'bg-[#f4f4f7]/75' : 'bg-[#0b0b0e]/78';
+  const inputBg = isLight ? 'bg-black/[0.04] text-black' : 'bg-white/[0.04] text-white/90';
+
+  const activeProvider = useMemo(
+    () => providers.find((p) => p.driver === draft.driver) ?? providers[0],
+    [providers, draft.driver],
+  );
+  const fallbackProvider = useMemo(
+    () => providers.find((p) => p.driver === draft.fallbackDriver),
+    [providers, draft.fallbackDriver],
+  );
+
+  const liveQuota = useMemo(() => {
+    const match = usageDrivers.find(
+      (d) => d.driver.toLowerCase() === (draft.driver || '').toLowerCase(),
+    );
+    const lim = match?.limits?.find((l) => typeof l.usedPercent === 'number');
+    if (!lim || typeof lim.usedPercent !== 'number') return null;
+    const resets = lim.resetsAt
+      ? new Date(lim.resetsAt > 1e12 ? lim.resetsAt : lim.resetsAt * 1000).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '';
+    return { used: lim.usedPercent, resets };
+  }, [usageDrivers, draft.driver]);
+
+  const handleBrowse = async (onPicked: (p: string) => void) => {
+    const picked = await botsApi()?.OpenDirectoryDialog?.();
+    if (picked) onPicked(picked);
+  };
+
+  const handleAddRoutine = async () => {
+    if (!selectedBot) return;
+    const cfg: Record<string, unknown> = {};
+    let label = routineLabel.trim();
+    if (routineKind === 'cron') {
+      cfg.cron = routineCron.trim();
+      if (!label) label = routineCron.trim();
+    } else if (routineKind === 'falacy_board') {
+      cfg.boardName = routineBoard.trim() || 'falacy';
+      cfg.intervalMinutes = routineMins;
+      cfg.secretKey = 'FALACY_API_KEY';
+      if (!label) label = `Watch ${cfg.boardName} board`;
+    } else if (routineKind === 'shell_check') {
+      cfg.command = routineCmd.trim();
+      cfg.intervalMinutes = routineMins;
+      if (!label) label = 'Shell check';
+    } else if (routineKind === 'file_watch') {
+      cfg.watchDir = routineDir.trim() || draft.cwd;
+      cfg.intervalMinutes = routineMins;
+      if (!label) label = 'Watch folder';
+    } else if (routineKind === 'interval') {
+      cfg.intervalMinutes = routineMins;
+      if (!label) label = `Every ${routineMins}m`;
+    } else if (routineKind === 'smart_idle') {
+      cfg.minIdleScore = 0.65;
+      if (!label) label = 'Smart idle window';
+    } else if (routineKind === 'on_boot') {
+      if (!label) label = 'On PC startup';
+    }
+
+    await botsApi()?.SaveBotTrigger?.({
+      id: '',
+      botId: selectedBot.id,
+      kind: routineKind,
+      label,
+      configJson: JSON.stringify(cfg),
+      lastStateHash: '',
+      enabled: true,
+    });
+    setAddingRoutine(false);
+    setRoutineLabel('');
+    onRefresh();
+  };
+
+  const handleSaveSecret = async () => {
+    if (!secretName.trim() || !secretValue.trim()) return;
+    await botsApi()?.SetBotSecret?.(secretName.trim(), secretValue.trim());
+    setSecretValue('');
+    setAddingSecret(false);
+    onRefresh();
+  };
+
+  // Compact 7x24 monochrome idle-opportunity matrix (AGENTS.md: dense 8px squares, 2px gap)
+  const slotGrid = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of presenceSlots) {
+      map.set(`${s.weekday}-${s.hour}`, s.idleOpportunity);
+    }
+    return map;
+  }, [presenceSlots]);
+
+  const presenceSection = (
+    <div className="space-y-2.5 text-[12px]">
+      <div className="flex items-center justify-between">
+        <div>
+          <div className={fg}>Local activity learning</div>
+          <div className={`text-[10.5px] ${muted}`}>Opt-in · 100% local · 168-row cap</div>
+        </div>
+        <ToggleSwitch
+          checked={presence.enabled}
+          onChange={(v) => void botsApi()?.SetPresenceEnabled?.(v).then(() => onRefresh())}
+          isLight={isLight}
+        />
+      </div>
+      <div className={`text-[11px] leading-relaxed ${muted}`}>
+        Only tracks numeric idle-hour averages while Orchestrator runs (&lt; 20 KB forever). Never records apps, titles, or keystrokes.
+      </div>
+      {presence.enabled && presenceSlots.length > 0 && (
+        <div className="pt-1 space-y-1.5">
+          <div className="flex flex-col gap-[2px]">
+            {[1, 2, 3, 4, 5, 6, 0].map((day) => (
+              <div key={day} className="flex gap-[2px]">
+                {Array.from({ length: 24 }, (_, hr) => {
+                  const score = slotGrid.get(`${day}-${hr}`) ?? 0;
+                  const opacity = score <= 0.05 ? 0.06 : Math.min(0.92, 0.15 + score * 0.77);
+                  return (
+                    <span
+                      key={hr}
+                      title={`Idle score ${Math.round(score * 100)}% (${hr}:00)`}
+                      className="w-[8px] h-[8px] rounded-[2px]"
+                      style={{
+                        backgroundColor: isLight
+                          ? `rgba(0,0,0,${opacity})`
+                          : `rgba(255,255,255,${opacity})`,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+          <div className="flex items-center justify-between text-[10.5px]">
+            <span className={muted}>{presence.populatedSlots}/168 hours learned</span>
+            <button
+              type="button"
+              onClick={() => void botsApi()?.WipePresenceData?.().then(() => onRefresh())}
+              className={`cursor-pointer ${muted} hover:text-white`}
+            >
+              Wipe data
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  if (!creating && !selectedBot) {
+    return (
+      <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg} p-5 space-y-6`}>
+        {presenceSection}
+
+        <div className={`pt-4 border-t ${hairline} space-y-2.5 text-[12px]`}>
+          <div className="flex items-center justify-between">
+            <span className={fg}>Bot secret vault</span>
+            <button
+              type="button"
+              onClick={() => setAddingSecret((v) => !v)}
+              className={`text-[11px] cursor-pointer ${muted} hover:text-white`}
+            >
+              {addingSecret ? 'Cancel' : '+ Add key'}
+            </button>
+          </div>
+          {addingSecret && (
+            <div className="space-y-1.5">
+              <input
+                type="text"
+                value={secretName}
+                onChange={(e) => setSecretName(e.target.value)}
+                placeholder="FALACY_API_KEY"
+                className={`w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+              />
+              <input
+                type="password"
+                value={secretValue}
+                onChange={(e) => setSecretValue(e.target.value)}
+                placeholder="Paste secret (DPAPI encrypted)"
+                className={`w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveSecret()}
+                className={`h-[26px] px-3 rounded-[7px] text-[11px] font-medium cursor-pointer ${
+                  isLight ? 'bg-black text-white' : 'bg-white text-black'
+                }`}
+              >
+                Store encrypted
+              </button>
+            </div>
+          )}
+          {secretNames.length === 0 ? (
+            <div className={`text-[11px] ${muted}`}>No vault secrets stored yet.</div>
+          ) : (
+            <div className="space-y-1">
+              {secretNames.map((k) => (
+                <div key={k} className="flex items-center justify-between text-[11px] font-mono">
+                  <span className={`flex items-center gap-1.5 ${subtle}`}>
+                    <KeyRound size={11} className={muted} />
+                    {k}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void botsApi()?.DeleteBotSecret?.(k).then(() => onRefresh())}
+                    className={`cursor-pointer ${muted} hover:text-white`}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  return (
+    <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
+      <div className="px-5 pt-5 pb-3 flex flex-col items-center text-center">
+        <div
+          className={`w-[40px] h-[40px] rounded-[12px] flex items-center justify-center text-[13.5px] font-medium mb-2 ${
+            isLight ? 'bg-black/[0.07] text-black/80' : 'bg-white/[0.07] text-white/85'
+          }`}
+        >
+          {(draft.name || 'NB').slice(0, 2).toUpperCase()}
+        </div>
+        <div className={`text-[13.5px] font-medium truncate max-w-full ${fg}`}>{draft.name || 'New bot'}</div>
+
+        {/* Typography-driven tabs (zero pill boxes or borders) */}
+        <div className="flex items-center gap-4 mt-3.5 text-[12px]">
+          {(['details', 'routines', 'workspace', 'memory'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={`capitalize cursor-pointer transition-colors ${
+                tab === t
+                  ? isLight
+                    ? 'text-black font-medium'
+                    : 'text-white font-medium'
+                  : isLight
+                    ? 'text-black/40 hover:text-black/70'
+                    : 'text-white/40 hover:text-white/70'
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <ScrollArea className="flex-1 min-h-0 px-5 pb-4">
+        {tab === 'details' && (
+          <div className="space-y-3.5 text-[12px]">
+            <div className="flex items-center justify-between">
+              <span className={subtle}>Enabled</span>
+              <ToggleSwitch
+                checked={draft.enabled}
+                onChange={(v) => onDraftChange((d) => ({ ...d, enabled: v }))}
+                isLight={isLight}
+              />
+            </div>
+
+            <div>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Name</label>
+              <input
+                type="text"
+                value={draft.name}
+                onChange={(e) => onDraftChange((d) => ({ ...d, name: e.target.value }))}
+                placeholder="Falacy Fixer"
+                className={`w-full h-[30px] px-2.5 rounded-[8px] outline-none ${inputBg}`}
+              />
+            </div>
+
+            <div>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Instructions</label>
+              <textarea
+                rows={4}
+                value={draft.systemPrompt}
+                onChange={(e) => onDraftChange((d) => ({ ...d, systemPrompt: e.target.value }))}
+                placeholder="Describe this bot's job..."
+                className={`w-full p-2.5 rounded-[8px] outline-none resize-none leading-relaxed ${inputBg}`}
+              />
+            </div>
+
+            {/* Dynamic Provider & Model Pickers */}
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Provider</label>
+                <select
+                  value={draft.driver}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, driver: e.target.value, model: '' }))}
+                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
+                >
+                  {(providers.length > 0
+                    ? providers
+                    : [
+                        { driver: 'antigravity', label: 'Antigravity', models: [] },
+                        { driver: 'claude', label: 'Claude', models: [] },
+                        { driver: 'opencode', label: 'OpenCode', models: [] },
+                        { driver: 'codex', label: 'Codex', models: [] },
+                      ]
+                  ).map((p) => (
+                    <option key={p.driver} value={p.driver} className="bg-[#121215]">
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Model</label>
+                <select
+                  value={draft.model}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, model: e.target.value }))}
+                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
+                >
+                  <option value="" className="bg-[#121215]">Default</option>
+                  {(activeProvider?.models || []).map((m) => (
+                    <option key={m.id} value={m.id} className="bg-[#121215]">
+                      {m.label || m.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Multi-account selector when provider has >1 configured account */}
+            {activeProvider && activeProvider.accounts && activeProvider.accounts.length > 1 && (
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Account</label>
+                <select
+                  value={draft.account}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, account: e.target.value }))}
+                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
+                >
+                  <option value="" className="bg-[#121215]">Default account</option>
+                  {activeProvider.accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id} className="bg-[#121215]">
+                      {acc.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Fallback Provider Failover */}
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Quota fallback</label>
+                <select
+                  value={draft.fallbackDriver}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, fallbackDriver: e.target.value, fallbackModel: '' }))}
+                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
+                >
+                  <option value="" className="bg-[#121215]">Wait for reset</option>
+                  {providers
+                    .filter((p) => p.driver !== draft.driver)
+                    .map((p) => (
+                      <option key={p.driver} value={p.driver} className="bg-[#121215]">
+                        {p.label}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Approval</label>
+                <select
+                  value={draft.approvalMode}
+                  onChange={(e) =>
+                    onDraftChange((d) => ({ ...d, approvalMode: e.target.value as 'review' | 'auto' }))
+                  }
+                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
+                >
+                  <option value="review" className="bg-[#121215]">Review first</option>
+                  <option value="auto" className="bg-[#121215]">Autonomous</option>
+                </select>
+              </div>
+            </div>
+
+            {fallbackProvider && fallbackProvider.models.length > 0 && (
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Fallback model</label>
+                <select
+                  value={draft.fallbackModel}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, fallbackModel: e.target.value }))}
+                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
+                >
+                  <option value="" className="bg-[#121215]">Default</option>
+                  {fallbackProvider.models.map((m) => (
+                    <option key={m.id} value={m.id} className="bg-[#121215]">
+                      {m.label || m.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Minimal Live Quota Bar */}
+            {liveQuota && (
+              <div className="pt-1 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className={muted}>
+                    Usage {liveQuota.resets ? `· resets ${liveQuota.resets}` : ''}
+                  </span>
+                  <span className={`tabular-nums ${fg}`}>{liveQuota.used}%</span>
+                </div>
+                <div className={`h-[3px] w-full rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
+                  <div
+                    className={`h-full rounded-full ${isLight ? 'bg-black/80' : 'bg-white/85'}`}
+                    style={{ width: `${Math.min(100, Math.max(0, liveQuota.used))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Sentinel Limits */}
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Max turns / run</label>
+                <input
+                  type="number"
+                  min={3}
+                  max={100}
+                  value={draft.maxTurnsPerRun}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, maxTurnsPerRun: Number(e.target.value) || 25 }))}
+                  className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
+                />
+              </div>
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Max runs / hour</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={draft.maxRunsPerHour}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerHour: Number(e.target.value) || 6 }))}
+                  className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'routines' && (
+          <div className="space-y-4 text-[12px]">
+            {/* Explicit Per-Bot Routines / Zero-Token Triggers */}
+            {selectedBot && !creating && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className={muted}>Routines &amp; zero-token triggers</span>
+                  <button
+                    type="button"
+                    onClick={() => setAddingRoutine((v) => !v)}
+                    className={`flex items-center gap-1 text-[11px] cursor-pointer ${fg}`}
+                  >
+                    <Plus size={12} />
+                    <span>Add</span>
+                  </button>
+                </div>
+
+                {addingRoutine && (
+                  <div className={`p-3 rounded-[10px] space-y-2 ${isLight ? 'bg-black/[0.04]' : 'bg-white/[0.04]'}`}>
+                    <select
+                      value={routineKind}
+                      onChange={(e) => setRoutineKind(e.target.value as BotTriggerModel['kind'])}
+                      className={`w-full h-[28px] px-2 rounded-[7px] outline-none ${inputBg}`}
+                    >
+                      <option value="falacy_board" className="bg-[#121215]">Falacy board poller (0 tokens)</option>
+                      <option value="cron" className="bg-[#121215]">Cron schedule</option>
+                      <option value="file_watch" className="bg-[#121215]">Folder watch (0 tokens)</option>
+                      <option value="shell_check" className="bg-[#121215]">Shell check (0 tokens)</option>
+                      <option value="interval" className="bg-[#121215]">Repeating interval</option>
+                      <option value="smart_idle" className="bg-[#121215]">Smart idle window</option>
+                      <option value="on_boot" className="bg-[#121215]">On PC startup</option>
+                    </select>
+
+                    <input
+                      type="text"
+                      value={routineLabel}
+                      onChange={(e) => setRoutineLabel(e.target.value)}
+                      placeholder="Label (e.g. Morning brief)"
+                      className={`w-full h-[28px] px-2 rounded-[7px] outline-none ${inputBg}`}
+                    />
+
+                    {routineKind === 'cron' && (
+                      <input
+                        type="text"
+                        value={routineCron}
+                        onChange={(e) => setRoutineCron(e.target.value)}
+                        placeholder="0 8 * * 1-5"
+                        className={`w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+                      />
+                    )}
+                    {routineKind === 'falacy_board' && (
+                      <input
+                        type="text"
+                        value={routineBoard}
+                        onChange={(e) => setRoutineBoard(e.target.value)}
+                        placeholder="Board name (e.g. falacy)"
+                        className={`w-full h-[28px] px-2 rounded-[7px] outline-none ${inputBg}`}
+                      />
+                    )}
+                    {routineKind === 'shell_check' && (
+                      <input
+                        type="text"
+                        value={routineCmd}
+                        onChange={(e) => setRoutineCmd(e.target.value)}
+                        placeholder="Command returning output when work exists"
+                        className={`w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+                      />
+                    )}
+                    {routineKind === 'file_watch' && (
+                      <div className="flex gap-1">
+                        <input
+                          type="text"
+                          value={routineDir}
+                          onChange={(e) => setRoutineDir(e.target.value)}
+                          placeholder="Folder to watch"
+                          className={`flex-1 h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleBrowse(setRoutineDir)}
+                          className={`w-[28px] h-[28px] rounded-[7px] flex items-center justify-center cursor-pointer ${inputBg}`}
+                        >
+                          <Folder size={12} />
+                        </button>
+                      </div>
+                    )}
+                    {(routineKind === 'falacy_board' || routineKind === 'shell_check' || routineKind === 'file_watch' || routineKind === 'interval') && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className={muted}>Check every (mins)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={1440}
+                          value={routineMins}
+                          onChange={(e) => setRoutineMins(Number(e.target.value) || 15)}
+                          className={`w-[64px] h-[26px] px-2 rounded-[6px] tabular-nums outline-none ${inputBg}`}
+                        />
+                      </div>
+                    )}
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setAddingRoutine(false)}
+                        className={`text-[11px] cursor-pointer ${muted}`}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleAddRoutine()}
+                        className={`h-[26px] px-3 rounded-[7px] text-[11px] font-medium cursor-pointer ${
+                          isLight ? 'bg-black text-white' : 'bg-white text-black'
+                        }`}
+                      >
+                        Add routine
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {triggers.length === 0 ? (
+                  <div className={`text-[11px] ${muted}`}>No custom routines yet.</div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {triggers.map((tr) => (
+                      <div
+                        key={tr.id}
+                        className={`flex items-center justify-between gap-2 py-2 px-2.5 rounded-[9px] ${
+                          isLight ? 'bg-black/[0.03]' : 'bg-white/[0.03]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className={`text-[12px] truncate ${fg}`}>{tr.label || tr.kind}</div>
+                          <div className={`text-[10.5px] truncate ${muted}`}>
+                            {tr.kind}
+                            {tr.lastCheckedAt
+                              ? ` · checked ${new Date(tr.lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                              : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <ToggleSwitch
+                            checked={tr.enabled}
+                            onChange={(v) =>
+                              void botsApi()
+                                ?.SaveBotTrigger?.({ ...tr, enabled: v })
+                                .then(() => onRefresh())
+                            }
+                            isLight={isLight}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void botsApi()?.DeleteBotTrigger?.(tr.id).then(() => onRefresh())}
+                            className={`cursor-pointer ${muted} hover:text-white`}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Policy Switches */}
+            <div className={`space-y-3 pt-2 border-t ${hairline}`}>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className={fg}>Smart idle windows</div>
+                  <div className={`text-[10.5px] ${muted}`}>Run when PC is on &amp; agents idle</div>
+                </div>
+                <ToggleSwitch
+                  checked={draft.schedule.smartIdle}
+                  onChange={(v) => onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, smartIdle: v } }))}
+                  isLight={isLight}
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className={fg}>Resume at quota reset</div>
+                  <div className={`text-[10.5px] ${muted}`}>Auto-continue after limit resets</div>
+                </div>
+                <ToggleSwitch
+                  checked={draft.schedule.onQuotaReset}
+                  onChange={(v) => onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, onQuotaReset: v } }))}
+                  isLight={isLight}
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className={fg}>Yield while chatting</div>
+                  <div className={`text-[10.5px] ${muted}`}>Avoid starting during your turns</div>
+                </div>
+                <ToggleSwitch
+                  checked={draft.schedule.yieldToInteractive}
+                  onChange={(v) =>
+                    onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, yieldToInteractive: v } }))
+                  }
+                  isLight={isLight}
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className={muted}>Quota reserve floor</span>
+                  <span className={`tabular-nums ${fg}`}>{draft.schedule.quotaReservePct}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={60}
+                  step={5}
+                  value={draft.schedule.quotaReservePct}
+                  onChange={(e) =>
+                    onDraftChange((d) => ({
+                      ...d,
+                      schedule: { ...d.schedule, quotaReservePct: Number(e.target.value) },
+                    }))
+                  }
+                  className="w-full accent-white cursor-pointer"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'workspace' && (
+          <div className="space-y-3.5 text-[12px]">
+            <div>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Isolation mode</label>
+              <select
+                value={draft.kind}
+                onChange={(e) =>
+                  onDraftChange((d) => ({ ...d, kind: e.target.value as 'repo' | 'workspace' | 'general' }))
+                }
+                className={`w-full h-[30px] px-2.5 rounded-[8px] outline-none ${inputBg}`}
+              >
+                <option value="repo" className="bg-[#121215]">Repo (isolated git worktree)</option>
+                <option value="workspace" className="bg-[#121215]">Workspace (dedicated folder)</option>
+                <option value="general" className="bg-[#121215]">General</option>
+              </select>
+            </div>
+            <div>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Target folder</label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={draft.cwd}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, cwd: e.target.value }))}
+                  placeholder="C:\Users\..."
+                  className={`flex-1 h-[30px] px-2.5 rounded-[8px] outline-none font-mono text-[11px] ${inputBg}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleBrowse((p) => onDraftChange((d) => ({ ...d, cwd: p })))}
+                  className={`w-[30px] h-[30px] rounded-[8px] flex items-center justify-center cursor-pointer ${inputBg}`}
+                >
+                  <Folder size={13} />
+                </button>
+              </div>
+            </div>
+            <div className={`text-[11px] leading-relaxed ${muted}`}>
+              Repo bots run in an isolated git worktree under <code className="font-mono">bots/{draft.id || '…'}</code>. Changes stay on a bot branch until you merge or discard.
+            </div>
+          </div>
+        )}
+
+        {tab === 'memory' && (
+          <div className="space-y-4 text-[12px]">
+            {selectedBot && !creating && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className={muted}>Isolated memory.md</span>
+                  {memDirty && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void botsApi()
+                          ?.SaveBotMemoryFile?.(selectedBot.id, memDraft)
+                          .then(() => {
+                            setMemDirty(false);
+                            onRefresh();
+                          })
+                      }
+                      className={`text-[11px] font-medium cursor-pointer ${fg}`}
+                    >
+                      Save memory
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={6}
+                  value={memDraft}
+                  onChange={(e) => {
+                    setMemDraft(e.target.value);
+                    setMemDirty(true);
+                  }}
+                  className={`w-full p-2.5 rounded-[8px] font-mono text-[11px] outline-none resize-none ${inputBg}`}
+                />
+                {memoryEntries.length > 0 && (
+                  <div className="space-y-1 pt-1">
+                    <div className={`text-[11px] ${muted}`}>Handoff notes &amp; ledger</div>
+                    {memoryEntries.map((ent) => (
+                      <div key={ent.key} className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className={`font-mono truncate ${subtle}`}>{ent.key}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void botsApi()
+                              ?.DeleteBotMemoryKey?.(selectedBot.id, ent.key)
+                              .then(() => onRefresh())
+                          }
+                          className={`cursor-pointer ${muted} hover:text-white`}
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className={`pt-3 border-t ${hairline}`}>{presenceSection}</div>
+          </div>
+        )}
+      </ScrollArea>
+
+      <div className={`px-5 py-3 border-t ${hairline} flex items-center justify-between gap-2`}>
+        {!creating && selectedBot ? (
+          <button
+            type="button"
+            onClick={() => onDeleteBot(selectedBot.id)}
+            className={`h-[30px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] cursor-pointer ${muted} hover:text-white`}
+          >
+            <Trash2 size={13} />
+            <span>Delete</span>
+          </button>
+        ) : (
+          <span />
+        )}
+        <button
+          type="button"
+          disabled={saving}
+          onClick={onSaveBot}
+          className={`h-[30px] px-4 rounded-[8px] text-[12px] font-medium cursor-pointer transition-opacity disabled:opacity-50 ${
+            isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
+          }`}
+        >
+          {saving ? 'Saving…' : creating ? 'Create' : 'Save'}
+        </button>
+      </div>
+    </aside>
+  );
+};

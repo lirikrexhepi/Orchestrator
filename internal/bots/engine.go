@@ -4,13 +4,18 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+const defaultMaxRunDuration = 30 * time.Minute
 
 // RunRequest is handed to the decoupled Runner to execute a single bot turn.
 type RunRequest struct {
@@ -20,6 +25,12 @@ type RunRequest struct {
 	MemoryPath   string
 	Prompt       string
 	ResumeThread string
+	Driver       string // allows fallback provider override
+	Model        string
+	MaxTurns     int
+	OnEvent      func(RunEvent)
+	OnParkInput  func(ParkedInput)
+	OnClearInput func(requestID string)
 }
 
 // RunResult is returned by Runner when a bot execution finishes, pauses, or hits quota.
@@ -39,6 +50,8 @@ type RunResult struct {
 type Runner interface {
 	ExecuteBotRun(ctx context.Context, req RunRequest) RunResult
 	ResumeInteractiveThread(ctx context.Context, threadID, prompt string) error
+	RespondApproval(ctx context.Context, threadID, requestID, decision string) error
+	RespondQuestion(ctx context.Context, threadID, requestID string, answers []string) error
 }
 
 // QuotaChecker provides live subscription quota info per driver/account.
@@ -52,24 +65,32 @@ type IdleScorer interface {
 type EngineOptions struct {
 	Store             *Store
 	BotsRoot          string
+	Vault             *SecretVault
 	Runner            Runner
 	Quota             QuotaChecker
 	Idle              IdleScorer
 	InteractiveActive func() bool
 	OnChanged         func()
+	OnRunEvent        func(RunEvent)
+	HTTPClient        *http.Client
 	Now               func() time.Time
+	MaxRunDuration    time.Duration
 }
 
-// Engine is the self-contained Orchestrator Bot runtime, scheduler, and state machine.
+// Engine is the self-contained Orchestrator Bot runtime, scheduler, trigger evaluator, and state machine.
 type Engine struct {
 	store             *Store
 	botsRoot          string
+	vault             *SecretVault
 	runner            Runner
 	quota             QuotaChecker
 	idle              IdleScorer
 	interactiveActive func() bool
 	onChanged         func()
+	onRunEvent        func(RunEvent)
+	httpClient        *http.Client
 	now               func() time.Time
+	maxRunDuration    time.Duration
 
 	sentinel     *Sentinel
 	globalPaused atomic.Bool
@@ -77,6 +98,8 @@ type Engine struct {
 	mu          sync.Mutex
 	activeRuns  map[string]context.CancelFunc // runID -> cancel
 	botActive   map[string]string             // botID -> runID
+	parked      map[string]ParkedInput        // runID -> parked approval/question
+	transcripts map[string][]RunEvent         // runID -> in-memory live events while running
 	schedCancel context.CancelFunc
 }
 
@@ -85,18 +108,28 @@ func NewEngine(opts EngineOptions) *Engine {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	maxDur := opts.MaxRunDuration
+	if maxDur <= 0 {
+		maxDur = defaultMaxRunDuration
+	}
 	return &Engine{
 		store:             opts.Store,
 		botsRoot:          opts.BotsRoot,
+		vault:             opts.Vault,
 		runner:            opts.Runner,
 		quota:             opts.Quota,
 		idle:              opts.Idle,
 		interactiveActive: opts.InteractiveActive,
 		onChanged:         opts.OnChanged,
+		onRunEvent:        opts.OnRunEvent,
+		httpClient:        opts.HTTPClient,
 		now:               nowFn,
+		maxRunDuration:    maxDur,
 		sentinel:          NewSentinel(3),
 		activeRuns:        make(map[string]context.CancelFunc),
 		botActive:         make(map[string]string),
+		parked:            make(map[string]ParkedInput),
+		transcripts:       make(map[string][]RunEvent),
 	}
 }
 
@@ -110,6 +143,13 @@ func (e *Engine) notify() {
 	if e != nil && e.onChanged != nil {
 		e.onChanged()
 	}
+}
+
+func (e *Engine) Vault() *SecretVault {
+	if e == nil {
+		return nil
+	}
+	return e.vault
 }
 
 func (e *Engine) GlobalPaused() bool {
@@ -133,6 +173,15 @@ func (e *Engine) HasActiveRuns() bool {
 	return len(e.activeRuns) > 0
 }
 
+func (e *Engine) ActiveRunCount() int {
+	if e == nil {
+		return 0
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.activeRuns)
+}
+
 // Start recovers interrupted runs from SQLite and starts the background scheduler loop.
 func (e *Engine) Start(tickInterval time.Duration) {
 	if e == nil || e.store == nil {
@@ -153,7 +202,6 @@ func (e *Engine) Start(tickInterval time.Duration) {
 	e.mu.Unlock()
 
 	go func() {
-		// Immediate boot pass for on_boot bots & due quota resumes.
 		e.Tick(ctx, true)
 		ticker := time.NewTicker(tickInterval)
 		defer ticker.Stop()
@@ -254,8 +302,29 @@ func (e *Engine) GetBot(ctx context.Context, id string) (Bot, bool, error) {
 }
 
 func (e *Engine) DeleteBot(ctx context.Context, id string) error {
+	// Cancel any active run and clean up orphaned git worktrees first.
+	e.mu.Lock()
+	if runID, ok := e.botActive[id]; ok {
+		if cancel, ok := e.activeRuns[runID]; ok {
+			cancel()
+		}
+	}
+	e.mu.Unlock()
+
+	if bot, ok, _ := e.store.GetBot(ctx, id); ok && bot.Kind == KindRepo && bot.Cwd != "" {
+		if runs, err := e.store.ListRuns(ctx, id, 50); err == nil {
+			for _, r := range runs {
+				if r.WorktreePath != "" {
+					_ = DiscardWorktree(ctx, bot.Cwd, r.WorktreePath, r.BranchName)
+				}
+			}
+		}
+	}
 	if err := e.store.DeleteBot(ctx, id); err != nil {
 		return err
+	}
+	if e.botsRoot != "" && id != "" {
+		_ = os.RemoveAll(BotHomeDir(e.botsRoot, id))
 	}
 	e.notify()
 	return nil
@@ -285,15 +354,169 @@ func (e *Engine) ListRuns(ctx context.Context, botID string, limit int) ([]BotRu
 	return e.store.ListRuns(ctx, botID, limit)
 }
 
+func (e *Engine) GetRun(ctx context.Context, runID string) (BotRun, bool, error) {
+	return e.store.GetRun(ctx, runID)
+}
+
+// --- Triggers / Routines CRUD ---
+
+func (e *Engine) SaveTrigger(ctx context.Context, trig BotTrigger) (BotTrigger, error) {
+	if strings.TrimSpace(trig.BotID) == "" {
+		return BotTrigger{}, fmt.Errorf("botId is required")
+	}
+	if strings.TrimSpace(trig.Kind) == "" {
+		return BotTrigger{}, fmt.Errorf("trigger kind is required")
+	}
+	if trig.Kind == "cron" {
+		cfg := ParseTriggerConfig(trig.ConfigJSON)
+		expr, err := ParseCron(cfg.Cron)
+		if err != nil {
+			return BotTrigger{}, err
+		}
+		if next, ok := expr.NextAfter(e.now()); ok {
+			trig.NextRunAt = &next
+		}
+	}
+	if trig.ID == "" {
+		trig.ID = newID("trg")
+		trig.CreatedAt = e.now()
+	}
+	if err := e.store.SaveTrigger(ctx, trig); err != nil {
+		return BotTrigger{}, err
+	}
+	e.notify()
+	return trig, nil
+}
+
+func (e *Engine) ListTriggers(ctx context.Context, botID string) ([]BotTrigger, error) {
+	return e.store.ListTriggers(ctx, botID)
+}
+
+func (e *Engine) DeleteTrigger(ctx context.Context, id string) error {
+	if err := e.store.DeleteTrigger(ctx, id); err != nil {
+		return err
+	}
+	e.notify()
+	return nil
+}
+
+// --- Memory CRUD ---
+
 func (e *Engine) ListMemory(ctx context.Context, botID string) ([]BotMemoryEntry, error) {
 	return e.store.ListMemory(ctx, botID)
 }
 
 func (e *Engine) PutMemory(ctx context.Context, botID, key, valueJSON string) error {
-	return e.store.PutMemory(ctx, botID, key, valueJSON, e.now())
+	err := e.store.PutMemory(ctx, botID, key, valueJSON, e.now())
+	if err == nil {
+		e.notify()
+	}
+	return err
 }
 
-// QueueQuotaResume schedules an automatic resume once the provider's quota resets.
+func (e *Engine) DeleteMemory(ctx context.Context, botID, key string) error {
+	err := e.store.DeleteMemory(ctx, botID, key)
+	if err == nil {
+		e.notify()
+	}
+	return err
+}
+
+func (e *Engine) ReadBotMemoryFile(botID string) string {
+	if e == nil || e.botsRoot == "" || botID == "" {
+		return ""
+	}
+	_, _, memFile, err := EnsureBotHome(e.botsRoot, botID)
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(memFile)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func (e *Engine) WriteBotMemoryFile(botID, content string) error {
+	if e == nil || e.botsRoot == "" || botID == "" {
+		return fmt.Errorf("bot home unavailable")
+	}
+	_, _, memFile, err := EnsureBotHome(e.botsRoot, botID)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(memFile, []byte(content), 0o644); err != nil {
+		return err
+	}
+	e.notify()
+	return nil
+}
+
+// --- Worktree Diff / Merge / Discard ---
+
+func (e *Engine) GetRunDiff(ctx context.Context, runID string) (WorktreeDiff, error) {
+	run, ok, err := e.store.GetRun(ctx, runID)
+	if err != nil {
+		return WorktreeDiff{}, err
+	}
+	if !ok {
+		return WorktreeDiff{}, fmt.Errorf("run not found: %s", runID)
+	}
+	if run.WorktreePath == "" {
+		return WorktreeDiff{BranchName: run.BranchName}, nil
+	}
+	repoDir := ""
+	if bot, bok, _ := e.store.GetBot(ctx, run.BotID); bok {
+		repoDir = bot.Cwd
+	}
+	return InspectWorktreeDiff(ctx, repoDir, run.WorktreePath, run.BranchName)
+}
+
+func (e *Engine) MergeRunWorktree(ctx context.Context, runID, commitMsg string, push bool) error {
+	run, ok, err := e.store.GetRun(ctx, runID)
+	if err != nil || !ok {
+		return fmt.Errorf("run not found: %s", runID)
+	}
+	bot, bok, err := e.store.GetBot(ctx, run.BotID)
+	if err != nil || !bok {
+		return fmt.Errorf("bot not found for run %s", runID)
+	}
+	if err := MergeWorktree(ctx, bot.Cwd, run.WorktreePath, run.BranchName, commitMsg, push); err != nil {
+		return err
+	}
+	run.WorktreePath = ""
+	if run.Outcome == "done" || run.Outcome == "" {
+		run.Outcome = "merged"
+	}
+	_ = e.store.SaveRun(ctx, run)
+	e.notify()
+	return nil
+}
+
+func (e *Engine) DiscardRunWorktree(ctx context.Context, runID string) error {
+	run, ok, err := e.store.GetRun(ctx, runID)
+	if err != nil || !ok {
+		return fmt.Errorf("run not found: %s", runID)
+	}
+	bot, bok, err := e.store.GetBot(ctx, run.BotID)
+	if err != nil || !bok {
+		return fmt.Errorf("bot not found for run %s", runID)
+	}
+	if run.WorktreePath != "" {
+		if err := DiscardWorktree(ctx, bot.Cwd, run.WorktreePath, run.BranchName); err != nil {
+			return err
+		}
+	}
+	run.WorktreePath = ""
+	run.BranchName = ""
+	run.Outcome = "discarded"
+	_ = e.store.SaveRun(ctx, run)
+	e.notify()
+	return nil
+}
+
+// --- Quota Reset Auto-Resume Queue ---
+
 func (e *Engine) QueueQuotaResume(ctx context.Context, item QuotaResumeItem) (QuotaResumeItem, error) {
 	if item.ID == "" {
 		item.ID = newID("qr")
@@ -319,35 +542,187 @@ func (e *Engine) CancelQuotaResume(ctx context.Context, id string) error {
 	return nil
 }
 
-// quotaAllowsStart enforces the Quota Reserve Floor with a Use-It-Or-Lose-It bypass
-// when reset is imminent (< UseItOrLoseItMins).
-func (e *Engine) quotaAllowsStart(bot Bot) (allowed bool, resetsAt time.Time) {
+func (e *Engine) ListWaitingQuotaResumes(ctx context.Context) ([]QuotaResumeItem, error) {
+	return e.store.ListWaitingQuotaResumes(ctx)
+}
+
+// --- Parked Inputs (Live Approvals & Questions) ---
+
+func (e *Engine) ListParkedInputs() []ParkedInput {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]ParkedInput, 0, len(e.parked))
+	for _, p := range e.parked {
+		out = append(out, p)
+	}
+	return out
+}
+
+func (e *Engine) GetParkedInput(runID string) (ParkedInput, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p, ok := e.parked[runID]
+	return p, ok
+}
+
+// RespondParkedInput answers a live parked approval or question for a running bot,
+// checking the opaque requestID handle (OpenBot invariant) before forwarding to Runner.
+func (e *Engine) RespondParkedInput(ctx context.Context, runID, requestID, decision string, answers []string) error {
+	e.mu.Lock()
+	p, ok := e.parked[runID]
+	e.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("no parked input for run %s", runID)
+	}
+	if requestID != "" && p.RequestID != requestID {
+		return fmt.Errorf("stale input handle for run %s", runID)
+	}
+	if e.runner == nil {
+		return fmt.Errorf("bot runner unavailable")
+	}
+
+	var err error
+	if p.Kind == "question" {
+		err = e.runner.RespondQuestion(ctx, p.ThreadID, p.RequestID, answers)
+	} else {
+		err = e.runner.RespondApproval(ctx, p.ThreadID, p.RequestID, decision)
+	}
+	if err != nil {
+		return err
+	}
+
+	e.mu.Lock()
+	if cur, exists := e.parked[runID]; exists && cur.RequestID == p.RequestID {
+		delete(e.parked, runID)
+	}
+	e.mu.Unlock()
+
+	if run, found, _ := e.store.GetRun(ctx, runID); found && run.Status == StatusNeedsInput {
+		run.Status = StatusRunning
+		run.NeedsInputMsg = ""
+		_ = e.store.SaveRun(ctx, run)
+	}
+	e.notify()
+	return nil
+}
+
+// --- Run Transcripts ---
+
+func (e *Engine) transcriptPath(botID, runID string) string {
+	return filepath.Join(BotHomeDir(e.botsRoot, botID), "runs", runID+".json")
+}
+
+func (e *Engine) appendRunEvent(ev RunEvent) {
+	if ev.At == 0 {
+		ev.At = e.now().UnixMilli()
+	}
+	e.mu.Lock()
+	list := e.transcripts[ev.RunID]
+	if ev.Delta && len(list) > 0 && list[len(list)-1].Kind == ev.Kind && list[len(list)-1].Delta {
+		list[len(list)-1].Text += ev.Text
+		list[len(list)-1].At = ev.At
+		e.transcripts[ev.RunID] = list
+	} else {
+		if len(list) < 500 {
+			e.transcripts[ev.RunID] = append(list, ev)
+		}
+	}
+	e.mu.Unlock()
+
+	if e.onRunEvent != nil {
+		e.onRunEvent(ev)
+	}
+}
+
+func (e *Engine) flushTranscript(botID, runID string) {
+	if e.botsRoot == "" {
+		return
+	}
+	e.mu.Lock()
+	events := append([]RunEvent(nil), e.transcripts[runID]...)
+	delete(e.transcripts, runID)
+	e.mu.Unlock()
+
+	if len(events) == 0 {
+		return
+	}
+	p := e.transcriptPath(botID, runID)
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	if data, err := json.Marshal(events); err == nil {
+		_ = os.WriteFile(p, data, 0o644)
+	}
+}
+
+func (e *Engine) GetRunTranscript(ctx context.Context, runID string) []RunEvent {
+	e.mu.Lock()
+	if live, ok := e.transcripts[runID]; ok {
+		cp := append([]RunEvent(nil), live...)
+		e.mu.Unlock()
+		return cp
+	}
+	e.mu.Unlock()
+
+	if e.botsRoot == "" {
+		return nil
+	}
+	run, ok, err := e.store.GetRun(ctx, runID)
+	if err != nil || !ok {
+		return nil
+	}
+	data, err := os.ReadFile(e.transcriptPath(run.BotID, run.ID))
+	if err != nil {
+		return nil
+	}
+	var out []RunEvent
+	_ = json.Unmarshal(data, &out)
+	return out
+}
+
+// --- Quota Floor & Execution ---
+
+func (e *Engine) quotaAllowsStart(driver, account string, sched SchedulePolicy) (allowed bool, resetsAt time.Time) {
 	if e.quota == nil {
 		return true, time.Time{}
 	}
-	snap := e.quota(bot.Driver, bot.Account)
+	snap := e.quota(driver, account)
 	if !snap.Known {
 		return true, time.Time{}
 	}
 	if snap.RemainingPct <= 1 {
 		return false, snap.ResetsAt
 	}
-	// Use-it-or-lose-it window: if quota resets soon, allow burning remaining capacity.
-	if !snap.ResetsAt.IsZero() && bot.Schedule.UseItOrLoseItMins > 0 {
+	if !snap.ResetsAt.IsZero() && sched.UseItOrLoseItMins > 0 {
 		untilReset := snap.ResetsAt.Sub(e.now())
-		if untilReset > 0 && untilReset <= time.Duration(bot.Schedule.UseItOrLoseItMins)*time.Minute {
+		if untilReset > 0 && untilReset <= time.Duration(sched.UseItOrLoseItMins)*time.Minute {
 			return true, snap.ResetsAt
 		}
 	}
-	floor := float64(bot.Schedule.QuotaReservePct)
+	floor := float64(sched.QuotaReservePct)
 	if snap.RemainingPct < floor {
 		return false, snap.ResetsAt
 	}
 	return true, snap.ResetsAt
 }
 
+func (e *Engine) selectDriverForStart(bot Bot, origin RunOrigin) (driver, model string, quotaOK bool, resetsAt time.Time) {
+	if origin == OriginPerson {
+		return bot.Driver, bot.Model, true, time.Time{}
+	}
+	if ok, rAt := e.quotaAllowsStart(bot.Driver, bot.Account, bot.Schedule); ok {
+		return bot.Driver, bot.Model, true, rAt
+	} else {
+		// Failover to configured fallback provider if available and within quota.
+		if bot.FallbackDriver != "" && !strings.EqualFold(bot.FallbackDriver, bot.Driver) {
+			if fOK, fAt := e.quotaAllowsStart(bot.FallbackDriver, "", bot.Schedule); fOK {
+				return bot.FallbackDriver, bot.FallbackModel, true, fAt
+			}
+		}
+		return bot.Driver, bot.Model, false, rAt
+	}
+}
+
 // TriggerRun enqueues and asynchronously executes a bot run while enforcing rate limits,
-// quota floors, and workspace/worktree isolation.
+// quota floors, fallback failover, and workspace/worktree isolation.
 func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin, promptOverride string) (BotRun, error) {
 	bot, ok, err := e.store.GetBot(ctx, botID)
 	if err != nil {
@@ -360,18 +735,10 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 		return BotRun{}, fmt.Errorf("bot %q is paused", bot.Name)
 	}
 
-	// Enforce per-hour run cap (OpenBot pattern: prevents runaway scripts/triggers).
 	recentCount, err := e.store.CountRecentRuns(ctx, bot.ID, e.now().Add(-time.Hour))
 	if err == nil && bot.MaxRunsPerHour > 0 && recentCount >= bot.MaxRunsPerHour {
 		return BotRun{}, fmt.Errorf("hourly run cap reached (%d/%d) for bot %q", recentCount, bot.MaxRunsPerHour, bot.Name)
 	}
-
-	e.mu.Lock()
-	if existingRunID, busy := e.botActive[bot.ID]; busy {
-		e.mu.Unlock()
-		return BotRun{}, fmt.Errorf("bot %q already has an active run (%s)", bot.Name, existingRunID)
-	}
-	e.mu.Unlock()
 
 	now := e.now()
 	prompt := strings.TrimSpace(promptOverride)
@@ -388,42 +755,63 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 		CreatedAt:      now,
 	}
 
-	// Non-manual runs respect quota reserve floor.
-	if origin != OriginPerson {
-		if okQuota, resetsAt := e.quotaAllowsStart(bot); !okQuota {
-			run.Status = StatusWaitingQuota
-			if !resetsAt.IsZero() {
-				run.ResumeAt = &resetsAt
-			}
-			run.Summary = "Waiting for quota reset"
-			if err := e.store.SaveRun(ctx, run); err != nil {
-				return BotRun{}, err
-			}
-			if !resetsAt.IsZero() && bot.Schedule.OnQuotaReset {
-				_, _ = e.QueueQuotaResume(ctx, QuotaResumeItem{
-					TargetKind: "bot_run",
-					TargetID:   run.ID,
-					Driver:     bot.Driver,
-					Account:    bot.Account,
-					ResumeAt:   resetsAt,
-					Prompt:     prompt,
-				})
-			}
-			e.notify()
-			return run, nil
+	// Atomically claim the bot's active slot before launching to eliminate concurrent-trigger races.
+	e.mu.Lock()
+	if existingRunID, busy := e.botActive[bot.ID]; busy {
+		e.mu.Unlock()
+		return BotRun{}, fmt.Errorf("bot %q already has an active run (%s)", bot.Name, existingRunID)
+	}
+	e.botActive[bot.ID] = run.ID
+	e.mu.Unlock()
+
+	releaseClaim := func() {
+		e.mu.Lock()
+		if e.botActive[bot.ID] == run.ID {
+			delete(e.botActive, bot.ID)
 		}
+		e.mu.Unlock()
+	}
+
+	driver, model, okQuota, resetsAt := e.selectDriverForStart(bot, origin)
+	if !okQuota {
+		releaseClaim()
+		run.Status = StatusWaitingQuota
+		if !resetsAt.IsZero() {
+			run.ResumeAt = &resetsAt
+		}
+		run.Summary = "Waiting for quota reset"
+		if err := e.store.SaveRun(ctx, run); err != nil {
+			return BotRun{}, err
+		}
+		if !resetsAt.IsZero() && bot.Schedule.OnQuotaReset {
+			_, _ = e.QueueQuotaResume(ctx, QuotaResumeItem{
+				TargetKind: "bot_run",
+				TargetID:   run.ID,
+				Driver:     bot.Driver,
+				Account:    bot.Account,
+				ResumeAt:   resetsAt,
+				Prompt:     prompt,
+			})
+		}
+		e.notify()
+		return run, nil
 	}
 
 	if err := e.store.SaveRun(ctx, run); err != nil {
+		releaseClaim()
 		return BotRun{}, err
 	}
 
-	e.launchRun(bot, run)
+	e.launchRun(bot, run, driver, model)
 	return run, nil
 }
 
-func (e *Engine) launchRun(bot Bot, run BotRun) {
-	runCtx, cancel := context.WithCancel(context.Background())
+func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
+	runCtx, cancel := context.WithTimeout(context.Background(), e.maxRunDuration)
+	if driver == "" {
+		driver = bot.Driver
+		model = bot.Model
+	}
 
 	e.mu.Lock()
 	e.activeRuns[run.ID] = cancel
@@ -434,8 +822,10 @@ func (e *Engine) launchRun(bot Bot, run BotRun) {
 		defer func() {
 			cancel()
 			e.sentinel.ClearRun(run.ID)
+			e.flushTranscript(bot.ID, run.ID)
 			e.mu.Lock()
 			delete(e.activeRuns, run.ID)
+			delete(e.parked, run.ID)
 			if e.botActive[bot.ID] == run.ID {
 				delete(e.botActive, bot.ID)
 			}
@@ -460,7 +850,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun) {
 		}
 
 		// Repo bots run in isolated git worktrees so the user's live tree is untouched.
-		if bot.Kind == KindRepo && bot.Cwd != "" && e.botsRoot != "" {
+		if bot.Kind == KindRepo && bot.Cwd != "" && e.botsRoot != "" && run.WorktreePath == "" {
 			if wt, branch, err := CreateWorktree(runCtx, bot.Cwd, e.botsRoot, bot, run.ID); err == nil {
 				run.WorktreePath = wt
 				run.BranchName = branch
@@ -469,6 +859,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun) {
 		}
 
 		_ = e.store.SaveRun(context.Background(), run)
+		e.appendRunEvent(RunEvent{RunID: run.ID, BotID: bot.ID, Kind: "status", Text: "Started on " + driver})
 		e.notify()
 
 		if e.runner == nil {
@@ -481,13 +872,64 @@ func (e *Engine) launchRun(bot Bot, run BotRun) {
 			return
 		}
 
-		res := e.runner.ExecuteBotRun(runCtx, RunRequest{
-			Bot:        bot,
-			RunID:      run.ID,
-			Cwd:        workDir,
-			MemoryPath: memPath,
-			Prompt:     run.PromptSnapshot,
-		})
+		execOnce := func(drv, mdl string) RunResult {
+			return e.runner.ExecuteBotRun(runCtx, RunRequest{
+				Bot:        bot,
+				RunID:      run.ID,
+				Cwd:        workDir,
+				MemoryPath: memPath,
+				Prompt:     run.PromptSnapshot,
+				Driver:     drv,
+				Model:      mdl,
+				MaxTurns:   bot.MaxTurnsPerRun,
+				OnEvent: func(ev RunEvent) {
+					ev.RunID = run.ID
+					ev.BotID = bot.ID
+					e.appendRunEvent(ev)
+				},
+				OnParkInput: func(p ParkedInput) {
+					p.RunID = run.ID
+					p.BotID = bot.ID
+					if p.At == 0 {
+						p.At = e.now().UnixMilli()
+					}
+					e.mu.Lock()
+					e.parked[run.ID] = p
+					e.mu.Unlock()
+					run.Status = StatusNeedsInput
+					run.NeedsInputMsg = p.Title
+					_ = e.store.SaveRun(context.Background(), run)
+					e.appendRunEvent(RunEvent{RunID: run.ID, BotID: bot.ID, Kind: "needs_input", Text: p.Title})
+					e.notify()
+				},
+				OnClearInput: func(reqID string) {
+					e.mu.Lock()
+					if cur, ok := e.parked[run.ID]; ok && (reqID == "" || cur.RequestID == reqID) {
+						delete(e.parked, run.ID)
+					}
+					e.mu.Unlock()
+					if run.Status == StatusNeedsInput {
+						run.Status = StatusRunning
+						run.NeedsInputMsg = ""
+						_ = e.store.SaveRun(context.Background(), run)
+						e.notify()
+					}
+				},
+			})
+		}
+
+		res := execOnce(driver, model)
+
+		// Automatic fallback provider failover if primary hit quota during execution.
+		if res.QuotaHit && bot.FallbackDriver != "" && !strings.EqualFold(driver, bot.FallbackDriver) {
+			e.appendRunEvent(RunEvent{
+				RunID: run.ID,
+				BotID: bot.ID,
+				Kind:  "status",
+				Text:  fmt.Sprintf("Quota hit on %s — failing over to %s", driver, bot.FallbackDriver),
+			})
+			res = execOnce(bot.FallbackDriver, bot.FallbackModel)
+		}
 
 		finished := e.now()
 		run.ThreadID = res.ThreadID
@@ -522,7 +964,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun) {
 			run.Outcome = "needs_input"
 			run.NeedsInputMsg = res.NeedsInput
 		case res.Err != nil:
-			if runCtx.Err() != nil {
+			if runCtx.Err() == context.Canceled {
 				run.Status = StatusCancelled
 				run.Outcome = "cancelled"
 			} else {
@@ -576,8 +1018,27 @@ func (e *Engine) CancelRun(ctx context.Context, runID string) error {
 	return nil
 }
 
-// ResolveNeedsInput approves or rejects a run parked in needs_input state.
+// ResolveNeedsInput approves or rejects a run parked in post-turn needs_input state.
 func (e *Engine) ResolveNeedsInput(ctx context.Context, runID string, approve bool, note string) (BotRun, error) {
+	// If there is a live parked approval/question handle, resolve it directly first.
+	if p, ok := e.GetParkedInput(runID); ok {
+		decision := "deny"
+		if approve {
+			decision = "allow"
+		}
+		var answers []string
+		if strings.TrimSpace(note) != "" {
+			answers = []string{strings.TrimSpace(note)}
+		} else if approve && len(p.Options) > 0 {
+			answers = []string{p.Options[0]}
+		}
+		if err := e.RespondParkedInput(ctx, runID, p.RequestID, decision, answers); err != nil {
+			return BotRun{}, err
+		}
+		r, _, _ := e.store.GetRun(ctx, runID)
+		return r, nil
+	}
+
 	run, ok, err := e.store.GetRun(ctx, runID)
 	if err != nil {
 		return BotRun{}, err
@@ -608,7 +1069,7 @@ func (e *Engine) ResolveNeedsInput(ctx context.Context, runID string, approve bo
 	run.NeedsInputMsg = ""
 	run.PromptSnapshot = followUp
 	_ = e.store.SaveRun(ctx, run)
-	e.launchRun(bot, run)
+	e.launchRun(bot, run, bot.Driver, bot.Model)
 	return run, nil
 }
 
@@ -621,14 +1082,15 @@ func (e *Engine) ObserveToolError(runID, toolName, errText string) bool {
 	return false
 }
 
-// Tick evaluates due quota-reset resumes, on-boot triggers, interval schedules, and smart-idle windows.
+// Tick evaluates due quota-reset resumes, all configured zero-token triggers (bot_triggers),
+// and bot-level schedule policies.
 func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 	if e == nil || e.store == nil {
 		return
 	}
 	now := e.now()
 
-	// 1. Always process due quota-reset resumes (even for interactive threads!).
+	// 1. Process due quota-reset resumes (both interactive threads and bot runs).
 	if items, err := e.store.ListWaitingQuotaResumes(ctx); err == nil {
 		for _, item := range items {
 			if now.Before(item.ResumeAt) {
@@ -639,6 +1101,7 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 				if e.runner != nil {
 					if err := e.runner.ResumeInteractiveThread(ctx, item.TargetID, item.Prompt); err == nil {
 						_ = e.store.UpdateQuotaResumeStatus(ctx, item.ID, "resumed")
+						e.notify()
 					}
 				}
 			case "bot_run":
@@ -652,7 +1115,7 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 						if item.Prompt != "" {
 							run.PromptSnapshot = item.Prompt
 						}
-						e.launchRun(bot, run)
+						e.launchRun(bot, run, bot.Driver, bot.Model)
 					}
 				}
 			}
@@ -688,11 +1151,56 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 			continue
 		}
 
+		// 2. Evaluate explicit per-bot zero-token triggers / routines first.
+		firedTrigger := false
+		if triggers, err := e.store.ListTriggers(ctx, bot.ID); err == nil {
+			for _, trig := range triggers {
+				if !trig.Enabled {
+					continue
+				}
+				evalRes, evalErr := EvaluateTrigger(ctx, trig, bot, now, isBoot, idleScore, e.vault, e.httpClient)
+				checked := now
+				trig.LastCheckedAt = &checked
+				if evalRes.NewHash != "" {
+					trig.LastStateHash = evalRes.NewHash
+				}
+				if evalRes.NextRunAt != nil {
+					trig.NextRunAt = evalRes.NextRunAt
+				}
+				_ = e.store.SaveTrigger(ctx, trig)
+
+				if evalErr != nil || !evalRes.Fired {
+					continue
+				}
+				prompt := bot.SystemPrompt
+				if strings.TrimSpace(evalRes.DeltaPrompt) != "" {
+					if strings.TrimSpace(prompt) != "" {
+						prompt += "\n\n" + evalRes.DeltaPrompt
+					} else {
+						prompt = evalRes.DeltaPrompt
+					}
+				}
+				origin := OriginTrigger
+				if trig.Kind == "cron" || trig.Kind == "interval" || trig.Kind == "on_boot" {
+					origin = OriginSchedule
+				} else if trig.Kind == "smart_idle" {
+					origin = OriginSmartIdle
+				}
+				if _, err := e.TriggerRun(ctx, bot.ID, origin, prompt); err == nil {
+					firedTrigger = true
+					break
+				}
+			}
+		}
+		if firedTrigger {
+			continue
+		}
+
+		// 3. Fallback to bot-level schedule flags.
 		if isBoot && bot.Schedule.OnBoot {
 			_, _ = e.TriggerRun(ctx, bot.ID, OriginSchedule, "")
 			continue
 		}
-
 		if bot.Schedule.IntervalMinutes > 0 {
 			runs, _ := e.store.ListRuns(ctx, bot.ID, 1)
 			due := len(runs) == 0 || now.Sub(runs[0].CreatedAt) >= time.Duration(bot.Schedule.IntervalMinutes)*time.Minute
@@ -701,8 +1209,6 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 				continue
 			}
 		}
-
-		// Smart Idle: run when learned idle opportunity is high (>= 0.65) and bot hasn't run in last 2 hours.
 		if bot.Schedule.SmartIdle && idleScore >= 0.65 {
 			runs, _ := e.store.ListRuns(ctx, bot.ID, 1)
 			due := len(runs) == 0 || now.Sub(runs[0].CreatedAt) >= 2*time.Hour
@@ -711,6 +1217,40 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 			}
 		}
 	}
+}
+
+// CheckInvariants validates DuskBot-style runtime state invariants (used in tests and diagnostics).
+func (e *Engine) CheckInvariants(ctx context.Context) []string {
+	var problems []string
+	runs, err := e.store.ListRuns(ctx, "", 200)
+	if err != nil {
+		return []string{"failed to read runs: " + err.Error()}
+	}
+	e.mu.Lock()
+	activeCopy := make(map[string]bool, len(e.activeRuns))
+	for id := range e.activeRuns {
+		activeCopy[id] = true
+	}
+	parkedCopy := make(map[string]ParkedInput, len(e.parked))
+	for id, p := range e.parked {
+		parkedCopy[id] = p
+	}
+	e.mu.Unlock()
+
+	for _, r := range runs {
+		if r.Status == StatusRunning && !activeCopy[r.ID] {
+			problems = append(problems, fmt.Sprintf("I1 run %s is marked running without an active worker", r.ID))
+		}
+		if r.Status == StatusNeedsInput && strings.TrimSpace(r.NeedsInputMsg) == "" {
+			if _, hasParked := parkedCopy[r.ID]; !hasParked {
+				problems = append(problems, fmt.Sprintf("I2 run %s is needs_input without a message or parked request", r.ID))
+			}
+		}
+		if (r.Status == StatusCompleted || r.Status == StatusFailed || r.Status == StatusCancelled) && r.FinishedAt == nil {
+			problems = append(problems, fmt.Sprintf("I3 terminal run %s is missing finishedAt", r.ID))
+		}
+	}
+	return problems
 }
 
 // Overview builds the compact snapshot powering Bot Mode's 3-column UI.
@@ -775,20 +1315,4 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 		Digest:       digest,
 		QuotaQueue:   queue,
 	}, nil
-}
-
-// ReadBotMemoryFile returns the bot's isolated memory.md contents.
-func (e *Engine) ReadBotMemoryFile(botID string) string {
-	if e == nil || e.botsRoot == "" || botID == "" {
-		return ""
-	}
-	_, _, memFile, err := EnsureBotHome(e.botsRoot, botID)
-	if err != nil {
-		return ""
-	}
-	data, err := os.ReadFile(memFile)
-	if err != nil {
-		return ""
-	}
-	return string(data)
 }

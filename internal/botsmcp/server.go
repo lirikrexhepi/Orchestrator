@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -25,12 +27,13 @@ type EndpointInfo struct {
 // Kept separate from the primary orchestrator MCP so normal agents stay lean and
 // automated callers cannot alter owner-only bot safety settings.
 type Server struct {
-	engine   *bots.Engine
-	token    string
-	url      string
-	listener net.Listener
-	httpSrv  *http.Server
-	mu       sync.RWMutex
+	engine        *bots.Engine
+	token         string
+	url           string
+	discoveryPath string
+	listener      net.Listener
+	httpSrv       *http.Server
+	mu            sync.RWMutex
 }
 
 func NewServer(engine *bots.Engine) *Server {
@@ -40,6 +43,14 @@ func NewServer(engine *bots.Engine) *Server {
 		engine: engine,
 		token:  base64.RawURLEncoding.EncodeToString(b),
 	}
+}
+
+// SetDiscoveryPath configures a 0600 JSON file (e.g. ~/.orchestrator/bots_mcp.json)
+// written on Start and removed on Close so local agents/bridges can connect cleanly.
+func (s *Server) SetDiscoveryPath(path string) {
+	s.mu.Lock()
+	s.discoveryPath = path
+	s.mu.Unlock()
 }
 
 func (s *Server) Start() error {
@@ -59,6 +70,12 @@ func (s *Server) Start() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", s.handleMCP)
 	s.httpSrv = &http.Server{Handler: mux}
+	if s.discoveryPath != "" {
+		_ = os.MkdirAll(filepath.Dir(s.discoveryPath), 0o700)
+		if data, err := json.MarshalIndent(EndpointInfo{URL: s.url, Token: s.token}, "", "  "); err == nil {
+			_ = os.WriteFile(s.discoveryPath, data, 0o600)
+		}
+	}
 	go func() {
 		_ = s.httpSrv.Serve(ln)
 	}()
@@ -68,9 +85,13 @@ func (s *Server) Start() error {
 func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
 	srv := s.httpSrv
+	disc := s.discoveryPath
 	s.httpSrv = nil
 	s.listener = nil
 	s.mu.Unlock()
+	if disc != "" {
+		_ = os.Remove(disc)
+	}
 	if srv == nil {
 		return nil
 	}
@@ -192,6 +213,14 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			limit = int(v)
 		}
 		return s.engine.ListRuns(ctx, str("bot_id"), limit)
+	case "get_bot_run_diff":
+		runID := str("run_id")
+		if runID == "" {
+			return nil, fmt.Errorf("run_id is required")
+		}
+		return s.engine.GetRunDiff(ctx, runID)
+	case "list_bot_triggers":
+		return s.engine.ListTriggers(ctx, str("bot_id"))
 	case "trigger_bot":
 		botID := str("bot_id")
 		if botID == "" {
@@ -236,6 +265,8 @@ func toolDefinitions() []map[string]any {
 	return []map[string]any{
 		{"name": "list_bots", "description": "List configured Orchestrator Bots and their latest run digest.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
 		{"name": "get_bot_runs", "description": "List recent runs for a bot.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer"}}}},
+		{"name": "get_bot_run_diff", "description": "Inspect the isolated git worktree diff for a repo bot run.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"run_id": map[string]any{"type": "string"}}, "required": []string{"run_id"}}},
+		{"name": "list_bot_triggers", "description": "List configured routines and zero-token triggers for a bot.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}}}},
 		{"name": "trigger_bot", "description": "Trigger a bot run with an optional task note (subject to bot rate limits and quota floor).", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "required": []string{"bot_id"}}},
 		{"name": "read_bot_memory", "description": "Read a bot's isolated memory file and key-value ledger.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}}, "required": []string{"bot_id"}}},
 		{"name": "append_bot_note", "description": "Leave a scoped handoff note in a bot's isolated memory.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}, "key": map[string]any{"type": "string"}, "note": map[string]any{"type": "string"}}, "required": []string{"bot_id", "key", "note"}}},

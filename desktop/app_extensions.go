@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"composer/internal/skills"
 )
@@ -52,13 +54,45 @@ func (a *App) ListInstalledMCPServers(projectCwd string) []InstalledMCPServer {
 	home, _ := os.UserHomeDir()
 	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
 	overrides := loadMCPOverrides(mcpOverridesPath())
-	return scanInstalledMCPServers(home, claudeDir, cwd, overrides)
+	list := scanInstalledMCPServers(home, claudeDir, cwd, overrides)
+
+	// Surface Orchestrator's standalone orchestrator-bots MCP server so agents can
+	// inspect/trigger bots without bloating the primary orchestrator MCP.
+	if a != nil && a.botsMCP != nil {
+		ep := a.botsMCP.Endpoint()
+		enabled := true
+		if pref, err := a.GetUserPreference(botsMCPEnabledKey); err == nil && pref == "false" {
+			enabled = false
+		}
+		list = append([]InstalledMCPServer{{
+			ID:         "orchestrator:orchestrator-bots",
+			Name:       "orchestrator-bots",
+			Source:     "project",
+			SourcePath: "Built-in standalone Bots MCP (privilege-separated)",
+			Transport:  "http",
+			URL:        ep.URL,
+			Enabled:    enabled,
+		}}, list...)
+	}
+	return list
 }
 
 func (a *App) ToggleMCPServer(id string, enabled bool) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return fmt.Errorf("mcp server id is required")
+	}
+	if id == "orchestrator:orchestrator-bots" {
+		_ = a.SetUserPreference(botsMCPEnabledKey, fmt.Sprintf("%t", enabled))
+		if a.botsMCP != nil {
+			if enabled {
+				return a.botsMCP.Start()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			return a.botsMCP.Close(ctx)
+		}
+		return nil
 	}
 	return setMCPOverride(mcpOverridesPath(), id, enabled)
 }

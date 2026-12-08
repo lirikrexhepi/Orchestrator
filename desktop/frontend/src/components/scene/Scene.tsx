@@ -108,6 +108,13 @@ export const Scene: React.FC<SceneProps> = () => {
   // Panels & Triggers
   const [appMode, setAppMode] = useState<'agents' | 'bots'>('agents');
   const [hasActiveBots, setHasActiveBots] = useState(false);
+  const [quotaBanner, setQuotaBanner] = useState<{
+    threadId: string;
+    driver: string;
+    account: string;
+    resetsAt: string;
+    scheduled?: boolean;
+  } | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSkillsOpen, setIsSkillsOpen] = useState(false);
   const [isMcpOpen, setIsMcpOpen] = useState(false);
@@ -160,8 +167,22 @@ export const Scene: React.FC<SceneProps> = () => {
     };
     refreshBotsIndicator();
     const off = EventsOn('bots:changed', refreshBotsIndicator);
+    const offQuota = EventsOn(
+      'quota:limit_hit',
+      (payload: { threadId?: string; driver?: string; account?: string; resetsAt?: string }) => {
+        if (!payload?.threadId || !payload?.resetsAt) return;
+        setQuotaBanner({
+          threadId: payload.threadId,
+          driver: payload.driver || 'antigravity',
+          account: payload.account || '',
+          resetsAt: payload.resetsAt,
+          scheduled: false,
+        });
+      },
+    );
     return () => {
       if (typeof off === 'function') off();
+      if (typeof offQuota === 'function') offQuota();
     };
   }, []);
 
@@ -1178,6 +1199,78 @@ export const Scene: React.FC<SceneProps> = () => {
                 : undefined
             }
           >
+            {/* Interactive "Resume at reset" banner when current chat hits a usage limit */}
+            {activeView === 'chat' &&
+              activeTask &&
+              quotaBanner &&
+              quotaBanner.threadId === activeTask.threadId && (
+                <div
+                  className={`mb-2 px-3.5 py-2 rounded-[12px] flex items-center justify-between gap-3 text-[12px] border backdrop-blur-xl ${
+                    isLight
+                      ? 'bg-white/90 border-black/10 text-black/85'
+                      : 'bg-[#141518]/92 border-white/[0.08] text-white/85'
+                  }`}
+                >
+                  <span className="truncate">
+                    {quotaBanner.scheduled ? 'Scheduled to resume' : 'Usage limit reached'} · Resets{' '}
+                    <span className="tabular-nums opacity-65">
+                      {new Date(quotaBanner.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {!quotaBanner.scheduled && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fn = (
+                            window as unknown as {
+                              go?: {
+                                main?: {
+                                  App?: {
+                                    QueueQuotaResume?: (
+                                      k: string,
+                                      t: string,
+                                      d: string,
+                                      a: string,
+                                      r: string,
+                                      p: string,
+                                    ) => Promise<unknown>;
+                                  };
+                                };
+                              };
+                            }
+                          )?.go?.main?.App?.QueueQuotaResume;
+                          if (!fn) return;
+                          void fn(
+                            'interactive_thread',
+                            quotaBanner.threadId,
+                            quotaBanner.driver,
+                            quotaBanner.account,
+                            quotaBanner.resetsAt,
+                            '',
+                          ).then(() => {
+                            setQuotaBanner((prev) => (prev ? { ...prev, scheduled: true } : null));
+                          });
+                        }}
+                        className={`font-medium cursor-pointer transition-opacity hover:opacity-80 ${
+                          isLight ? 'text-black' : 'text-white'
+                        }`}
+                      >
+                        Resume at reset
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setQuotaBanner(null)}
+                      className={`cursor-pointer transition-colors ${
+                        isLight ? 'text-black/40 hover:text-black/75' : 'text-white/40 hover:text-white/75'
+                      }`}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
             <GlassInput
               onSubmit={handleSubmitPrompt}
               onInterrupt={

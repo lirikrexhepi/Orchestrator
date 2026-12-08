@@ -40,8 +40,8 @@ func headlessRunning() bool {
 func runHeadless(app *App) int {
 	app.headless = true
 
-	if app.remoteServer == nil {
-		logger.Errorf("Headless", "No phone gateway configured; nothing to serve")
+	if app.remoteServer == nil && app.bots == nil {
+		logger.Errorf("Headless", "No phone gateway or bots engine configured; nothing to serve")
 		return 1
 	}
 
@@ -62,29 +62,34 @@ func runHeadless(app *App) int {
 		default:
 		}
 	}
-	app.remoteServer.SetLocalControl(&remote.LocalControl{
-		Secret: secret,
-		Stop:   func() { app.requestStop("desktop window is taking over") },
-	})
+	if app.remoteServer != nil {
+		app.remoteServer.SetLocalControl(&remote.LocalControl{
+			Secret: secret,
+			Stop:   func() { app.requestStop("desktop window is taking over") },
+		})
+	}
 
 	app.startCore(ctx)
 	if waitPIDArg(os.Args) == 0 {
 		go app.turnMonitorsOffAfterWake()
 	}
 
-	info := app.remoteServer.Info()
-	if !info.Enabled {
-		logger.Errorf("Headless", "Phone gateway did not start on port %d (another copy of the app running?); exiting", info.Port)
-		app.shutdownWithin(20 * time.Second)
-		return 1
+	var port int
+	if app.remoteServer != nil {
+		info := app.remoteServer.Info()
+		if info.Enabled {
+			port = info.Port
+		} else {
+			logger.Warnf("Headless", "Phone gateway did not start on port %d; continuing for Bots & Presence", info.Port)
+		}
 	}
 
-	if err := writeInstance(instanceInfo{PID: os.Getpid(), Port: info.Port, Secret: secret, Started: time.Now()}); err != nil {
-		// Not fatal: the phone still works, the desktop window just cannot
-		// ask this instance to hand over.
-		logger.Warnf("Headless", "Could not write instance file: %v", err)
+	if port > 0 {
+		if err := writeInstance(instanceInfo{PID: os.Getpid(), Port: port, Secret: secret, Started: time.Now()}); err != nil {
+			logger.Warnf("Headless", "Could not write instance file: %v", err)
+		}
 	}
-	logger.Infof("Headless", "Running headless, PID=%d, gateway port %d", os.Getpid(), info.Port)
+	logger.Infof("Headless", "Running headless, PID=%d, gateway port %d", os.Getpid(), port)
 	go logProviders(ctx, app)
 
 	signals := make(chan os.Signal, 1)

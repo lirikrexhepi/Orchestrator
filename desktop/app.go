@@ -113,6 +113,7 @@ type App struct {
 	presence       *presence.Tracker
 	bots           *bots.Engine
 	botsMCP        *botsmcp.Server
+	tray           *systemTray
 	titles          chatTitles
 	appUpdater      *appUpdaterState
 	warmingAgModels atomic.Bool
@@ -318,6 +319,7 @@ func (a *App) startCore(ctx context.Context) {
 		}
 	}
 	a.startBots()
+	a.startTray()
 	traceStartup("artifact server started")
 	a.orchestrator.SetOnSpawn(func(result session.SpawnResult) {
 		if a.sessionService != nil {
@@ -476,6 +478,7 @@ func (a *App) observe(event domain.RuntimeEvent) {
 	a.orchestrator.Observe(event)
 	a.trackTaskState(event)
 	a.observeArtifactEvent(event)
+	a.observeQuotaEvent(event)
 	if event.Kind == domain.EventUserMessage {
 		a.noteChatMessage(event)
 	}
@@ -563,6 +566,7 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.stopFeed != nil {
 		a.stopFeed()
 	}
+	a.stopTray()
 	a.stopBots()
 	a.manager.StopAll(ctx)
 	a.devservers.StopAll()
