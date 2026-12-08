@@ -5,10 +5,10 @@ import {
   Settings,
   Globe,
   Terminal,
-  GitBranch,
   Plus,
   MaterialIcon,
 } from '../common/icons';
+import { GitBranch, Sparkles, Blocks } from 'lucide-react';
 import type { AgentCardMode } from '../agent-session';
 import { getFaviconUrl, type WebBookmark } from '../agent-session/useWebBookmarks';
 import type { AppUpdateState } from '../sidebar/useAppUpdate';
@@ -186,7 +186,7 @@ export const NavRail: React.FC<NavRailProps> = ({
           title="Skills"
           aria-label="Skills"
         >
-          <MaterialIcon name="auto_awesome" size="14px" />
+          <Sparkles size={14} strokeWidth={1.8} />
         </button>
 
         {/* MCP Servers modal trigger */}
@@ -197,7 +197,7 @@ export const NavRail: React.FC<NavRailProps> = ({
           title="MCP Servers"
           aria-label="MCP Servers"
         >
-          <MaterialIcon name="hub" size="14px" />
+          <Blocks size={14} strokeWidth={1.8} />
         </button>
 
         {/* Bookmarks Section */}
