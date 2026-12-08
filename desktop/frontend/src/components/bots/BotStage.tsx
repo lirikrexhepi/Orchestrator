@@ -227,13 +227,15 @@ export const BotStage: React.FC<BotStageProps> = ({
 
           {!selectedBot && !creating ? (
             <>
-              {/* Minimal Digest Table (Bot | Did | Needs you) */}
+              {/* Minimal Digest Table (Bot | Did | Needs you) — only show headers once bots exist */}
               <div>
-                <div className={`grid grid-cols-[145px_1fr_130px] gap-4 pb-2 text-[11.5px] ${muted}`}>
-                  <span>Bot</span>
-                  <span>Did</span>
-                  <span>Needs you</span>
-                </div>
+                {overview.digest.length > 0 && (
+                  <div className={`grid grid-cols-[145px_1fr_130px] gap-4 pb-2 text-[11.5px] ${muted}`}>
+                    <span>bot</span>
+                    <span>did</span>
+                    <span>needs you</span>
+                  </div>
+                )}
                 <div className={`divide-y ${isLight ? 'divide-black/[0.05]' : 'divide-white/[0.05]'}`}>
                   {overview.digest.length === 0 ? (
                     <div className="py-14 flex flex-col items-center text-center space-y-3">
@@ -246,7 +248,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                       </div>
                       <div className={`text-[13.5px] font-medium ${fg}`}>your own team of bots</div>
                       <div className={`text-[12px] max-w-[340px] ${muted}`}>
-                        click <span className={fg}>+</span> on the left to pick a template or create a custom bot.
+                        click <span className={fg}>+</span> on the left to create your first bot.
                       </div>
                     </div>
                   ) : (

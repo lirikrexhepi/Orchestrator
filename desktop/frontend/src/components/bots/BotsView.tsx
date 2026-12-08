@@ -216,13 +216,13 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     );
   }, [overview.digest, search]);
 
-  const handleCreateFromTemplate = (tpl: BotTemplate) => {
+  const handleCreateBot = () => {
     setCreating(true);
     setCreatingRoom(false);
     setSelectedRoomId(null);
-    setPendingTemplate(tpl);
+    setPendingTemplate(null);
     setSelectedBotId(null);
-    setDraft(tpl.build(defaultProjectPath));
+    setDraft(BOT_TEMPLATES[2].build(defaultProjectPath));
     setErrorMsg(null);
   };
 
@@ -312,7 +312,6 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         digest={filteredDigest}
         rooms={overview.rooms}
         totalBots={overview.bots.length}
-        globalPaused={overview.globalPaused}
         selectedBotId={selectedBotId}
         selectedRoomId={selectedRoomId}
         creating={creating}
@@ -347,8 +346,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           setCreatingRoom(true);
           setRoomDraft({ id: '', name: '', description: '', memberBotIds: overview.bots.slice(0, 2).map((b) => b.id) });
         }}
-        onCreateFromTemplate={handleCreateFromTemplate}
-        onToggleGlobalPause={() => void botsApi()?.SetBotsGlobalPaused?.(!overview.globalPaused).then(refreshGlobal)}
+        onCreateBot={handleCreateBot}
       />
 
       {creatingRoom || selectedRoom ? (
@@ -417,6 +415,8 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         providers={providers}
         allowedDrivers={allowedDrivers}
         onToggleAllowedDriver={handleToggleAllowedDriver}
+        globalPaused={overview.globalPaused}
+        onToggleGlobalPause={() => void botsApi()?.SetBotsGlobalPaused?.(!overview.globalPaused).then(refreshGlobal)}
         usageDrivers={usageDrivers}
         triggers={triggers}
         memoryFile={memoryFile}

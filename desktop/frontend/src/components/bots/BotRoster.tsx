@@ -1,15 +1,14 @@
-import React, { useState } from 'react';
-import { Hash, Pause, Play, Plus, Search } from 'lucide-react';
+import React from 'react';
+import { Hash, Plus, Search } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
 import { BotAvatar } from './BotAvatar';
-import { BOT_TEMPLATES, BotDigestRow, BotRoomModel, BotTemplate } from './types';
+import { BotDigestRow, BotRoomModel } from './types';
 
 interface BotRosterProps {
   isLight: boolean;
   digest: BotDigestRow[];
   rooms: BotRoomModel[];
   totalBots: number;
-  globalPaused: boolean;
   selectedBotId: string | null;
   selectedRoomId: string | null;
   creating: boolean;
@@ -20,8 +19,7 @@ interface BotRosterProps {
   onSelectBot: (botId: string) => void;
   onSelectRoom: (roomId: string) => void;
   onCreateRoom: () => void;
-  onCreateFromTemplate: (tpl: BotTemplate) => void;
-  onToggleGlobalPause: () => void;
+  onCreateBot: () => void;
 }
 
 export const BotRoster: React.FC<BotRosterProps> = ({
@@ -29,7 +27,6 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   digest,
   rooms,
   totalBots,
-  globalPaused,
   selectedBotId,
   selectedRoomId,
   creating,
@@ -40,19 +37,23 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   onSelectBot,
   onSelectRoom,
   onCreateRoom,
-  onCreateFromTemplate,
-  onToggleGlobalPause,
+  onCreateBot,
 }) => {
-  const [menuOpen, setMenuOpen] = useState(false);
-
   const fg = isLight ? 'text-black/90' : 'text-white/90';
   const muted = isLight ? 'text-black/45' : 'text-white/40';
-  const subtle = isLight ? 'text-black/65' : 'text-white/60';
   const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
   const panelBg = isLight ? 'bg-[#f4f4f7]/75' : 'bg-[#0b0b0e]/78';
   const inputBg = isLight ? 'bg-black/[0.04] text-black' : 'bg-white/[0.04] text-white/90';
 
   const needsCount = digest.filter((d) => d.status === 'needs_input').length;
+  const teamPreview = digest.length > 0
+    ? digest.slice(0, 4).map((d) => ({ icon: d.botIcon, seed: d.botId }))
+    : [
+        { icon: 'cat', seed: 't1' },
+        { icon: 'blob', seed: 't2' },
+        { icon: 'star', seed: 't3' },
+        { icon: 'ghost', seed: 't4' },
+      ];
 
   return (
     <aside className={`w-[244px] shrink-0 h-full flex flex-col border-r ${hairline} ${panelBg} relative`}>
@@ -69,10 +70,10 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => setMenuOpen((v) => !v)}
+          onClick={onCreateBot}
           title="New bot"
           className={`w-[30px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors ${
-            menuOpen
+            creating
               ? isLight
                 ? 'bg-black/[0.1] text-black'
                 : 'bg-white/[0.12] text-white'
@@ -83,37 +84,9 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         >
           <Plus size={15} />
         </button>
-
-        {menuOpen && (
-          <div
-            className={`absolute right-3 top-[44px] z-40 w-[216px] rounded-[12px] p-1.5 border shadow-2xl ${
-              isLight
-                ? 'bg-white/95 border-black/10'
-                : 'bg-[#141518]/96 border-white/[0.09]'
-            }`}
-            style={{ backdropFilter: 'blur(18px)' }}
-          >
-            {BOT_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onCreateFromTemplate(tpl);
-                }}
-                className={`w-full text-left px-2.5 py-2 rounded-[8px] transition-colors cursor-pointer ${
-                  isLight ? 'hover:bg-black/[0.05]' : 'hover:bg-white/[0.06]'
-                }`}
-              >
-                <div className={`text-[12px] font-medium ${fg}`}>{tpl.label}</div>
-                <div className={`text-[10.5px] leading-snug mt-0.5 ${muted}`}>{tpl.hint}</div>
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
-      <ScrollArea className="flex-1 min-h-0 px-2 pb-2">
+      <ScrollArea className="flex-1 min-h-0 px-2 pb-14">
         <button
           type="button"
           onClick={onSelectOverview}
@@ -127,7 +100,11 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                 : 'text-white/55 hover:bg-white/[0.04]'
           }`}
         >
-          <BotAvatar icon="cat" size={18} />
+          <div className="w-[24px] h-[24px] shrink-0 grid grid-cols-2 gap-[2px] place-items-center">
+            {teamPreview.map((item, idx) => (
+              <BotAvatar key={idx} icon={item.icon} seed={item.seed} size={10} />
+            ))}
+          </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12.5px] font-medium truncate">overview</span>
@@ -234,20 +211,6 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           })}
         </div>
       </ScrollArea>
-
-      <div className={`px-3.5 py-2.5 border-t ${hairline} flex items-center justify-between text-[11.5px]`}>
-        <span className={subtle}>{globalPaused ? 'All bots paused' : 'Bots active'}</span>
-        <button
-          type="button"
-          onClick={onToggleGlobalPause}
-          className={`flex items-center gap-1 cursor-pointer transition-colors ${
-            isLight ? 'text-black/65 hover:text-black' : 'text-white/55 hover:text-white'
-          }`}
-        >
-          {globalPaused ? <Play size={12} /> : <Pause size={12} />}
-          <span>{globalPaused ? 'Resume' : 'Pause'}</span>
-        </button>
-      </div>
     </aside>
   );
 };

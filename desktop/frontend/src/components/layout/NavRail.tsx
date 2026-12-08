@@ -9,7 +9,7 @@ import {
   MaterialIcon,
 } from '../common/icons';
 import { GitBranch, Sparkles, Blocks } from 'lucide-react';
-import composerMark from '../../assets/logo/composer-mark.svg';
+import orchestratorLogo from '../../assets/logo/app-icons/blue-base.png';
 import { BotAvatar } from '../bots/BotAvatar';
 import type { AgentCardMode } from '../agent-session';
 import { getFaviconUrl, type WebBookmark } from '../agent-session/useWebBookmarks';
@@ -96,14 +96,8 @@ export const NavRail: React.FC<NavRailProps> = ({
 
   const dividerClass = `w-3.5 h-[1px] my-0.5 ${isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`;
 
-  const modeSwitcher = onAppModeChange ? (
-    <div
-      className={`w-[38px] rounded-[18px] py-1.5 px-1 flex flex-col items-center gap-1 backdrop-blur-xl border ${
-        isLight
-          ? 'bg-white/82 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.12)]'
-          : 'bg-[#121215]/78 border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)]'
-      }`}
-    >
+  const switcherButtons = onAppModeChange ? (
+    <>
       <button
         type="button"
         onClick={() => onAppModeChange('agents')}
@@ -112,13 +106,13 @@ export const NavRail: React.FC<NavRailProps> = ({
         aria-label="Agent Mode"
       >
         <img
-          src={composerMark}
-          alt="Agents"
-          width={15}
-          height={15}
-          className={`object-contain transition-opacity ${
-            appMode === 'agents' ? 'opacity-95' : 'opacity-45 hover:opacity-80'
-          } ${isLight ? 'invert' : ''}`}
+          src={orchestratorLogo}
+          alt="Orchestrator Agents"
+          width={18}
+          height={18}
+          className={`object-contain rounded-[5px] transition-opacity ${
+            appMode === 'agents' ? 'opacity-100' : 'opacity-65 hover:opacity-95'
+          }`}
           draggable={false}
         />
       </button>
@@ -131,9 +125,8 @@ export const NavRail: React.FC<NavRailProps> = ({
       >
         <BotAvatar
           icon="cat"
-          size={16}
-          monochrome={appMode !== 'bots'}
-          className={appMode === 'bots' ? '' : 'opacity-65'}
+          size={17}
+          className={appMode === 'bots' ? 'opacity-100' : 'opacity-75 hover:opacity-100'}
         />
         {hasActiveBots && (
           <span
@@ -143,15 +136,35 @@ export const NavRail: React.FC<NavRailProps> = ({
           />
         )}
       </button>
+    </>
+  ) : null;
+
+  const modeSwitcher = switcherButtons ? (
+    <div
+      className={`w-[38px] rounded-[18px] py-1.5 px-1 flex flex-col items-center gap-1 backdrop-blur-xl border ${
+        isLight
+          ? 'bg-white/82 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.12)]'
+          : 'bg-[#121215]/78 border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)]'
+      }`}
+    >
+      {switcherButtons}
     </div>
   ) : null;
 
   if (appMode === 'bots') {
-    return (
-      <div className="fixed left-3 bottom-12 z-40 select-none">
-        {modeSwitcher}
+    return switcherButtons ? (
+      <div className="fixed left-3 bottom-2.5 z-40 select-none">
+        <div
+          className={`h-[34px] rounded-[14px] px-1 flex items-center gap-1 backdrop-blur-xl border ${
+            isLight
+              ? 'bg-white/85 border-black/[0.08] shadow-[0_10px_28px_rgba(0,0,0,0.1)]'
+              : 'bg-[#121215]/85 border-white/[0.08] shadow-[0_10px_28px_rgba(0,0,0,0.5)]'
+          }`}
+        >
+          {switcherButtons}
+        </div>
       </div>
-    );
+    ) : null;
   }
 
   return (

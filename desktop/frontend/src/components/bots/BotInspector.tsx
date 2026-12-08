@@ -58,6 +58,8 @@ interface BotInspectorProps {
   providers: ProviderOption[];
   allowedDrivers: string[];
   onToggleAllowedDriver: (driver: string) => void;
+  globalPaused: boolean;
+  onToggleGlobalPause: () => void;
   usageDrivers: UsageDriverSnapshot[];
   triggers: BotTriggerModel[];
   memoryFile: string;
@@ -87,6 +89,8 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   providers,
   allowedDrivers,
   onToggleAllowedDriver,
+  globalPaused,
+  onToggleGlobalPause,
   usageDrivers,
   triggers,
   memoryFile,
@@ -128,9 +132,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   const panelBg = isLight ? 'bg-[#f4f4f7]/75' : 'bg-[#0b0b0e]/78';
   const inputBg = isLight ? 'bg-black/[0.04] text-black' : 'bg-white/[0.04] text-white/90';
 
+  const enabledProviders = useMemo(() => {
+    if (allowedDrivers.length === 0) return providers;
+    return providers.filter((p) => allowedDrivers.includes(p.driver.toLowerCase()));
+  }, [providers, allowedDrivers]);
+
   const activeProvider = useMemo(
-    () => providers.find((p) => p.driver === draft.driver) ?? providers[0],
-    [providers, draft.driver],
+    () => providers.find((p) => p.driver === draft.driver) ?? enabledProviders[0] ?? providers[0],
+    [providers, enabledProviders, draft.driver],
   );
   const fallbackProvider = useMemo(
     () => providers.find((p) => p.driver === draft.fallbackDriver),
@@ -234,18 +243,33 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
       <div className={`text-[11px] leading-relaxed ${muted}`}>
         Only tracks numeric idle-hour averages while Orchestrator runs (&lt; 20 KB forever). Never records apps, titles, or keystrokes.
       </div>
-      {presence.enabled && presenceSlots.length > 0 && (
-        <div className="pt-1 space-y-1.5">
+      {presence.enabled && (
+        <div className="pt-1 space-y-2">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className={subtle}>
+              right now: {presence.currentScore >= 0.65 ? 'quiet window' : 'active'}
+            </span>
+            <span className={`tabular-nums ${muted}`}>{Math.round(presence.currentScore * 100)}% idle</span>
+          </div>
           <div className="flex flex-col gap-[2px]">
-            {[1, 2, 3, 4, 5, 6, 0].map((day) => (
-              <div key={day} className="flex gap-[2px]">
+            {([
+              [1, 'm'],
+              [2, 't'],
+              [3, 'w'],
+              [4, 't'],
+              [5, 'f'],
+              [6, 's'],
+              [0, 's'],
+            ] as const).map(([day, label]) => (
+              <div key={day} className="flex items-center gap-[2px]">
+                <span className={`w-2.5 text-[8.5px] shrink-0 ${muted}`}>{label}</span>
                 {Array.from({ length: 24 }, (_, hr) => {
                   const score = slotGrid.get(`${day}-${hr}`) ?? 0;
                   const opacity = score <= 0.05 ? 0.06 : Math.min(0.92, 0.15 + score * 0.77);
                   return (
                     <span
                       key={hr}
-                      title={`Idle score ${Math.round(score * 100)}% (${hr}:00)`}
+                      title={`${label.toUpperCase()} ${String(hr).padStart(2, '0')}:00 · ${Math.round(score * 100)}% idle`}
                       className="w-[8px] h-[8px] rounded-[2px]"
                       style={{
                         backgroundColor: isLight
@@ -258,6 +282,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
             ))}
           </div>
+          <div className={`text-[10.5px] leading-snug ${muted}`}>
+            {presence.bestWindows && presence.bestWindows.length > 0
+              ? `quietest windows: ${presence.bestWindows
+                  .slice(0, 3)
+                  .map((w) => `${['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][w.weekday]} ${String(w.hour).padStart(2, '0')}:00`)
+                  .join(', ')}`
+              : 'used by each bot’s smart idle & yield while chatting toggles in routines.'}
+          </div>
           <div className="flex items-center justify-between text-[10.5px]">
             <span className={muted}>{presence.populatedSlots}/168 hours learned</span>
             <button
@@ -265,7 +297,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               onClick={() => void botsApi()?.WipePresenceData?.().then(() => onRefresh())}
               className={`cursor-pointer ${muted} hover:text-white`}
             >
-              Wipe data
+              wipe data
             </button>
           </div>
         </div>
@@ -367,7 +399,21 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   if (!creating && !selectedBot) {
     return (
       <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg} p-5 space-y-6 overflow-y-auto`}>
-        {presenceSection}
+        <div className="flex items-center justify-between text-[12px]">
+          <div>
+            <div className={fg}>bots runtime</div>
+            <div className={`text-[10.5px] ${muted}`}>
+              {globalPaused ? 'all background runs paused' : 'active & watching triggers'}
+            </div>
+          </div>
+          <ToggleSwitch
+            checked={!globalPaused}
+            onChange={() => onToggleGlobalPause()}
+            isLight={isLight}
+          />
+        </div>
+
+        <div className={`pt-4 border-t ${hairline}`}>{presenceSection}</div>
 
         <div className={`pt-4 border-t ${hairline} space-y-2.5 text-[12px]`}>
           <div>
@@ -556,14 +602,16 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   onChange={(e) => onDraftChange((d) => ({ ...d, driver: e.target.value, model: '' }))}
                   className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
                 >
-                  {(providers.length > 0
-                    ? providers
-                    : [
-                        { driver: 'antigravity', label: 'Antigravity', models: [] },
-                        { driver: 'claude', label: 'Claude', models: [] },
-                        { driver: 'opencode', label: 'OpenCode', models: [] },
-                        { driver: 'codex', label: 'Codex', models: [] },
-                      ]
+                  {(enabledProviders.length > 0
+                    ? enabledProviders
+                    : providers.length > 0
+                      ? providers
+                      : [
+                          { driver: 'antigravity', label: 'Antigravity', models: [] },
+                          { driver: 'claude', label: 'Claude', models: [] },
+                          { driver: 'opencode', label: 'OpenCode', models: [] },
+                          { driver: 'codex', label: 'Codex', models: [] },
+                        ]
                   ).map((p) => (
                     <option key={p.driver} value={p.driver} className="bg-[#121215]">
                       {p.label}
