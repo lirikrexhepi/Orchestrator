@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"composer/internal/logger"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 const (
@@ -104,6 +105,44 @@ func (a *App) SetKeepRunningOnClose(enabled bool) (BackgroundSettings, error) {
 func (a *App) keepRunningOnClose() bool {
 	value, err := a.GetUserPreference(keepRunningPref)
 	return err == nil && value == "true"
+}
+
+func (a *App) hasActiveWork() bool {
+	if a.bots != nil && a.bots.HasActiveRuns() {
+		return true
+	}
+	if a.manager != nil {
+		for _, s := range a.manager.Sessions() {
+			if a.manager.TurnInProgress(s.ThreadID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// beforeClose keeps the core resident when the user closes the window while
+// keep_running_on_close is enabled or an agent/bot turn is actively running,
+// preventing live sessions from being killed. Re-launching focuses and shows
+// the existing window instantaneously via SingleInstanceLock.
+func (a *App) beforeClose(ctx context.Context) bool {
+	if bindingsBuild || a.headless || a.forceQuit.Load() || a.updatingForInstall() {
+		return false
+	}
+	if a.keepRunningOnClose() || a.hasActiveWork() {
+		logger.Infof("App", "Hiding window on close; keeping background core and live agents/bots running")
+		runtime.WindowHide(ctx)
+		return true
+	}
+	return false
+}
+
+// QuitApp explicitly shuts down Orchestrator including any background core.
+func (a *App) QuitApp() {
+	a.forceQuit.Store(true)
+	if !a.headless && a.ctx != nil {
+		runtime.Quit(a.ctx)
+	}
 }
 
 func (a *App) handOffToBackground() {

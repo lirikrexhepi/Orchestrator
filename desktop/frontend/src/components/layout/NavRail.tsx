@@ -8,7 +8,7 @@ import {
   Plus,
   MaterialIcon,
 } from '../common/icons';
-import { GitBranch, Sparkles, Blocks } from 'lucide-react';
+import { Bot, GitBranch, Sparkles, Blocks, Layers } from 'lucide-react';
 import type { AgentCardMode } from '../agent-session';
 import { getFaviconUrl, type WebBookmark } from '../agent-session/useWebBookmarks';
 import type { AppUpdateState } from '../sidebar/useAppUpdate';
@@ -16,6 +16,9 @@ import { NavRailUpdateButton } from './NavRailUpdateButton';
 
 export interface NavRailProps {
   activeView: 'home' | 'chat';
+  appMode?: 'agents' | 'bots';
+  onAppModeChange?: (mode: 'agents' | 'bots') => void;
+  hasActiveBots?: boolean;
   onHomeClick: () => void;
   onProjectsClick: () => void;
   onSettingsClick: () => void;
@@ -46,6 +49,9 @@ export interface NavRailProps {
 
 export const NavRail: React.FC<NavRailProps> = ({
   activeView,
+  appMode = 'agents',
+  onAppModeChange,
+  hasActiveBots = false,
   onHomeClick,
   onProjectsClick,
   onSettingsClick,
@@ -90,10 +96,10 @@ export const NavRail: React.FC<NavRailProps> = ({
 
   return (
     <aside
-      className="w-[52px] h-full shrink-0 flex items-start justify-center pl-2 pt-3 select-none z-30"
+      className="w-[52px] h-full shrink-0 flex flex-col items-center justify-between pl-2 pt-3 pb-3 select-none z-30"
     >
       <div
-        className={`w-[38px] max-h-[calc(100vh-24px)] rounded-[18px] py-2 px-1 flex flex-col items-center gap-1 backdrop-blur-xl border overflow-y-auto no-scrollbar ${
+        className={`w-[38px] max-h-[calc(100vh-110px)] rounded-[18px] py-2 px-1 flex flex-col items-center gap-1 backdrop-blur-xl border overflow-y-auto no-scrollbar ${
           isLight
             ? 'bg-white/82 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.12)]'
             : 'bg-[#121215]/78 border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)]'
@@ -287,6 +293,43 @@ export const NavRail: React.FC<NavRailProps> = ({
           )}
         </button>
       </div>
+
+      {/* Bottom-Left Agent ↔ Bot Mode Switcher */}
+      {onAppModeChange && (
+        <div
+          className={`w-[38px] rounded-[18px] py-1.5 px-1 flex flex-col items-center gap-1 backdrop-blur-xl border ${
+            isLight
+              ? 'bg-white/82 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.12)]'
+              : 'bg-[#121215]/78 border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)]'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => onAppModeChange('agents')}
+            className={getIconClass(appMode === 'agents')}
+            title="Agent Mode"
+            aria-label="Agent Mode"
+          >
+            <Layers size={15} strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onAppModeChange('bots')}
+            className={`relative ${getIconClass(appMode === 'bots')}`}
+            title="Bot Mode"
+            aria-label="Bot Mode"
+          >
+            <Bot size={15} strokeWidth={1.8} />
+            {hasActiveBots && (
+              <span
+                className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                  isLight ? 'bg-black/80' : 'bg-white/85 animate-pulse'
+                }`}
+              />
+            )}
+          </button>
+        </div>
+      )}
     </aside>
   );
 };

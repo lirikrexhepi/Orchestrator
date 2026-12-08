@@ -121,6 +121,117 @@ ALTER TABLE activity_daily ADD COLUMN agents INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE activity_daily ADD COLUMN working_ms INTEGER NOT NULL DEFAULT 0;
 `,
 	},
+	{
+		version: 4,
+		name:    "presence_profile_bounded",
+		sql: `
+-- Bounded O(1) presence profile: at most 168 rows (7 weekdays x 24 hours).
+-- Strictly opt-in, 100% local, numeric EMA signals only (< 20 KB forever).
+CREATE TABLE IF NOT EXISTS presence_profile (
+    weekday               INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6),
+    hour                  INTEGER NOT NULL CHECK(hour BETWEEN 0 AND 23),
+    samples               INTEGER NOT NULL DEFAULT 0,
+    pc_online_ema         REAL    NOT NULL DEFAULT 0,
+    user_active_ema       REAL    NOT NULL DEFAULT 0,
+    interactive_agent_ema REAL    NOT NULL DEFAULT 0,
+    bot_agent_ema         REAL    NOT NULL DEFAULT 0,
+    updated_at            DATETIME NOT NULL,
+    PRIMARY KEY (weekday, hour)
+);
+`,
+	},
+	{
+		version: 5,
+		name:    "orchestrator_bots",
+		sql: `
+CREATE TABLE IF NOT EXISTS bots (
+    id                    TEXT PRIMARY KEY,
+    name                  TEXT NOT NULL,
+    description           TEXT NOT NULL DEFAULT '',
+    icon                  TEXT NOT NULL DEFAULT 'bot',
+    system_prompt         TEXT NOT NULL DEFAULT '',
+    kind                  TEXT NOT NULL DEFAULT 'general' CHECK(kind IN ('repo', 'workspace', 'general')),
+    cwd                   TEXT NOT NULL DEFAULT '',
+    driver                TEXT NOT NULL DEFAULT 'antigravity',
+    account               TEXT NOT NULL DEFAULT '',
+    model                 TEXT NOT NULL DEFAULT '',
+    fallback_driver       TEXT NOT NULL DEFAULT '',
+    fallback_model        TEXT NOT NULL DEFAULT '',
+    mcp_servers_json      TEXT NOT NULL DEFAULT '[]',
+    approval_mode         TEXT NOT NULL DEFAULT 'review' CHECK(approval_mode IN ('review', 'auto')),
+    schedule_policy_json  TEXT NOT NULL DEFAULT '{}',
+    max_turns_per_run     INTEGER NOT NULL DEFAULT 25,
+    max_runs_per_hour     INTEGER NOT NULL DEFAULT 6,
+    max_consecutive_fails INTEGER NOT NULL DEFAULT 3,
+    consecutive_fails     INTEGER NOT NULL DEFAULT 0,
+    enabled               INTEGER NOT NULL DEFAULT 1,
+    created_at            DATETIME NOT NULL,
+    updated_at            DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bot_triggers (
+    id              TEXT PRIMARY KEY,
+    bot_id          TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL CHECK(kind IN ('cron', 'interval', 'on_boot', 'quota_reset', 'falacy_board', 'shell_check', 'file_watch', 'smart_idle')),
+    label           TEXT NOT NULL DEFAULT '',
+    config_json     TEXT NOT NULL DEFAULT '{}',
+    last_state_hash TEXT NOT NULL DEFAULT '',
+    last_checked_at DATETIME,
+    next_run_at     DATETIME,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    created_at      DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_bot_triggers_bot ON bot_triggers(bot_id);
+
+CREATE TABLE IF NOT EXISTS bot_runs (
+    id              TEXT PRIMARY KEY,
+    bot_id          TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    origin          TEXT NOT NULL DEFAULT 'person' CHECK(origin IN ('person', 'schedule', 'trigger', 'quota_reset', 'agent_mcp', 'smart_idle')),
+    status          TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'waiting_window', 'waiting_quota', 'running', 'needs_input', 'completed', 'failed', 'cancelled')),
+    outcome         TEXT NOT NULL DEFAULT '',
+    thread_id       TEXT NOT NULL DEFAULT '',
+    worktree_path   TEXT NOT NULL DEFAULT '',
+    branch_name     TEXT NOT NULL DEFAULT '',
+    resume_at       DATETIME,
+    prompt_snapshot TEXT NOT NULL DEFAULT '',
+    summary         TEXT NOT NULL DEFAULT '',
+    needs_input_msg TEXT NOT NULL DEFAULT '',
+    artifacts_json  TEXT NOT NULL DEFAULT '[]',
+    turn_count      INTEGER NOT NULL DEFAULT 0,
+    tokens_used     INTEGER NOT NULL DEFAULT 0,
+    error_text      TEXT NOT NULL DEFAULT '',
+    created_at      DATETIME NOT NULL,
+    started_at      DATETIME,
+    finished_at     DATETIME
+);
+
+CREATE INDEX IF NOT EXISTS idx_bot_runs_bot_created ON bot_runs(bot_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bot_runs_status ON bot_runs(status);
+
+CREATE TABLE IF NOT EXISTS bot_memory (
+    bot_id     TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    key        TEXT NOT NULL,
+    value_json TEXT NOT NULL DEFAULT '{}',
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (bot_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS quota_resume_queue (
+    id          TEXT PRIMARY KEY,
+    target_kind TEXT NOT NULL CHECK(target_kind IN ('bot_run', 'interactive_thread')),
+    target_id   TEXT NOT NULL,
+    driver      TEXT NOT NULL,
+    account     TEXT NOT NULL DEFAULT '',
+    resume_at   DATETIME NOT NULL,
+    prompt      TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'waiting' CHECK(status IN ('waiting', 'resumed', 'cancelled', 'failed')),
+    created_at  DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_quota_resume_waiting ON quota_resume_queue(status, resume_at);
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {

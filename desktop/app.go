@@ -12,6 +12,8 @@ import (
 	"composer/internal/activity"
 	"composer/internal/antigravity"
 	"composer/internal/attachments"
+	"composer/internal/bots"
+	"composer/internal/botsmcp"
 	"composer/internal/browser"
 	"composer/internal/claude"
 	"composer/internal/devserver"
@@ -22,6 +24,7 @@ import (
 	"composer/internal/mcp"
 	"composer/internal/memory"
 	"composer/internal/opencode"
+	"composer/internal/presence"
 	"composer/internal/projects"
 	"composer/internal/provider"
 	"composer/internal/remote"
@@ -107,9 +110,13 @@ type App struct {
 	activityRepo   *sqlite.ActivityRepo
 	prefRepo       *sqlite.PreferenceRepo
 	activity       *activity.Tracker
+	presence       *presence.Tracker
+	bots           *bots.Engine
+	botsMCP        *botsmcp.Server
 	titles          chatTitles
 	appUpdater      *appUpdaterState
 	warmingAgModels atomic.Bool
+	forceQuit       atomic.Bool
 }
 
 func NewApp() *App {
@@ -234,6 +241,7 @@ func NewApp() *App {
 	}
 	app.artifactSrv = newArtifactMediaServer(app)
 	app.secrets = newSecretBroker(app)
+	app.initBots()
 	if activityRepo != nil {
 		app.activity = activity.NewTracker(activityRepo, app.activityThread)
 	}
@@ -309,6 +317,7 @@ func (a *App) startCore(ctx context.Context) {
 			logger.Errorf("App", "Failed to start artifact media server: %v", err)
 		}
 	}
+	a.startBots()
 	traceStartup("artifact server started")
 	a.orchestrator.SetOnSpawn(func(result session.SpawnResult) {
 		if a.sessionService != nil {
@@ -554,6 +563,7 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.stopFeed != nil {
 		a.stopFeed()
 	}
+	a.stopBots()
 	a.manager.StopAll(ctx)
 	a.devservers.StopAll()
 	a.control.Close()

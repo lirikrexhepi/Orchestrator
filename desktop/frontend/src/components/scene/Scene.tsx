@@ -34,6 +34,7 @@ import { domain } from '../../../wailsjs/go/models';
 const SettingsWindow = React.lazy(() => import('../sidebar/SettingsWindow'));
 const SkillsWindow = React.lazy(() => import('../sidebar/SkillsWindow'));
 const McpServersWindow = React.lazy(() => import('../sidebar/McpServersWindow'));
+const BotsView = React.lazy(() => import('../bots/BotsView'));
 
 function dataUrlToFile(dataUrl: string, filename: string): File {
   const normalized = dataUrl.startsWith('data:') ? dataUrl : `data:image/png;base64,${dataUrl}`;
@@ -105,6 +106,8 @@ export const Scene: React.FC<SceneProps> = () => {
   const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';
 
   // Panels & Triggers
+  const [appMode, setAppMode] = useState<'agents' | 'bots'>('agents');
+  const [hasActiveBots, setHasActiveBots] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSkillsOpen, setIsSkillsOpen] = useState(false);
   const [isMcpOpen, setIsMcpOpen] = useState(false);
@@ -142,6 +145,25 @@ export const Scene: React.FC<SceneProps> = () => {
   const activeTask = activeTasks[activeCardIndex] ?? null;
   const activeTaskThreadIdRef = useRef<string | undefined>(activeTask?.threadId);
   activeTaskThreadIdRef.current = activeTask?.threadId;
+
+  // Track active bot runs for the bottom-left Bot Mode indicator dot
+  useEffect(() => {
+    const refreshBotsIndicator = () => {
+      const fn = (window as unknown as { go?: { main?: { App?: { GetBotsOverview?: () => Promise<{ digest?: Array<{ status: string }> }> } } } })?.go?.main?.App?.GetBotsOverview;
+      if (!fn) return;
+      fn()
+        .then((ov) => {
+          const active = Boolean(ov?.digest?.some((d) => d.status === 'running' || d.status === 'needs_input'));
+          setHasActiveBots(active);
+        })
+        .catch(() => {});
+    };
+    refreshBotsIndicator();
+    const off = EventsOn('bots:changed', refreshBotsIndicator);
+    return () => {
+      if (typeof off === 'function') off();
+    };
+  }, []);
 
   // Auto-open split browser pane when an agent opens or interacts with the embedded browser
   useEffect(() => {
@@ -783,7 +805,16 @@ export const Scene: React.FC<SceneProps> = () => {
       {/* Left Floating Navigation Pill */}
       <NavRail
         activeView={activeView}
+        appMode={appMode}
+        onAppModeChange={(nextMode) => {
+          setAppMode(nextMode);
+          if (nextMode === 'bots') {
+            closeArtifact();
+          }
+        }}
+        hasActiveBots={hasActiveBots}
         onHomeClick={() => {
+          setAppMode('agents');
           setDirection(-1);
           setCardMode('chat');
           setActiveView('home');
@@ -801,6 +832,7 @@ export const Scene: React.FC<SceneProps> = () => {
         isLight={isLight}
         cardMode={cardMode}
         onModeSelect={(mode) => {
+          setAppMode('agents');
           handleCardModeChange(mode);
           if (mode === 'chat') {
             if (activeTasks.length > 0) {
@@ -902,7 +934,19 @@ export const Scene: React.FC<SceneProps> = () => {
         {/* View Content */}
         <div className="relative flex-1 w-full h-full overflow-hidden">
           <AnimatePresence mode="wait" custom={direction} initial={false}>
-            {cardMode === 'browser' && (!activeTask || activeView === 'home') ? (
+            {appMode === 'bots' ? (
+              <motion.div
+                key="bots-mode"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                className="relative w-full h-full flex flex-col overflow-hidden"
+              >
+                <Suspense fallback={null}>
+                  <BotsView isLight={isLight} defaultProjectPath={projects.active?.path} />
+                </Suspense>
+              </motion.div>
+            ) : cardMode === 'browser' && (!activeTask || activeView === 'home') ? (
               /* Standalone Browser View (works with 0 chats or from home) */
               <motion.div
                 key="standalone-browser"
@@ -1015,7 +1059,7 @@ export const Scene: React.FC<SceneProps> = () => {
         </div>
 
         {/* Bottom Left Navigation Indicator */}
-        {leftTarget && cardMode !== 'browser' && cardMode !== 'terminal' && (
+        {appMode === 'agents' && leftTarget && cardMode !== 'browser' && cardMode !== 'terminal' && (
           <button
             type="button"
             onClick={leftTarget.onClick}
@@ -1066,7 +1110,8 @@ export const Scene: React.FC<SceneProps> = () => {
         )}
 
         {/* Bottom Right Navigation Indicator */}
-        {rightTarget &&
+        {appMode === 'agents' &&
+          rightTarget &&
           cardMode !== 'browser' &&
           cardMode !== 'terminal' &&
           !(activeView === 'chat' && cardMode === 'chat' && Boolean(artifactTarget)) && (
@@ -1120,7 +1165,7 @@ export const Scene: React.FC<SceneProps> = () => {
         )}
 
         {/* Floating Bottom Liquid Glass Input (Home and Chat, or Split Browser left pane) */}
-        {(cardMode !== 'browser' || (activeView === 'chat' && isBrowserSplit)) && cardMode !== 'terminal' && !isSubagentViewOpen && (
+        {appMode === 'agents' && (cardMode !== 'browser' || (activeView === 'chat' && isBrowserSplit)) && cardMode !== 'terminal' && !isSubagentViewOpen && (
           <div
             className="absolute bottom-6 left-1/2 -translate-x-1/2 w-full max-w-[640px] px-4 z-40 pointer-events-auto"
             style={
@@ -1214,8 +1259,8 @@ export const Scene: React.FC<SceneProps> = () => {
         </Suspense>
       )}
 
-      {/* Fallback Artifact Drawer only when not in chat view (e.g. Home / Skills) */}
-      {activeView !== 'chat' && <ArtifactViewer />}
+      {/* Fallback Artifact Drawer only when not in docked chat split view */}
+      {(appMode === 'bots' || activeView !== 'chat') && <ArtifactViewer />}
     </div>
   );
 };
