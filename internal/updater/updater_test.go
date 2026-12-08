@@ -124,6 +124,10 @@ func TestRejectsUntrustedHost(t *testing.T) {
 func TestDevBuildDoesNotFlagAutoUpdate(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/latest.json" {
+			http.NotFound(w, r)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(Manifest{
 			Version: "1.2.0",
 			Platforms: map[string]PlatformAsset{
@@ -136,6 +140,7 @@ func TestDevBuildDoesNotFlagAutoUpdate(t *testing.T) {
 	client := &Client{
 		CurrentVersion:     "dev",
 		ManifestURL:        srv.URL + "/latest.json",
+		ReleasesAPIURL:     srv.URL + "/api/releases/latest",
 		Platform:           "windows-amd64",
 		AllowInsecureLocal: true,
 	}
