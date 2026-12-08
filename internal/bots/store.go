@@ -23,21 +23,30 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	if bot.MCPServers == nil {
 		bot.MCPServers = []string{}
 	}
+	if bot.AllowedSecrets == nil {
+		bot.AllowedSecrets = []string{}
+	}
 	mcpJSON, _ := json.Marshal(bot.MCPServers)
+	secretsJSON, _ := json.Marshal(bot.AllowedSecrets)
 	schedJSON, _ := json.Marshal(bot.Schedule)
 	enabledInt := 0
 	if bot.Enabled {
 		enabledInt = 1
 	}
+	allowBrowserInt := 0
+	if bot.AllowBrowser {
+		allowBrowserInt = 1
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO bots (
 			id, name, description, icon, system_prompt, kind, cwd,
 			driver, account, model, fallback_driver, fallback_model,
-			session_id, session_driver,
+			session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
+			allow_browser, allowed_secrets_json,
 			mcp_servers_json, approval_mode, schedule_policy_json,
 			max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 			consecutive_fails, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -52,6 +61,11 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 			fallback_model = excluded.fallback_model,
 			session_id = excluded.session_id,
 			session_driver = excluded.session_driver,
+			session_tokens = excluded.session_tokens,
+			compaction_threshold = excluded.compaction_threshold,
+			compaction_summary = excluded.compaction_summary,
+			allow_browser = excluded.allow_browser,
+			allowed_secrets_json = excluded.allowed_secrets_json,
 			mcp_servers_json = excluded.mcp_servers_json,
 			approval_mode = excluded.approval_mode,
 			schedule_policy_json = excluded.schedule_policy_json,
@@ -64,7 +78,8 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	`,
 		bot.ID, bot.Name, bot.Description, bot.Icon, bot.SystemPrompt, string(bot.Kind), bot.Cwd,
 		bot.Driver, bot.Account, bot.Model, bot.FallbackDriver, bot.FallbackModel,
-		bot.SessionID, bot.SessionDriver,
+		bot.SessionID, bot.SessionDriver, bot.SessionTokens, bot.CompactionThreshold, bot.CompactionSummary,
+		allowBrowserInt, string(secretsJSON),
 		string(mcpJSON), string(bot.ApprovalMode), string(schedJSON),
 		bot.MaxTurnsPerRun, bot.MaxRunsPerHour, bot.MaxConsecutiveFails,
 		bot.ConsecutiveFails, enabledInt, bot.CreatedAt.UTC(), bot.UpdatedAt.UTC(),
@@ -79,7 +94,8 @@ func (s *Store) GetBot(ctx context.Context, id string) (Bot, bool, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, name, description, icon, system_prompt, kind, cwd,
 		       driver, account, model, fallback_driver, fallback_model,
-		       session_id, session_driver,
+		       session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
+		       allow_browser, allowed_secrets_json,
 		       mcp_servers_json, approval_mode, schedule_policy_json,
 		       max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 		       consecutive_fails, enabled, created_at, updated_at
@@ -101,7 +117,8 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, description, icon, system_prompt, kind, cwd,
 		       driver, account, model, fallback_driver, fallback_model,
-		       session_id, session_driver,
+		       session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
+		       allow_browser, allowed_secrets_json,
 		       mcp_servers_json, approval_mode, schedule_policy_json,
 		       max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 		       consecutive_fails, enabled, created_at, updated_at
@@ -128,6 +145,140 @@ func (s *Store) UpdateBotSession(ctx context.Context, botID, sessionID, driver s
 	_, err := s.db.ExecContext(ctx, `UPDATE bots SET session_id = ?, session_driver = ?, updated_at = ? WHERE id = ?`,
 		sessionID, driver, now.UTC(), botID)
 	return err
+}
+
+func (s *Store) UpdateBotSessionState(ctx context.Context, botID, sessionID, driver string, sessionTokens int64, compactionSummary string, now time.Time) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE bots
+		SET session_id = ?, session_driver = ?, session_tokens = ?, compaction_summary = ?, updated_at = ?
+		WHERE id = ?`,
+		sessionID, driver, sessionTokens, compactionSummary, now.UTC(), botID)
+	return err
+}
+
+// --- Multi-Bot Rooms ---
+
+func (s *Store) SaveRoom(ctx context.Context, room BotRoom) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("bot store unavailable")
+	}
+	if room.MemberBotIDs == nil {
+		room.MemberBotIDs = []string{}
+	}
+	membersJSON, _ := json.Marshal(room.MemberBotIDs)
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO bot_rooms (id, name, description, member_bot_ids_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name = excluded.name,
+			description = excluded.description,
+			member_bot_ids_json = excluded.member_bot_ids_json,
+			updated_at = excluded.updated_at`,
+		room.ID, room.Name, room.Description, string(membersJSON), room.CreatedAt.UTC(), room.UpdatedAt.UTC(),
+	)
+	return err
+}
+
+func (s *Store) GetRoom(ctx context.Context, id string) (BotRoom, bool, error) {
+	if s == nil || s.db == nil {
+		return BotRoom{}, false, nil
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, name, description, member_bot_ids_json, created_at, updated_at
+		FROM bot_rooms WHERE id = ?`, id)
+	var r BotRoom
+	var membersJSON string
+	if err := row.Scan(&r.ID, &r.Name, &r.Description, &membersJSON, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err == sql.ErrNoRows {
+			return BotRoom{}, false, nil
+		}
+		return BotRoom{}, false, err
+	}
+	r.MemberBotIDs = make([]string, 0)
+	_ = json.Unmarshal([]byte(membersJSON), &r.MemberBotIDs)
+	if r.MemberBotIDs == nil {
+		r.MemberBotIDs = make([]string, 0)
+	}
+	return r, true, nil
+}
+
+func (s *Store) ListRooms(ctx context.Context) ([]BotRoom, error) {
+	if s == nil || s.db == nil {
+		return []BotRoom{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, name, description, member_bot_ids_json, created_at, updated_at
+		FROM bot_rooms ORDER BY updated_at DESC`)
+	if err != nil {
+		return []BotRoom{}, err
+	}
+	defer rows.Close()
+	out := make([]BotRoom, 0)
+	for rows.Next() {
+		var r BotRoom
+		var membersJSON string
+		if err := rows.Scan(&r.ID, &r.Name, &r.Description, &membersJSON, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return []BotRoom{}, err
+		}
+		r.MemberBotIDs = make([]string, 0)
+		_ = json.Unmarshal([]byte(membersJSON), &r.MemberBotIDs)
+		if r.MemberBotIDs == nil {
+			r.MemberBotIDs = make([]string, 0)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteRoom(ctx context.Context, id string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM bot_rooms WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) AppendRoomMessage(ctx context.Context, msg BotRoomMessage) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("bot store unavailable")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO bot_room_messages (id, room_id, sender_kind, sender_id, sender_name, text, run_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		msg.ID, msg.RoomID, msg.SenderKind, msg.SenderID, msg.SenderName, msg.Text, msg.RunID, msg.CreatedAt.UTC(),
+	)
+	return err
+}
+
+func (s *Store) ListRoomMessages(ctx context.Context, roomID string, limit int) ([]BotRoomMessage, error) {
+	if s == nil || s.db == nil {
+		return []BotRoomMessage{}, nil
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, room_id, sender_kind, sender_id, sender_name, text, run_id, created_at
+		FROM (
+			SELECT id, room_id, sender_kind, sender_id, sender_name, text, run_id, created_at
+			FROM bot_room_messages WHERE room_id = ? ORDER BY created_at DESC LIMIT ?
+		) ORDER BY created_at ASC`, roomID, limit)
+	if err != nil {
+		return []BotRoomMessage{}, err
+	}
+	defer rows.Close()
+	out := make([]BotRoomMessage, 0)
+	for rows.Next() {
+		var m BotRoomMessage
+		if err := rows.Scan(&m.ID, &m.RoomID, &m.SenderKind, &m.SenderID, &m.SenderName, &m.Text, &m.RunID, &m.CreatedAt); err != nil {
+			return []BotRoomMessage{}, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) DeleteBot(ctx context.Context, id string) error {
@@ -466,12 +617,13 @@ type rowScanner interface {
 
 func scanBot(r rowScanner) (Bot, error) {
 	var b Bot
-	var kind, approval, mcpJSON, schedJSON string
-	var enabled int
+	var kind, approval, secretsJSON, mcpJSON, schedJSON string
+	var enabled, allowBrowser int
 	if err := r.Scan(
 		&b.ID, &b.Name, &b.Description, &b.Icon, &b.SystemPrompt, &kind, &b.Cwd,
 		&b.Driver, &b.Account, &b.Model, &b.FallbackDriver, &b.FallbackModel,
-		&b.SessionID, &b.SessionDriver,
+		&b.SessionID, &b.SessionDriver, &b.SessionTokens, &b.CompactionThreshold, &b.CompactionSummary,
+		&allowBrowser, &secretsJSON,
 		&mcpJSON, &approval, &schedJSON,
 		&b.MaxTurnsPerRun, &b.MaxRunsPerHour, &b.MaxConsecutiveFails,
 		&b.ConsecutiveFails, &enabled, &b.CreatedAt, &b.UpdatedAt,
@@ -481,7 +633,16 @@ func scanBot(r rowScanner) (Bot, error) {
 	b.Kind = BotKind(kind)
 	b.ApprovalMode = ApprovalMode(approval)
 	b.Enabled = enabled != 0
+	b.AllowBrowser = allowBrowser != 0
+	if b.CompactionThreshold <= 0 {
+		b.CompactionThreshold = 120000
+	}
 	b.Schedule = DefaultSchedulePolicy()
+	b.AllowedSecrets = make([]string, 0)
+	_ = json.Unmarshal([]byte(secretsJSON), &b.AllowedSecrets)
+	if b.AllowedSecrets == nil {
+		b.AllowedSecrets = make([]string, 0)
+	}
 	b.MCPServers = make([]string, 0)
 	_ = json.Unmarshal([]byte(mcpJSON), &b.MCPServers)
 	if b.MCPServers == nil {

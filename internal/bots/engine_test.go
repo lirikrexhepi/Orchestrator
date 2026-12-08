@@ -747,3 +747,184 @@ func TestEngine_TranscriptSecretRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestEngine_AutoCompactionRotatesSession(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "compact.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	var mu sync.Mutex
+	var calls []string
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			mu.Lock()
+			calls = append(calls, req.Prompt)
+			mu.Unlock()
+			if strings.Contains(req.Prompt, "Context compaction pass") {
+				return RunResult{Summary: "- Active goal: watch PRs\n- Key file: store.go"}
+			}
+			return RunResult{
+				ThreadID:   "bot-" + req.RunID,
+				SessionID:  "sess-big-1",
+				Summary:    "worked hard",
+				TokensUsed: 5000,
+			}
+		},
+	}
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:                "Long Lived Bot",
+		Kind:                KindWorkspace,
+		Driver:              "claude",
+		SystemPrompt:        "work",
+		CompactionThreshold: 4000,
+		Enabled:             true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	if _, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "do task"); err != nil {
+		t.Fatalf("trigger: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for eng.HasActiveRuns() && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	updated, ok, _ := eng.GetBot(ctx, bot.ID)
+	if !ok {
+		t.Fatal("bot not found")
+	}
+	if updated.SessionID != "" || updated.SessionTokens != 0 {
+		t.Fatalf("expected session to rotate after compaction, got sessionId=%q tokens=%d", updated.SessionID, updated.SessionTokens)
+	}
+	if !strings.Contains(updated.CompactionSummary, "Active goal: watch PRs") {
+		t.Fatalf("expected compaction summary to be persisted, got %q", updated.CompactionSummary)
+	}
+}
+
+func TestEngine_SecretInjectionAndBrowserGate(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sec.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	vault := NewSecretVault(filepath.Join(t.TempDir(), "secrets.json"))
+	_ = vault.Set("ALLOWED_KEY", "val-allowed-1234")
+	_ = vault.Set("FORBIDDEN_KEY", "val-forbidden-9999")
+
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Vault:    vault,
+	})
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:           "Browser Secret Bot",
+		Kind:           KindWorkspace,
+		AllowBrowser:   true,
+		AllowedSecrets: []string{"ALLOWED_KEY"},
+		Enabled:        true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+	noBrowserBot, _ := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:         "No Browser Bot",
+		Kind:         KindGeneral,
+		AllowBrowser: false,
+		Enabled:      true,
+	})
+
+	eng.registerThreadBot("bot-t1", bot.ID)
+	eng.registerThreadBot("bot-t2", noBrowserBot.ID)
+
+	if ok, _ := eng.AllowBrowserForThread("bot-t1"); !ok {
+		t.Fatal("expected bot-t1 to be allowed browser access")
+	}
+	if ok, _ := eng.AllowBrowserForThread("bot-t2"); ok {
+		t.Fatal("expected bot-t2 to be denied browser access")
+	}
+
+	resolved, err := eng.ResolveBrowserTextForThread("bot-t1", "Bearer {{SECRET:ALLOWED_KEY}}")
+	if err != nil || resolved != "Bearer val-allowed-1234" {
+		t.Fatalf("expected allowed secret placeholder to resolve, got %q err=%v", resolved, err)
+	}
+	if _, err := eng.ResolveBrowserTextForThread("bot-t1", "{{SECRET:FORBIDDEN_KEY}}"); err == nil {
+		t.Fatal("expected unauthorized secret placeholder to fail")
+	}
+
+	// Test ExecWithBotSecrets injects ALLOWED_KEY and scrubs its value from stdout.
+	out, exitCode, err := eng.ExecWithBotSecrets(ctx, bot.ID, "echo $env:ALLOWED_KEY $env:FORBIDDEN_KEY", "")
+	if err != nil || exitCode != 0 {
+		t.Fatalf("exec with secrets failed: exit=%d err=%v out=%q", exitCode, err, out)
+	}
+	if strings.Contains(out, "val-allowed-1234") || strings.Contains(out, "val-forbidden-9999") {
+		t.Fatalf("secret leaked in stdout: %q", out)
+	}
+	if !strings.Contains(out, "[REDACTED:ALLOWED_KEY]") {
+		t.Fatalf("expected injected ALLOWED_KEY to be present and redacted, got %q", out)
+	}
+}
+
+func TestEngine_MultiBotRoomAndHandoff(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "rooms.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			if req.Bot.Name == "Nova" {
+				return RunResult{Summary: "Research complete. @Rivet please implement the fix."}
+			}
+			return RunResult{Summary: "Fix implemented and verified."}
+		},
+	}
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	ctx := context.Background()
+	nova, _ := eng.CreateOrUpdateBot(ctx, Bot{Name: "Nova", Kind: KindGeneral, Enabled: true})
+	rivet, _ := eng.CreateOrUpdateBot(ctx, Bot{Name: "Rivet", Kind: KindGeneral, Enabled: true})
+
+	room, err := eng.CreateOrUpdateRoom(ctx, BotRoom{
+		Name:         "Core Team",
+		MemberBotIDs: []string{nova.ID, rivet.ID},
+	})
+	if err != nil {
+		t.Fatalf("create room: %v", err)
+	}
+
+	if _, err := eng.PostRoomMessage(ctx, room.ID, "@Nova look into the bug"); err != nil {
+		t.Fatalf("post room msg: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	var msgs []BotRoomMessage
+	for time.Now().Before(deadline) {
+		msgs, _ = eng.ListRoomMessages(ctx, room.ID, 20)
+		if len(msgs) >= 3 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if len(msgs) != 3 {
+		t.Fatalf("expected 3 room messages (person + Nova + handoff to Rivet), got %d: %+v", len(msgs), msgs)
+	}
+	if msgs[1].SenderName != "Nova" || msgs[2].SenderName != "Rivet" {
+		t.Fatalf("expected Nova -> Rivet handoff order, got %s -> %s", msgs[1].SenderName, msgs[2].SenderName)
+	}
+}

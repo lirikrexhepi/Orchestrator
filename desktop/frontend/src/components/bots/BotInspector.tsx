@@ -4,6 +4,7 @@ import { ScrollArea } from '../common/ScrollArea';
 import {
   BotMemoryEntryModel,
   BotModel,
+  BotRoomModel,
   BotTriggerModel,
   PresenceSlotModel,
   PresenceStatusModel,
@@ -46,6 +47,13 @@ interface BotInspectorProps {
   selectedBot: BotModel | null;
   draft: BotModel;
   onDraftChange: React.Dispatch<React.SetStateAction<BotModel>>;
+  allBots: BotModel[];
+  selectedRoom: BotRoomModel | null;
+  creatingRoom: boolean;
+  roomDraft: BotRoomModel;
+  onRoomDraftChange: React.Dispatch<React.SetStateAction<BotRoomModel>>;
+  onSaveRoom: () => void;
+  onDeleteRoom: (id: string) => void;
   providers: ProviderOption[];
   usageDrivers: UsageDriverSnapshot[];
   triggers: BotTriggerModel[];
@@ -66,6 +74,13 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   selectedBot,
   draft,
   onDraftChange,
+  allBots,
+  selectedRoom,
+  creatingRoom,
+  roomDraft,
+  onRoomDraftChange,
+  onSaveRoom,
+  onDeleteRoom,
   providers,
   usageDrivers,
   triggers,
@@ -94,6 +109,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   const [secretName, setSecretName] = useState('FALACY_API_KEY');
   const [secretValue, setSecretValue] = useState('');
   const [addingSecret, setAddingSecret] = useState(false);
+  const [compacting, setCompacting] = useState(false);
 
   React.useEffect(() => {
     setMemDraft(memoryFile);
@@ -251,6 +267,97 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
       )}
     </div>
   );
+
+  // Multi-Bot Room Inspector Mode
+  if (creatingRoom || selectedRoom) {
+    const toggleMember = (botId: string) => {
+      onRoomDraftChange((prev) => {
+        const has = prev.memberBotIds.includes(botId);
+        return {
+          ...prev,
+          memberBotIds: has
+            ? prev.memberBotIds.filter((id) => id !== botId)
+            : [...prev.memberBotIds, botId],
+        };
+      });
+    };
+
+    return (
+      <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
+        <div className={`px-5 pt-5 pb-3 border-b ${hairline}`}>
+          <div className={`text-[13.5px] font-medium ${fg}`}>
+            {creatingRoom ? 'New Room' : selectedRoom?.name || 'Room'}
+          </div>
+          <div className={`text-[11px] mt-0.5 ${muted}`}>
+            Shared multi-bot thread with @mention routing &amp; handoffs
+          </div>
+        </div>
+        <ScrollArea className="flex-1 min-h-0 px-5 py-4">
+          <div className="space-y-4 text-[12px]">
+            <div>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Room name</label>
+              <input
+                type="text"
+                value={roomDraft.name}
+                onChange={(e) => onRoomDraftChange((r) => ({ ...r, name: e.target.value }))}
+                placeholder="Core Team"
+                className={`w-full h-[30px] px-2.5 rounded-[8px] outline-none ${inputBg}`}
+              />
+            </div>
+            <div>
+              <label className={`block mb-1.5 text-[11px] ${muted}`}>Member bots</label>
+              {allBots.length === 0 ? (
+                <div className={`text-[11.5px] ${muted}`}>Create at least one bot first.</div>
+              ) : (
+                <div className="space-y-1.5">
+                  {allBots.map((b) => {
+                    const checked = roomDraft.memberBotIds.includes(b.id);
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => toggleMember(b.id)}
+                        className="w-full flex items-center justify-between py-1 text-left cursor-pointer"
+                      >
+                        <span className={checked ? `${fg} font-medium` : muted}>{b.name}</span>
+                        <span className={`text-[11px] ${checked ? fg : muted}`}>
+                          {checked ? 'In room' : 'Add'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </ScrollArea>
+        <div className={`px-5 py-3 border-t ${hairline} flex items-center justify-between gap-2`}>
+          {!creatingRoom && selectedRoom ? (
+            <button
+              type="button"
+              onClick={() => onDeleteRoom(selectedRoom.id)}
+              className={`h-[30px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] cursor-pointer ${muted} hover:text-white`}
+            >
+              <Trash2 size={13} />
+              <span>Delete</span>
+            </button>
+          ) : (
+            <span />
+          )}
+          <button
+            type="button"
+            disabled={saving || !roomDraft.name.trim()}
+            onClick={onSaveRoom}
+            className={`h-[30px] px-4 rounded-[8px] text-[12px] font-medium cursor-pointer transition-opacity disabled:opacity-50 ${
+              isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
+            }`}
+          >
+            {saving ? 'Saving…' : creatingRoom ? 'Create' : 'Save'}
+          </button>
+        </div>
+      </aside>
+    );
+  }
 
   if (!creating && !selectedBot) {
     return (
@@ -813,6 +920,57 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             <div className={`text-[11px] leading-relaxed ${muted}`}>
               Repo bots run in an isolated git worktree under <code className="font-mono">bots/{draft.id || '…'}</code>. Changes stay on a bot branch until you merge or discard.
             </div>
+
+            <div className={`pt-3 border-t ${hairline} space-y-3`}>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className={fg}>Allow Orchestrator Browser</div>
+                  <div className={`text-[10.5px] ${muted}`}>Let this bot open &amp; control the native browser</div>
+                </div>
+                <ToggleSwitch
+                  checked={Boolean(draft.allowBrowser)}
+                  onChange={(v) => onDraftChange((d) => ({ ...d, allowBrowser: v }))}
+                  isLight={isLight}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className={fg}>Allowed vault secrets</div>
+                <div className={`text-[10.5px] leading-snug ${muted}`}>
+                  Injected blindly via env vars or <code className="font-mono">{'{{SECRET:NAME}}'}</code> — raw values are never shown to the model.
+                </div>
+                {secretNames.length === 0 ? (
+                  <div className={`text-[11px] ${muted}`}>Add keys in Overview → Bot secret vault first.</div>
+                ) : (
+                  <div className="space-y-1 pt-0.5">
+                    {secretNames.map((name) => {
+                      const allowed = (draft.allowedSecrets || []).includes(name);
+                      return (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() =>
+                            onDraftChange((d) => {
+                              const cur = d.allowedSecrets || [];
+                              return {
+                                ...d,
+                                allowedSecrets: allowed ? cur.filter((s) => s !== name) : [...cur, name],
+                              };
+                            })
+                          }
+                          className="w-full flex items-center justify-between py-1 text-left cursor-pointer"
+                        >
+                          <span className={`font-mono text-[11px] ${allowed ? fg : muted}`}>{name}</span>
+                          <span className={`text-[11px] ${allowed ? `${fg} font-medium` : muted}`}>
+                            {allowed ? 'Allowed' : 'Off'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -820,22 +978,46 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           <div className="space-y-4 text-[12px]">
             {selectedBot && !creating && (
               <div className="space-y-2">
-                {selectedBot.sessionId && (
-                  <div className="flex items-center justify-between gap-2 pb-1">
-                    <span className={`text-[11px] truncate ${muted}`}>
-                      Continuous thread ({selectedBot.sessionDriver || selectedBot.driver})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void botsApi()
-                          ?.ResetBotSession?.(selectedBot.id)
-                          .then(() => onRefresh())
-                      }
-                      className={`text-[11px] font-medium cursor-pointer shrink-0 ${fg} hover:opacity-75`}
-                    >
-                      Reset thread
-                    </button>
+                {selectedBot.kind !== 'repo' && (
+                  <div className="space-y-1.5 pb-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-[11px] truncate ${muted}`}>
+                        {selectedBot.sessionId
+                          ? `Context: ${Math.round((selectedBot.sessionTokens || 0) / 1000)}k / ${Math.round((selectedBot.compactionThreshold || 120000) / 1000)}k tokens`
+                          : 'No active thread yet'}
+                      </span>
+                      {selectedBot.sessionId && (
+                        <div className="flex items-center gap-3 shrink-0 text-[11px]">
+                          <button
+                            type="button"
+                            disabled={compacting}
+                            onClick={() => {
+                              setCompacting(true);
+                              void botsApi()
+                                ?.CompactBotSession?.(selectedBot.id)
+                                .finally(() => {
+                                  setCompacting(false);
+                                  onRefresh();
+                                });
+                            }}
+                            className={`font-medium cursor-pointer disabled:opacity-40 ${fg} hover:opacity-75`}
+                          >
+                            {compacting ? 'Compacting…' : 'Compact now'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void botsApi()
+                                ?.ResetBotSession?.(selectedBot.id)
+                                .then(() => onRefresh())
+                            }
+                            className={`cursor-pointer ${muted} hover:text-white`}
+                          >
+                            Reset
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
                 <div className="flex items-center justify-between">

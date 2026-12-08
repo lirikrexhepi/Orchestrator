@@ -23,6 +23,11 @@ export interface BotModel {
   fallbackModel: string;
   sessionId?: string;
   sessionDriver?: string;
+  sessionTokens?: number;
+  compactionThreshold?: number;
+  compactionSummary?: string;
+  allowBrowser?: boolean;
+  allowedSecrets?: string[];
   mcpServers: string[];
   approvalMode: 'review' | 'auto';
   schedule: BotSchedulePolicy;
@@ -139,11 +144,32 @@ export interface QuotaResumeItem {
   status: string;
 }
 
+export interface BotRoomModel {
+  id: string;
+  name: string;
+  description: string;
+  memberBotIds: string[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface BotRoomMessageModel {
+  id: string;
+  roomId: string;
+  senderKind: 'person' | 'bot' | 'system';
+  senderId: string;
+  senderName: string;
+  text: string;
+  runId?: string;
+  createdAt: string;
+}
+
 export interface BotsOverviewModel {
   globalPaused: boolean;
   bots: BotModel[];
   digest: BotDigestRow[];
   quotaQueue: QuotaResumeItem[];
+  rooms: BotRoomModel[];
 }
 
 export interface PresenceSlotModel {
@@ -181,6 +207,12 @@ export interface UsageDriverSnapshot {
 export interface BotsBindings {
   GetBotsOverview?: () => Promise<BotsOverviewModel>;
   ResetBotSession?: (botId: string) => Promise<void>;
+  CompactBotSession?: (botId: string) => Promise<string>;
+  ListBotRooms?: () => Promise<BotRoomModel[]>;
+  SaveBotRoom?: (room: BotRoomModel) => Promise<BotRoomModel>;
+  DeleteBotRoom?: (id: string) => Promise<void>;
+  ListBotRoomMessages?: (roomId: string, limit: number) => Promise<BotRoomMessageModel[]>;
+  PostBotRoomMessage?: (roomId: string, text: string) => Promise<BotRoomMessageModel>;
   SaveBot?: (bot: BotModel) => Promise<BotModel>;
   DeleteBot?: (id: string) => Promise<void>;
   SetBotEnabled?: (id: string, enabled: boolean) => Promise<BotModel>;
@@ -226,10 +258,20 @@ export function normalizeBotsOverview(raw: Partial<BotsOverviewModel> | null | u
       ? raw.bots.map((b) => ({
           ...b,
           mcpServers: Array.isArray(b.mcpServers) ? b.mcpServers : [],
+          allowedSecrets: Array.isArray(b.allowedSecrets) ? b.allowedSecrets : [],
+          allowBrowser: Boolean(b.allowBrowser),
+          sessionTokens: typeof b.sessionTokens === 'number' ? b.sessionTokens : 0,
+          compactionThreshold: typeof b.compactionThreshold === 'number' && b.compactionThreshold > 0 ? b.compactionThreshold : 120000,
         }))
       : [],
     digest: Array.isArray(raw?.digest) ? raw.digest : [],
     quotaQueue: Array.isArray(raw?.quotaQueue) ? raw.quotaQueue : [],
+    rooms: Array.isArray(raw?.rooms)
+      ? raw.rooms.map((r) => ({
+          ...r,
+          memberBotIds: Array.isArray(r.memberBotIds) ? r.memberBotIds : [],
+        }))
+      : [],
   };
 }
 

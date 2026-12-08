@@ -240,6 +240,39 @@ ALTER TABLE bots ADD COLUMN session_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE bots ADD COLUMN session_driver TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		version: 7,
+		name:    "orchestrator_bots_flagship",
+		sql: `
+ALTER TABLE bots ADD COLUMN allow_browser INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bots ADD COLUMN allowed_secrets_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE bots ADD COLUMN session_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bots ADD COLUMN compaction_threshold INTEGER NOT NULL DEFAULT 120000;
+ALTER TABLE bots ADD COLUMN compaction_summary TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS bot_rooms (
+    id                  TEXT PRIMARY KEY,
+    name                TEXT NOT NULL,
+    description         TEXT NOT NULL DEFAULT '',
+    member_bot_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at          DATETIME NOT NULL,
+    updated_at          DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bot_room_messages (
+    id          TEXT PRIMARY KEY,
+    room_id     TEXT NOT NULL REFERENCES bot_rooms(id) ON DELETE CASCADE,
+    sender_kind TEXT NOT NULL CHECK(sender_kind IN ('person', 'bot', 'system')),
+    sender_id   TEXT NOT NULL DEFAULT '',
+    sender_name TEXT NOT NULL DEFAULT '',
+    text        TEXT NOT NULL DEFAULT '',
+    run_id      TEXT NOT NULL DEFAULT '',
+    created_at  DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_bot_room_messages_room ON bot_room_messages(room_id, created_at ASC);
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {

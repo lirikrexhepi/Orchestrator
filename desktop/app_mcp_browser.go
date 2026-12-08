@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"composer/internal/browser"
@@ -16,6 +17,20 @@ func (b *appMCPBackend) ensureBrowser() (*browser.Manager, error) {
 	return b.app.browsers, nil
 }
 
+func (b *appMCPBackend) checkBotBrowserPermission(threadID string) error {
+	if !strings.HasPrefix(threadID, "bot-") {
+		return nil
+	}
+	if b.app == nil || b.app.bots == nil {
+		return fmt.Errorf("browser access is disabled for bot threads")
+	}
+	allowed, reason := b.app.bots.AllowBrowserForThread(threadID)
+	if !allowed {
+		return fmt.Errorf("%s", reason)
+	}
+	return nil
+}
+
 func (b *appMCPBackend) emitBrowserTabOpened(threadID string, info browser.SessionInfo) {
 	if b.app == nil {
 		return
@@ -27,6 +42,9 @@ func (b *appMCPBackend) emitBrowserTabOpened(threadID string, info browser.Sessi
 }
 
 func (b *appMCPBackend) resolveTab(threadID, tabID string) (*browser.Manager, string, error) {
+	if err := b.checkBotBrowserPermission(threadID); err != nil {
+		return nil, "", err
+	}
 	mgr, err := b.ensureBrowser()
 	if err != nil {
 		return nil, "", err
@@ -39,6 +57,9 @@ func (b *appMCPBackend) resolveTab(threadID, tabID string) (*browser.Manager, st
 }
 
 func (b *appMCPBackend) BrowserOpen(ctx context.Context, threadID, url string, width, height int) (browser.SessionInfo, error) {
+	if err := b.checkBotBrowserPermission(threadID); err != nil {
+		return browser.SessionInfo{}, err
+	}
 	mgr, err := b.ensureBrowser()
 	if err != nil {
 		return browser.SessionInfo{}, err
@@ -184,6 +205,13 @@ func (b *appMCPBackend) BrowserType(ctx context.Context, threadID, tabID, text, 
 	mgr, id, err := b.resolveTab(threadID, tabID)
 	if err != nil {
 		return nil, err
+	}
+	if strings.HasPrefix(threadID, "bot-") && b.app != nil && b.app.bots != nil {
+		resolved, err := b.app.bots.ResolveBrowserTextForThread(threadID, text)
+		if err != nil {
+			return nil, err
+		}
+		text = resolved
 	}
 	typeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

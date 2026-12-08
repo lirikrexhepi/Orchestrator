@@ -256,6 +256,22 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 			req.Bot.Name, req.Cwd, req.MemoryPath,
 		))
 	}
+	if req.Bot.AllowBrowser {
+		promptParts = append(promptParts,
+			"Browser access is enabled for this bot: you may use the Orchestrator browser_* tools to inspect pages and interact with web apps.",
+		)
+	}
+	if len(req.Bot.AllowedSecrets) > 0 {
+		promptParts = append(promptParts, fmt.Sprintf(
+			"Allowed vault secrets (names only — raw values are never exposed): %s.\n"+
+				"To type a secret into a browser login field without seeing it, pass {{SECRET:NAME}} to browser_type.\n"+
+				"To run a command with these secrets injected as environment variables, call the orchestrator-bots MCP tool bot_exec_with_secrets.",
+			strings.Join(req.Bot.AllowedSecrets, ", "),
+		))
+	}
+	if req.ResumeSessionID == "" && strings.TrimSpace(req.Bot.CompactionSummary) != "" {
+		promptParts = append(promptParts, "<compacted_context>\n"+strings.TrimSpace(req.Bot.CompactionSummary)+"\n</compacted_context>")
+	}
 	sysInstr := strings.TrimSpace(req.Bot.SystemPrompt)
 	taskPrompt := strings.TrimSpace(req.Prompt)
 	if sysInstr != "" && sysInstr != taskPrompt {
@@ -537,6 +553,7 @@ func (a *App) GetBotsOverview() (bots.Overview, error) {
 			Bots:       []bots.Bot{},
 			Digest:     []bots.DigestRow{},
 			QuotaQueue: []bots.QuotaResumeItem{},
+			Rooms:      []bots.BotRoom{},
 		}, nil
 	}
 	return a.bots.Overview(context.Background())
@@ -547,6 +564,48 @@ func (a *App) ResetBotSession(botID string) error {
 		return nil
 	}
 	return a.bots.ResetBotSession(context.Background(), botID)
+}
+
+func (a *App) CompactBotSession(botID string) (string, error) {
+	if a.bots == nil {
+		return "", fmt.Errorf("bots engine unavailable")
+	}
+	return a.bots.CompactBotSession(context.Background(), botID)
+}
+
+func (a *App) ListBotRooms() ([]bots.BotRoom, error) {
+	if a.bots == nil {
+		return []bots.BotRoom{}, nil
+	}
+	return a.bots.ListRooms(context.Background())
+}
+
+func (a *App) SaveBotRoom(room bots.BotRoom) (bots.BotRoom, error) {
+	if a.bots == nil {
+		return bots.BotRoom{}, fmt.Errorf("bots engine unavailable")
+	}
+	return a.bots.CreateOrUpdateRoom(context.Background(), room)
+}
+
+func (a *App) DeleteBotRoom(id string) error {
+	if a.bots == nil {
+		return nil
+	}
+	return a.bots.DeleteRoom(context.Background(), id)
+}
+
+func (a *App) ListBotRoomMessages(roomID string, limit int) ([]bots.BotRoomMessage, error) {
+	if a.bots == nil {
+		return []bots.BotRoomMessage{}, nil
+	}
+	return a.bots.ListRoomMessages(context.Background(), roomID, limit)
+}
+
+func (a *App) PostBotRoomMessage(roomID, text string) (bots.BotRoomMessage, error) {
+	if a.bots == nil {
+		return bots.BotRoomMessage{}, fmt.Errorf("bots engine unavailable")
+	}
+	return a.bots.PostRoomMessage(context.Background(), roomID, text)
 }
 
 func (a *App) SaveBot(bot bots.Bot) (bots.Bot, error) {

@@ -100,6 +100,7 @@ type Engine struct {
 	mu          sync.Mutex
 	activeRuns  map[string]context.CancelFunc // runID -> cancel
 	botActive   map[string]string             // botID -> runID
+	threadBot   map[string]string             // threadID ("bot-<runID>") -> botID
 	parked      map[string]ParkedInput        // runID -> parked approval/question
 	transcripts map[string][]RunEvent         // runID -> in-memory live events while running
 	schedCancel context.CancelFunc
@@ -130,6 +131,7 @@ func NewEngine(opts EngineOptions) *Engine {
 		sentinel:          NewSentinel(3),
 		activeRuns:        make(map[string]context.CancelFunc),
 		botActive:         make(map[string]string),
+		threadBot:         make(map[string]string),
 		parked:            make(map[string]ParkedInput),
 		transcripts:       make(map[string][]RunEvent),
 	}
@@ -173,6 +175,53 @@ func (e *Engine) HasActiveRuns() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return len(e.activeRuns) > 0
+}
+
+func (e *Engine) registerThreadBot(threadID, botID string) {
+	if e == nil || threadID == "" || botID == "" {
+		return
+	}
+	e.mu.Lock()
+	e.threadBot[threadID] = botID
+	e.mu.Unlock()
+}
+
+func (e *Engine) unregisterThreadBot(threadID string) {
+	if e == nil || threadID == "" {
+		return
+	}
+	e.mu.Lock()
+	delete(e.threadBot, threadID)
+	e.mu.Unlock()
+}
+
+func (e *Engine) BotForThread(threadID string) (Bot, bool) {
+	if e == nil || e.store == nil || threadID == "" {
+		return Bot{}, false
+	}
+	e.mu.Lock()
+	botID, ok := e.threadBot[threadID]
+	e.mu.Unlock()
+	if !ok {
+		return Bot{}, false
+	}
+	bot, found, err := e.store.GetBot(context.Background(), botID)
+	if err != nil || !found {
+		return Bot{}, false
+	}
+	return bot, true
+}
+
+// AllowBrowserForThread returns true if threadID belongs to a bot with AllowBrowser enabled.
+func (e *Engine) AllowBrowserForThread(threadID string) (bool, string) {
+	bot, ok := e.BotForThread(threadID)
+	if !ok {
+		return false, "unknown bot thread"
+	}
+	if !bot.AllowBrowser {
+		return false, fmt.Sprintf("browser access is disabled for bot %q — enable Allow Browser in Bot Inspector", bot.Name)
+	}
+	return true, ""
 }
 
 func (e *Engine) ActiveRunCount() int {
@@ -255,13 +304,21 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 		if bot.SessionID == "" && strings.EqualFold(existing.Driver, bot.Driver) {
 			bot.SessionID = existing.SessionID
 			bot.SessionDriver = existing.SessionDriver
+			bot.SessionTokens = existing.SessionTokens
+			if bot.CompactionSummary == "" {
+				bot.CompactionSummary = existing.CompactionSummary
+			}
 		}
 		if !strings.EqualFold(existing.Driver, bot.Driver) {
 			bot.SessionID = ""
 			bot.SessionDriver = ""
+			bot.SessionTokens = 0
 		}
 	} else if bot.CreatedAt.IsZero() {
 		bot.CreatedAt = now
+	}
+	if bot.CompactionThreshold <= 0 {
+		bot.CompactionThreshold = 120000
 	}
 	bot.UpdatedAt = now
 	if bot.Kind == "" {
@@ -361,16 +418,115 @@ func (e *Engine) SetBotEnabled(ctx context.Context, id string, enabled bool) (Bo
 	return bot, nil
 }
 
-// ResetBotSession clears a bot's persisted provider session so its next run starts fresh.
+// ResetBotSession clears a bot's persisted provider session and compaction context so its next run starts fresh.
 func (e *Engine) ResetBotSession(ctx context.Context, id string) error {
 	if e == nil || e.store == nil {
 		return nil
 	}
-	if err := e.store.UpdateBotSession(ctx, id, "", "", e.now()); err != nil {
+	if err := e.store.UpdateBotSessionState(ctx, id, "", "", 0, "", e.now()); err != nil {
 		return err
 	}
 	e.notify()
 	return nil
+}
+
+// CompactBotSession summarizes the bot's active persistent thread into CompactionSummary
+// and rotates to a fresh provider session so long-lived bots never hit context-window exhaustion.
+func (e *Engine) CompactBotSession(ctx context.Context, botID string) (string, error) {
+	if e == nil || e.store == nil {
+		return "", fmt.Errorf("bots engine unavailable")
+	}
+	bot, ok, err := e.store.GetBot(ctx, botID)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("bot not found: %s", botID)
+	}
+	if bot.SessionID == "" {
+		return "", fmt.Errorf("bot %q has no active session to compact", bot.Name)
+	}
+	if e.runner == nil {
+		return "", fmt.Errorf("bot runner unavailable")
+	}
+
+	workDir := bot.Cwd
+	var memPath string
+	if e.botsRoot != "" {
+		_, wsDir, mp, err := EnsureBotHome(e.botsRoot, bot.ID)
+		if err == nil {
+			memPath = mp
+			if bot.Kind == KindWorkspace || workDir == "" {
+				workDir = wsDir
+			}
+		}
+	}
+
+	compactRunID := newID("cmp")
+	compactPrompt := "Context compaction pass: summarize our active goals, key decisions, open tasks, and important file paths in <= 12 concise bullet points so a fresh session can continue seamlessly. Also update your MEMORY.md if needed."
+	cCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	res := e.runner.ExecuteBotRun(cCtx, RunRequest{
+		Bot:             bot,
+		RunID:           compactRunID,
+		Cwd:             workDir,
+		MemoryPath:      memPath,
+		Prompt:          compactPrompt,
+		ResumeSessionID: bot.SessionID,
+		Driver:          bot.SessionDriver,
+		Model:           bot.Model,
+		MaxTurns:        4,
+	})
+	if res.Err != nil {
+		return "", res.Err
+	}
+
+	summary := e.redactSecrets(strings.TrimSpace(res.Summary))
+	if summary == "" {
+		summary = "Previous session compacted; check MEMORY.md for details."
+	}
+	if err := e.store.UpdateBotSessionState(ctx, bot.ID, "", "", 0, summary, e.now()); err != nil {
+		return "", err
+	}
+	e.notify()
+	return summary, nil
+}
+
+func (e *Engine) recordBotSessionUsage(ctx context.Context, bot Bot, sessionID, driver string, tokensUsed int64) {
+	if e == nil || e.store == nil {
+		return
+	}
+	if latest, ok, err := e.store.GetBot(ctx, bot.ID); err == nil && ok {
+		bot = latest
+	}
+	nextSess := bot.SessionID
+	nextDriver := bot.SessionDriver
+	if strings.TrimSpace(sessionID) != "" {
+		nextSess = strings.TrimSpace(sessionID)
+		nextDriver = driver
+	}
+	nextTokens := bot.SessionTokens + tokensUsed
+	// Once a fresh session starts, the previous one-shot compaction summary has been consumed.
+	nextSummary := bot.CompactionSummary
+	if bot.SessionID == "" && nextSess != "" {
+		nextSummary = ""
+	}
+	_ = e.store.UpdateBotSessionState(ctx, bot.ID, nextSess, nextDriver, nextTokens, nextSummary, e.now())
+
+	threshold := bot.CompactionThreshold
+	if threshold <= 0 {
+		threshold = 120000
+	}
+	if nextSess != "" && nextTokens >= threshold {
+		if _, err := e.CompactBotSession(ctx, bot.ID); err == nil {
+			e.appendRunEvent(RunEvent{
+				BotID: bot.ID,
+				Kind:  "status",
+				Text:  fmt.Sprintf("Auto-compacted session at %d tokens and rotated to a fresh thread", nextTokens),
+			})
+		}
+	}
 }
 
 func (e *Engine) ListRuns(ctx context.Context, botID string, limit int) ([]BotRun, error) {
@@ -1038,6 +1194,9 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 		}
 
 		execOnce := func(drv, mdl string) RunResult {
+			threadID := "bot-" + run.ID
+			e.registerThreadBot(threadID, bot.ID)
+			defer e.unregisterThreadBot(threadID)
 			resumeSessID := ""
 			if bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
 				resumeSessID = bot.SessionID
@@ -1111,9 +1270,9 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 			res = execOnce(bot.FallbackDriver, bot.FallbackModel)
 		}
 
-		// Persist native provider session ID for continuous bot conversations.
-		if bot.Kind != KindRepo && strings.TrimSpace(res.SessionID) != "" {
-			_ = e.store.UpdateBotSession(context.Background(), bot.ID, res.SessionID, usedDriver, e.now())
+		// Persist native provider session ID & trigger auto-compaction if token threshold exceeded.
+		if bot.Kind != KindRepo && res.Err == nil && !res.QuotaHit {
+			e.recordBotSessionUsage(context.Background(), bot, res.SessionID, usedDriver, res.TokensUsed)
 		}
 
 		finished := e.now()
@@ -1510,16 +1669,21 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 		digest = append(digest, row)
 	}
 
+	rooms, _ := e.store.ListRooms(ctx)
 	if botsList == nil {
 		botsList = []Bot{}
 	}
 	if queue == nil {
 		queue = []QuotaResumeItem{}
 	}
+	if rooms == nil {
+		rooms = []BotRoom{}
+	}
 	return Overview{
 		GlobalPaused: e.GlobalPaused(),
 		Bots:         botsList,
 		Digest:       digest,
 		QuotaQueue:   queue,
+		Rooms:        rooms,
 	}, nil
 }

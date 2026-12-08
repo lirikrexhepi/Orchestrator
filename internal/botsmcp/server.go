@@ -240,6 +240,17 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			"memoryFile": s.engine.ReadBotMemoryFile(botID),
 			"entries":    entries,
 		}, nil
+	case "bot_exec_with_secrets":
+		botID := str("bot_id")
+		command := str("command")
+		if botID == "" || command == "" {
+			return nil, fmt.Errorf("bot_id and command are required")
+		}
+		out, exitCode, err := s.engine.ExecWithBotSecrets(ctx, botID, command, str("cwd"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"output": out, "exitCode": exitCode}, nil
 	case "append_bot_note":
 		botID := str("bot_id")
 		key := str("key")
@@ -269,6 +280,7 @@ func toolDefinitions() []map[string]any {
 		{"name": "list_bot_triggers", "description": "List configured routines and zero-token triggers for a bot.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}}}},
 		{"name": "trigger_bot", "description": "Trigger a bot run with an optional task note (subject to bot rate limits and quota floor).", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "required": []string{"bot_id"}}},
 		{"name": "read_bot_memory", "description": "Read a bot's isolated memory file and key-value ledger.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}}, "required": []string{"bot_id"}}},
+		{"name": "bot_exec_with_secrets", "description": "Run a shell command in the bot's workspace with ONLY that bot's allowed vault secrets injected as environment variables; all secret values are scrubbed from output.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}, "command": map[string]any{"type": "string"}, "cwd": map[string]any{"type": "string"}}, "required": []string{"bot_id", "command"}}},
 		{"name": "append_bot_note", "description": "Leave a scoped handoff note in a bot's isolated memory.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}, "key": map[string]any{"type": "string"}, "note": map[string]any{"type": "string"}}, "required": []string{"bot_id", "key", "note"}}},
 		{"name": "pause_bot", "description": "Pause a bot.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}}, "required": []string{"bot_id"}}},
 		{"name": "resume_bot", "description": "Resume a paused bot.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"bot_id": map[string]any{"type": "string"}}, "required": []string{"bot_id"}}},

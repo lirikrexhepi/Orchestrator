@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -14,6 +14,10 @@ import {
 import { ScrollArea } from '../common/ScrollArea';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { openArtifact } from '../overlay/artifactStore';
+
+const AgentBrowserView = React.lazy(() =>
+  import('../agent-session/AgentBrowserView').then((m) => ({ default: m.AgentBrowserView })),
+);
 import {
   BotModel,
   BotRunModel,
@@ -72,6 +76,11 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [diffsByRun, setDiffsByRun] = useState<Record<string, WorktreeDiffModel>>({});
   const [worktreeActionBusy, setWorktreeActionBusy] = useState<string | null>(null);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
+  const [stageTab, setStageTab] = useState<'runs' | 'browser'>('runs');
+
+  useEffect(() => {
+    setStageTab('runs');
+  }, [selectedBot?.id]);
 
   // Auto-load worktree diff for the latest repo run that still has an isolated worktree.
   useEffect(() => {
@@ -297,19 +306,71 @@ export const BotStage: React.FC<BotStageProps> = ({
                       {selectedBot.description || selectedBot.systemPrompt.slice(0, 100) || 'Autonomous bot'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onTriggerRun(selectedBot.id, '')}
-                    className={`h-[28px] px-3 rounded-[8px] flex items-center gap-1.5 text-[12px] font-medium cursor-pointer shrink-0 transition-colors ${
-                      isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-                    }`}
-                  >
-                    <Play size={12} />
-                    <span>Run now</span>
-                  </button>
+                  <div className="flex items-center gap-4 shrink-0">
+                    {selectedBot.allowBrowser && (
+                      <div className="flex items-center gap-3 text-[12px]">
+                        <button
+                          type="button"
+                          onClick={() => setStageTab('runs')}
+                          className={`cursor-pointer transition-colors ${
+                            stageTab === 'runs'
+                              ? isLight
+                                ? 'text-black font-medium'
+                                : 'text-white font-medium'
+                              : isLight
+                                ? 'text-black/40 hover:text-black/70'
+                                : 'text-white/40 hover:text-white/70'
+                          }`}
+                        >
+                          Runs
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStageTab('browser')}
+                          className={`cursor-pointer transition-colors ${
+                            stageTab === 'browser'
+                              ? isLight
+                                ? 'text-black font-medium'
+                                : 'text-white font-medium'
+                              : isLight
+                                ? 'text-black/40 hover:text-black/70'
+                                : 'text-white/40 hover:text-white/70'
+                          }`}
+                        >
+                          Browser
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onTriggerRun(selectedBot.id, '')}
+                      className={`h-[28px] px-3 rounded-[8px] flex items-center gap-1.5 text-[12px] font-medium cursor-pointer shrink-0 transition-colors ${
+                        isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
+                      }`}
+                    >
+                      <Play size={12} />
+                      <span>Run now</span>
+                    </button>
+                  </div>
                 </div>
 
-                {/* Run Timeline with Live Streaming & Worktree Diff/Merge */}
+                {stageTab === 'browser' && selectedBot.allowBrowser ? (
+                  <div className="h-[540px] rounded-[12px] overflow-hidden border border-white/[0.06]">
+                    <Suspense fallback={<div className={`p-6 text-[12px] ${muted}`}>Loading browser…</div>}>
+                      <AgentBrowserView
+                        threadId={runs[0]?.threadId || `bot-${selectedBot.id}`}
+                        detectedServers={[]}
+                        isFocused={true}
+                        onFocusCard={() => {}}
+                        onCloseBrowser={() => setStageTab('runs')}
+                        projectName={selectedBot.name}
+                        projectPath={selectedBot.cwd}
+                        className="w-full h-full"
+                      />
+                    </Suspense>
+                  </div>
+                ) : (
+                /* Run Timeline with Live Streaming & Worktree Diff/Merge */
                 <div className="space-y-3">
                   {runs.length === 0 ? (
                     <div className={`py-8 text-[12.5px] ${muted}`}>
@@ -502,6 +563,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                     })
                   )}
                 </div>
+                )}
               </>
             )
           )}

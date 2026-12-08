@@ -1,19 +1,24 @@
 import React, { useState } from 'react';
-import { Bot as BotIcon, Pause, Play, Plus, Search } from 'lucide-react';
+import { Bot as BotIcon, Hash, Pause, Play, Plus, Search } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
-import { BOT_TEMPLATES, BotDigestRow, BotTemplate } from './types';
+import { BOT_TEMPLATES, BotDigestRow, BotRoomModel, BotTemplate } from './types';
 
 interface BotRosterProps {
   isLight: boolean;
   digest: BotDigestRow[];
+  rooms: BotRoomModel[];
   totalBots: number;
   globalPaused: boolean;
   selectedBotId: string | null;
+  selectedRoomId: string | null;
   creating: boolean;
+  creatingRoom: boolean;
   search: string;
   onSearchChange: (q: string) => void;
   onSelectOverview: () => void;
   onSelectBot: (botId: string) => void;
+  onSelectRoom: (roomId: string) => void;
+  onCreateRoom: () => void;
   onCreateFromTemplate: (tpl: BotTemplate) => void;
   onToggleGlobalPause: () => void;
 }
@@ -21,14 +26,19 @@ interface BotRosterProps {
 export const BotRoster: React.FC<BotRosterProps> = ({
   isLight,
   digest,
+  rooms,
   totalBots,
   globalPaused,
   selectedBotId,
+  selectedRoomId,
   creating,
+  creatingRoom,
   search,
   onSearchChange,
   onSelectOverview,
   onSelectBot,
+  onSelectRoom,
+  onCreateRoom,
   onCreateFromTemplate,
   onToggleGlobalPause,
 }) => {
@@ -107,7 +117,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           type="button"
           onClick={onSelectOverview}
           className={`w-full px-2.5 py-2 rounded-[10px] flex items-center gap-2.5 text-left transition-colors cursor-pointer mb-1 ${
-            !selectedBotId && !creating
+            !selectedBotId && !selectedRoomId && !creating && !creatingRoom
               ? isLight
                 ? 'bg-black/[0.07] text-black'
                 : 'bg-white/[0.07] text-white'
@@ -131,7 +141,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         </button>
 
         {digest.map((row) => {
-          const active = selectedBotId === row.botId && !creating;
+          const active = selectedBotId === row.botId && !creating && !selectedRoomId && !creatingRoom;
           return (
             <button
               key={row.botId}
@@ -184,6 +194,48 @@ export const BotRoster: React.FC<BotRosterProps> = ({
             </button>
           );
         })}
+
+        {/* Multi-Bot Rooms */}
+        <div className="pt-3 mt-2 border-t border-white/[0.05]">
+          <div className="px-2.5 pb-1 flex items-center justify-between">
+            <span className={`text-[10.5px] uppercase tracking-wider ${muted}`}>Rooms</span>
+            <button
+              type="button"
+              onClick={onCreateRoom}
+              title="New multi-bot room"
+              className={`cursor-pointer transition-colors ${muted} hover:text-white`}
+            >
+              <Plus size={12} />
+            </button>
+          </div>
+          {rooms.map((room) => {
+            const active = selectedRoomId === room.id && !creatingRoom;
+            return (
+              <button
+                key={room.id}
+                type="button"
+                onClick={() => onSelectRoom(room.id)}
+                className={`w-full px-2.5 py-1.5 rounded-[9px] flex items-center gap-2 text-left transition-colors cursor-pointer mb-0.5 ${
+                  active
+                    ? isLight
+                      ? 'bg-black/[0.07] text-black'
+                      : 'bg-white/[0.07] text-white'
+                    : isLight
+                      ? 'text-black/65 hover:bg-black/[0.04]'
+                      : 'text-white/60 hover:bg-white/[0.04]'
+                }`}
+              >
+                <Hash size={13} className="shrink-0 opacity-65" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12px] font-medium truncate">{room.name}</div>
+                  <div className={`text-[10.5px] truncate ${muted}`}>
+                    {room.memberBotIds.length} {room.memberBotIds.length === 1 ? 'bot' : 'bots'}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </ScrollArea>
 
       <div className={`px-3.5 py-2.5 border-t ${hairline} flex items-center justify-between text-[11.5px]`}>

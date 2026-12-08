@@ -78,6 +78,11 @@ type Bot struct {
 	FallbackModel       string         `json:"fallbackModel"`
 	SessionID           string         `json:"sessionId"`
 	SessionDriver       string         `json:"sessionDriver"`
+	SessionTokens       int64          `json:"sessionTokens"`
+	CompactionThreshold int64          `json:"compactionThreshold"`
+	CompactionSummary   string         `json:"compactionSummary"`
+	AllowBrowser        bool           `json:"allowBrowser"`
+	AllowedSecrets      []string       `json:"allowedSecrets"`
 	MCPServers          []string       `json:"mcpServers"`
 	ApprovalMode        ApprovalMode   `json:"approvalMode"`
 	Schedule            SchedulePolicy `json:"schedule"`
@@ -164,11 +169,32 @@ type DigestRow struct {
 	ActiveRunID  string    `json:"activeRunId,omitempty"`
 }
 
+type BotRoom struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Description  string    `json:"description"`
+	MemberBotIDs []string  `json:"memberBotIds"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+type BotRoomMessage struct {
+	ID         string    `json:"id"`
+	RoomID     string    `json:"roomId"`
+	SenderKind string    `json:"senderKind"` // person, bot, system
+	SenderID   string    `json:"senderId"`
+	SenderName string    `json:"senderName"`
+	Text       string    `json:"text"`
+	RunID      string    `json:"runId,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
 type Overview struct {
 	GlobalPaused bool              `json:"globalPaused"`
 	Bots         []Bot             `json:"bots"`
 	Digest       []DigestRow       `json:"digest"`
 	QuotaQueue   []QuotaResumeItem `json:"quotaQueue"`
+	Rooms        []BotRoom         `json:"rooms"`
 }
 
 // ParkedInput represents a live approval or question request waiting on the owner.
