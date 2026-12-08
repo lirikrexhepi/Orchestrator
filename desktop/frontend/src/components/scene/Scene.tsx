@@ -35,6 +35,7 @@ const SettingsWindow = React.lazy(() => import('../sidebar/SettingsWindow'));
 const SkillsWindow = React.lazy(() => import('../sidebar/SkillsWindow'));
 const McpServersWindow = React.lazy(() => import('../sidebar/McpServersWindow'));
 const BotsView = React.lazy(() => import('../bots/BotsView'));
+import { BotsErrorBoundary } from '../bots/BotsErrorBoundary';
 
 function dataUrlToFile(dataUrl: string, filename: string): File {
   const normalized = dataUrl.startsWith('data:') ? dataUrl : `data:image/png;base64,${dataUrl}`;
@@ -963,9 +964,11 @@ export const Scene: React.FC<SceneProps> = () => {
                 exit={{ opacity: 0, transition: { duration: 0.12 } }}
                 className="relative w-full h-full flex flex-col overflow-hidden"
               >
-                <Suspense fallback={null}>
-                  <BotsView isLight={isLight} defaultProjectPath={projects.active?.path} />
-                </Suspense>
+                <BotsErrorBoundary isLight={isLight} onExitBots={() => setAppMode('agents')}>
+                  <Suspense fallback={null}>
+                    <BotsView isLight={isLight} defaultProjectPath={projects.active?.path} />
+                  </Suspense>
+                </BotsErrorBoundary>
               </motion.div>
             ) : cardMode === 'browser' && (!activeTask || activeView === 'home') ? (
               /* Standalone Browser View (works with 0 chats or from home) */

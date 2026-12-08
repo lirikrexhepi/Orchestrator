@@ -443,3 +443,307 @@ func TestEngine_ConcurrentTriggerRaceGuard(t *testing.T) {
 		t.Fatalf("expected exactly 1 concurrent trigger to win, got %d", succeeded)
 	}
 }
+
+func TestStore_EmptyListsNeverNil(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "empty.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+	})
+	ov, err := eng.Overview(context.Background())
+	if err != nil {
+		t.Fatalf("overview: %v", err)
+	}
+	raw, err := json.Marshal(ov)
+	if err != nil {
+		t.Fatalf("marshal overview: %v", err)
+	}
+	if strings.Contains(string(raw), `"bots":null`) || strings.Contains(string(raw), `"digest":null`) || strings.Contains(string(raw), `"quotaQueue":null`) {
+		t.Fatalf("overview JSON must never contain null arrays, got: %s", string(raw))
+	}
+}
+
+func TestEngine_PersistentSessionAndReset(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sess.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	callNum := 0
+	var seenResume []string
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			callNum++
+			seenResume = append(seenResume, req.ResumeSessionID)
+			return RunResult{
+				ThreadID:  "bot-" + req.RunID,
+				SessionID: "prov-sess-42",
+				Summary:   "done",
+			}
+		},
+	}
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:         "Persistent Bot",
+		Kind:         KindWorkspace,
+		Driver:       "claude",
+		SystemPrompt: "Be helpful",
+		Enabled:      true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	if _, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "first"); err != nil {
+		t.Fatalf("run 1: %v", err)
+	}
+	time.Sleep(40 * time.Millisecond)
+
+	if _, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "second"); err != nil {
+		t.Fatalf("run 2: %v", err)
+	}
+	time.Sleep(40 * time.Millisecond)
+
+	if len(seenResume) != 2 || seenResume[0] != "" || seenResume[1] != "prov-sess-42" {
+		t.Fatalf("expected resume sequence ['', 'prov-sess-42'], got %v", seenResume)
+	}
+
+	if err := eng.ResetBotSession(ctx, bot.ID); err != nil {
+		t.Fatalf("reset session: %v", err)
+	}
+	if _, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "third"); err != nil {
+		t.Fatalf("run 3: %v", err)
+	}
+	time.Sleep(40 * time.Millisecond)
+
+	if len(seenResume) != 3 || seenResume[2] != "" {
+		t.Fatalf("expected empty resume after reset, got %v", seenResume)
+	}
+}
+
+func TestEngine_FIFOQueueDrain(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "fifo.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondDone := make(chan struct{})
+	var mu sync.Mutex
+	var prompts []string
+
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			mu.Lock()
+			prompts = append(prompts, req.Prompt)
+			n := len(prompts)
+			mu.Unlock()
+			if n == 1 {
+				close(firstStarted)
+				<-releaseFirst
+			} else if n == 2 {
+				close(secondDone)
+			}
+			return RunResult{Summary: "ok " + req.Prompt}
+		},
+	}
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:           "Queue Bot",
+		Kind:           KindGeneral,
+		SystemPrompt:   "work",
+		Enabled:        true,
+		MaxRunsPerHour: 10,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	if _, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "task-1"); err != nil {
+		t.Fatalf("trigger 1: %v", err)
+	}
+	<-firstStarted
+
+	r2, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "task-2")
+	if err != nil {
+		t.Fatalf("trigger 2 should enqueue FIFO, got error: %v", err)
+	}
+	if r2.Status != StatusQueued {
+		t.Fatalf("expected task-2 status queued, got %s", r2.Status)
+	}
+
+	close(releaseFirst)
+	select {
+	case <-secondDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for FIFO queued run to drain")
+	}
+	deadline := time.Now().Add(time.Second)
+	for eng.HasActiveRuns() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(prompts) != 2 || prompts[0] != "task-1" || prompts[1] != "task-2" {
+		t.Fatalf("expected FIFO prompts [task-1, task-2], got %v", prompts)
+	}
+}
+
+func TestEngine_RepoWorktreeHardFailure(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "wtfail.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	runnerCalled := false
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			runnerCalled = true
+			return RunResult{Summary: "should not run"}
+		},
+	}
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:         "Repo Bot",
+		Kind:         KindRepo,
+		Cwd:          t.TempDir(), // not a git repo!
+		SystemPrompt: "fix tests",
+		Enabled:      true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	run, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "check")
+	if err != nil {
+		t.Fatalf("trigger: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond)
+
+	if runnerCalled {
+		t.Fatal("repo bot must NOT execute directly on cwd when worktree creation fails")
+	}
+	got, ok, _ := eng.GetRun(ctx, run.ID)
+	if !ok || got.Status != StatusFailed || !strings.Contains(got.ErrorText, "worktree") {
+		t.Fatalf("expected failed run with worktree error, got status=%s err=%q", got.Status, got.ErrorText)
+	}
+}
+
+func TestEngine_ParkedApprovalPausesDeadline(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "park.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	parkedCh := make(chan struct{})
+	unblockCh := make(chan struct{})
+	doneCh := make(chan struct{})
+
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			req.OnParkInput(ParkedInput{RequestID: "req-1", Kind: "approval", Title: "Approve deploy"})
+			close(parkedCh)
+			select {
+			case <-unblockCh:
+				req.OnClearInput("req-1")
+				return RunResult{Summary: "deployed"}
+			case <-ctx.Done():
+				return RunResult{Err: ctx.Err()}
+			}
+		},
+		doneCh: doneCh,
+	}
+	eng := NewEngine(EngineOptions{
+		Store:          NewStore(db.Raw()),
+		BotsRoot:       filepath.Join(t.TempDir(), "bots"),
+		Runner:         runner,
+		MaxRunDuration: 350 * time.Millisecond,
+	})
+	ctx := context.Background()
+	bot, _ := eng.CreateOrUpdateBot(ctx, Bot{Name: "Park Bot", Kind: KindGeneral, SystemPrompt: "work", Enabled: true})
+	run, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "deploy")
+	if err != nil {
+		t.Fatalf("trigger: %v", err)
+	}
+
+	<-parkedCh
+	// Wait longer than MaxRunDuration while parked — must NOT be killed!
+	time.Sleep(600 * time.Millisecond)
+	close(unblockCh)
+	<-doneCh
+	time.Sleep(40 * time.Millisecond)
+
+	got, _, _ := eng.GetRun(ctx, run.ID)
+	if got.Status != StatusCompleted {
+		t.Fatalf("expected completed run after unparking, got status=%s err=%q", got.Status, got.ErrorText)
+	}
+}
+
+func TestEngine_TranscriptSecretRedaction(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "redact.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	vault := NewSecretVault(filepath.Join(t.TempDir(), "secrets.json"))
+	if err := vault.Set("API_TOKEN", "sk-super-secret-9999"); err != nil {
+		t.Fatalf("set secret: %v", err)
+	}
+	doneCh := make(chan struct{})
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			req.OnEvent(RunEvent{Kind: "message", Text: "Using token sk-super-secret-9999 now"})
+			return RunResult{Summary: "leaked sk-super-secret-9999"}
+		},
+		doneCh: doneCh,
+	}
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Vault:    vault,
+		Runner:   runner,
+	})
+	ctx := context.Background()
+	bot, _ := eng.CreateOrUpdateBot(ctx, Bot{Name: "Secret Bot", Kind: KindGeneral, SystemPrompt: "work", Enabled: true})
+	run, _ := eng.TriggerRun(ctx, bot.ID, OriginPerson, "check")
+	<-doneCh
+	time.Sleep(40 * time.Millisecond)
+
+	got, _, _ := eng.GetRun(ctx, run.ID)
+	if strings.Contains(got.Summary, "sk-super-secret-9999") {
+		t.Fatalf("expected secret to be redacted from summary, got %q", got.Summary)
+	}
+	evs := eng.GetRunTranscript(ctx, run.ID)
+	for _, ev := range evs {
+		if strings.Contains(ev.Text, "sk-super-secret-9999") {
+			t.Fatalf("expected secret to be redacted from transcript, got %q", ev.Text)
+		}
+	}
+}

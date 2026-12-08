@@ -31,6 +31,7 @@ func InspectWorktreeDiff(ctx context.Context, repoDir, worktreePath, branchName 
 	out := WorktreeDiff{
 		WorktreePath: worktreePath,
 		BranchName:   branchName,
+		Files:        make([]DiffFileStat, 0),
 	}
 	if strings.TrimSpace(worktreePath) == "" {
 		return out, fmt.Errorf("worktree path is empty")

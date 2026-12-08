@@ -820,6 +820,24 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           <div className="space-y-4 text-[12px]">
             {selectedBot && !creating && (
               <div className="space-y-2">
+                {selectedBot.sessionId && (
+                  <div className="flex items-center justify-between gap-2 pb-1">
+                    <span className={`text-[11px] truncate ${muted}`}>
+                      Continuous thread ({selectedBot.sessionDriver || selectedBot.driver})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void botsApi()
+                          ?.ResetBotSession?.(selectedBot.id)
+                          .then(() => onRefresh())
+                      }
+                      className={`text-[11px] font-medium cursor-pointer shrink-0 ${fg} hover:opacity-75`}
+                    >
+                      Reset thread
+                    </button>
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <span className={muted}>Isolated memory.md</span>
                   {memDirty && (

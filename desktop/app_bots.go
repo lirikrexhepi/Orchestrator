@@ -222,31 +222,49 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 		}
 	}
 
-	_, err := r.app.manager.Start(ctx, driver, domain.SessionStartInput{
+	startInput := domain.SessionStartInput{
 		ThreadID:   threadID,
 		Account:    req.Bot.Account,
 		Model:      model,
 		Cwd:        req.Cwd,
 		Permission: perm,
-	})
+		Resume:     req.ResumeSessionID,
+	}
+	sess, err := r.app.manager.Start(ctx, driver, startInput)
+	if err != nil && startInput.Resume != "" {
+		// Previous provider session expired or moved — fall back cleanly to a fresh session.
+		logger.Warnf("Bots", "resume session %s failed for bot %s (%v); starting fresh", startInput.Resume, req.Bot.ID, err)
+		startInput.Resume = ""
+		sess, err = r.app.manager.Start(ctx, driver, startInput)
+	}
 	if err != nil {
 		return bots.RunResult{ThreadID: threadID, Err: err}
 	}
+	providerSessionID := sess.ProviderSessionID
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = r.app.manager.Stop(stopCtx, threadID)
 		cancel()
 	}()
 
-	prompt := req.Prompt
+	var promptParts []string
 	if req.MemoryPath != "" {
-		prompt = fmt.Sprintf(
+		promptParts = append(promptParts, fmt.Sprintf(
 			"You are %s, an autonomous Orchestrator Bot running in an isolated workspace (%s).\n"+
 				"Your isolated memory file is: %s (read/update it to track handled items; never touch normal agent memory).\n"+
-				"Finish with a concise 1-2 sentence summary of what you did.\n\n%s",
-			req.Bot.Name, req.Cwd, req.MemoryPath, req.Prompt,
-		)
+				"Finish with a concise 1-2 sentence summary of what you did.",
+			req.Bot.Name, req.Cwd, req.MemoryPath,
+		))
 	}
+	sysInstr := strings.TrimSpace(req.Bot.SystemPrompt)
+	taskPrompt := strings.TrimSpace(req.Prompt)
+	if sysInstr != "" && sysInstr != taskPrompt {
+		promptParts = append(promptParts, "<bot_instructions>\n"+sysInstr+"\n</bot_instructions>")
+	}
+	if taskPrompt != "" {
+		promptParts = append(promptParts, taskPrompt)
+	}
+	prompt := strings.Join(promptParts, "\n\n")
 
 	events, unsub := r.app.manager.Bus().Subscribe()
 	defer unsub()
@@ -286,6 +304,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 		case <-ctx.Done():
 			return bots.RunResult{
 				ThreadID:   threadID,
+				SessionID:  providerSessionID,
 				Summary:    summarizeReply(reply.String()),
 				Artifacts:  artifacts,
 				TurnCount:  turns,
@@ -296,6 +315,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 			if !ok {
 				return bots.RunResult{
 					ThreadID:   threadID,
+					SessionID:  providerSessionID,
 					Summary:    summarizeReply(reply.String()),
 					Artifacts:  artifacts,
 					TurnCount:  turns,
@@ -432,6 +452,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 			case domain.EventTurnCompleted:
 				return bots.RunResult{
 					ThreadID:   threadID,
+					SessionID:  providerSessionID,
 					Summary:    summarizeReply(reply.String()),
 					Artifacts:  artifacts,
 					TurnCount:  turns,
@@ -442,6 +463,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 				if resetsAt, isQuota := bots.ParseQuotaResetTime(time.Now(), ev.Error, live.ResetsAt); isQuota {
 					return bots.RunResult{
 						ThreadID:      threadID,
+						SessionID:     providerSessionID,
 						Artifacts:     artifacts,
 						TurnCount:     turns,
 						TokensUsed:    tokens,
@@ -452,6 +474,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 				}
 				return bots.RunResult{
 					ThreadID:   threadID,
+					SessionID:  providerSessionID,
 					Summary:    summarizeReply(reply.String()),
 					Artifacts:  artifacts,
 					TurnCount:  turns,
@@ -510,9 +533,20 @@ func summarizeReply(text string) string {
 
 func (a *App) GetBotsOverview() (bots.Overview, error) {
 	if a.bots == nil {
-		return bots.Overview{}, nil
+		return bots.Overview{
+			Bots:       []bots.Bot{},
+			Digest:     []bots.DigestRow{},
+			QuotaQueue: []bots.QuotaResumeItem{},
+		}, nil
 	}
 	return a.bots.Overview(context.Background())
+}
+
+func (a *App) ResetBotSession(botID string) error {
+	if a.bots == nil {
+		return nil
+	}
+	return a.bots.ResetBotSession(context.Background(), botID)
 }
 
 func (a *App) SaveBot(bot bots.Bot) (bots.Bot, error) {
@@ -581,7 +615,7 @@ func (a *App) RespondBotParkedInput(runID, requestID, decision string, answers [
 
 func (a *App) ListBotRuns(botID string, limit int) ([]bots.BotRun, error) {
 	if a.bots == nil {
-		return nil, nil
+		return []bots.BotRun{}, nil
 	}
 	return a.bots.ListRuns(context.Background(), botID, limit)
 }

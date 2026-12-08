@@ -19,23 +19,25 @@ const defaultMaxRunDuration = 30 * time.Minute
 
 // RunRequest is handed to the decoupled Runner to execute a single bot turn.
 type RunRequest struct {
-	Bot          Bot
-	RunID        string
-	Cwd          string
-	MemoryPath   string
-	Prompt       string
-	ResumeThread string
-	Driver       string // allows fallback provider override
-	Model        string
-	MaxTurns     int
-	OnEvent      func(RunEvent)
-	OnParkInput  func(ParkedInput)
-	OnClearInput func(requestID string)
+	Bot             Bot
+	RunID           string
+	Cwd             string
+	MemoryPath      string
+	Prompt          string
+	ResumeThread    string
+	ResumeSessionID string
+	Driver          string // allows fallback provider override
+	Model           string
+	MaxTurns        int
+	OnEvent         func(RunEvent)
+	OnParkInput     func(ParkedInput)
+	OnClearInput    func(requestID string)
 }
 
 // RunResult is returned by Runner when a bot execution finishes, pauses, or hits quota.
 type RunResult struct {
 	ThreadID      string
+	SessionID     string
 	Summary       string
 	NeedsInput    string
 	Artifacts     []string
@@ -249,6 +251,15 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 		bot.CreatedAt = now
 	} else if existing, ok, _ := e.store.GetBot(ctx, bot.ID); ok {
 		bot.CreatedAt = existing.CreatedAt
+		// Preserve persistent session continuity unless driver changed or explicitly cleared.
+		if bot.SessionID == "" && strings.EqualFold(existing.Driver, bot.Driver) {
+			bot.SessionID = existing.SessionID
+			bot.SessionDriver = existing.SessionDriver
+		}
+		if !strings.EqualFold(existing.Driver, bot.Driver) {
+			bot.SessionID = ""
+			bot.SessionDriver = ""
+		}
 	} else if bot.CreatedAt.IsZero() {
 		bot.CreatedAt = now
 	}
@@ -348,6 +359,18 @@ func (e *Engine) SetBotEnabled(ctx context.Context, id string, enabled bool) (Bo
 	}
 	e.notify()
 	return bot, nil
+}
+
+// ResetBotSession clears a bot's persisted provider session so its next run starts fresh.
+func (e *Engine) ResetBotSession(ctx context.Context, id string) error {
+	if e == nil || e.store == nil {
+		return nil
+	}
+	if err := e.store.UpdateBotSession(ctx, id, "", "", e.now()); err != nil {
+		return err
+	}
+	e.notify()
+	return nil
 }
 
 func (e *Engine) ListRuns(ctx context.Context, botID string, limit int) ([]BotRun, error) {
@@ -612,10 +635,28 @@ func (e *Engine) transcriptPath(botID, runID string) string {
 	return filepath.Join(BotHomeDir(e.botsRoot, botID), "runs", runID+".json")
 }
 
+func (e *Engine) redactSecrets(text string) string {
+	if text == "" || e == nil || e.vault == nil {
+		return text
+	}
+	for _, name := range e.vault.ListNames() {
+		val, ok := e.vault.Get(name)
+		if !ok || len(val) < 4 {
+			continue
+		}
+		if strings.Contains(text, val) {
+			text = strings.ReplaceAll(text, val, "[REDACTED:"+name+"]")
+		}
+	}
+	return text
+}
+
 func (e *Engine) appendRunEvent(ev RunEvent) {
 	if ev.At == 0 {
 		ev.At = e.now().UnixMilli()
 	}
+	ev.Text = e.redactSecrets(ev.Text)
+	ev.ToolTarget = e.redactSecrets(ev.ToolTarget)
 	e.mu.Lock()
 	list := e.transcripts[ev.RunID]
 	if ev.Delta && len(list) > 0 && list[len(list)-1].Kind == ev.Kind && list[len(list)-1].Delta {
@@ -663,18 +704,21 @@ func (e *Engine) GetRunTranscript(ctx context.Context, runID string) []RunEvent 
 	e.mu.Unlock()
 
 	if e.botsRoot == "" {
-		return nil
+		return []RunEvent{}
 	}
 	run, ok, err := e.store.GetRun(ctx, runID)
 	if err != nil || !ok {
-		return nil
+		return []RunEvent{}
 	}
 	data, err := os.ReadFile(e.transcriptPath(run.BotID, run.ID))
 	if err != nil {
-		return nil
+		return []RunEvent{}
 	}
-	var out []RunEvent
+	out := make([]RunEvent, 0)
 	_ = json.Unmarshal(data, &out)
+	if out == nil {
+		return []RunEvent{}
+	}
 	return out
 }
 
@@ -756,9 +800,19 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 	}
 
 	// Atomically claim the bot's active slot before launching to eliminate concurrent-trigger races.
+	// If the user explicitly sends a distinct prompt while the bot is busy, enqueue it FIFO in SQLite.
 	e.mu.Lock()
 	if existingRunID, busy := e.botActive[bot.ID]; busy {
 		e.mu.Unlock()
+		if origin == OriginPerson && strings.TrimSpace(promptOverride) != "" {
+			run.Status = StatusQueued
+			run.Summary = "Queued behind active run"
+			if err := e.store.SaveRun(ctx, run); err != nil {
+				return BotRun{}, err
+			}
+			e.notify()
+			return run, nil
+		}
 		return BotRun{}, fmt.Errorf("bot %q already has an active run (%s)", bot.Name, existingRunID)
 	}
 	e.botActive[bot.ID] = run.ID
@@ -806,8 +860,87 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 	return run, nil
 }
 
+func (e *Engine) drainQueuedRun(botID string) {
+	if e == nil || e.store == nil || e.GlobalPaused() {
+		return
+	}
+	ctx := context.Background()
+	bot, ok, err := e.store.GetBot(ctx, botID)
+	if err != nil || !ok || !bot.Enabled {
+		return
+	}
+	nextRun, found, err := e.store.NextQueuedRun(ctx, botID)
+	if err != nil || !found {
+		return
+	}
+	e.mu.Lock()
+	if _, busy := e.botActive[botID]; busy {
+		e.mu.Unlock()
+		return
+	}
+	e.botActive[botID] = nextRun.ID
+	e.mu.Unlock()
+
+	driver, model, okQuota, resetsAt := e.selectDriverForStart(bot, nextRun.Origin)
+	if !okQuota {
+		e.mu.Lock()
+		if e.botActive[botID] == nextRun.ID {
+			delete(e.botActive, botID)
+		}
+		e.mu.Unlock()
+		nextRun.Status = StatusWaitingQuota
+		if !resetsAt.IsZero() {
+			nextRun.ResumeAt = &resetsAt
+		}
+		nextRun.Summary = "Waiting for quota reset"
+		_ = e.store.SaveRun(ctx, nextRun)
+		e.notify()
+		return
+	}
+	e.launchRun(bot, nextRun, driver, model)
+}
+
 func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
-	runCtx, cancel := context.WithTimeout(context.Background(), e.maxRunDuration)
+	// Park-aware execution deadline: active execution is capped at e.maxRunDuration,
+	// while parked user approvals/questions pause the execution timer (up to 24h).
+	runCtx, cancel := context.WithCancel(context.Background())
+	var isParked atomic.Bool
+	var timedOut atomic.Bool
+	watchdogDone := make(chan struct{})
+	go func() {
+		defer close(watchdogDone)
+		tick := time.NewTicker(250 * time.Millisecond)
+		defer tick.Stop()
+		var activeElapsed time.Duration
+		var parkedElapsed time.Duration
+		const maxParkedDuration = 24 * time.Hour
+		last := time.Now()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case now := <-tick.C:
+				dt := now.Sub(last)
+				last = now
+				if isParked.Load() {
+					parkedElapsed += dt
+					if parkedElapsed >= maxParkedDuration {
+						timedOut.Store(true)
+						cancel()
+						return
+					}
+				} else {
+					activeElapsed += dt
+					if activeElapsed >= e.maxRunDuration {
+						timedOut.Store(true)
+						cancel()
+						return
+					}
+				}
+			}
+		}
+	}()
+
 	if driver == "" {
 		driver = bot.Driver
 		model = bot.Model
@@ -821,6 +954,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 	go func() {
 		defer func() {
 			cancel()
+			<-watchdogDone
 			e.sentinel.ClearRun(run.ID)
 			e.flushTranscript(bot.ID, run.ID)
 			e.mu.Lock()
@@ -831,11 +965,15 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 			}
 			e.mu.Unlock()
 			e.notify()
+			e.drainQueuedRun(bot.ID)
 		}()
 
+		var runMu sync.Mutex
 		started := e.now()
+		runMu.Lock()
 		run.Status = StatusRunning
 		run.StartedAt = &started
+		runMu.Unlock()
 
 		var memPath string
 		workDir := bot.Cwd
@@ -849,39 +987,71 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 			}
 		}
 
-		// Repo bots run in isolated git worktrees so the user's live tree is untouched.
-		if bot.Kind == KindRepo && bot.Cwd != "" && e.botsRoot != "" && run.WorktreePath == "" {
-			if wt, branch, err := CreateWorktree(runCtx, bot.Cwd, e.botsRoot, bot, run.ID); err == nil {
-				run.WorktreePath = wt
-				run.BranchName = branch
-				workDir = wt
+		// Repo bots MUST run in an isolated git worktree — never silently fall back to mutating the user's live tree.
+		if bot.Kind == KindRepo && e.botsRoot != "" && run.WorktreePath == "" {
+			if strings.TrimSpace(bot.Cwd) == "" {
+				finished := e.now()
+				runMu.Lock()
+				run.Status = StatusFailed
+				run.Outcome = "error"
+				run.ErrorText = "repo bot requires a repository path (cwd)"
+				run.FinishedAt = &finished
+				_ = e.store.SaveRun(context.Background(), run)
+				runMu.Unlock()
+				return
 			}
+			wt, branch, err := CreateWorktree(runCtx, bot.Cwd, e.botsRoot, bot, run.ID)
+			if err != nil {
+				finished := e.now()
+				runMu.Lock()
+				run.Status = StatusFailed
+				run.Outcome = "error"
+				run.ErrorText = fmt.Sprintf("isolated worktree creation failed (refusing to edit live repo): %v", err)
+				run.FinishedAt = &finished
+				_ = e.store.SaveRun(context.Background(), run)
+				runMu.Unlock()
+				return
+			}
+			runMu.Lock()
+			run.WorktreePath = wt
+			run.BranchName = branch
+			runMu.Unlock()
+			workDir = wt
 		}
 
+		runMu.Lock()
 		_ = e.store.SaveRun(context.Background(), run)
+		runMu.Unlock()
 		e.appendRunEvent(RunEvent{RunID: run.ID, BotID: bot.ID, Kind: "status", Text: "Started on " + driver})
 		e.notify()
 
 		if e.runner == nil {
 			finished := e.now()
+			runMu.Lock()
 			run.Status = StatusFailed
 			run.Outcome = "error"
 			run.ErrorText = "no bot runner configured"
 			run.FinishedAt = &finished
 			_ = e.store.SaveRun(context.Background(), run)
+			runMu.Unlock()
 			return
 		}
 
 		execOnce := func(drv, mdl string) RunResult {
+			resumeSessID := ""
+			if bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
+				resumeSessID = bot.SessionID
+			}
 			return e.runner.ExecuteBotRun(runCtx, RunRequest{
-				Bot:        bot,
-				RunID:      run.ID,
-				Cwd:        workDir,
-				MemoryPath: memPath,
-				Prompt:     run.PromptSnapshot,
-				Driver:     drv,
-				Model:      mdl,
-				MaxTurns:   bot.MaxTurnsPerRun,
+				Bot:             bot,
+				RunID:           run.ID,
+				Cwd:             workDir,
+				MemoryPath:      memPath,
+				Prompt:          run.PromptSnapshot,
+				ResumeSessionID: resumeSessID,
+				Driver:          drv,
+				Model:           mdl,
+				MaxTurns:        bot.MaxTurnsPerRun,
 				OnEvent: func(ev RunEvent) {
 					ev.RunID = run.ID
 					ev.BotID = bot.ID
@@ -893,31 +1063,40 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 					if p.At == 0 {
 						p.At = e.now().UnixMilli()
 					}
+					isParked.Store(true)
 					e.mu.Lock()
 					e.parked[run.ID] = p
 					e.mu.Unlock()
+					runMu.Lock()
 					run.Status = StatusNeedsInput
 					run.NeedsInputMsg = p.Title
 					_ = e.store.SaveRun(context.Background(), run)
+					runMu.Unlock()
 					e.appendRunEvent(RunEvent{RunID: run.ID, BotID: bot.ID, Kind: "needs_input", Text: p.Title})
 					e.notify()
 				},
 				OnClearInput: func(reqID string) {
+					isParked.Store(false)
 					e.mu.Lock()
 					if cur, ok := e.parked[run.ID]; ok && (reqID == "" || cur.RequestID == reqID) {
 						delete(e.parked, run.ID)
 					}
 					e.mu.Unlock()
+					runMu.Lock()
 					if run.Status == StatusNeedsInput {
 						run.Status = StatusRunning
 						run.NeedsInputMsg = ""
 						_ = e.store.SaveRun(context.Background(), run)
+						runMu.Unlock()
 						e.notify()
+						return
 					}
+					runMu.Unlock()
 				},
 			})
 		}
 
+		usedDriver := driver
 		res := execOnce(driver, model)
 
 		// Automatic fallback provider failover if primary hit quota during execution.
@@ -928,13 +1107,23 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 				Kind:  "status",
 				Text:  fmt.Sprintf("Quota hit on %s — failing over to %s", driver, bot.FallbackDriver),
 			})
+			usedDriver = bot.FallbackDriver
 			res = execOnce(bot.FallbackDriver, bot.FallbackModel)
 		}
 
+		// Persist native provider session ID for continuous bot conversations.
+		if bot.Kind != KindRepo && strings.TrimSpace(res.SessionID) != "" {
+			_ = e.store.UpdateBotSession(context.Background(), bot.ID, res.SessionID, usedDriver, e.now())
+		}
+
 		finished := e.now()
+		runMu.Lock()
 		run.ThreadID = res.ThreadID
-		run.Summary = strings.TrimSpace(res.Summary)
+		run.Summary = e.redactSecrets(strings.TrimSpace(res.Summary))
 		run.Artifacts = res.Artifacts
+		if run.Artifacts == nil {
+			run.Artifacts = []string{}
+		}
 		run.TurnCount = res.TurnCount
 		run.TokensUsed = res.TokensUsed
 
@@ -964,13 +1153,17 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 			run.Outcome = "needs_input"
 			run.NeedsInputMsg = res.NeedsInput
 		case res.Err != nil:
-			if runCtx.Err() == context.Canceled {
+			if runCtx.Err() == context.Canceled && !timedOut.Load() {
 				run.Status = StatusCancelled
 				run.Outcome = "cancelled"
 			} else {
 				run.Status = StatusFailed
 				run.Outcome = "failed"
-				run.ErrorText = res.Err.Error()
+				if timedOut.Load() {
+					run.ErrorText = fmt.Sprintf("run exceeded max active duration (%s)", e.maxRunDuration)
+				} else {
+					run.ErrorText = e.redactSecrets(res.Err.Error())
+				}
 				bot.ConsecutiveFails++
 				if bot.MaxConsecutiveFails > 0 && bot.ConsecutiveFails >= bot.MaxConsecutiveFails {
 					bot.Enabled = false
@@ -991,6 +1184,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 		}
 
 		_ = e.store.SaveRun(context.Background(), run)
+		runMu.Unlock()
 	}()
 }
 
@@ -1124,6 +1318,13 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 
 	if e.GlobalPaused() {
 		return
+	}
+
+	// Drain any crash-persisted FIFO queued runs before evaluating new triggers.
+	if queuedBots, err := e.store.ListQueuedBotIDs(ctx); err == nil {
+		for _, botID := range queuedBots {
+			e.drainQueuedRun(botID)
+		}
 	}
 
 	botsList, err := e.store.ListBots(ctx)
@@ -1309,6 +1510,12 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 		digest = append(digest, row)
 	}
 
+	if botsList == nil {
+		botsList = []Bot{}
+	}
+	if queue == nil {
+		queue = []QuotaResumeItem{}
+	}
 	return Overview{
 		GlobalPaused: e.GlobalPaused(),
 		Bots:         botsList,

@@ -76,6 +76,8 @@ type Bot struct {
 	Model               string         `json:"model"`
 	FallbackDriver      string         `json:"fallbackDriver"`
 	FallbackModel       string         `json:"fallbackModel"`
+	SessionID           string         `json:"sessionId"`
+	SessionDriver       string         `json:"sessionDriver"`
 	MCPServers          []string       `json:"mcpServers"`
 	ApprovalMode        ApprovalMode   `json:"approvalMode"`
 	Schedule            SchedulePolicy `json:"schedule"`

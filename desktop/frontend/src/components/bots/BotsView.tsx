@@ -18,6 +18,7 @@ import {
   RunEventModel,
   UsageDriverSnapshot,
   botsApi,
+  normalizeBotsOverview,
 } from './types';
 
 export interface BotsViewProps {
@@ -72,7 +73,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         api.ListProviders?.(false),
         api.UsageReport?.(),
       ]);
-      if (ov) setOverview(ov);
+      if (ov) setOverview(normalizeBotsOverview(ov));
       if (pr) setPresence(pr);
       if (Array.isArray(slots)) setPresenceSlots(slots);
       if (Array.isArray(parked)) setParkedInputs(parked);

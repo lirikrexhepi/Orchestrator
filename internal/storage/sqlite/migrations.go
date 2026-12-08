@@ -232,6 +232,14 @@ CREATE TABLE IF NOT EXISTS quota_resume_queue (
 CREATE INDEX IF NOT EXISTS idx_quota_resume_waiting ON quota_resume_queue(status, resume_at);
 `,
 	},
+	{
+		version: 6,
+		name:    "orchestrator_bots_continuity",
+		sql: `
+ALTER TABLE bots ADD COLUMN session_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE bots ADD COLUMN session_driver TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {

@@ -21,6 +21,8 @@ export interface BotModel {
   model: string;
   fallbackDriver: string;
   fallbackModel: string;
+  sessionId?: string;
+  sessionDriver?: string;
   mcpServers: string[];
   approvalMode: 'review' | 'auto';
   schedule: BotSchedulePolicy;
@@ -178,6 +180,7 @@ export interface UsageDriverSnapshot {
 
 export interface BotsBindings {
   GetBotsOverview?: () => Promise<BotsOverviewModel>;
+  ResetBotSession?: (botId: string) => Promise<void>;
   SaveBot?: (bot: BotModel) => Promise<BotModel>;
   DeleteBot?: (id: string) => Promise<void>;
   SetBotEnabled?: (id: string, enabled: boolean) => Promise<BotModel>;
@@ -214,6 +217,20 @@ export interface BotsBindings {
 
 export function botsApi(): BotsBindings | undefined {
   return (window as unknown as { go?: { main?: { App?: BotsBindings } } })?.go?.main?.App;
+}
+
+export function normalizeBotsOverview(raw: Partial<BotsOverviewModel> | null | undefined): BotsOverviewModel {
+  return {
+    globalPaused: Boolean(raw?.globalPaused),
+    bots: Array.isArray(raw?.bots)
+      ? raw.bots.map((b) => ({
+          ...b,
+          mcpServers: Array.isArray(b.mcpServers) ? b.mcpServers : [],
+        }))
+      : [],
+    digest: Array.isArray(raw?.digest) ? raw.digest : [],
+    quotaQueue: Array.isArray(raw?.quotaQueue) ? raw.quotaQueue : [],
+  };
 }
 
 export const DEFAULT_SCHEDULE: BotSchedulePolicy = {

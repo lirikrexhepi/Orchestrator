@@ -20,6 +20,9 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("bot store unavailable")
 	}
+	if bot.MCPServers == nil {
+		bot.MCPServers = []string{}
+	}
 	mcpJSON, _ := json.Marshal(bot.MCPServers)
 	schedJSON, _ := json.Marshal(bot.Schedule)
 	enabledInt := 0
@@ -30,10 +33,11 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 		INSERT INTO bots (
 			id, name, description, icon, system_prompt, kind, cwd,
 			driver, account, model, fallback_driver, fallback_model,
+			session_id, session_driver,
 			mcp_servers_json, approval_mode, schedule_policy_json,
 			max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 			consecutive_fails, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -46,6 +50,8 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 			model = excluded.model,
 			fallback_driver = excluded.fallback_driver,
 			fallback_model = excluded.fallback_model,
+			session_id = excluded.session_id,
+			session_driver = excluded.session_driver,
 			mcp_servers_json = excluded.mcp_servers_json,
 			approval_mode = excluded.approval_mode,
 			schedule_policy_json = excluded.schedule_policy_json,
@@ -58,6 +64,7 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	`,
 		bot.ID, bot.Name, bot.Description, bot.Icon, bot.SystemPrompt, string(bot.Kind), bot.Cwd,
 		bot.Driver, bot.Account, bot.Model, bot.FallbackDriver, bot.FallbackModel,
+		bot.SessionID, bot.SessionDriver,
 		string(mcpJSON), string(bot.ApprovalMode), string(schedJSON),
 		bot.MaxTurnsPerRun, bot.MaxRunsPerHour, bot.MaxConsecutiveFails,
 		bot.ConsecutiveFails, enabledInt, bot.CreatedAt.UTC(), bot.UpdatedAt.UTC(),
@@ -72,6 +79,7 @@ func (s *Store) GetBot(ctx context.Context, id string) (Bot, bool, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, name, description, icon, system_prompt, kind, cwd,
 		       driver, account, model, fallback_driver, fallback_model,
+		       session_id, session_driver,
 		       mcp_servers_json, approval_mode, schedule_policy_json,
 		       max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 		       consecutive_fails, enabled, created_at, updated_at
@@ -88,28 +96,38 @@ func (s *Store) GetBot(ctx context.Context, id string) (Bot, bool, error) {
 
 func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	if s == nil || s.db == nil {
-		return nil, nil
+		return []Bot{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, description, icon, system_prompt, kind, cwd,
 		       driver, account, model, fallback_driver, fallback_model,
+		       session_id, session_driver,
 		       mcp_servers_json, approval_mode, schedule_policy_json,
 		       max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 		       consecutive_fails, enabled, created_at, updated_at
 		FROM bots ORDER BY created_at ASC`)
 	if err != nil {
-		return nil, err
+		return []Bot{}, err
 	}
 	defer rows.Close()
-	var out []Bot
+	out := make([]Bot, 0)
 	for rows.Next() {
 		b, err := scanBot(rows)
 		if err != nil {
-			return nil, err
+			return []Bot{}, err
 		}
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) UpdateBotSession(ctx context.Context, botID, sessionID, driver string, now time.Time) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE bots SET session_id = ?, session_driver = ?, updated_at = ? WHERE id = ?`,
+		sessionID, driver, now.UTC(), botID)
+	return err
 }
 
 func (s *Store) DeleteBot(ctx context.Context, id string) error {
@@ -123,6 +141,9 @@ func (s *Store) DeleteBot(ctx context.Context, id string) error {
 func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("bot store unavailable")
+	}
+	if run.Artifacts == nil {
+		run.Artifacts = []string{}
 	}
 	artJSON, _ := json.Marshal(run.Artifacts)
 	_, err := s.db.ExecContext(ctx, `
@@ -176,7 +197,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (BotRun, bool, error) {
 
 func (s *Store) ListRuns(ctx context.Context, botID string, limit int) ([]BotRun, error) {
 	if s == nil || s.db == nil {
-		return nil, nil
+		return []BotRun{}, nil
 	}
 	if limit <= 0 {
 		limit = 30
@@ -197,16 +218,57 @@ func (s *Store) ListRuns(ctx context.Context, botID string, limit int) ([]BotRun
 			FROM bot_runs ORDER BY created_at DESC LIMIT ?`, limit)
 	}
 	if err != nil {
-		return nil, err
+		return []BotRun{}, err
 	}
 	defer rows.Close()
-	var out []BotRun
+	out := make([]BotRun, 0)
 	for rows.Next() {
 		r, err := scanRun(rows)
 		if err != nil {
-			return nil, err
+			return []BotRun{}, err
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// NextQueuedRun returns the oldest queued run (FIFO) for a bot, if any.
+func (s *Store) NextQueuedRun(ctx context.Context, botID string) (BotRun, bool, error) {
+	if s == nil || s.db == nil {
+		return BotRun{}, false, nil
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, bot_id, origin, status, outcome, thread_id, worktree_path, branch_name,
+		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
+		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
+		FROM bot_runs WHERE bot_id = ? AND status = 'queued' ORDER BY created_at ASC LIMIT 1`, botID)
+	run, err := scanRun(row)
+	if err == sql.ErrNoRows {
+		return BotRun{}, false, nil
+	}
+	if err != nil {
+		return BotRun{}, false, err
+	}
+	return run, true, nil
+}
+
+// ListQueuedBotIDs returns distinct bot IDs that currently have FIFO queued runs waiting.
+func (s *Store) ListQueuedBotIDs(ctx context.Context) ([]string, error) {
+	if s == nil || s.db == nil {
+		return []string{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT bot_id FROM bot_runs WHERE status = 'queued'`)
+	if err != nil {
+		return []string{}, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return []string{}, err
+		}
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }
@@ -250,19 +312,19 @@ func (s *Store) PutMemory(ctx context.Context, botID, key, valueJSON string, now
 
 func (s *Store) ListMemory(ctx context.Context, botID string) ([]BotMemoryEntry, error) {
 	if s == nil || s.db == nil {
-		return nil, nil
+		return []BotMemoryEntry{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT bot_id, key, value_json, updated_at FROM bot_memory WHERE bot_id = ? ORDER BY updated_at DESC`, botID)
 	if err != nil {
-		return nil, err
+		return []BotMemoryEntry{}, err
 	}
 	defer rows.Close()
-	var out []BotMemoryEntry
+	out := make([]BotMemoryEntry, 0)
 	for rows.Next() {
 		var e BotMemoryEntry
 		if err := rows.Scan(&e.BotID, &e.Key, &e.ValueJSON, &e.UpdatedAt); err != nil {
-			return nil, err
+			return []BotMemoryEntry{}, err
 		}
 		out = append(out, e)
 	}
@@ -304,7 +366,7 @@ func (s *Store) SaveTrigger(ctx context.Context, trig BotTrigger) error {
 
 func (s *Store) ListTriggers(ctx context.Context, botID string) ([]BotTrigger, error) {
 	if s == nil || s.db == nil {
-		return nil, nil
+		return []BotTrigger{}, nil
 	}
 	var rows *sql.Rows
 	var err error
@@ -318,10 +380,10 @@ func (s *Store) ListTriggers(ctx context.Context, botID string) ([]BotTrigger, e
 			FROM bot_triggers ORDER BY created_at ASC`)
 	}
 	if err != nil {
-		return nil, err
+		return []BotTrigger{}, err
 	}
 	defer rows.Close()
-	var out []BotTrigger
+	out := make([]BotTrigger, 0)
 	for rows.Next() {
 		var t BotTrigger
 		var lastChecked, nextRun sql.NullTime
@@ -370,20 +432,20 @@ func (s *Store) SaveQuotaResume(ctx context.Context, item QuotaResumeItem) error
 
 func (s *Store) ListWaitingQuotaResumes(ctx context.Context) ([]QuotaResumeItem, error) {
 	if s == nil || s.db == nil {
-		return nil, nil
+		return []QuotaResumeItem{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, target_kind, target_id, driver, account, resume_at, prompt, status, created_at
 		FROM quota_resume_queue WHERE status = 'waiting' ORDER BY resume_at ASC`)
 	if err != nil {
-		return nil, err
+		return []QuotaResumeItem{}, err
 	}
 	defer rows.Close()
-	var out []QuotaResumeItem
+	out := make([]QuotaResumeItem, 0)
 	for rows.Next() {
 		var it QuotaResumeItem
 		if err := rows.Scan(&it.ID, &it.TargetKind, &it.TargetID, &it.Driver, &it.Account, &it.ResumeAt, &it.Prompt, &it.Status, &it.CreatedAt); err != nil {
-			return nil, err
+			return []QuotaResumeItem{}, err
 		}
 		out = append(out, it)
 	}
@@ -409,6 +471,7 @@ func scanBot(r rowScanner) (Bot, error) {
 	if err := r.Scan(
 		&b.ID, &b.Name, &b.Description, &b.Icon, &b.SystemPrompt, &kind, &b.Cwd,
 		&b.Driver, &b.Account, &b.Model, &b.FallbackDriver, &b.FallbackModel,
+		&b.SessionID, &b.SessionDriver,
 		&mcpJSON, &approval, &schedJSON,
 		&b.MaxTurnsPerRun, &b.MaxRunsPerHour, &b.MaxConsecutiveFails,
 		&b.ConsecutiveFails, &enabled, &b.CreatedAt, &b.UpdatedAt,
@@ -419,7 +482,11 @@ func scanBot(r rowScanner) (Bot, error) {
 	b.ApprovalMode = ApprovalMode(approval)
 	b.Enabled = enabled != 0
 	b.Schedule = DefaultSchedulePolicy()
+	b.MCPServers = make([]string, 0)
 	_ = json.Unmarshal([]byte(mcpJSON), &b.MCPServers)
+	if b.MCPServers == nil {
+		b.MCPServers = make([]string, 0)
+	}
 	_ = json.Unmarshal([]byte(schedJSON), &b.Schedule)
 	return b, nil
 }
@@ -450,7 +517,11 @@ func scanRun(r rowScanner) (BotRun, error) {
 		t := finishedAt.Time
 		run.FinishedAt = &t
 	}
+	run.Artifacts = make([]string, 0)
 	_ = json.Unmarshal([]byte(artJSON), &run.Artifacts)
+	if run.Artifacts == nil {
+		run.Artifacts = make([]string, 0)
+	}
 	return run, nil
 }
 
