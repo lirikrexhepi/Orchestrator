@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'framer-motion';
 import {
   House,
   Folder,
@@ -96,73 +97,88 @@ export const NavRail: React.FC<NavRailProps> = ({
 
   const dividerClass = `w-3.5 h-[1px] my-0.5 ${isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`;
 
-  const switcherButtons = onAppModeChange ? (
-    <>
+  const isBots = appMode === 'bots';
+  const toggleAppMode = () => onAppModeChange?.(isBots ? 'agents' : 'bots');
+
+  const renderModeToggle = (orientation: 'vertical' | 'horizontal') => {
+    if (!onAppModeChange) return null;
+    const isHoriz = orientation === 'horizontal';
+    return (
       <button
         type="button"
-        onClick={() => onAppModeChange('agents')}
-        className={getIconClass(appMode === 'agents')}
-        title="Agent Mode"
-        aria-label="Agent Mode"
+        role="switch"
+        aria-checked={isBots}
+        aria-label={isBots ? 'Switch to Agent Mode' : 'Switch to Bot Mode'}
+        title={isBots ? 'Switch to Agent Mode' : 'Switch to Bot Mode'}
+        onClick={toggleAppMode}
+        className={`relative cursor-pointer select-none backdrop-blur-xl border transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] ${
+          isHoriz
+            ? 'h-[36px] w-[68px] rounded-[15px] p-[3px] flex flex-row items-center'
+            : 'w-[38px] h-[68px] rounded-[18px] p-[3px] flex flex-col items-center'
+        } ${
+          isLight
+            ? 'bg-white/84 border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.12)]'
+            : 'bg-[#121215]/82 border-white/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.52)]'
+        }`}
       >
-        <img
-          src={orchestratorLogo}
-          alt="Orchestrator Agents"
-          width={18}
-          height={18}
-          className={`object-contain rounded-[5px] transition-opacity ${
-            appMode === 'agents' ? 'opacity-100' : 'opacity-65 hover:opacity-95'
-          }`}
-          draggable={false}
-        />
-      </button>
-      <button
-        type="button"
-        onClick={() => onAppModeChange('bots')}
-        className={`relative ${getIconClass(appMode === 'bots')}`}
-        title="Bot Mode"
-        aria-label="Bot Mode"
-      >
-        <BotAvatar
-          icon="cat"
-          size={17}
-          className={appMode === 'bots' ? 'opacity-100' : 'opacity-75 hover:opacity-100'}
-        />
-        {hasActiveBots && (
-          <span
-            className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-              isLight ? 'bg-black/80' : 'bg-white/85 animate-pulse'
-            }`}
-          />
-        )}
-      </button>
-    </>
-  ) : null;
-
-  const modeSwitcher = switcherButtons ? (
-    <div
-      className={`w-[38px] rounded-[18px] py-1.5 px-1 flex flex-col items-center gap-1 backdrop-blur-xl border ${
-        isLight
-          ? 'bg-white/82 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.12)]'
-          : 'bg-[#121215]/78 border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)]'
-      }`}
-    >
-      {switcherButtons}
-    </div>
-  ) : null;
-
-  if (appMode === 'bots') {
-    return switcherButtons ? (
-      <div className="fixed left-3 bottom-2.5 z-40 select-none">
-        <div
-          className={`h-[34px] rounded-[14px] px-1 flex items-center gap-1 backdrop-blur-xl border ${
+        {/* Sliding spring thumb (Emil Kowalski: crisp, fast, zero sloppy bounce, transform-only) */}
+        <motion.span
+          aria-hidden="true"
+          initial={false}
+          animate={
+            isHoriz
+              ? { x: isBots ? 30 : 0, y: 0 }
+              : { x: 0, y: isBots ? 30 : 0 }
+          }
+          transition={{ type: 'spring', stiffness: 540, damping: 36, mass: 0.7 }}
+          className={`pointer-events-none absolute top-[3px] left-[3px] w-[30px] h-[30px] rounded-[12px] ${
             isLight
-              ? 'bg-white/85 border-black/[0.08] shadow-[0_10px_28px_rgba(0,0,0,0.1)]'
-              : 'bg-[#121215]/85 border-white/[0.08] shadow-[0_10px_28px_rgba(0,0,0,0.5)]'
+              ? 'bg-black/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]'
+              : 'bg-white/[0.11] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+          }`}
+        />
+
+        {/* Agents slot */}
+        <span
+          className={`relative z-10 w-[30px] h-[30px] flex items-center justify-center transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+            !isBots ? 'scale-100 opacity-100' : 'scale-[0.86] opacity-55'
           }`}
         >
-          {switcherButtons}
-        </div>
+          <img
+            src={orchestratorLogo}
+            alt="Orchestrator Agents"
+            width={18}
+            height={18}
+            className="object-contain rounded-[5px]"
+            draggable={false}
+          />
+        </span>
+
+        {/* Bots slot (always colored pixel mascot) */}
+        <span
+          className={`relative z-10 w-[30px] h-[30px] flex items-center justify-center transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+            isBots ? 'scale-100 opacity-100' : 'scale-[0.86] opacity-75'
+          }`}
+        >
+          <BotAvatar icon="cat" size={17} />
+          {hasActiveBots && (
+            <span
+              className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
+                isLight ? 'bg-black/80' : 'bg-white/85 animate-pulse'
+              }`}
+            />
+          )}
+        </span>
+      </button>
+    );
+  };
+
+  const modeSwitcher = renderModeToggle('vertical');
+
+  if (appMode === 'bots') {
+    return onAppModeChange ? (
+      <div className="fixed left-3 bottom-3 z-40 select-none">
+        {renderModeToggle('horizontal')}
       </div>
     ) : null;
   }
