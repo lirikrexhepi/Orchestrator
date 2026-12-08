@@ -225,16 +225,13 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
     [onBrowserSplitRatioChange],
   );
   const bodyContainerRef = useRef<HTMLDivElement>(null);
+  const artifactTarget = useArtifactViewerStore((s) => s.target);
+  const isSplitArtifact = Boolean(artifactTarget) && activeMode === 'chat' && mode !== 'grid';
   const browserHeader = activeMode === 'browser';
-  const hideChatChrome = activeMode === 'browser' || activeMode === 'terminal' || activeMode === 'changes';
+  const hideChatChrome = activeMode === 'browser' || activeMode === 'terminal' || activeMode === 'changes' || isSplitArtifact;
   const immersive = isBrowserImmersive && isFullscreen && browserHeader;
   const isSplitBrowser = splitBrowser && activeMode === 'browser' && mode !== 'grid';
-  const artifactTarget = useArtifactViewerStore((s) => s.target);
-  const artifactSplitRatio = useArtifactViewerStore((s) => s.splitRatio);
-  const setArtifactSplitRatio = useArtifactViewerStore((s) => s.setSplitRatio);
-  const isSplitArtifact = Boolean(artifactTarget) && activeMode === 'chat' && mode !== 'grid';
   const isSplitChat = isSplitBrowser || isSplitArtifact;
-  const effectiveSplitRatio = isSplitBrowser ? splitRatio : artifactSplitRatio;
 
   const driverProgression = useMemo(() => {
     const steps: Array<{ driver: string; model?: string }> = [];
@@ -466,11 +463,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0) return;
       const ratio = Math.max(0.25, Math.min(0.75, (ev.clientX - rect.left) / rect.width));
-      if (isSplitBrowser) {
-        setSplitRatio(ratio);
-      } else {
-        setArtifactSplitRatio(ratio);
-      }
+      setSplitRatio(ratio);
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
@@ -998,7 +991,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                       bottom: 0,
                       left: 0,
                       right: 'auto',
-                      width: `${effectiveSplitRatio * 100}%`,
+                      width: `${splitRatio * 100}%`,
                       transform: 'none',
                       opacity: 1,
                       visibility: 'visible' as const,
@@ -1081,14 +1074,14 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                 role="separator"
                 aria-orientation="vertical"
                 onPointerDown={handleSplitDividerPointerDown}
-                style={{ left: `${effectiveSplitRatio * 100}%` }}
+                style={{ left: `${splitRatio * 100}%` }}
                 className="absolute top-0 bottom-0 -translate-x-1/2 w-2 z-20 cursor-col-resize flex items-center justify-center group"
               >
                 <div className="w-px h-full bg-white/10 group-hover:bg-white/30 transition-colors" />
               </div>
             )}
 
-            {/* Docked Side-by-Side Artifact Pane (matches Split Browser layout) */}
+            {/* Docked Side-by-Side Artifact Pane (reuses the same right-side split panel as Browser) */}
             <AnimatePresence>
               {isSplitArtifact && (
                 <motion.div
@@ -1100,7 +1093,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                   className="absolute top-0 bottom-0 right-0 flex flex-col pt-1 z-10 overflow-hidden"
                   style={{
                     left: 'auto',
-                    width: `calc(${(1 - artifactSplitRatio) * 100}% - 1px)`,
+                    width: `calc(${(1 - splitRatio) * 100}% - 1px)`,
                   }}
                 >
                   <ArtifactPane />

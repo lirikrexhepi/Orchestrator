@@ -142,10 +142,9 @@ export const ArtifactPane: React.FC = () => {
 
   return (
     <div
-      className={`w-full h-full flex flex-col overflow-hidden font-(family-name:--app-font) ${
-        isLight ? 'bg-[#f7f7f9]/95' : 'bg-[#0c0c0f]/92'
+      className={`w-full h-full flex flex-col overflow-hidden pt-[52px] font-(family-name:--app-font) ${
+        isLight ? 'bg-[#f7f7f9]' : 'bg-[#0A0A0A]'
       }`}
-      style={{ backdropFilter: 'blur(18px)' }}
     >
       {/* Header matching side-view browser chrome */}
       <div

@@ -113,7 +113,7 @@ export const Scene: React.FC<SceneProps> = () => {
   const [historyTrigger, setHistoryTrigger] = useState(0);
   const isSubagentViewOpen = useOrchestratorStore((s) => s.isSubagentViewOpen);
   const artifactTarget = useArtifactViewerStore((s) => s.target);
-  const artifactSplitRatio = useArtifactViewerStore((s) => s.splitRatio);
+  const closeArtifact = useArtifactViewerStore((s) => s.closeArtifact);
 
   const defaultModels = useDefaultModels(isSettingsOpen);
   const appUpdate = useAppUpdate();
@@ -150,6 +150,7 @@ export const Scene: React.FC<SceneProps> = () => {
       if (!payload?.threadId || !currentTid || payload.threadId !== currentTid) return;
       setHasActiveBrowser(true);
       setIsBrowserSplit(true);
+      closeArtifact();
       setCardMode('browser');
       setActiveView('chat');
     });
@@ -158,7 +159,24 @@ export const Scene: React.FC<SceneProps> = () => {
     };
   }, []);
 
-  // Auto-open Artifact Viewer when the active agent creates a user-facing artifact
+  // Share the right-side split panel between Browser and Artifacts:
+  // opening an artifact while in chat view switches from Browser -> Artifact so they never stack.
+  useEffect(() => {
+    if (artifactTarget && activeView === 'chat' && cardMode !== 'chat') {
+      setCardMode('chat');
+    }
+  }, [artifactTarget, activeView]);
+
+  // Switching the card mode away from chat (e.g. clicking Browser/Terminal/Git) closes the artifact side pane.
+  const handleCardModeChange = useCallback(
+    (mode: AgentCardMode) => {
+      if (mode !== 'chat') {
+        closeArtifact();
+      }
+      setCardMode(mode);
+    },
+    [closeArtifact],
+  );
   useEffect(() => {
     const off = EventsOn(
       'artifact:agent_created',
@@ -217,11 +235,11 @@ export const Scene: React.FC<SceneProps> = () => {
 
   const handleBookmarkClick = useCallback((bm: WebBookmark) => {
     setBrowserTarget({ url: bm.url, nonce: Date.now() });
-    setCardMode('browser');
+    handleCardModeChange('browser');
     if (activeTasks.length > 0) {
       setActiveView('chat');
     }
-  }, [activeTasks.length]);
+  }, [activeTasks.length, handleCardModeChange]);
 
   const handleBookmarkEdit = useCallback((bm: WebBookmark) => {
     setEditingBookmark(bm);
@@ -783,7 +801,7 @@ export const Scene: React.FC<SceneProps> = () => {
         isLight={isLight}
         cardMode={cardMode}
         onModeSelect={(mode) => {
-          setCardMode(mode);
+          handleCardModeChange(mode);
           if (mode === 'chat') {
             if (activeTasks.length > 0) {
               setActiveView('chat');
@@ -952,7 +970,7 @@ export const Scene: React.FC<SceneProps> = () => {
                     lastTurnMs={activeTask.lastTurnMs}
                     contextUsage={activeTask.context}
                     cardMode={cardMode}
-                    onCardModeChange={setCardMode}
+                    onCardModeChange={handleCardModeChange}
                     isBrowserSplit={isBrowserSplit}
                     onBrowserSplitChange={setIsBrowserSplit}
                     browserSplitRatio={browserSplitRatio}
@@ -1106,17 +1124,13 @@ export const Scene: React.FC<SceneProps> = () => {
           <div
             className="absolute bottom-6 left-1/2 -translate-x-1/2 w-full max-w-[640px] px-4 z-40 pointer-events-auto"
             style={
-              activeView === 'chat' && cardMode === 'browser' && isBrowserSplit
+              activeView === 'chat' &&
+              ((cardMode === 'browser' && isBrowserSplit) || (cardMode === 'chat' && Boolean(artifactTarget)))
                 ? {
                     left: `${browserSplitRatio * 50}%`,
                     maxWidth: `min(640px, calc(${browserSplitRatio * 100}% - 24px))`,
                   }
-                : activeView === 'chat' && cardMode === 'chat' && Boolean(artifactTarget)
-                  ? {
-                      left: `${artifactSplitRatio * 50}%`,
-                      maxWidth: `min(640px, calc(${artifactSplitRatio * 100}% - 24px))`,
-                    }
-                  : undefined
+                : undefined
             }
           >
             <GlassInput
@@ -1200,8 +1214,8 @@ export const Scene: React.FC<SceneProps> = () => {
         </Suspense>
       )}
 
-      {/* Fallback Artifact Drawer when not in docked chat split view (e.g. Home / Skills) */}
-      {!(activeView === 'chat' && cardMode === 'chat') && <ArtifactViewer />}
+      {/* Fallback Artifact Drawer only when not in chat view (e.g. Home / Skills) */}
+      {activeView !== 'chat' && <ArtifactViewer />}
     </div>
   );
 };
