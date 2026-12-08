@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"composer/internal/domain"
 )
 
 const maxArtifactTextBytes = 512 * 1024
@@ -376,6 +378,183 @@ func (a *App) RevealInExplorer(rawPath string) error {
 		return err
 	}
 	return openInFileExplorer(abs)
+}
+
+type pendingArtifact struct {
+	threadID string
+	path     string
+	title    string
+}
+
+type artifactWatcher struct {
+	mu      sync.Mutex
+	pending map[string]pendingArtifact
+}
+
+func isArtifactWriteTool(name string, category domain.ToolCategory) bool {
+	if category == domain.ToolCategoryWrite || category == domain.ToolCategoryEdit {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "write_file", "write_to_file", "create_file", "edit_file", "write", "edit", "writefile", "editfile":
+		return true
+	}
+	return false
+}
+
+func extractToolPath(tool *domain.ToolCall) string {
+	if tool == nil {
+		return ""
+	}
+	for _, key := range []string{"Path", "path", "file_path", "filePath", "TargetFile", "target_file"} {
+		if raw, ok := tool.Input[key]; ok {
+			if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	if len(tool.Diffs) > 0 && strings.TrimSpace(tool.Diffs[0].Path) != "" {
+		return strings.TrimSpace(tool.Diffs[0].Path)
+	}
+	return strings.TrimSpace(tool.Target)
+}
+
+// artifactMetadataUserFacing inspects Tool.Input["ArtifactMetadata"] if present.
+// Returns (present, userFacing).
+func artifactMetadataUserFacing(input map[string]any) (bool, bool) {
+	if len(input) == 0 {
+		return false, false
+	}
+	for _, key := range []string{"ArtifactMetadata", "artifactMetadata", "artifact_metadata"} {
+		raw, ok := input[key]
+		if !ok || raw == nil {
+			continue
+		}
+		meta, ok := raw.(map[string]any)
+		if !ok {
+			return true, false
+		}
+		for _, uk := range []string{"UserFacing", "userFacing", "user_facing"} {
+			if v, ok := meta[uk]; ok {
+				b, _ := v.(bool)
+				return true, b
+			}
+		}
+		return true, false
+	}
+	return false, false
+}
+
+// isBrainArtifactPath returns true for files written directly into a brain/<conv-id>/
+// directory, excluding scratch, .system_generated, and .user_uploaded subfolders.
+func isBrainArtifactPath(rawPath string) bool {
+	cleaned := strings.ToLower(filepath.ToSlash(stripFileURIAndAnchor(rawPath)))
+	idx := strings.Index(cleaned, "/brain/")
+	if idx < 0 {
+		return false
+	}
+	rest := strings.TrimPrefix(cleaned[idx+len("/brain/"):], "/")
+	parts := strings.Split(rest, "/")
+	if len(parts) < 2 || parts[0] == "" {
+		return false
+	}
+	for _, seg := range parts[1 : len(parts)-1] {
+		switch seg {
+		case "scratch", ".system_generated", ".user_uploaded":
+			return false
+		}
+	}
+	base := parts[len(parts)-1]
+	return base != "" && !strings.HasPrefix(base, ".")
+}
+
+func (w *artifactWatcher) observe(event domain.RuntimeEvent) (pendingArtifact, bool) {
+	if event.Tool == nil {
+		return pendingArtifact{}, false
+	}
+	tool := event.Tool
+
+	switch event.Kind {
+	case domain.EventToolCall:
+		if !isArtifactWriteTool(tool.Name, tool.Category) {
+			return pendingArtifact{}, false
+		}
+		path := extractToolPath(tool)
+		if path == "" {
+			return pendingArtifact{}, false
+		}
+		hasMeta, userFacing := artifactMetadataUserFacing(tool.Input)
+		shouldOpen := false
+		if hasMeta {
+			shouldOpen = userFacing
+		} else {
+			shouldOpen = isBrainArtifactPath(path)
+		}
+		if !shouldOpen || tool.ID == "" {
+			return pendingArtifact{}, false
+		}
+		w.mu.Lock()
+		if w.pending == nil {
+			w.pending = make(map[string]pendingArtifact)
+		}
+		w.pending[tool.ID] = pendingArtifact{
+			threadID: event.ThreadID,
+			path:     path,
+			title:    filepath.Base(stripFileURIAndAnchor(path)),
+		}
+		w.mu.Unlock()
+		return pendingArtifact{}, false
+
+	case domain.EventToolResult:
+		var item pendingArtifact
+		var found bool
+		if tool.ID != "" {
+			w.mu.Lock()
+			item, found = w.pending[tool.ID]
+			if found {
+				delete(w.pending, tool.ID)
+			}
+			w.mu.Unlock()
+		}
+		if tool.Status == domain.ToolFailed {
+			return pendingArtifact{}, false
+		}
+		if !found && isArtifactWriteTool(tool.Name, tool.Category) {
+			path := extractToolPath(tool)
+			if path != "" {
+				hasMeta, userFacing := artifactMetadataUserFacing(tool.Input)
+				if (hasMeta && userFacing) || (!hasMeta && isBrainArtifactPath(path)) {
+					item = pendingArtifact{
+						threadID: event.ThreadID,
+						path:     path,
+						title:    filepath.Base(stripFileURIAndAnchor(path)),
+					}
+					found = true
+				}
+			}
+		}
+		if !found || item.path == "" {
+			return pendingArtifact{}, false
+		}
+		if item.threadID == "" {
+			item.threadID = event.ThreadID
+		}
+		return item, true
+	}
+	return pendingArtifact{}, false
+}
+
+func (a *App) observeArtifactEvent(event domain.RuntimeEvent) {
+	if a == nil {
+		return
+	}
+	if item, ok := a.artifactWatch.observe(event); ok {
+		a.emit("artifact:agent_created", map[string]any{
+			"threadId": item.threadID,
+			"path":     item.path,
+			"title":    item.title,
+		})
+	}
 }
 
 var _ = time.Second

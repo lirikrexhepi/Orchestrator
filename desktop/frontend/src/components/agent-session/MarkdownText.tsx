@@ -2,7 +2,7 @@ import { MaterialIcon } from '../common/icons';
 import { ArtifactContextMenu, ArtifactContextState } from '../common/ArtifactContextMenu';
 import { openArtifact } from '../overlay/artifactStore';
 import React, { useEffect, useState } from 'react';
-import ReactMarkdown, { Components } from 'react-markdown';
+import ReactMarkdown, { Components, defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
 
@@ -22,10 +22,31 @@ function getArtifactEndpoint(): Promise<ArtifactEndpoint | null> {
 
 function isLocalArtifactTarget(raw: string): boolean {
   if (!raw) return false;
-  if (/^file:/i.test(raw)) return true;
-  if (/^[a-zA-Z]:[\\/]/.test(raw)) return true;
-  if (raw.startsWith('/') && !raw.startsWith('//')) return true;
+  const trimmed = raw.trim();
+  if (/^file:/i.test(trimmed)) return true;
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  // Relative local file paths (exclude web protocols, anchors, and protocol-relative URLs)
+  if (
+    !trimmed.startsWith('#') &&
+    !trimmed.startsWith('//') &&
+    !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+  ) {
+    return true;
+  }
   return false;
+}
+
+function artifactUrlTransform(url: string, key?: string): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return '';
+  if (isLocalArtifactTarget(trimmed)) {
+    return trimmed;
+  }
+  if (key === 'src' && /^data:image\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return defaultUrlTransform(url);
 }
 
 export interface MarkdownTextProps {
@@ -330,7 +351,7 @@ function splitMarkdownBlocks(content: string): string[] {
 
 const MarkdownBlock = React.memo(function MarkdownBlock({ content }: { content: string }) {
   return (
-    <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>
+    <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS} urlTransform={artifactUrlTransform}>
       {content}
     </ReactMarkdown>
   );

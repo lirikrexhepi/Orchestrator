@@ -25,6 +25,7 @@ import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 import { useWebBookmarks, type WebBookmark } from '../agent-session/useWebBookmarks';
 import { BookmarkModal } from '../agent-session/BookmarkModal';
 import { ArtifactViewer } from '../overlay/ArtifactViewer';
+import { openArtifact } from '../overlay/artifactStore';
 import { BrowserListTabs, GetUserPreference, GitWebURL, RespondToQuestion, SetUserPreference } from '../../../wailsjs/go/main/App';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { playTaskComplete } from '../../sound';
@@ -154,6 +155,25 @@ export const Scene: React.FC<SceneProps> = () => {
       if (typeof off === 'function') off();
     };
   }, []);
+
+  // Auto-open Artifact Viewer when the active agent creates a user-facing artifact
+  useEffect(() => {
+    const off = EventsOn(
+      'artifact:agent_created',
+      (payload: { threadId?: string; path?: string; title?: string }) => {
+        const currentTid = activeTaskThreadIdRef.current;
+        if (!payload?.path || !payload?.threadId || !currentTid || payload.threadId !== currentTid) return;
+        openArtifact({
+          path: payload.path,
+          title: payload.title,
+          projectCwd: projects.active?.path,
+        });
+      },
+    );
+    return () => {
+      if (typeof off === 'function') off();
+    };
+  }, [projects.active?.path]);
 
   useEffect(() => {
     const tid = activeTask?.threadId;
@@ -723,6 +743,21 @@ export const Scene: React.FC<SceneProps> = () => {
         backgroundColor: isLight ? '#f4f4f7' : '#070709',
       }}
     >
+      {/* Subtle Full-Width Wallpaper Layer behind floating NavRail pill and main workspace */}
+      {wallpaper.selected && (
+        <div
+          className="absolute inset-0 pointer-events-none z-0 overflow-hidden transition-opacity duration-700"
+          style={{
+            backgroundImage: `url(${wallpaper.selected.url})`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+            maskImage:
+              'linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.08) 100%)',
+            WebkitMaskImage:
+              'linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.08) 100%)',
+          }}
+        />
+      )}
       {/* Left Floating Navigation Pill */}
       <NavRail
         activeView={activeView}
@@ -768,29 +803,7 @@ export const Scene: React.FC<SceneProps> = () => {
       />
 
       {/* Main Workspace Area */}
-      <div
-        className={`relative flex-1 h-full overflow-hidden flex flex-col z-10 ${
-          isLight ? 'bg-[#f4f4f7]' : 'bg-[#070709]'
-        }`}
-        style={{
-          backgroundColor: isLight ? '#f4f4f7' : '#070709',
-        }}
-      >
-        {/* Subtle Wallpaper Layer with 180deg linear alpha mask: 0% at top to 8% at bottom over #070709 */}
-        {wallpaper.selected && (
-          <div
-            className="absolute inset-0 pointer-events-none z-0 overflow-hidden transition-opacity duration-700"
-            style={{
-              backgroundImage: `url(${wallpaper.selected.url})`,
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-              maskImage:
-                'linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.08) 100%)',
-              WebkitMaskImage:
-                'linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.08) 100%)',
-            }}
-          />
-        )}
+      <div className="relative flex-1 h-full overflow-hidden flex flex-col z-10">
         {/* Top Window TitleBar with Drag Handle & Traffic Lights (Minimise / Maximise / Close) */}
         <TitleBar>
           <DynamicIsland

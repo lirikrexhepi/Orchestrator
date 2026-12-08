@@ -89,6 +89,7 @@ type App struct {
 	browsers       *browser.Manager
 	browserServer  *browser.Server
 	artifactSrv    *artifactMediaServer
+	artifactWatch  artifactWatcher
 	secrets        *secretBroker
 	stopFeed       func()
 
@@ -465,6 +466,7 @@ func (a *App) observe(event domain.RuntimeEvent) {
 	// rather than returning JSON for the frontend to format.
 	a.orchestrator.Observe(event)
 	a.trackTaskState(event)
+	a.observeArtifactEvent(event)
 	if event.Kind == domain.EventUserMessage {
 		a.noteChatMessage(event)
 	}
