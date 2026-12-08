@@ -42,6 +42,7 @@ function isPinned(block: AgentStreamBlock): boolean {
     case 'notice':
     case 'mcp_app':
     case 'browser_screenshot':
+    case 'secret_request':
       return true;
     case 'text':
       return Boolean(block.variant);
@@ -126,44 +127,49 @@ export function buildFeedSegments(
       return;
     }
 
-    let finalIndex = -1;
-    for (let i = body.length - 1; i >= 0; i--) {
-      const block = body[i];
-      if (block.type === 'text' && !block.variant) {
-        finalIndex = i;
-        break;
-      }
-    }
-    if (finalIndex < 0) {
-      pushRuns(segments, body);
-      return;
-    }
-
-    const folded: AgentStreamBlock[] = [];
-    const pinned: AgentStreamBlock[] = [];
+    // Non-live turn: keep EVERY intermediate & final assistant text reply visible in
+    // chronological order, folding only consecutive thought/tool runs between replies
+    // into compact "Worked for Xs" groups.
     const edits: EditToolBlockData[] = [];
-    for (const block of body.slice(0, finalIndex)) {
-      if (isPinned(block)) {
-        pinned.push(block);
+    let workRun: AgentStreamBlock[] = [];
+    let segmentAnchorTime: number | undefined = user?.type === 'user' ? user.timestamp : undefined;
+
+    const flushWorkRun = (endAnchorTime?: number) => {
+      if (workRun.length === 0) return;
+      const start = segmentAnchorTime;
+      const end = endAnchorTime;
+      const seconds = start && end && end >= start ? (end - start) / 1000 : null;
+      segments.push({ kind: 'worked', key: `worked-${workRun[0].id}`, blocks: workRun, seconds });
+      workRun = [];
+    };
+
+    for (const block of body) {
+      if (block.type === 'tool_edit') {
+        edits.push(block);
+      }
+      if (isWorkBlock(block) && !isPinned(block)) {
+        workRun.push(block);
         continue;
       }
-      folded.push(block);
-      if (block.type === 'tool_edit') edits.push(block);
+      if (block.type === 'text' && !block.variant) {
+        if (!block.content.trim()) continue;
+        flushWorkRun(block.timestamp);
+        segments.push({ kind: 'block', key: block.id, block });
+        if (block.timestamp) segmentAnchorTime = block.timestamp;
+        continue;
+      }
+      flushWorkRun();
+      segments.push({ kind: 'block', key: block.id, block });
     }
 
-    if (folded.length > 0) {
-      const final = body[finalIndex];
-      const start = user?.type === 'user' ? user.timestamp : undefined;
-      const end = final.type === 'text' ? final.timestamp : undefined;
-      const seconds = start && end && end >= start ? (end - start) / 1000 : null;
-      segments.push({ kind: 'worked', key: `worked-${body[0].id}`, blocks: folded, seconds });
+    if (workRun.length > 0) {
+      pushRuns(segments, workRun);
     }
-    pinned.forEach((block) => segments.push({ kind: 'block', key: block.id, block }));
-    const final = body[finalIndex];
-    segments.push({ kind: 'block', key: final.id, block: final });
     const changed = groupEdits(edits);
-    if (changed.length > 0) segments.push({ kind: 'changes', key: `changes-${final.id}`, edits: changed });
-    pushRuns(segments, body.slice(finalIndex + 1));
+    if (changed.length > 0) {
+      const lastKey = body[body.length - 1]?.id ?? user?.id ?? String(index);
+      segments.push({ kind: 'changes', key: `changes-${lastKey}`, edits: changed });
+    }
   });
   return segments;
 }

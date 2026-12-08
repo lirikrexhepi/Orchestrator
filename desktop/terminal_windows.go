@@ -40,9 +40,16 @@ func openTerminal(command provider.AccountCommand) error {
 func terminalCommandLine(comspec, title, path string, args []string) string {
 	line := `"` + path + `"`
 	for _, arg := range args {
-		line += " " + arg
+		line += " " + quoteCmdArg(arg)
 	}
 	return `"` + comspec + `" /k "title ` + terminalTitle(title) + ` && ` + line + `"`
+}
+
+func quoteCmdArg(arg string) string {
+	if arg != "" && !strings.ContainsAny(arg, " \t\"") {
+		return arg
+	}
+	return `"` + strings.ReplaceAll(arg, `"`, `""`) + `"`
 }
 
 func terminalTitle(title string) string {

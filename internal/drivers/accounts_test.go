@@ -163,6 +163,19 @@ func TestAntigravitySupportsAccounts(t *testing.T) {
 	if cleanSettings.Env["GEMINI_API_KEY"] != "" {
 		t.Fatalf("ambient GEMINI_API_KEY should be scrubbed for keyring account, got %q", cleanSettings.Env["GEMINI_API_KEY"])
 	}
+	if cleanSettings.Env["GEMINI_DIR"] != personal.ConfigDir || cleanSettings.Env["AGY_GEMINI_DIR"] != personal.ConfigDir {
+		t.Fatalf("expected isolated GEMINI_DIR/AGY_GEMINI_DIR=%q, got %+v", personal.ConfigDir, cleanSettings.Env)
+	}
+
+	signInCmd, err := registry.SignInCommand(domain.DriverAntigravity, personal.ID)
+	if err != nil {
+		t.Fatalf("SignInCommand failed: %v", err)
+	}
+	gotArgs := strings.Join(signInCmd.Args, " ")
+	wantSubstr := "acp --gemini-dir " + personal.ConfigDir + " --app-data-dir antigravity-acp --login"
+	if gotArgs != wantSubstr {
+		t.Fatalf("SignInCommand Args = %q, want %q", gotArgs, wantSubstr)
+	}
 }
 
 func TestClaudeStatusParsing(t *testing.T) {

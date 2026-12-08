@@ -184,6 +184,7 @@ type tab struct {
 	consoleLogs    []ConsoleEntry
 	consoleCursor  int
 	subscribers    map[chan tabEvent]struct{}
+	native         nativeTabBackend
 	mu             sync.RWMutex
 }
 
@@ -205,12 +206,14 @@ func (t *tab) info() SessionInfo {
 	}
 }
 
-// Manager lazily manages a single headless Chromium instance and multiplexes tabs via CDP.
+// Manager lazily manages native WebView2 child tabs (when attached to a Windows parent HWND)
+// or falls back to a headless Chromium instance multiplexed via CDP.
 type Manager struct {
 	profileDir     string
 	isTempProfile  bool
 	anchorTargetID string
 
+	native     nativeHostBackend
 	mu         sync.Mutex
 	proc       *process.Process
 	cdp        *CDPClient
@@ -221,12 +224,46 @@ type Manager struct {
 }
 
 // NewManager creates a browser manager configured with a profile directory.
-// It does NOT launch Chromium until the first tab is opened.
+// It does NOT launch a browser until the first tab is opened.
 func NewManager(profileDir string) *Manager {
-	return &Manager{
+	m := &Manager{
 		profileDir: profileDir,
 		tabs:       make(map[string]*tab),
 	}
+	m.native = newNativeHost(m, profileDir)
+	return m
+}
+
+// SetParentWindow attaches the main desktop window HWND so native child WebView2 tabs can be embedded.
+func (m *Manager) SetParentWindow(hwnd uintptr) {
+	if m != nil && m.native != nil {
+		m.native.SetParentWindow(hwnd)
+	}
+}
+
+// Mode reports "native" when embedded OS WebView2 child HWNDs are active, or "screencast" otherwise.
+func (m *Manager) Mode() string {
+	if m != nil && m.native != nil && m.native.Available() {
+		return "native"
+	}
+	return "screencast"
+}
+
+func (m *Manager) tabCaller(id string) (*tab, cdpCaller, error) {
+	m.mu.Lock()
+	t, ok := m.tabs[id]
+	cdp := m.cdp
+	m.mu.Unlock()
+	if !ok || t == nil {
+		return nil, nil, ErrTabNotFound
+	}
+	if t.native != nil {
+		return t, t.native.Caller(), nil
+	}
+	if cdp == nil {
+		return nil, nil, ErrBrowserClosed
+	}
+	return t, cdp, nil
 }
 
 func (m *Manager) ensureChromiumLocked(ctx context.Context) error {
@@ -538,15 +575,14 @@ func (m *Manager) stopChromiumLocked() {
 	}
 }
 
-// Open creates a new browser tab within headless Chromium.
+// Open creates a new browser tab, using embedded native WebView2 when available
+// or falling back to headless Chromium.
 func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, height int) (SessionInfo, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if m.isClosed {
+		m.mu.Unlock()
 		return SessionInfo{}, ErrBrowserClosed
 	}
-
 	if m.idleTimer != nil {
 		m.idleTimer.Stop()
 		m.idleTimer = nil
@@ -560,6 +596,53 @@ func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, 
 	}
 	width = clamp(width, 200, 3840)
 	height = clamp(height, 160, 2400)
+
+	if m.native != nil && m.native.Available() {
+		m.nextTabNum++
+		tabID := fmt.Sprintf("tab-%d-wv2", m.nextTabNum)
+		initURL := initialURL
+		if initURL == "" {
+			initURL = "about:blank"
+		}
+		t := &tab{
+			id:          tabID,
+			threadID:    threadID,
+			sessionID:   tabID,
+			url:         initURL,
+			loading:     initURL != "about:blank",
+			width:       width,
+			height:      height,
+			dpr:         1.0,
+			subscribers: make(map[chan tabEvent]struct{}),
+		}
+		nativeHost := m.native
+		m.mu.Unlock()
+
+		nativeTab, err := nativeHost.OpenTab(ctx, t, width, height)
+		if err != nil {
+			return SessionInfo{}, err
+		}
+
+		m.mu.Lock()
+		if m.isClosed {
+			m.mu.Unlock()
+			_ = nativeTab.Close()
+			return SessionInfo{}, ErrBrowserClosed
+		}
+		t.native = nativeTab
+		m.tabs[tabID] = t
+		m.mu.Unlock()
+
+		if initialURL != "" && initialURL != "about:blank" {
+			go func() {
+				navCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				_ = m.Navigate(navCtx, tabID, initialURL)
+			}()
+		}
+		return t.info(), nil
+	}
+	defer m.mu.Unlock()
 
 	if err := m.ensureChromiumLocked(ctx); err != nil {
 		return SessionInfo{}, err
@@ -976,16 +1059,9 @@ func (m *Manager) pushFallbackFrame(t *tab) {
 
 // Navigate tells a tab to navigate to a URL.
 func (m *Manager) Navigate(ctx context.Context, id, url string) error {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return ErrTabNotFound
-	}
-	if cdp == nil {
-		return ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
 	}
 
 	t.mu.Lock()
@@ -993,10 +1069,21 @@ func (m *Manager) Navigate(ctx context.Context, id, url string) error {
 	t.mu.Unlock()
 	m.broadcastState(t)
 
+	if t.native != nil {
+		if navErr := t.native.Navigate(ctx, url); navErr != nil {
+			t.mu.Lock()
+			t.loading = false
+			t.mu.Unlock()
+			m.broadcastState(t)
+			return navErr
+		}
+		return nil
+	}
+
 	var navRes struct {
 		ErrorText string `json:"errorText"`
 	}
-	err := cdp.Call(ctx, t.sessionID, "Page.navigate", map[string]any{"url": url}, &navRes)
+	err = cdp.Call(ctx, t.sessionID, "Page.navigate", map[string]any{"url": url}, &navRes)
 	if err != nil {
 		logger.Warnf("BrowserManager", "Page.navigate failed for tab=%s url=%q: %v", id, url, err)
 		t.mu.Lock()
@@ -1018,25 +1105,32 @@ func (m *Manager) Navigate(ctx context.Context, id, url string) error {
 
 // Back navigates backward in history.
 func (m *Manager) Back(ctx context.Context, id string) error {
+	t, _, err := m.tabCaller(id)
+	if err != nil {
+		return err
+	}
+	if t.native != nil {
+		return t.native.Back(ctx)
+	}
 	return m.moveHistory(ctx, id, -1)
 }
 
 // Forward navigates forward in history.
 func (m *Manager) Forward(ctx context.Context, id string) error {
+	t, _, err := m.tabCaller(id)
+	if err != nil {
+		return err
+	}
+	if t.native != nil {
+		return t.native.Forward(ctx)
+	}
 	return m.moveHistory(ctx, id, 1)
 }
 
 func (m *Manager) moveHistory(ctx context.Context, id string, offset int) error {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return ErrTabNotFound
-	}
-	if cdp == nil {
-		return ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
 	}
 
 	var res struct {
@@ -1062,16 +1156,9 @@ func (m *Manager) moveHistory(ctx context.Context, id string, offset int) error 
 
 // Reload reloads the current page.
 func (m *Manager) Reload(ctx context.Context, id string) error {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return ErrTabNotFound
-	}
-	if cdp == nil {
-		return ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
 	}
 
 	t.mu.Lock()
@@ -1079,7 +1166,66 @@ func (m *Manager) Reload(ctx context.Context, id string) error {
 	t.mu.Unlock()
 	m.broadcastState(t)
 
+	if t.native != nil {
+		return t.native.Reload(ctx)
+	}
 	return cdp.Call(ctx, t.sessionID, "Page.reload", map[string]any{"ignoreCache": false}, nil)
+}
+
+// Stop halts pending navigation on a tab.
+func (m *Manager) Stop(ctx context.Context, id string) error {
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.loading = false
+	t.mu.Unlock()
+	m.broadcastState(t)
+	if t.native != nil {
+		return t.native.Stop(ctx)
+	}
+	return cdp.Call(ctx, t.sessionID, "Page.stopLoading", nil, nil)
+}
+
+// SetBounds positions and toggles visibility of a native child WebView tab.
+func (m *Manager) SetBounds(id string, x, y, width, height int, visible bool) error {
+	m.mu.Lock()
+	t, ok := m.tabs[id]
+	m.mu.Unlock()
+	if !ok || t == nil {
+		return ErrTabNotFound
+	}
+	if width > 0 && height > 0 {
+		t.mu.Lock()
+		t.width = clamp(width, 1, 7680)
+		t.height = clamp(height, 1, 4320)
+		t.mu.Unlock()
+	}
+	if t.native != nil {
+		return t.native.SetBounds(x, y, width, height, visible)
+	}
+	return nil
+}
+
+// HideAll hides any visible native WebView child HWNDs (e.g. when a modal overlay opens).
+func (m *Manager) HideAll() error {
+	if m != nil && m.native != nil {
+		return m.native.HideAll()
+	}
+	return nil
+}
+
+// OpenDevTools opens the native browser DevTools inspector for a tab when supported.
+func (m *Manager) OpenDevTools(ctx context.Context, id string) error {
+	t, _, err := m.tabCaller(id)
+	if err != nil {
+		return err
+	}
+	if t.native != nil {
+		return t.native.OpenDevTools(ctx)
+	}
+	return nil
 }
 
 func screencastParams(width, height int, dpr float64) map[string]any {
@@ -1101,16 +1247,9 @@ func screencastParams(width, height int, dpr float64) map[string]any {
 
 // Resize changes the viewport dimensions and device scale factor of the tab.
 func (m *Manager) Resize(ctx context.Context, id string, width, height int, dpr float64) error {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return ErrTabNotFound
-	}
-	if cdp == nil {
-		return ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
 	}
 
 	width = clamp(width, 200, 3840)
@@ -1129,9 +1268,10 @@ func (m *Manager) Resize(ctx context.Context, id string, width, height int, dpr 
 	subCount := len(t.subscribers)
 	paused := t.paused
 	sessID := t.sessionID
+	isNative := t.native != nil
 	t.mu.Unlock()
 
-	if !changed {
+	if isNative || !changed {
 		return nil
 	}
 
@@ -1153,16 +1293,9 @@ func (m *Manager) Resize(ctx context.Context, id string, width, height int, dpr 
 
 // SetPaused enables or halts screencast delivery on this tab.
 func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) error {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return ErrTabNotFound
-	}
-	if cdp == nil {
-		return ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
 	}
 
 	t.mu.Lock()
@@ -1170,8 +1303,12 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) error {
 	subCount := len(t.subscribers)
 	params := screencastParams(t.width, t.height, t.dpr)
 	sessID := t.sessionID
+	isNative := t.native != nil
 	t.mu.Unlock()
 
+	if isNative {
+		return nil
+	}
 	if paused {
 		return cdp.Call(ctx, sessID, "Page.stopScreencast", nil, nil)
 	}
@@ -1186,16 +1323,9 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) error {
 
 // CaptureScreenshot captures a full-resolution PNG screenshot of the tab and returns base64-encoded PNG data.
 func (m *Manager) CaptureScreenshot(ctx context.Context, id string) (string, error) {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return "", ErrTabNotFound
-	}
-	if cdp == nil {
-		return "", ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return "", err
 	}
 
 	var res struct {
@@ -1222,16 +1352,9 @@ func normalizeMouseButton(button string) string {
 
 // DispatchMouse sends mouse events into the CDP tab.
 func (m *Manager) DispatchMouse(ctx context.Context, id string, ev MouseEvent) error {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return ErrTabNotFound
-	}
-	if cdp == nil {
-		return ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
 	}
 
 	btn := normalizeMouseButton(ev.Button)
@@ -1271,6 +1394,9 @@ func (m *Manager) DispatchMouse(ctx context.Context, id string, ev MouseEvent) e
 }
 
 func (m *Manager) maybeRefreshTabCursor(t *tab, x, y float64) {
+	if t == nil || t.native != nil {
+		return
+	}
 	t.mu.Lock()
 	if t.cursorInFlight || time.Since(t.lastCursorAt) < 65*time.Millisecond {
 		t.mu.Unlock()
@@ -1345,10 +1471,8 @@ func (m *Manager) refreshTabFavicon(t *tab) {
 		return
 	}
 
-	m.mu.Lock()
-	cdp := m.cdp
-	m.mu.Unlock()
-	if cdp == nil {
+	_, cdp, err := m.tabCaller(t.id)
+	if err != nil || cdp == nil {
 		return
 	}
 
@@ -1412,16 +1536,9 @@ func (m *Manager) refreshTabFavicon(t *tab) {
 
 // DispatchKey sends key events into the CDP tab.
 func (m *Manager) DispatchKey(ctx context.Context, id string, ev KeyEvent) error {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return ErrTabNotFound
-	}
-	if cdp == nil {
-		return ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
 	}
 
 	if ev.Type == "keyDown" && (ev.Key == "Enter" || ev.Code == "Enter" || ev.Code == "NumpadEnter") {
@@ -1454,16 +1571,9 @@ func (m *Manager) DispatchKey(ctx context.Context, id string, ev KeyEvent) error
 
 // InsertText inserts text directly into the focused input element (e.g. paste).
 func (m *Manager) InsertText(ctx context.Context, id, text string) error {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return ErrTabNotFound
-	}
-	if cdp == nil {
-		return ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
 	}
 
 	return cdp.Send(t.sessionID, "Input.insertText", map[string]any{"text": text})
@@ -1472,19 +1582,22 @@ func (m *Manager) InsertText(ctx context.Context, id, text string) error {
 // Close destroys a single tab and triggers idle cleanup if no tabs remain.
 func (m *Manager) Close(id string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	t, ok := m.tabs[id]
 	if !ok || t == nil {
+		m.mu.Unlock()
 		return nil
 	}
-
 	delete(m.tabs, id)
+	remaining := len(m.tabs)
+	cdp := m.cdp
+	m.mu.Unlock()
 
-	if m.cdp != nil {
-		m.cdp.UnregisterSession(t.sessionID)
+	if t.native != nil {
+		_ = t.native.Close()
+	} else if cdp != nil {
+		cdp.UnregisterSession(t.sessionID)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = m.cdp.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.targetID}, nil)
+		_ = cdp.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.targetID}, nil)
 		cancel()
 	}
 
@@ -1495,8 +1608,12 @@ func (m *Manager) Close(id string) error {
 	t.subscribers = nil
 	t.mu.Unlock()
 
-	if len(m.tabs) == 0 {
-		m.scheduleIdleShutdownLocked()
+	if remaining == 0 {
+		m.mu.Lock()
+		if len(m.tabs) == 0 && m.cdp != nil {
+			m.scheduleIdleShutdownLocked()
+		}
+		m.mu.Unlock()
 	}
 
 	return nil
@@ -1532,18 +1649,26 @@ func (m *Manager) CloseThread(threadID string) {
 	}
 }
 
-// CloseAll immediately terminates all tabs and the Chromium process.
+// CloseAll immediately terminates all tabs and browser backends.
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	m.isClosed = true
+	tabs := make([]*tab, 0, len(m.tabs))
 	for id, t := range m.tabs {
 		delete(m.tabs, id)
-		if m.cdp != nil {
-			m.cdp.UnregisterSession(t.sessionID)
+		if t != nil {
+			tabs = append(tabs, t)
+		}
+	}
+	cdp := m.cdp
+	nativeHost := m.native
+	m.mu.Unlock()
+
+	for _, t := range tabs {
+		if t.native == nil && cdp != nil {
+			cdp.UnregisterSession(t.sessionID)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			_ = m.cdp.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.targetID}, nil)
+			_ = cdp.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.targetID}, nil)
 			cancel()
 		}
 		t.mu.Lock()
@@ -1554,11 +1679,17 @@ func (m *Manager) CloseAll() {
 		t.mu.Unlock()
 	}
 
+	if nativeHost != nil {
+		nativeHost.CloseAll()
+	}
+
+	m.mu.Lock()
 	m.stopChromiumLocked()
+	m.mu.Unlock()
 }
 
 // Subscribe attaches a viewer to a tab, returning its initial state, cached last frame,
-// and an event stream. Starts screencast if it is the first subscriber.
+// and an event stream. Starts screencast if it is the first subscriber on headless Chromium.
 func (m *Manager) Subscribe(id string) (SessionInfo, []byte, chan tabEvent, func(), error) {
 	m.mu.Lock()
 	t, ok := m.tabs[id]
@@ -1578,6 +1709,7 @@ func (m *Manager) Subscribe(id string) (SessionInfo, []byte, chan tabEvent, func
 		ThreadID:     t.threadID,
 		URL:          t.url,
 		Title:        t.title,
+		Favicon:      t.favicon,
 		Loading:      t.loading,
 		CanGoBack:    t.canGoBack,
 		CanGoForward: t.canGoForward,
@@ -1589,11 +1721,12 @@ func (m *Manager) Subscribe(id string) (SessionInfo, []byte, chan tabEvent, func
 	subCount := len(t.subscribers)
 	paused := t.paused
 	sessID := t.sessionID
+	isNative := t.native != nil
 	scParams := screencastParams(t.width, t.height, t.dpr)
 	t.mu.Unlock()
 
-	// Start screencast if first subscriber and not paused
-	if subCount == 1 && !paused && cdp != nil {
+	// Start screencast if first subscriber and not paused (only in headless Chromium fallback mode).
+	if !isNative && subCount == 1 && !paused && cdp != nil {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
@@ -1608,7 +1741,7 @@ func (m *Manager) Subscribe(id string) (SessionInfo, []byte, chan tabEvent, func
 		t.mu.Unlock()
 
 		// Stop screencast if no subscribers left
-		if remaining == 0 && cdp != nil {
+		if !isNative && remaining == 0 && cdp != nil {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()

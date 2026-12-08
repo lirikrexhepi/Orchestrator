@@ -24,12 +24,15 @@ import { TitleBar } from '../common/TitleBar';
 import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 import { useWebBookmarks, type WebBookmark } from '../agent-session/useWebBookmarks';
 import { BookmarkModal } from '../agent-session/BookmarkModal';
+import { ArtifactViewer } from '../overlay/ArtifactViewer';
 import { BrowserListTabs, GetUserPreference, GitWebURL, RespondToQuestion, SetUserPreference } from '../../../wailsjs/go/main/App';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { playTaskComplete } from '../../sound';
 import { domain } from '../../../wailsjs/go/models';
 
 const SettingsWindow = React.lazy(() => import('../sidebar/SettingsWindow'));
+const SkillsWindow = React.lazy(() => import('../sidebar/SkillsWindow'));
+const McpServersWindow = React.lazy(() => import('../sidebar/McpServersWindow'));
 
 function dataUrlToFile(dataUrl: string, filename: string): File {
   const normalized = dataUrl.startsWith('data:') ? dataUrl : `data:image/png;base64,${dataUrl}`;
@@ -102,9 +105,12 @@ export const Scene: React.FC<SceneProps> = () => {
 
   // Panels & Triggers
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSkillsOpen, setIsSkillsOpen] = useState(false);
+  const [isMcpOpen, setIsMcpOpen] = useState(false);
   const [isIslandUsageOpen, setIsIslandUsageOpen] = useState(false);
   const [projectsTrigger, setProjectsTrigger] = useState(0);
   const [historyTrigger, setHistoryTrigger] = useState(0);
+  const isSubagentViewOpen = useOrchestratorStore((s) => s.isSubagentViewOpen);
 
   const defaultModels = useDefaultModels(isSettingsOpen);
   const appUpdate = useAppUpdate();
@@ -550,7 +556,7 @@ export const Scene: React.FC<SceneProps> = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTasks.length, activeCardIndex, activeView, activeTask, spawner.moveTask]);
+  }, [activeTasks.length, activeCardIndex, activeView, activeTask, spawner.moveTask, isSettingsOpen]);
 
   // Account label helper
   const providers = useOrchestratorStore((state) => state.providers);
@@ -711,13 +717,13 @@ export const Scene: React.FC<SceneProps> = () => {
   return (
     <div
       className={`relative w-screen h-screen overflow-hidden flex select-none ${
-        isLight ? 'bg-[#e6e6eb] text-black' : 'bg-[#141414] text-white'
+        isLight ? 'bg-[#f4f4f7] text-black' : 'bg-[#070709] text-white'
       }`}
       style={{
-        backgroundColor: isLight ? '#e6e6eb' : '#141414',
+        backgroundColor: isLight ? '#f4f4f7' : '#070709',
       }}
     >
-      {/* Left Navigation Rail (width 36px, #141414) */}
+      {/* Left Floating Navigation Pill */}
       <NavRail
         activeView={activeView}
         onHomeClick={() => {
@@ -728,6 +734,10 @@ export const Scene: React.FC<SceneProps> = () => {
         onProjectsClick={() => setProjectsTrigger((p) => p + 1)}
         onSettingsClick={() => setIsSettingsOpen((prev) => !prev)}
         isSettingsOpen={isSettingsOpen}
+        onSkillsClick={() => setIsSkillsOpen((prev) => !prev)}
+        isSkillsOpen={isSkillsOpen}
+        onMcpClick={() => setIsMcpOpen((prev) => !prev)}
+        isMcpOpen={isMcpOpen}
         hasAppUpdate={Boolean(appUpdate.status?.available)}
         appUpdateVersion={appUpdate.status?.latestVersion}
         appUpdate={appUpdate}
@@ -757,9 +767,9 @@ export const Scene: React.FC<SceneProps> = () => {
         onAddBookmark={handleAddBookmark}
       />
 
-      {/* Main Workspace Area with reverse radius corner against #141414 sidebar */}
+      {/* Main Workspace Area */}
       <div
-        className={`relative flex-1 h-full overflow-hidden flex flex-col z-10 rounded-tl-[12px] rounded-bl-[12px] ${
+        className={`relative flex-1 h-full overflow-hidden flex flex-col z-10 ${
           isLight ? 'bg-[#f4f4f7]' : 'bg-[#070709]'
         }`}
         style={{
@@ -1072,7 +1082,7 @@ export const Scene: React.FC<SceneProps> = () => {
         )}
 
         {/* Floating Bottom Liquid Glass Input (Home and Chat, or Split Browser left pane) */}
-        {(cardMode !== 'browser' || (activeView === 'chat' && isBrowserSplit)) && cardMode !== 'terminal' && (
+        {(cardMode !== 'browser' || (activeView === 'chat' && isBrowserSplit)) && cardMode !== 'terminal' && !isSubagentViewOpen && (
           <div
             className="absolute bottom-6 left-1/2 -translate-x-1/2 w-full max-w-[640px] px-4 z-40 pointer-events-auto"
             style={
@@ -1142,6 +1152,31 @@ export const Scene: React.FC<SceneProps> = () => {
           />
         </Suspense>
       )}
+
+      {/* Skills Modal */}
+      {isSkillsOpen && (
+        <Suspense fallback={null}>
+          <SkillsWindow
+            open={isSkillsOpen}
+            onClose={() => setIsSkillsOpen(false)}
+            projectCwd={activeTask?.projectPath || projects.active?.path || ''}
+          />
+        </Suspense>
+      )}
+
+      {/* MCP Servers Modal */}
+      {isMcpOpen && (
+        <Suspense fallback={null}>
+          <McpServersWindow
+            open={isMcpOpen}
+            onClose={() => setIsMcpOpen(false)}
+            projectCwd={activeTask?.projectPath || projects.active?.path || ''}
+          />
+        </Suspense>
+      )}
+
+      {/* Unified In-App Artifact Viewer */}
+      <ArtifactViewer />
     </div>
   );
 };

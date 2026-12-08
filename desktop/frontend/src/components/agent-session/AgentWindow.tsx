@@ -33,6 +33,7 @@ import {
 } from './sessionInspector';
 import { SessionInspectorSections } from './SessionInspectorSections';
 import { ResolveFileRepos } from '../../../wailsjs/go/main/App';
+import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { parseSwitchNotice } from './NoticeDivider';
 import { formatModelBadge, renderChatIcon } from '../common/DynamicIsland';
 
@@ -476,6 +477,11 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
 
   const [openSubagentId, setOpenSubagentId] = useState<string | null>(null);
   const closeSubagent = useCallback(() => setOpenSubagentId(null), []);
+  const setSubagentViewOpen = useOrchestratorStore((s) => s.setSubagentViewOpen);
+  useEffect(() => {
+    setSubagentViewOpen(Boolean(openSubagentId && isFocused));
+    return () => setSubagentViewOpen(false);
+  }, [openSubagentId, isFocused, setSubagentViewOpen]);
   const subagents = useMemo(
     () => streamBlocks.filter((block): block is SubagentBlockData => block.type === 'subagent'),
     [streamBlocks],

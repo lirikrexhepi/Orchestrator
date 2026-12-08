@@ -258,6 +258,11 @@ func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateReques
 		_ = b.app.sessionService.CreateSession(ctx, task.ThreadID, task.Title, task.Dir(taskCwd), string(task.Driver), task.Model, branch)
 	}
 
+	statusStr := "running"
+	if task.State == domain.TaskComplete || task.State == domain.TaskFailed {
+		statusStr = string(task.State)
+	}
+
 	return mcp.DelegateResult{
 		ThreadID: task.ThreadID,
 		Title:    task.Title,
@@ -265,7 +270,7 @@ func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateReques
 		Model:    task.Model,
 		Cwd:      taskCwd,
 		Branch:   branch,
-		Status:   string(task.State),
+		Status:   statusStr,
 	}, nil
 }
 
@@ -596,6 +601,13 @@ func (b *appMCPBackend) StopThread(ctx context.Context, callerThreadID, targetTh
 		return b.app.InterruptTurn(targetThreadID)
 	}
 	return b.app.OrchestratorStopAgent(targetThreadID)
+}
+
+func (b *appMCPBackend) RequestSecret(ctx context.Context, callerThreadID string, req mcp.SecretRequestInput) (mcp.SecretRequestResult, error) {
+	if b.app == nil || b.app.secrets == nil {
+		return mcp.SecretRequestResult{}, fmt.Errorf("secret broker unavailable")
+	}
+	return b.app.secrets.Request(ctx, callerThreadID, req)
 }
 
 type appMCPProvider struct {

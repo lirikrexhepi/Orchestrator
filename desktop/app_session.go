@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -452,11 +453,41 @@ func (a *App) mergeThreadTranscript(workspaceID, threadID string) []domain.Runti
 	var durable []domain.RuntimeEvent
 	if workspaceID != "" && a.historyStore != nil {
 		if loaded, err := a.historyStore.Load(workspaceID); err == nil {
-			durable = loaded.Transcripts[threadID]
-			if len(durable) == 0 {
-				if rootID := history.RootThreadID(threadID); rootID != "" && rootID != threadID {
-					durable = loaded.Transcripts[rootID]
+			rootID := history.RootThreadID(threadID)
+			if rootID == "" {
+				rootID = threadID
+			}
+			// Collect the root thread and any split continuation segments (-cont-*) in chronological order
+			// so multi-session/handoff context never drops earlier turns.
+			var keys []string
+			for k := range loaded.Transcripts {
+				if k == rootID || strings.HasPrefix(k, rootID+"-cont-") {
+					keys = append(keys, k)
 				}
+			}
+			sort.Slice(keys, func(i, j int) bool {
+				if keys[i] == rootID {
+					return true
+				}
+				if keys[j] == rootID {
+					return false
+				}
+				ei := loaded.Transcripts[keys[i]]
+				ej := loaded.Transcripts[keys[j]]
+				var ti, tj int64
+				if len(ei) > 0 {
+					ti = ei[0].At
+				}
+				if len(ej) > 0 {
+					tj = ej[0].At
+				}
+				if ti != tj {
+					return ti < tj
+				}
+				return keys[i] < keys[j]
+			})
+			for _, k := range keys {
+				durable = append(durable, loaded.Transcripts[k]...)
 			}
 		}
 	}

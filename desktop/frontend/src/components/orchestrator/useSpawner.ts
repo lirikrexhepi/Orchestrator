@@ -194,6 +194,26 @@ export function normalizeSessionTasks(
     }
   }
 
+  for (const id of order) {
+    const events = mergedTranscripts[id];
+    if (events && events.length > 1) {
+      const sorted = [...events].sort((a, b) => {
+        const ta = a.at ?? 0;
+        const tb = b.at ?? 0;
+        if (ta !== tb) return ta - tb;
+        return (a.seq ?? 0) - (b.seq ?? 0);
+      });
+      const seen = new Set<string>();
+      mergedTranscripts[id] = sorted.filter((ev) => {
+        if (ev.delta || (ev.kind === 'agent.message' || ev.kind === 'agent.thought')) return true;
+        const k = `${ev.kind}|${ev.turnId || ''}|${ev.itemId || ''}|${ev.tool?.id || ''}|${ev.at || 0}|${ev.text || ''}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    }
+  }
+
   return {
     tasks: order.map((id) => taskMap.get(id)!),
     transcripts: mergedTranscripts,
@@ -453,13 +473,16 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
       const currentTask = tasksRef.current.find((t) => t.threadId === threadId);
       if (currentTask?.isDraft) return undefined;
 
+      const targetProvider = providerId || store.selectedProviderId;
+      const pendingBeforeLookup = store.pendingAccount(threadId, targetProvider);
+      const effectiveLookupAccount = accountId || pendingBeforeLookup || undefined;
       const desired = modelId
-        ? store.findModel(modelId, providerId || store.selectedProviderId, accountId)
+        ? store.findModel(modelId, targetProvider, effectiveLookupAccount)
         : undefined;
       const prevDriver = currentTask?.driver;
       const prevModelId = currentTask?.model;
       const prevModelName =
-        (prevModelId ? store.findModel(prevModelId, prevDriver)?.name : undefined) || prevModelId;
+        (prevModelId ? store.findModel(prevModelId, prevDriver, currentTask?.account)?.name : undefined) || prevModelId;
 
       const providerChanges = Boolean(desired && desired.providerId !== (prevDriver || desired.providerId));
       const pendingAccount = desired ? store.pendingAccount(threadId, desired.providerId) : '';

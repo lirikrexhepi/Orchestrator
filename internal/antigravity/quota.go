@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"composer/internal/domain"
-	"composer/internal/provider"
 )
 
 var (
@@ -43,37 +42,11 @@ var (
 )
 
 func defaultRefreshKeyringViaCLI(ctx context.Context, accountID string) error {
-	if quotaKeyringStore == nil {
-		return ErrNoCredentials
-	}
-	normID := domain.NormalizeAccount(accountID)
-	now := nowFunc()
-
-	cliRefreshMu.Lock()
-	if last, ok := cliRefreshLastAttempt[normID]; ok && now.Sub(last) < cliRefreshCooldown {
-		cliRefreshMu.Unlock()
-		return errTokenExpired
-	}
-	cliRefreshLastAttempt[normID] = now
-	cliRefreshMu.Unlock()
-
-	SpawnMutex.Lock()
-	defer SpawnMutex.Unlock()
-
-	if err := quotaKeyringStore.ActivateProfile(normID); err != nil && normID != domain.DefaultAccountID {
-		return err
-	}
-	if normID != domain.DefaultAccountID {
-		defer func() { _ = quotaKeyringStore.RestoreDefault() }()
-	}
-
-	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	res := provider.RunCommand(runCtx, "agy", []string{"models"}, nil, "")
-	if res.Err != nil {
-		return res.Err
-	}
-	return quotaKeyringStore.CaptureProfile(normID)
+	_ = ctx
+	_ = accountID
+	// Never mutate the active OS keyring slot in the background; isolated
+	// `--gemini-dir` tokens refresh via OAuth or prompt the user to re-authenticate.
+	return errTokenExpired
 }
 
 const quotaRequestTimeout = 10 * time.Second
@@ -172,10 +145,44 @@ type resolvedCreds struct {
 }
 
 func resolveCredentials(ctx context.Context, accountID string, client *http.Client) (resolvedCreds, error) {
+	return resolveCredentialsForDir(ctx, accountID, "", client)
+}
+
+func resolveCredentialsFromACPDir(ctx context.Context, acpDir string, now time.Time, client *http.Client) (resolvedCreds, bool, error) {
+	if acpDir == "" {
+		return resolvedCreds{}, false, nil
+	}
+	for _, filename := range []string{"acp_token.json", "antigravity-oauth-token"} {
+		path := filepath.Join(acpDir, filename)
+		raw, err := os.ReadFile(path)
+		if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
+			continue
+		}
+		creds, parseErr := resolveSecretPayload(ctx, string(raw), now, client)
+		if parseErr != nil {
+			return resolvedCreds{}, true, parseErr
+		}
+		if creds.accessToken != "" {
+			return creds, true, nil
+		}
+	}
+	return resolvedCreds{}, false, nil
+}
+
+func resolveCredentialsForDir(ctx context.Context, accountID, geminiDir string, client *http.Client) (resolvedCreds, error) {
 	normID := domain.NormalizeAccount(accountID)
 	now := nowFunc()
+	geminiDir = strings.TrimSpace(geminiDir)
 
-	// 1. Try keyring profile secret first.
+	// 1. Prefer isolated --gemini-dir/antigravity-acp token files when a dir is provided.
+	if geminiDir != "" {
+		_ = MigrateLegacyKeyringToDir(normID, geminiDir)
+		if creds, found, err := resolveCredentialsFromACPDir(ctx, AccountACPDir(geminiDir), now, client); found {
+			return creds, err
+		}
+	}
+
+	// 2. Fall back to read-only keyring profile secret (legacy compatibility).
 	if quotaKeyringStore != nil {
 		secret, err := quotaKeyringStore.GetProfileSecret(normID)
 		if err == nil && secret != "" {
@@ -196,8 +203,8 @@ func resolveCredentials(ctx context.Context, accountID string, client *http.Clie
 		}
 	}
 
-	// Only default profile falls back to ~/.gemini/antigravity-acp files.
-	if normID != domain.DefaultAccountID {
+	// Only default profile falls back to ~/.gemini/antigravity-acp files when no dir was specified.
+	if geminiDir != "" || normID != domain.DefaultAccountID {
 		return resolvedCreds{}, ErrNoCredentials
 	}
 
@@ -205,30 +212,8 @@ func resolveCredentials(ctx context.Context, accountID string, client *http.Clie
 	if err != nil || home == "" {
 		return resolvedCreds{}, ErrNoCredentials
 	}
-	acpDir := filepath.Join(home, ".gemini", "antigravity-acp")
-
-	// 2a. Fallback to acp_token.json (supports OAuth refresh).
-	acpTokenPath := filepath.Join(acpDir, "acp_token.json")
-	if raw, err := os.ReadFile(acpTokenPath); err == nil {
-		creds, parseErr := resolveSecretPayload(ctx, string(raw), now, client)
-		if parseErr != nil {
-			return resolvedCreds{}, parseErr
-		}
-		if creds.accessToken != "" {
-			return creds, nil
-		}
-	}
-
-	// 2b. Fallback to antigravity-oauth-token.
-	cliTokenPath := filepath.Join(acpDir, "antigravity-oauth-token")
-	if raw, err := os.ReadFile(cliTokenPath); err == nil {
-		creds, parseErr := resolveSecretPayload(ctx, string(raw), now, client)
-		if parseErr != nil {
-			return resolvedCreds{}, parseErr
-		}
-		if creds.accessToken != "" {
-			return creds, nil
-		}
+	if creds, found, err := resolveCredentialsFromACPDir(ctx, filepath.Join(home, ".gemini", "antigravity-acp"), now, client); found {
+		return creds, err
 	}
 
 	return resolvedCreds{}, ErrNoCredentials
@@ -369,6 +354,7 @@ type quotaSummaryResponse struct {
 
 type availableModelsResponse struct {
 	Models map[string]struct {
+		DisplayName     string       `json:"displayName"`
 		ModelProvider   string       `json:"modelProvider"`
 		QuotaInfo       *quotaAmount `json:"quotaInfo"`
 		WeeklyQuotaInfo *quotaAmount `json:"weeklyQuotaInfo"`
@@ -725,10 +711,93 @@ func finalizeLimits(buckets []parsedBucket) []domain.RateLimit {
 	return limits
 }
 
+func fetchModelsFromAPI(ctx context.Context, accountID, geminiDir string) ([]domain.Model, error) {
+	httpClient := newQuotaClient(&http.Client{Timeout: quotaRequestTimeout})
+	creds, err := resolveCredentialsForDir(ctx, accountID, geminiDir, httpClient)
+	if err != nil {
+		return nil, err
+	}
+
+	bodyMap := map[string]any{}
+	if creds.projectID != "" {
+		bodyMap["project"] = creds.projectID
+	}
+	bodyBytes, err := json.Marshal(bodyMap)
+	if err != nil {
+		return nil, err
+	}
+
+	var firstErr error
+	for _, baseURL := range []string{dailyQuotaEndpoint, prodQuotaEndpoint} {
+		reqCtx, cancel := context.WithTimeout(ctx, quotaRequestTimeout)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+"/v1internal:fetchAvailableModels", bytes.NewReader(bodyBytes))
+		if err != nil {
+			cancel()
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		req.Header.Set("Authorization", "Bearer "+creds.accessToken)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", antigravityUserAgent())
+
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			cancel()
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+		resp.Body.Close()
+		cancel()
+		if resp.StatusCode != http.StatusOK || readErr != nil {
+			if firstErr == nil {
+				if readErr != nil {
+					firstErr = readErr
+				} else {
+					firstErr = fmt.Errorf("fetchAvailableModels (%s)", resp.Status)
+				}
+			}
+			continue
+		}
+
+		var payload availableModelsResponse
+		if err := json.Unmarshal(raw, &payload); err != nil || len(payload.Models) == 0 {
+			continue
+		}
+		entries := make([]rawModelEntry, 0, len(payload.Models))
+		keys := make([]string, 0, len(payload.Models))
+		for id := range payload.Models {
+			keys = append(keys, id)
+		}
+		sort.Strings(keys)
+		for _, id := range keys {
+			m := payload.Models[id]
+			entries = append(entries, rawModelEntry{id: id, display: m.DisplayName})
+		}
+		if models := consolidateModelEntries(entries); len(models) > 0 {
+			return models, nil
+		}
+	}
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return nil, errors.New("no models returned by Antigravity API")
+}
+
 // FetchQuota retrieves Antigravity usage quota windows for the given account.
 func FetchQuota(ctx context.Context, accountID string, client *http.Client) ([]domain.RateLimit, int64, error) {
+	return FetchQuotaForDir(ctx, accountID, "", client)
+}
+
+// FetchQuotaForDir retrieves Antigravity usage quota windows using credentials resolved from
+// geminiDir (falling back to read-only keyring/default dirs when geminiDir is empty).
+func FetchQuotaForDir(ctx context.Context, accountID, geminiDir string, client *http.Client) ([]domain.RateLimit, int64, error) {
 	httpClient := newQuotaClient(client)
-	creds, err := resolveCredentials(ctx, accountID, httpClient)
+	creds, err := resolveCredentialsForDir(ctx, accountID, geminiDir, httpClient)
 	if err != nil {
 		return nil, 0, err
 	}

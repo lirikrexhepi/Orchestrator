@@ -329,7 +329,14 @@ func (r *Registry) refreshInBackground(ctx context.Context, kind domain.DriverKi
 func (r *Registry) withAccounts(kind domain.DriverKind, snapshot domain.ProviderSnapshot) domain.ProviderSnapshot {
 	snapshot.Accounts = nil
 	if r.SupportsAccounts(kind) {
-		snapshot.Accounts = r.Accounts(kind)
+		accounts := r.Accounts(kind)
+		for i := range accounts {
+			if kind == domain.DriverAntigravity && !accounts[i].IsDefault() {
+				// Non-default Antigravity accounts must never silently inherit the default account's catalog.
+				accounts[i].Models = nil
+			}
+		}
+		snapshot.Accounts = accounts
 	}
 	return snapshot
 }

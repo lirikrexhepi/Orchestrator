@@ -47,6 +47,12 @@ type AccountDriver interface {
 	ParseStatus(result CommandResult) AccountStatus
 }
 
+// AccountSignInDriver allows a driver to customize sign-in CLI flags per account
+// (for example, passing `--gemini-dir <dir>` to isolate OAuth profiles).
+type AccountSignInDriver interface {
+	AccountSignInArgs(account domain.Account) []string
+}
+
 type driverAccounts struct {
 	DefaultName string           `json:"defaultName,omitempty"`
 	Accounts    []domain.Account `json:"accounts,omitempty"`
@@ -374,9 +380,15 @@ func (r *Registry) SignInCommand(kind domain.DriverKind, id string) (AccountComm
 	if !account.IsDefault() {
 		overrides = accounts.AccountEnv(account.ConfigDir)
 	}
+	signInArgs := accounts.SignInArgs()
+	if custom, ok := accounts.(AccountSignInDriver); ok {
+		if customArgs := custom.AccountSignInArgs(account); len(customArgs) > 0 {
+			signInArgs = customArgs
+		}
+	}
 	return AccountCommand{
 		Binary:    accounts.Binary(settings),
-		Args:      accounts.SignInArgs(),
+		Args:      signInArgs,
 		Env:       LaunchEnv(settings),
 		Overrides: overrides,
 		Title:     "Sign in to " + driver.DisplayName() + " (" + account.Name + ")",

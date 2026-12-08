@@ -4,11 +4,9 @@ import {
   ActiveProject,
   AddAccount,
   AddAntigravityAccount,
-  CaptureAntigravityProfile,
   ListProviders,
   RemoveAccount,
   RenameAccount,
-  RestoreAntigravityDefault,
   SetProjectAccount,
   SignInAccount,
 } from '../../../wailsjs/go/main/App';
@@ -40,13 +38,15 @@ export const emailFromDetail = (detail?: string) => {
   return '';
 };
 
+export type AntigravityAuthMode = 'isolated' | 'api_key';
+
 export interface ProviderAccounts {
   snapshots: domain.ProviderSnapshot[];
   project: projects.Project | null;
   statuses: Record<string, AccountStatusState>;
   adding: string | null;
   name: string;
-  authMode: 'keyring' | 'api_key';
+  authMode: AntigravityAuthMode;
   apiKey: string;
   copySettings: boolean;
   renaming: string | null;
@@ -57,14 +57,13 @@ export interface ProviderAccounts {
   notice: string | null;
   setAdding: (driver: string | null) => void;
   setName: (name: string) => void;
-  setAuthMode: (mode: 'keyring' | 'api_key') => void;
+  setAuthMode: (mode: AntigravityAuthMode) => void;
   setApiKey: (key: string) => void;
   setCopySettings: (copy: boolean) => void;
   setRenaming: (key: string | null) => void;
   setRenameText: (text: string) => void;
   setConfirmRemove: (key: string | null) => void;
   signIn: (driver: string, id: string) => void;
-  captureProfile: (id: string) => void;
   add: (driver: string) => void;
   rename: (driver: string, id: string) => void;
   remove: (driver: string, id: string) => void;
@@ -82,7 +81,7 @@ export function useProviderAccounts(): ProviderAccounts {
   const [statuses, setStatuses] = useState<Record<string, AccountStatusState>>({});
   const [adding, setAdding] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const [authMode, setAuthMode] = useState<'keyring' | 'api_key'>('keyring');
+  const [authMode, setAuthMode] = useState<AntigravityAuthMode>('isolated');
   const [apiKey, setApiKey] = useState('');
   const [copySettings, setCopySettings] = useState(true);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -160,26 +159,16 @@ export function useProviderAccounts(): ProviderAccounts {
         tries += 1;
         const done = await check(driver, id);
         if (done) {
-          if (driver === 'antigravity') {
-            try {
-              await CaptureAntigravityProfile(id);
-              await check(driver, id);
-            } catch {
-              // ignore
-            }
-          }
           window.clearInterval(polls.current[key]);
           delete polls.current[key];
+          await refreshEverywhere();
         } else if (tries >= SIGN_IN_POLL_LIMIT) {
-          if (driver === 'antigravity') {
-            void RestoreAntigravityDefault().catch(() => {});
-          }
           window.clearInterval(polls.current[key]);
           delete polls.current[key];
         }
       }, SIGN_IN_POLL_MS);
     },
-    [check],
+    [check, refreshEverywhere],
   );
 
   const signIn = (driver: string, id: string) =>
@@ -187,14 +176,6 @@ export function useProviderAccounts(): ProviderAccounts {
       await SignInAccount(driver, id);
       setNotice('Sign-in window opened.');
       watchSignIn(driver, id);
-    });
-
-  const captureProfile = (id: string) =>
-    run(async () => {
-      await CaptureAntigravityProfile(id);
-      setNotice('Saved active keyring credentials to profile.');
-      await refreshEverywhere();
-      await check('antigravity', id);
     });
 
   const add = (driver: string) =>
@@ -209,7 +190,7 @@ export function useProviderAccounts(): ProviderAccounts {
       setAdding(null);
       setName('');
       setApiKey('');
-      setAuthMode('keyring');
+      setAuthMode('isolated');
       if (result.warning) setError(result.warning);
       await refreshEverywhere();
 
@@ -275,7 +256,6 @@ export function useProviderAccounts(): ProviderAccounts {
     setRenameText,
     setConfirmRemove,
     signIn,
-    captureProfile,
     add,
     rename,
     remove,

@@ -21,6 +21,8 @@ const (
 	EventApprovalResolved EventKind = "approval.resolved"
 	EventQuestionAsked    EventKind = "question.asked"
 	EventQuestionAnswered EventKind = "question.answered"
+	EventSecretRequest    EventKind = "secret.request"
+	EventSecretResolved   EventKind = "secret.resolved"
 	EventUserMessage      EventKind = "user.message"
 	EventNotice           EventKind = "notice"
 	EventUsage            EventKind = "usage"
@@ -63,6 +65,7 @@ type RuntimeEvent struct {
 	Plan       []PlanEntry      `json:"plan,omitempty"`
 	Approval   *ApprovalRequest `json:"approval,omitempty"`
 	Question   *QuestionRequest `json:"question,omitempty"`
+	Secret     *SecretRequest   `json:"secret,omitempty"`
 	Usage      *Usage           `json:"usage,omitempty"`
 	RateLimits []RateLimit      `json:"rateLimits,omitempty"`
 	StopReason StopReason       `json:"stopReason,omitempty"`
@@ -168,4 +171,15 @@ type QuestionItem struct {
 	Question    string   `json:"question"`
 	Options     []string `json:"options,omitempty"`
 	MultiSelect bool     `json:"isMultiSelect,omitempty"`
+}
+
+// SecretRequest asks the user for a masked secret value (API key, token, password).
+// Neither SecretRequest nor its events carry the secret value itself.
+type SecretRequest struct {
+	RequestID   string `json:"requestId"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	EnvVar      string `json:"envVar,omitempty"`
+	Status      string `json:"status,omitempty"`
 }

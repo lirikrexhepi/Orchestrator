@@ -20,6 +20,7 @@ type mockBackend struct {
 	readFunc     func(threadID, view string, limit, maxChars int) (ThreadReadResult, error)
 	sendFunc     func(callerID, targetID, message string) error
 	stopFunc     func(callerID, targetID string, interruptOnly bool) error
+	secretFunc   func(callerID string, req SecretRequestInput) (SecretRequestResult, error)
 }
 
 func (m *mockBackend) ListProviders(ctx context.Context) ([]ProviderInfo, error) {
@@ -66,11 +67,17 @@ func (m *mockBackend) StopThread(ctx context.Context, callerID, targetID string,
 	}
 	return nil
 }
+func (m *mockBackend) RequestSecret(ctx context.Context, callerID string, req SecretRequestInput) (SecretRequestResult, error) {
+	if m.secretFunc != nil {
+		return m.secretFunc(callerID, req)
+	}
+	return SecretRequestResult{Cancelled: true}, nil
+}
 
 func TestTokenBudgetsAndSchemas(t *testing.T) {
 	tools := AllTools()
-	if len(tools) != 20 {
-		t.Fatalf("expected 20 tools, got %d", len(tools))
+	if len(tools) != 21 {
+		t.Fatalf("expected 21 tools, got %d", len(tools))
 	}
 
 	for _, tool := range tools {
@@ -598,5 +605,55 @@ func TestSessionCapAndOldestEviction(t *testing.T) {
 
 	if count > 256 {
 		t.Errorf("expected session count capped at <= 256, got %d", count)
+	}
+}
+
+func TestRequestSecretTool(t *testing.T) {
+	var gotReq SecretRequestInput
+	var gotCaller string
+	backend := &mockBackend{
+		secretFunc: func(callerID string, req SecretRequestInput) (SecretRequestResult, error) {
+			gotCaller = callerID
+			gotReq = req
+			return SecretRequestResult{Value: "sk-test-secret-123"}, nil
+		},
+	}
+
+	srv := NewServer(backend)
+	endpoint, err := srv.Start(context.Background())
+	if err != nil {
+		t.Fatalf("failed to start server: %v", err)
+	}
+	defer srv.Close(context.Background())
+
+	cred, _ := srv.Registry().Issue(endpoint, CallerScope{ThreadID: "th-secret", Permission: domain.PermissionDefault})
+	callPayload := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"request_secret","arguments":{"name":"GitHub Token","description":"Need repo push access","envVar":"GITHUB_TOKEN"}}}`
+	req, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(callPayload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cred.Token)
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var r struct {
+		Result CallToolResult `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if r.Result.IsError {
+		t.Fatalf("unexpected tool error: %+v", r.Result.Content)
+	}
+	if gotCaller != "th-secret" || gotReq.Name != "GitHub Token" || gotReq.EnvVar != "GITHUB_TOKEN" {
+		t.Fatalf("unexpected forwarded args: caller=%q req=%+v", gotCaller, gotReq)
+	}
+	var res SecretRequestResult
+	if err := json.Unmarshal([]byte(r.Result.Content[0].Text), &res); err != nil {
+		t.Fatalf("unmarshal secret result: %v", err)
+	}
+	if res.Value != "sk-test-secret-123" || res.Cancelled {
+		t.Fatalf("unexpected secret result: %+v", res)
 	}
 }

@@ -671,3 +671,90 @@ func TestServer_CaptureScreenshotWS(t *testing.T) {
 	}
 	t.Fatal("timed out waiting for screenshot WS response")
 }
+
+type mockNativeCaller struct {
+	calls []string
+}
+
+func (c *mockNativeCaller) Call(_ context.Context, _ string, method string, _ any, out any) error {
+	c.calls = append(c.calls, method)
+	if out != nil && method == "Runtime.evaluate" {
+		raw := []byte(`{"result":{"type":"string","value":"native-ok"}}`)
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+func (c *mockNativeCaller) Send(_, method string, _ any) error {
+	c.calls = append(c.calls, "send:"+method)
+	return nil
+}
+
+type mockNativeTab struct {
+	caller   *mockNativeCaller
+	navURL   string
+	backed   int
+	fwd      int
+	reloaded int
+	stopped  int
+	devtools int
+	closed   int
+	lastVis  bool
+}
+
+func (n *mockNativeTab) Caller() cdpCaller                    { return n.caller }
+func (n *mockNativeTab) Navigate(_ context.Context, u string) error { n.navURL = u; return nil }
+func (n *mockNativeTab) Back(_ context.Context) error          { n.backed++; return nil }
+func (n *mockNativeTab) Forward(_ context.Context) error       { n.fwd++; return nil }
+func (n *mockNativeTab) Reload(_ context.Context) error        { n.reloaded++; return nil }
+func (n *mockNativeTab) Stop(_ context.Context) error          { n.stopped++; return nil }
+func (n *mockNativeTab) SetBounds(_, _, _, _ int, visible bool) error {
+	n.lastVis = visible
+	return nil
+}
+func (n *mockNativeTab) OpenDevTools(_ context.Context) error { n.devtools++; return nil }
+func (n *mockNativeTab) EnsureResumed()                       {}
+func (n *mockNativeTab) Close() error                         { n.closed++; return nil }
+
+func TestNativeTabRoutingWithoutHeadlessChromium(t *testing.T) {
+	mgr := NewManager(t.TempDir())
+	if mgr.Mode() != "screencast" {
+		t.Fatalf("expected screencast mode without HWND, got %q", mgr.Mode())
+	}
+
+	nt := &mockNativeTab{caller: &mockNativeCaller{}}
+	mgr.tabs["tab-native"] = &tab{
+		id:          "tab-native",
+		sessionID:   "tab-native",
+		width:       1024,
+		height:      768,
+		dpr:         1.0,
+		native:      nt,
+		subscribers: make(map[chan tabEvent]struct{}),
+	}
+
+	ctx := context.Background()
+	if err := mgr.Navigate(ctx, "tab-native", "https://example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if nt.navURL != "https://example.com" {
+		t.Fatalf("navURL = %q, want https://example.com", nt.navURL)
+	}
+	val, err := mgr.Evaluate(ctx, "tab-native", "1+1")
+	if err != nil || val != "native-ok" {
+		t.Fatalf("Evaluate = (%v, %v), want native-ok", val, err)
+	}
+	_ = mgr.Back(ctx, "tab-native")
+	_ = mgr.Forward(ctx, "tab-native")
+	_ = mgr.Reload(ctx, "tab-native")
+	_ = mgr.Stop(ctx, "tab-native")
+	_ = mgr.OpenDevTools(ctx, "tab-native")
+	_ = mgr.SetBounds("tab-native", 10, 20, 800, 600, true)
+	if nt.backed != 1 || nt.fwd != 1 || nt.reloaded != 1 || nt.stopped != 1 || nt.devtools != 1 || !nt.lastVis {
+		t.Fatalf("unexpected native delegation counts: %+v", nt)
+	}
+	_ = mgr.Close("tab-native")
+	if nt.closed != 1 {
+		t.Fatalf("expected Close to release native tab once, got %d", nt.closed)
+	}
+}

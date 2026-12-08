@@ -13,16 +13,20 @@ import { PlanTool } from './PlanTool';
 import { QuestionTool } from './QuestionTool';
 import { ApprovalCard } from './ApprovalCard';
 import { McpAppCard } from './McpAppCard';
+import { SecretRequestCard } from './SecretRequestCard';
 import { MarkdownText } from './MarkdownText';
 import { SubagentFeedRow } from './WorkspacePanel';
 import { NoticeDivider } from './NoticeDivider';
 import { MessageTimestamp } from './MessageTimestamp';
+import { MaterialIcon } from '../common/icons';
+import { ArtifactContextMenu, ArtifactContextState, getAppArtifactActions } from '../common/ArtifactContextMenu';
+import { openArtifact } from '../overlay/artifactStore';
 import { RespondToApproval, RespondToQuestion } from '../../../wailsjs/go/main/App';
 import { buildFeedSegments, FeedSegment } from './feedTurns';
 import { ChangesCard, WorkedFor, WorkingHeader } from './TurnParts';
 import { PlainSegment, ROW_DOT_Y, TEXT_DOT_Y, TimelineAnimateContext, TimelineNode, TimelineSegment } from './Timeline';
 
-const CARD_TYPES = new Set<AgentStreamBlock['type']>(['text', 'tool_question', 'approval_request', 'tool_plan', 'tool_todo', 'mcp_app', 'browser_screenshot']);
+const CARD_TYPES = new Set<AgentStreamBlock['type']>(['text', 'tool_question', 'approval_request', 'secret_request', 'tool_plan', 'tool_todo', 'mcp_app', 'browser_screenshot']);
 
 const isTimelineSegment = (segment: FeedSegment) =>
   segment.kind === 'run' ||
@@ -84,31 +88,77 @@ const BrowserScreenshotPreview = React.memo(function BrowserScreenshotPreview({
   width?: number;
   height?: number;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [menu, setMenu] = useState<ArtifactContextState | null>(null);
+  const title = url || 'Browser Screenshot';
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const fn = getAppArtifactActions()?.CopyImageToClipboard;
+    if (!fn) return;
+    try {
+      await fn(dataUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (err) {
+      console.error('Copy screenshot failed:', err);
+    }
+  };
+
   return (
-    <div className="flex flex-col items-start gap-1 py-0.5 select-none">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        title={expanded ? 'Collapse screenshot' : 'Expand screenshot'}
-        className="group relative overflow-hidden rounded-lg transition-all duration-150 cursor-pointer focus:outline-none"
+    <>
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setMenu({ x: e.clientX, y: e.clientY, dataUrl, title, isImage: true });
+        }}
+        className="flex flex-col items-start gap-1 py-0.5 select-none"
       >
-        <img
-          src={dataUrl}
-          alt={url ? `Browser screenshot of ${url}` : 'Browser screenshot'}
-          draggable={false}
-          className={`block rounded-lg object-contain transition-all duration-150 ${
-            expanded ? 'max-w-full max-h-[520px]' : 'max-w-[260px] max-h-[170px] opacity-90 group-hover:opacity-100'
-          }`}
-        />
-      </button>
-      {(url || (width && height)) && (
-        <span className="text-[11px] font-mono text-white/35 truncate max-w-full">
-          {url || ''}
-          {width && height ? `${url ? ' · ' : ''}${width}×${height}` : ''}
-        </span>
-      )}
-    </div>
+        <div
+          onClick={() => openArtifact({ dataUrl, title })}
+          title="Open in Artifact Viewer"
+          className="group relative overflow-hidden rounded-lg border border-white/10 bg-black/25 transition-all duration-150 cursor-pointer"
+        >
+          <img
+            src={dataUrl}
+            alt={url ? `Browser screenshot of ${url}` : 'Browser screenshot'}
+            draggable={false}
+            className="block rounded-lg object-contain transition-all duration-150 max-w-[260px] max-h-[170px] opacity-90 group-hover:opacity-100"
+          />
+          <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+            <button
+              type="button"
+              onClick={handleCopy}
+              title={copied ? 'Copied' : 'Copy Image'}
+              aria-label="Copy Image"
+              className="h-6 px-1.5 rounded-[6px] bg-black/75 hover:bg-black/90 border border-white/15 text-white/85 hover:text-white flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+            >
+              <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[12px]" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openArtifact({ dataUrl, title });
+              }}
+              title="Open in Viewer"
+              aria-label="Open in Viewer"
+              className="w-6 h-6 rounded-[6px] bg-black/75 hover:bg-black/90 border border-white/15 text-white/85 hover:text-white flex items-center justify-center cursor-pointer"
+            >
+              <MaterialIcon name="open_in_full" className="text-[12px]" />
+            </button>
+          </div>
+        </div>
+        {(url || (width && height)) && (
+          <span className="text-[11px] font-mono text-white/35 truncate max-w-full">
+            {url || ''}
+            {width && height ? `${url ? ' · ' : ''}${width}×${height}` : ''}
+          </span>
+        )}
+      </div>
+      <ArtifactContextMenu menu={menu} onClose={() => setMenu(null)} />
+    </>
   );
 });
 
@@ -290,6 +340,18 @@ const FeedBlock = React.memo(function FeedBlock({
               }
             }
           }}
+        />
+      );
+
+    case 'secret_request':
+      return (
+        <SecretRequestCard
+          requestId={block.requestId}
+          name={block.name}
+          description={block.description}
+          placeholder={block.placeholder}
+          envVar={block.envVar}
+          status={block.status}
         />
       );
 

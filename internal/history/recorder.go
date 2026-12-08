@@ -1,6 +1,7 @@
 package history
 
 import (
+	"strings"
 	"sync"
 	"time"
 
@@ -29,8 +30,9 @@ type Recorder struct {
 	// streamMu guards streaming, the per-thread delta being accumulated before
 	// it is written. Deltas are persisted merged, one line per streamed item,
 	// so transcripts stay small and replay does not re-assemble every token.
-	streamMu  sync.Mutex
-	streaming map[string]*pendingDelta
+	streamMu      sync.Mutex
+	streaming     map[string]*pendingDelta
+	threadSecrets map[string][]string
 
 	// saveMu / saveLocks serialize metadata persistence per workspace outside r.mu
 	// so concurrent mutations always flush the newest state rather than overwriting
@@ -46,13 +48,58 @@ type pendingDelta struct {
 
 func NewRecorder(store *Store) *Recorder {
 	return &Recorder{
-		store:       store,
-		workspaceOf: make(map[string]string),
-		metas:       make(map[string]*Meta),
-		dirty:       make(map[string]bool),
-		streaming:   make(map[string]*pendingDelta),
-		saveLocks:   make(map[string]*sync.Mutex),
+		store:         store,
+		workspaceOf:   make(map[string]string),
+		metas:         make(map[string]*Meta),
+		dirty:         make(map[string]bool),
+		streaming:     make(map[string]*pendingDelta),
+		threadSecrets: make(map[string][]string),
+		saveLocks:     make(map[string]*sync.Mutex),
 	}
+}
+
+// NoteThreadSecret retains submitted secrets in RAM for the current process so
+// delta-coalesced events are scrubbed before reaching JSONL files on disk.
+func (r *Recorder) NoteThreadSecret(threadID, value string) {
+	if threadID == "" || len(value) < 4 {
+		return
+	}
+	r.streamMu.Lock()
+	defer r.streamMu.Unlock()
+	if r.threadSecrets == nil {
+		r.threadSecrets = make(map[string][]string)
+	}
+	for _, existing := range r.threadSecrets[threadID] {
+		if existing == value {
+			return
+		}
+	}
+	r.threadSecrets[threadID] = append(r.threadSecrets[threadID], value)
+}
+
+func (r *Recorder) scrubEventLocked(threadID string, ev domain.RuntimeEvent) domain.RuntimeEvent {
+	secrets := r.threadSecrets[threadID]
+	if len(secrets) == 0 {
+		return ev
+	}
+	scrub := func(s string) string {
+		for _, sec := range secrets {
+			if sec != "" && strings.Contains(s, sec) {
+				s = strings.ReplaceAll(s, sec, "[redacted]")
+			}
+		}
+		return s
+	}
+	ev.Text = scrub(ev.Text)
+	ev.Error = scrub(ev.Error)
+	if ev.Tool != nil {
+		tc := *ev.Tool
+		tc.Target = scrub(tc.Target)
+		tc.Summary = scrub(tc.Summary)
+		tc.Output = scrub(tc.Output)
+		ev.Tool = &tc
+	}
+	return ev
 }
 
 func (r *Recorder) lockPersist(workspaceID string) func() {
@@ -290,10 +337,14 @@ func (r *Recorder) Record(threadID string, event domain.RuntimeEvent) {
 		pending := r.streaming[threadID]
 		if pending != nil && pending.workspaceID == workspaceID && continues(pending.event, event) {
 			pending.event.Text += event.Text
+			pending.event = r.scrubEventLocked(threadID, pending.event)
 			r.streamMu.Unlock()
 			return
 		}
-		r.streaming[threadID] = &pendingDelta{workspaceID: workspaceID, event: event}
+		if pending != nil {
+			pending.event = r.scrubEventLocked(threadID, pending.event)
+		}
+		r.streaming[threadID] = &pendingDelta{workspaceID: workspaceID, event: r.scrubEventLocked(threadID, event)}
 		r.streamMu.Unlock()
 		if pending != nil {
 			_ = r.store.Append(pending.workspaceID, threadID, pending.event)
@@ -305,6 +356,9 @@ func (r *Recorder) Record(threadID string, event domain.RuntimeEvent) {
 	}
 
 	r.flushStream(threadID)
+	r.streamMu.Lock()
+	event = r.scrubEventLocked(threadID, event)
+	r.streamMu.Unlock()
 	_ = r.store.Append(workspaceID, threadID, event)
 
 	if event.Kind == domain.EventSessionStarted && event.Text != "" {
@@ -387,6 +441,9 @@ func (r *Recorder) flushStream(threadID string) {
 	r.streamMu.Lock()
 	pending := r.streaming[threadID]
 	delete(r.streaming, threadID)
+	if pending != nil {
+		pending.event = r.scrubEventLocked(threadID, pending.event)
+	}
 	r.streamMu.Unlock()
 	if pending != nil {
 		_ = r.store.Append(pending.workspaceID, threadID, pending.event)
@@ -626,6 +683,9 @@ func (r *Recorder) FlushAll() error {
 // Close flushes every pending meta and transcript.
 func (r *Recorder) Close() error {
 	r.flushAllStreams()
+	r.streamMu.Lock()
+	r.threadSecrets = make(map[string][]string)
+	r.streamMu.Unlock()
 	r.mu.RLock()
 	ids := make([]string, 0, len(r.dirty))
 	for workspaceID := range r.dirty {

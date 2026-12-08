@@ -191,7 +191,19 @@ export interface SubagentBlockData {
   entries: SubagentEntry[];
   previousToolIds?: string[];
   isAsync?: boolean;
+  isDelegate?: boolean;
   childThreadId?: string;
+}
+
+export interface SecretRequestBlockData {
+  type: 'secret_request';
+  id: string;
+  requestId: string;
+  name: string;
+  description?: string;
+  placeholder?: string;
+  envVar?: string;
+  status: 'pending' | 'submitted' | 'cancelled' | 'expired';
 }
 
 export interface McpAppBlockData {
@@ -231,5 +243,6 @@ export type AgentStreamBlock =  | UserMessageBlock
   | ApprovalBlockData
   | SubagentBlockData
   | McpAppBlockData
-  | BrowserScreenshotBlockData;
+  | BrowserScreenshotBlockData
+  | SecretRequestBlockData;
 

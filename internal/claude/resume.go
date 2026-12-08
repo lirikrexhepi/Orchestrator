@@ -12,7 +12,7 @@ import (
 func sessionConfigDir(env map[string]string) string {
 	for key, value := range env {
 		if strings.EqualFold(key, "CLAUDE_CONFIG_DIR") && strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
+			return filepath.Clean(strings.TrimSpace(value))
 		}
 	}
 	home, err := os.UserHomeDir()

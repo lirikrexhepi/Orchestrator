@@ -40,8 +40,10 @@ interface OrchestratorStore {
   chosenAccounts: Record<string, string>;
   projectAccounts: Record<string, string>;
   accountModels: Record<string, AIModel[]>;
+  fetchedAccountModels: Record<string, boolean>;
   focusedSession: FocusedSession | null;
   pendingAccounts: Record<string, PendingAccount>;
+  isSubagentViewOpen: boolean;
 
   // Actions
   setAccountProject: (projectPath: string, defaults?: Record<string, string>) => void;
@@ -54,6 +56,7 @@ interface OrchestratorStore {
   focusSession: (session: FocusedSession | null) => void;
   pendingAccount: (threadId: string, providerId: string) => string;
   clearPendingAccount: (threadId: string) => void;
+  setSubagentViewOpen: (open: boolean) => void;
   setAutoStartAgents: (enabled: boolean) => void;
   setAutoApprovePermissions: (enabled: boolean) => void;
   setInterfaceSounds: (enabled: boolean) => void;
@@ -90,6 +93,7 @@ interface OrchestratorStore {
 
 const initialSettings: Record<string, ModelSettings> = {};
 const inFlightAccountLoads = new Map<string, Promise<AIModel[]>>();
+let latestApplyAccountReq = 0;
 
 export const modelSettingsKey = (providerId: string | undefined, modelId: string): string =>
   providerId ? `${providerId}:${modelId}` : modelId;
@@ -198,8 +202,10 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
   chosenAccounts: {},
   projectAccounts: {},
   accountModels: {},
+  fetchedAccountModels: {},
   focusedSession: null,
   pendingAccounts: {},
+  isSubagentViewOpen: false,
 
   setAccountProject: (projectPath, defaults = {}) => {
     const providerId = get().selectedProviderId;
@@ -211,10 +217,15 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
       projectAccounts: { ...defaults },
     });
     // The project can resolve a different account (e.g. "orchestrator uses
-    // NEON"); that account's own default model must then win.
+    // NEON"); that account's own default model must then win, or reconcile if
+    // the currently selected model is not valid for the resolved account.
     if (providerId && !get().focusedSession) {
       const after = get().shownAccount(providerId);
-      if (after !== before) void get().applyAccountDefault(providerId, after);
+      const acctPool = get().getModelsForProvider(providerId, after);
+      const currentValid = Boolean(get().selectedModelId && acctPool.some((m) => m.id === get().selectedModelId));
+      if (after !== before || !currentValid) {
+        void get().applyAccountDefault(providerId, after);
+      }
     }
   },
 
@@ -237,6 +248,7 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
   },
 
   applyAccountDefault: async (providerId, accountId, preserveModelId) => {
+    const reqId = ++latestApplyAccountReq;
     const key = `${providerId}:${accountId}`;
     const pick = (list: AIModel[]) => {
       if (preserveModelId) {
@@ -252,7 +264,9 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
       return undefined;
     };
     const stillShown = () =>
-      get().selectedProviderId === providerId && get().shownAccount(providerId) === accountId;
+      reqId === latestApplyAccountReq &&
+      get().selectedProviderId === providerId &&
+      get().shownAccount(providerId) === accountId;
     const select = (model: AIModel) => {
       set({
         selectedModelId: model.id,
@@ -285,25 +299,26 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
     if ((!cachedList || cachedList.length === 0) && snapshotAccModels && snapshotAccModels.length > 0) {
       set((state) => ({
         accountModels: { ...state.accountModels, [key]: snapshotAccModels },
+        fetchedAccountModels: { ...state.fetchedAccountModels, [key]: true },
       }));
     }
 
     // Apply right away when the account's list is already known, so the
-    // switch does not flash the previous account's model.
+    // switch does not flash a mismatched account's model.
     if (knownList.length > 0 && stillShown()) {
       const known = pick(knownList);
       if (known) {
         select(known);
-      } else if (cachedList && cachedList.length > 0) {
+      } else {
         const keepCurrent = get().selectedModelId
-          ? cachedList.find((m) => m.id === get().selectedModelId)
+          ? findAccountModelMatch(knownList, get().selectedModelId)
           : undefined;
-        select(keepCurrent ?? cachedList[0]);
+        select(keepCurrent ?? knownList[0]);
       }
     }
 
-    // If this account's models are already cached in memory, don't block or thrash the backend.
-    if ((cachedList && cachedList.length > 0) || (snapshotAccModels && snapshotAccModels.length > 0)) {
+    // If this account's models are already fetched/cached in memory, don't block or thrash the backend.
+    if ((cachedList && cachedList.length > 0) || (snapshotAccModels && snapshotAccModels.length > 0) || get().fetchedAccountModels[key]) {
       return;
     }
 
@@ -351,6 +366,7 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
             }
             return {
               accountModels: { ...state.accountModels, [key]: uniqueParsed },
+              fetchedAccountModels: { ...state.fetchedAccountModels, [key]: true },
               modelSettings: nextSettings,
               // Only replace this provider's entries: Antigravity also lists
               // Claude/GPT models, and dropping same-id models from other
@@ -365,8 +381,16 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
           });
           return uniqueParsed;
         }
+        set((state) => ({
+          accountModels: state.accountModels[key] ? state.accountModels : { ...state.accountModels, [key]: [] },
+          fetchedAccountModels: { ...state.fetchedAccountModels, [key]: true },
+        }));
+        return [];
       } catch (err) {
         console.warn(`Failed to load models for ${providerId}:${accountId}`, err);
+        set((state) => ({
+          fetchedAccountModels: { ...state.fetchedAccountModels, [key]: true },
+        }));
       }
       return cached ?? [];
     })().finally(() => {
@@ -419,6 +443,8 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
       delete next[threadId];
       return { pendingAccounts: next };
     }),
+
+  setSubagentViewOpen: (open) => set({ isSubagentViewOpen: open }),
 
   setAutoStartAgents: (autoStartAgents: boolean) => {
     if (typeof window !== 'undefined') {
@@ -473,13 +499,16 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
 
       const providers = effectiveReady.map(toProvider);
       const nextAccountModels: Record<string, AIModel[]> = force ? {} : { ...get().accountModels };
+      const nextFetchedAccountModels: Record<string, boolean> = force ? {} : { ...get().fetchedAccountModels };
       for (const snapshot of effectiveReady) {
         for (const acc of snapshot.accounts ?? []) {
           if (acc.models && acc.models.length > 0) {
             const accModels = acc.models
               .map((m) => toModel(snapshot, m))
               .filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
-            nextAccountModels[`${snapshot.driver}:${acc.id}`] = accModels;
+            const accKey = `${snapshot.driver}:${acc.id}`;
+            nextAccountModels[accKey] = accModels;
+            nextFetchedAccountModels[accKey] = true;
           }
         }
       }
@@ -577,6 +606,7 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
         providers,
         models,
         accountModels: nextAccountModels,
+        fetchedAccountModels: nextFetchedAccountModels,
         preferredModels,
         preferredAccountModels,
         preferredAccountEfforts,
@@ -768,7 +798,7 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
 
   findModel: (modelId, providerId, accountId) => {
     if (!modelId) return undefined;
-    const { models, selectedProviderId, shownAccount, getModelsForProvider } = get();
+    const { models, selectedProviderId, shownAccount, getModelsForProvider, fetchedAccountModels } = get();
     const matchIn = (list: AIModel[]) =>
       list.find((m) => m.id === modelId) ||
       (modelId.toLowerCase().startsWith('gemini-pro-orchestrator-')
@@ -780,31 +810,41 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
       const acctModels = getModelsForProvider(providerId, acct);
       const inAcct = matchIn(acctModels);
       if (inAcct) return inAcct;
+      // Strict per-account/per-provider isolation: never leak across providers, and never
+      // fall back to default Antigravity models when a non-default account's catalog was loaded.
+      if (providerId === 'antigravity' && acct !== 'default' && fetchedAccountModels[`${providerId}:${acct}`]) {
+        return undefined;
+      }
       return matchIn(models.filter((m) => m.providerId === providerId));
     }
 
     if (selectedProviderId) {
-      const acctModels = getModelsForProvider(selectedProviderId, accountId || shownAccount(selectedProviderId));
+      const acct = accountId || shownAccount(selectedProviderId);
+      const acctModels = getModelsForProvider(selectedProviderId, acct);
       const inAcct = matchIn(acctModels);
       if (inAcct) return inAcct;
-      const inSelected = matchIn(models.filter((m) => m.providerId === selectedProviderId));
-      if (inSelected) return inSelected;
+      if (!(selectedProviderId === 'antigravity' && acct !== 'default')) {
+        const inSelected = matchIn(models.filter((m) => m.providerId === selectedProviderId));
+        if (inSelected) return inSelected;
+      }
     }
     return matchIn(models);
   },
 
   getSelectedModel: () => {
     const { models, selectedModelId, selectedProviderId, shownAccount, getModelsForProvider } = get();
-    const accountSpecific = selectedProviderId
-      ? getModelsForProvider(selectedProviderId, shownAccount(selectedProviderId))
-      : [];
     if (selectedProviderId) {
+      const effectiveAccount = shownAccount(selectedProviderId);
+      const accountSpecific = getModelsForProvider(selectedProviderId, effectiveAccount);
+      const matched = accountSpecific.find((m) => m.id === selectedModelId);
+      if (matched) return matched;
+      if (accountSpecific.length > 0) return accountSpecific[0];
+      if (selectedProviderId === 'antigravity' && effectiveAccount !== 'default') {
+        return undefined;
+      }
       return (
-        accountSpecific.find((m) => m.id === selectedModelId) ||
         models.find((m) => m.id === selectedModelId && m.providerId === selectedProviderId) ||
-        accountSpecific[0] ||
-        models.find((m) => m.providerId === selectedProviderId) ||
-        models[0]
+        models.find((m) => m.providerId === selectedProviderId)
       );
     }
     return models.find((m) => m.id === selectedModelId) || models[0];
@@ -834,13 +874,16 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
     const effectiveAccount = accountId || shownAccount(providerId);
     const key = `${providerId}:${effectiveAccount}`;
     let list: AIModel[] = [];
-    if (accountModels[key] && accountModels[key].length > 0) {
+    if (accountModels[key] !== undefined) {
       list = accountModels[key];
     } else {
       const provider = providers.find((p) => p.id === providerId);
       const account = provider?.accounts?.find((a) => a.id === effectiveAccount);
       if (account?.models && account.models.length > 0) {
         list = account.models;
+      } else if (providerId === 'antigravity' && effectiveAccount !== 'default') {
+        // Strict account isolation: do not mirror the default account's models into another account.
+        list = [];
       } else {
         list = models.filter((m) => m.providerId === providerId);
       }

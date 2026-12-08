@@ -3,6 +3,7 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"composer/internal/domain"
+	"composer/internal/jsonrpc"
+	"composer/internal/process"
 	"composer/internal/provider"
 	"composer/internal/shell"
 )
@@ -40,21 +43,98 @@ type family struct {
 	thinking bool
 }
 
+type rawModelEntry struct {
+	id      string
+	display string
+}
+
 // ParseModels turns `agy models` output into grouped models. Each line is
 // "<id>\t<display name>".
 func ParseModels(stdout string) []domain.Model {
-	order := make([]string, 0, 16)
-	families := make(map[string]*family)
-
+	entries := make([]rawModelEntry, 0, 16)
 	for _, line := range strings.Split(stdout, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "Fetching") {
 			continue
 		}
-
 		id, display, _ := strings.Cut(line, "\t")
 		id = strings.TrimSpace(id)
 		display = strings.TrimSpace(display)
+		if id == "" {
+			continue
+		}
+		entries = append(entries, rawModelEntry{id: id, display: display})
+	}
+	return consolidateModelEntries(entries)
+}
+
+// ParseACPModels turns ACP session/new `models` and `configOptions` payloads into grouped models.
+func ParseACPModels(rawModels json.RawMessage, cfgOpts []acpConfigOption) []domain.Model {
+	var entries []rawModelEntry
+	seen := make(map[string]bool)
+	add := func(id, display string) {
+		id = strings.TrimSpace(id)
+		display = strings.TrimSpace(display)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		entries = append(entries, rawModelEntry{id: id, display: display})
+	}
+
+	type acpModelItem struct {
+		ModelID     string `json:"modelId"`
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		DisplayName string `json:"displayName"`
+	}
+	addItems := func(items []acpModelItem) {
+		for _, item := range items {
+			id := item.ModelID
+			if id == "" {
+				id = item.ID
+			}
+			name := item.DisplayName
+			if name == "" {
+				name = item.Name
+			}
+			add(id, name)
+		}
+	}
+
+	if len(rawModels) > 0 && string(rawModels) != "null" {
+		var envelope struct {
+			AvailableModels []acpModelItem `json:"availableModels"`
+			Models          []acpModelItem `json:"models"`
+		}
+		if json.Unmarshal(rawModels, &envelope) == nil {
+			addItems(envelope.AvailableModels)
+			addItems(envelope.Models)
+		}
+		var list []acpModelItem
+		if json.Unmarshal(rawModels, &list) == nil {
+			addItems(list)
+		}
+	}
+
+	for _, opt := range cfgOpts {
+		if opt.ID == "model" || strings.EqualFold(opt.Category, "model") {
+			for _, choice := range opt.Options {
+				add(choice.Value, choice.Name)
+			}
+		}
+	}
+
+	return consolidateModelEntries(entries)
+}
+
+func consolidateModelEntries(entries []rawModelEntry) []domain.Model {
+	order := make([]string, 0, len(entries))
+	families := make(map[string]*family)
+
+	for _, raw := range entries {
+		id := strings.TrimSpace(raw.id)
+		display := strings.TrimSpace(raw.display)
 		if id == "" {
 			continue
 		}
@@ -381,19 +461,16 @@ func saveAccountModelsLocked() {
 }
 
 // FetchAccountModels retrieves available models for a specific Antigravity account,
-// refreshing from the CLI when the cached entry is missing or older than accountModelsTTL.
-func FetchAccountModels(ctx context.Context, binary string, accountID, authMode, apiKey string) ([]domain.Model, error) {
-	return FetchAccountModelsFresh(ctx, binary, accountID, authMode, apiKey, false)
+// refreshing from the CLI/API when the cached entry is missing or older than accountModelsTTL.
+func FetchAccountModels(ctx context.Context, binary string, accountID, authMode, apiKey string, geminiDir ...string) ([]domain.Model, error) {
+	return FetchAccountModelsFresh(ctx, binary, accountID, authMode, apiKey, false, geminiDir...)
 }
 
 // FetchAccountModelsFresh retrieves available models for a specific Antigravity account.
-// When force is true, any cached entry is bypassed and `agy models` is queried live.
-func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, authMode, apiKey string, force bool) ([]domain.Model, error) {
+// When force is true, any cached entry is bypassed and models are queried live.
+func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, authMode, apiKey string, force bool, geminiDir ...string) ([]domain.Model, error) {
 	normID := domain.NormalizeAccount(accountID)
-	cacheKey := normID
-	if authMode == "api_key" {
-		cacheKey = "api:" + normID
-	}
+	cacheKey := accountCacheKey(normID, authMode)
 
 	var stale []domain.Model
 	accountModelsMu.Lock()
@@ -406,56 +483,67 @@ func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, auth
 	}
 	accountModelsMu.Unlock()
 
-	var stdout string
+	if strings.TrimSpace(binary) == "" {
+		binary = "agy"
+	}
+
+	dir := ""
+	if len(geminiDir) > 0 {
+		dir = strings.TrimSpace(geminiDir[0])
+	}
+	if dir == "" && normID == domain.DefaultAccountID {
+		dir = DefaultGeminiDir()
+	}
+
+	isAPIKey := authMode == "api_key" && strings.TrimSpace(apiKey) != ""
+	hasAuth := isAPIKey
+	if !isAPIKey && dir != "" {
+		_ = MigrateLegacyKeyringToDir(normID, dir)
+		hasAuth, _ = AccountHasAuth(dir)
+	}
+	if !isAPIKey && !hasAuth && normID == domain.DefaultAccountID && quotaKeyringStore != nil {
+		hasAuth = quotaKeyringStore.HasProfile(domain.DefaultAccountID)
+	}
+
+	var models []domain.Model
 	var runErr error
-	if authMode == "api_key" && apiKey != "" {
-		env := provider.Without(
-			shell.BaseEnvironment(),
-			"GEMINI_API_KEY",
-			"GOOGLE_API_KEY",
-			"GOOGLE_GENERATIVE_AI_API_KEY",
-			"ANTIGRAVITY_API_KEY",
-		)
-		env["GEMINI_API_KEY"] = apiKey
-		res := provider.RunCommand(ctx, binary, []string{"models"}, env, "")
-		runErr = res.Err
-		stdout = res.Stdout
-	} else {
-		// Keyring mode
-		SpawnMutex.Lock()
-		defer SpawnMutex.Unlock()
 
-		// Activate requested profile (backing up default if needed), then restore default after running.
-		if err := DefaultKeyringStore.ActivateProfile(normID); err != nil && normID != domain.DefaultAccountID {
-			if len(stale) > 0 {
-				return stale, nil
+	// 1. Prefer isolated ACP discovery when credentials exist (or API key is supplied),
+	// so every account runs against its own --gemini-dir without mutating any global keyring.
+	if hasAuth {
+		models, runErr = discoverModelsViaACP(ctx, binary, normID, authMode, apiKey, dir)
+	}
+
+	// 2. For OAuth/isolated profiles with credentials, try the cloudcode-pa HTTP endpoint as fallback.
+	if len(models) == 0 && !isAPIKey && (hasAuth || normID == domain.DefaultAccountID) {
+		if apiModels, apiErr := fetchModelsFromAPI(ctx, normID, dir); apiErr == nil && len(apiModels) > 0 {
+			models = apiModels
+			runErr = nil
+		} else if runErr == nil && apiErr != nil {
+			runErr = apiErr
+		}
+	}
+
+	// 3. Only default profile or api_key mode can safely fall back to `agy models`, because `agy models`
+	// has no --gemini-dir flag and would otherwise read the default user's credentials.
+	if len(models) == 0 && (normID == domain.DefaultAccountID || isAPIKey) {
+		env := cleanAntigravityCatalogEnv(apiKey, isAPIKey)
+		res := provider.RunCommand(ctx, binary, []string{"models"}, env, "")
+		if res.Err == nil {
+			parsed := ParseModels(res.Stdout)
+			if len(parsed) > 0 {
+				models = parsed
+				runErr = nil
 			}
-			return nil, err
+		} else if runErr == nil {
+			runErr = res.Err
 		}
-		if normID != domain.DefaultAccountID {
-			defer func() { _ = DefaultKeyringStore.RestoreDefault() }()
-		}
-
-		env := provider.Without(
-			shell.BaseEnvironment(),
-			"GEMINI_API_KEY",
-			"GOOGLE_API_KEY",
-			"GOOGLE_GENERATIVE_AI_API_KEY",
-			"ANTIGRAVITY_API_KEY",
-		)
-		res := provider.RunCommand(ctx, binary, []string{"models"}, env, "")
-		runErr = res.Err
-		stdout = res.Stdout
 	}
 
-	if runErr != nil {
-		if len(stale) > 0 {
-			return stale, nil
-		}
-		return nil, runErr
+	if !hasAuth && len(models) == 0 && normID != domain.DefaultAccountID {
+		runErr = ErrNoCredentials
 	}
 
-	models := ParseModels(stdout)
 	if len(models) > 0 {
 		accountModelsMu.Lock()
 		accountModelsCache[cacheKey] = cachedAccountModels{
@@ -466,10 +554,104 @@ func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, auth
 		accountModelsMu.Unlock()
 		return models, nil
 	}
+
 	if len(stale) > 0 {
 		return stale, nil
 	}
+	if runErr != nil {
+		return nil, runErr
+	}
 	return models, nil
+}
+
+func cleanAntigravityCatalogEnv(apiKey string, includeAPIKey bool) map[string]string {
+	env := stripAmbientGeminiEnv(shell.BaseEnvironment(), nil)
+	env = provider.Without(
+		env,
+		"GEMINI_API_KEY",
+		"GOOGLE_API_KEY",
+		"GOOGLE_GENERATIVE_AI_API_KEY",
+		"ANTIGRAVITY_API_KEY",
+		"GEMINI_DIR",
+		"GEMINI_CONFIG_DIR",
+		"AGY_GEMINI_DIR",
+	)
+	if includeAPIKey && apiKey != "" {
+		env["GEMINI_API_KEY"] = apiKey
+	}
+	return env
+}
+
+func discoverModelsViaACP(ctx context.Context, binary, normID, authMode, apiKey, geminiDir string) ([]domain.Model, error) {
+	isAPIKey := authMode == "api_key" && strings.TrimSpace(apiKey) != ""
+	env := cleanAntigravityCatalogEnv(apiKey, isAPIKey)
+	if normID != domain.DefaultAccountID && geminiDir != "" && !filepath.IsAbs(geminiDir) {
+		if abs, err := filepath.Abs(geminiDir); err == nil {
+			geminiDir = abs
+		}
+	}
+	if _, ok := shell.LookPath(binary, env); !ok {
+		return nil, fmt.Errorf("%w: %s", process.ErrNotFound, binary)
+	}
+
+	cwd := os.TempDir()
+	args := []string{"acp", "--stdio"}
+	if normID != domain.DefaultAccountID && geminiDir != "" {
+		args = append(args, "--gemini-dir", geminiDir, "--app-data-dir", acpAppDataDirName)
+	} else {
+		args = append(args, "--app-data-dir", acpAppDataDirName)
+	}
+
+	acpCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	proc, err := process.Start(acpCtx, process.Spec{
+		Command:       binary,
+		Args:          args,
+		Cwd:           cwd,
+		Env:           env,
+		KillTree:      true,
+		DieWithParent: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	conn := jsonrpc.NewConn(proc.Stdout(), proc.Stdin(), nil)
+	defer func() {
+		conn.Close(nil)
+		_ = proc.Shutdown(1 * time.Second)
+	}()
+
+	var initRes initializeResult
+	if err := conn.Call(acpCtx, "initialize", initializeParams{
+		ProtocolVersion: 1,
+		ClientCapabilities: acpClientCapabilities{
+			Fs: acpClientFsCaps{ReadTextFile: false, WriteTextFile: false},
+		},
+		ClientInfo: acpClientInfo{Name: "orchestrator-catalog", Version: "0.1.0"},
+	}, &initRes); err != nil {
+		return nil, err
+	}
+
+	preferredAuth := "oauth-personal"
+	if isAPIKey {
+		preferredAuth = "gemini-api-key"
+	}
+	if len(initRes.AuthMethods) > 0 && !initRes.Authenticated {
+		methodID := pickAuthMethod(initRes.AuthMethods, preferredAuth)
+		if err := conn.Call(acpCtx, "authenticate", authenticateParams{MethodID: methodID}, nil); err != nil {
+			return nil, err
+		}
+	}
+
+	var sessRes sessionNewResult
+	if err := conn.Call(acpCtx, "session/new", sessionNewParams{
+		Cwd:        cwd,
+		MCPServers: []any{},
+	}, &sessRes); err != nil {
+		return nil, err
+	}
+	return ParseACPModels(sessRes.Models, sessRes.ConfigOptions), nil
 }
 
 // InvalidateAccountModels clears the model cache for an account (or all if accountID is empty).

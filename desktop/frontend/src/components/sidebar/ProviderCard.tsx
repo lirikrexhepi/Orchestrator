@@ -4,7 +4,7 @@ import { CleanDropdown } from '../common/CleanDropdown';
 import { providerIcon } from '../orchestrator/providerIcons';
 import { DefaultModels, ProviderDefault } from './useDefaultModels';
 import { COPYABLE, emailFromDetail, ProviderAccounts, statusKey } from './useProviderAccounts';
-import { ClaudeUpdateState } from '../orchestrator/useClaudeUpdate';
+import { ClaudeUpdateState, ProviderUpdateStatus } from '../orchestrator/useClaudeUpdate';
 import { compactTokens, isStale, QuotaBar, since, until, UsageRing } from './usageBars';
 import { Switch } from './SettingsParts';
 import { domain, session } from '../../../wailsjs/go/models';
@@ -16,6 +16,13 @@ export interface ProviderCardProps {
   snapshot?: domain.ProviderSnapshot;
   usage: session.DriverUsage[];
   claudeUpdate: ClaudeUpdateState | null;
+  cliUpdate?: {
+    status?: ProviderUpdateStatus;
+    updating: boolean;
+    output: string | null;
+    error: string | null;
+    onUpdate: () => Promise<boolean>;
+  };
   isLight: boolean;
 }
 
@@ -45,6 +52,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
   snapshot,
   usage,
   claudeUpdate,
+  cliUpdate,
   isLight,
 }) => {
   const { provider, enabled } = entry;
@@ -73,7 +81,27 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
     rows.push({ key: `usage-${u.account || 'run'}`, name: u.accountName || 'This run', usage: u });
   }
 
-  const update = provider.id === 'claude' ? claudeUpdate : null;
+  const legacyUpdate = provider.id === 'claude' ? claudeUpdate : null;
+  const updateAvailable = Boolean(
+    cliUpdate?.status?.available || snapshot?.update?.available || legacyUpdate?.status?.available,
+  );
+  const updatingNow = Boolean(cliUpdate?.updating || legacyUpdate?.updating);
+  const updateOutput = cliUpdate?.output ?? legacyUpdate?.output ?? null;
+  const updateError = cliUpdate?.error ?? legacyUpdate?.error ?? null;
+  const installedVer = cliUpdate?.status?.installed || snapshot?.version || '';
+  const latestVer = cliUpdate?.status?.latest || snapshot?.update?.latest || legacyUpdate?.status?.latest || '';
+  const canManualUpdate = Boolean(
+    snapshot && snapshot.availability === 'ready' && ['claude', 'antigravity', 'opencode', 'codex'].includes(provider.id),
+  );
+  const triggerUpdate = () => {
+    if (cliUpdate) {
+      void cliUpdate.onUpdate();
+      return;
+    }
+    if (legacyUpdate) {
+      void legacyUpdate.startUpdate();
+    }
+  };
 
   return (
     <div className={`flex flex-col rounded-[16px] font-(family-name:--app-font) ${isLight ? 'bg-black/[0.035]' : 'bg-white/[0.04]'}`}>
@@ -85,24 +113,39 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
           className="w-[18px] h-[18px] object-contain shrink-0 rounded-[3px]"
         />
         <span className={`text-[13.5px] font-semibold tracking-tight truncate ${fg}`}>{provider.name}</span>
-        {update?.status?.available ? (
+        {installedVer && (
+          <span className={`text-[10.5px] font-normal tabular-nums ${sub}`}>v{installedVer.replace(/^v/, '')}</span>
+        )}
+        {updateAvailable ? (
           <button
             type="button"
-            disabled={update.updating}
-            onClick={() => void update.startUpdate()}
-            className="h-[22px] px-2.5 rounded-full text-[11px] font-medium bg-[#007AFF] hover:bg-[#0A84FF] text-white active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-            title={`${update.status.installed} → ${update.status.latest}`}
+            disabled={updatingNow}
+            onClick={triggerUpdate}
+            className={`h-[22px] px-2.5 rounded-full text-[11px] font-medium active:scale-95 transition-all cursor-pointer disabled:opacity-50 ${
+              isLight ? 'bg-black text-white hover:bg-black/85' : 'bg-white text-black hover:bg-white/90'
+            }`}
+            title={latestVer ? `${installedVer} → ${latestVer}` : 'Update CLI'}
           >
-            {update.updating ? 'Updating…' : 'Update'}
+            {updatingNow ? 'Updating…' : latestVer ? `Update to ${latestVer}` : 'Update'}
+          </button>
+        ) : canManualUpdate && (provider.id === 'antigravity' || updatingNow) ? (
+          <button
+            type="button"
+            disabled={updatingNow}
+            onClick={triggerUpdate}
+            className={link}
+            title={`Run ${provider.name} CLI update`}
+          >
+            {updatingNow ? 'Updating…' : 'Update CLI'}
           </button>
         ) : null}
         <span className="flex-1" />
         <Switch on={enabled} onChange={() => void defaultModels.toggle(provider.id, !enabled)} isLight={isLight} label={`Enable ${provider.name}`} />
       </div>
 
-      {update && (update.output || update.error) && (
-        <span className={`px-3.5 pb-2.5 text-[11px] leading-snug ${update.error ? 'text-red-300/90' : sub}`}>
-          {update.error ?? update.output}
+      {(updateOutput || updateError) && (
+        <span className={`px-3.5 pb-2.5 text-[11px] leading-snug ${updateError ? 'text-red-300/90' : sub}`}>
+          {updateError ?? updateOutput}
         </span>
       )}
 
@@ -162,16 +205,10 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                           {authMode && (
                             <span
                               className={`text-[9.5px] font-medium px-1.5 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
-                                authMode === 'api_key'
-                                  ? isLight
-                                    ? 'bg-purple-100 text-purple-700'
-                                    : 'bg-purple-500/20 text-purple-300'
-                                  : isLight
-                                  ? 'bg-blue-100 text-blue-700'
-                                  : 'bg-blue-500/20 text-blue-300'
+                                isLight ? 'bg-black/[0.06] text-black/70' : 'bg-white/10 text-white/75'
                               }`}
                             >
-                              {authMode === 'api_key' ? 'API Key' : 'Keyring'}
+                              {authMode === 'api_key' ? 'API Key' : 'Sub'}
                             </span>
                           )}
                           {isDefault ? (
@@ -261,17 +298,6 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                                 {status?.signedIn ? 'Sign in again' : 'Sign in'}
                               </button>
                             )}
-                            {provider.id === 'antigravity' && authMode === 'keyring' && row.accountId !== 'default' && (
-                              <button
-                                type="button"
-                                disabled={accounts.busy}
-                                onClick={() => void accounts.captureProfile(row.accountId!)}
-                                className={link}
-                                title="Capture active OS keyring credentials to this profile"
-                              >
-                                Capture login
-                              </button>
-                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -339,10 +365,10 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                       <input
                         type="radio"
                         name="antigravityAuthMode"
-                        checked={accounts.authMode === 'keyring'}
-                        onChange={() => accounts.setAuthMode('keyring')}
+                        checked={accounts.authMode === 'isolated'}
+                        onChange={() => accounts.setAuthMode('isolated')}
                       />
-                      <span>Keyring (Google Sub)</span>
+                      <span>Google OAuth (Isolated)</span>
                     </label>
                     <label className="flex items-center gap-1 cursor-pointer">
                       <input

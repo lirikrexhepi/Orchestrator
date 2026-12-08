@@ -285,8 +285,10 @@ export function trackSubagents(blocks: AgentStreamBlock[], event: RuntimeEvent):
       if (!tool || !isSpawnTool(tool.name)) return blocks;
       const input = (tool.input ?? {}) as Record<string, unknown>;
       const { title, agentType } = describe(input);
+      const isDelegate = isDelegateTool(tool.name);
       return update(relaunched(blocks, tool.id, title, agentType, event.at), tool.id, event.at, (agent) => ({
         ...withDetails(agent, input, event.driver, event.model),
+        isDelegate: agent.isDelegate || isDelegate || undefined,
         startedAt: earliest(agent.startedAt, event.at),
       }));
     }
@@ -296,7 +298,46 @@ export function trackSubagents(blocks: AgentStreamBlock[], event: RuntimeEvent):
       if (index < 0) return blocks;
       const targetAgent = blocks[index] as SubagentBlockData;
       if (targetAgent.toolId !== tool.id && targetAgent.childThreadId !== tool.id) return blocks;
-      return update(blocks, tool.id, event.at, (agent) => {
+
+      const parseDelegateOutput = (raw: unknown): { threadId?: string; status?: string; cwd?: string } => {
+        if (!raw) return {};
+        const extractFromObj = (obj: Record<string, unknown>) => ({
+          threadId: typeof obj.threadId === 'string' && obj.threadId.trim() ? obj.threadId.trim() : undefined,
+          status: typeof obj.status === 'string' && obj.status.trim() ? obj.status.trim().toLowerCase() : undefined,
+          cwd: typeof obj.cwd === 'string' && obj.cwd.trim() ? obj.cwd.trim() : undefined,
+        });
+        if (typeof raw === 'object' && !Array.isArray(raw)) {
+          const rec = raw as Record<string, unknown>;
+          if (Array.isArray(rec.content)) {
+            for (const item of rec.content) {
+              if (item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string') {
+                const sub = parseDelegateOutput((item as { text: string }).text);
+                if (sub.threadId || sub.status) return sub;
+              }
+            }
+          }
+          return extractFromObj(rec);
+        }
+        if (typeof raw === 'string') {
+          const trimmed = raw.trim();
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (Array.isArray(parsed)) {
+              for (const item of parsed) {
+                if (item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string') {
+                  const sub = parseDelegateOutput((item as { text: string }).text);
+                  if (sub.threadId || sub.status) return sub;
+                }
+              }
+            } else if (parsed && typeof parsed === 'object') {
+              return extractFromObj(parsed as Record<string, unknown>);
+            }
+          } catch {}
+        }
+        return {};
+      };
+
+      let nextBlocks = update(blocks, tool.id, event.at, (agent) => {
         const input = (tool.input ?? {}) as Record<string, unknown>;
         const detailed = withDetails(agent, input, event.driver, event.model);
 
@@ -315,24 +356,15 @@ export function trackSubagents(blocks: AgentStreamBlock[], event: RuntimeEvent):
           };
         }
 
+        const isDelegate = Boolean(agent.isDelegate || isDelegateTool(tool.name));
         let childThreadId = agent.childThreadId;
         let outputStatus: string | undefined;
         let parsedCwd = detailed.cwd;
-        if (isDelegateTool(tool.name) && tool.output) {
-          try {
-            const parsed = typeof tool.output === 'string' ? JSON.parse(tool.output.trim()) : tool.output;
-            if (parsed && typeof parsed === 'object') {
-              if (typeof parsed.threadId === 'string' && parsed.threadId.trim()) {
-                childThreadId = parsed.threadId.trim();
-              }
-              if (typeof parsed.status === 'string' && parsed.status.trim()) {
-                outputStatus = parsed.status.trim().toLowerCase();
-              }
-              if (typeof parsed.cwd === 'string' && parsed.cwd.trim()) {
-                parsedCwd = parsed.cwd.trim();
-              }
-            }
-          } catch {}
+        if (isDelegate && tool.output) {
+          const parsed = parseDelegateOutput(tool.output);
+          if (parsed.threadId) childThreadId = parsed.threadId;
+          if (parsed.status) outputStatus = parsed.status;
+          if (parsed.cwd) parsedCwd = parsed.cwd;
         }
 
         const isInvokeSubagent = (tool.name || '').toLowerCase() === 'invoke_subagent';
@@ -356,14 +388,19 @@ export function trackSubagents(blocks: AgentStreamBlock[], event: RuntimeEvent):
           };
         }
 
-        if (isDelegateTool(tool.name) && childThreadId) {
-          const isStillRunning = outputStatus === 'running';
+        if (isDelegate && childThreadId) {
           const isCompleted = outputStatus === 'completed' || outputStatus === 'done' || outputStatus === 'success';
-          const nextStatus = isStillRunning ? 'running' : (isCompleted ? 'completed' : (tool.status === 'failed' ? 'error' : 'completed'));
+          const isFailed = outputStatus === 'failed' || outputStatus === 'error' || tool.status === 'failed';
+          const isStillRunning =
+            !isCompleted &&
+            !isFailed &&
+            (!outputStatus || outputStatus === 'running' || outputStatus === 'pending' || outputStatus === 'queued');
+          const nextStatus = isStillRunning ? 'running' : isFailed ? 'error' : 'completed';
           const startedAt = agent.startedAt ?? event.at;
           return {
             ...detailed,
             cwd: parsedCwd,
+            isDelegate: true,
             isAsync: isStillRunning || agent.isAsync,
             childThreadId,
             status: nextStatus,
@@ -400,6 +437,37 @@ export function trackSubagents(blocks: AgentStreamBlock[], event: RuntimeEvent):
           result: tool.output || agent.result,
         };
       });
+
+      // Absorb any orphan child card created by early subagent.* events matching childThreadId
+      const updatedParent = nextBlocks[findAgent(nextBlocks, tool.id)] as SubagentBlockData | undefined;
+      if (updatedParent?.childThreadId) {
+        const cId = updatedParent.childThreadId;
+        const orphan = nextBlocks.find(
+          (b): b is SubagentBlockData => b.type === 'subagent' && b.id !== updatedParent.id && (b.toolId === cId || b.childThreadId === cId),
+        );
+        if (orphan) {
+          const mergedEntries = [...updatedParent.entries];
+          for (const e of orphan.entries) {
+            if (!mergedEntries.some((m) => m.id === e.id)) mergedEntries.push(e);
+          }
+          nextBlocks = nextBlocks
+            .filter((b) => b.id !== orphan.id)
+            .map((b) =>
+              b.id === updatedParent.id
+                ? {
+                    ...updatedParent,
+                    entries: mergedEntries,
+                    status: orphan.endedAt !== undefined ? orphan.status : updatedParent.status,
+                    endedAt: orphan.endedAt ?? updatedParent.endedAt,
+                    result: orphan.endedAt !== undefined && orphan.result ? orphan.result : updatedParent.result,
+                    toolCount: orphan.toolCount ?? updatedParent.toolCount,
+                    tokens: orphan.tokens ?? updatedParent.tokens,
+                  }
+                : b,
+            );
+        }
+      }
+      return nextBlocks;
     }
     case 'subagent.progress': {
       const parent = event.parentToolId;

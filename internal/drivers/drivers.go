@@ -46,18 +46,24 @@ func (d *claudeDriver) DefaultSettings() domain.ProviderSettings {
 // Probe gates the static catalog on the installed CLI version, since the Claude
 // CLI cannot enumerate its own models. It also carries the update advisory so
 // the UI can offer a newer release without its own version plumbing.
+func attachUpdateAdvisory(ctx context.Context, pkg, version string) *domain.ProviderUpdate {
+	advisory := cliupdate.Check(ctx, pkg, version)
+	if advisory.Latest == "" {
+		return nil
+	}
+	return &domain.ProviderUpdate{
+		Installed: advisory.Installed,
+		Latest:    advisory.Latest,
+		Available: advisory.Available,
+		CheckedAt: advisory.CheckedAt,
+	}
+}
+
 func (d *claudeDriver) Probe(ctx context.Context, settings domain.ProviderSettings) domain.ProviderSnapshot {
 	snapshot := provider.ProbeVersion(ctx, binaryFor(settings, "claude"), settings)
 	if snapshot.Availability == domain.AvailabilityReady {
 		snapshot.Models = claude.Models(snapshot.Version)
-		if advisory := cliupdate.Check(ctx, cliupdate.ClaudePackage, snapshot.Version); advisory.Latest != "" {
-			snapshot.Update = &domain.ProviderUpdate{
-				Installed: advisory.Installed,
-				Latest:    advisory.Latest,
-				Available: advisory.Available,
-				CheckedAt: advisory.CheckedAt,
-			}
-		}
+		snapshot.Update = attachUpdateAdvisory(ctx, cliupdate.ClaudePackage, snapshot.Version)
 	}
 	return snapshot
 }
@@ -86,7 +92,7 @@ func (d *antigravityDriver) Probe(ctx context.Context, settings domain.ProviderS
 	if apiKey != "" {
 		authMode = "api_key"
 	}
-	if models, err := antigravity.FetchAccountModels(ctx, binary, domain.DefaultAccountID, authMode, apiKey); err == nil {
+	if models, err := antigravity.FetchAccountModels(ctx, binary, domain.DefaultAccountID, authMode, apiKey, antigravity.DefaultGeminiDir()); err == nil {
 		snapshot.Models = models
 	}
 	return snapshot
@@ -109,6 +115,7 @@ func (d *codexDriver) Probe(ctx context.Context, settings domain.ProviderSetting
 	snapshot := provider.ProbeVersion(ctx, binaryFor(settings, "codex"), settings)
 	if snapshot.Availability == domain.AvailabilityReady {
 		snapshot.Models = codex.Models()
+		snapshot.Update = attachUpdateAdvisory(ctx, cliupdate.CodexPackage, snapshot.Version)
 	}
 	return snapshot
 }
@@ -145,6 +152,7 @@ func (d *openCodeDriver) Probe(ctx context.Context, settings domain.ProviderSett
 	} else {
 		snapshot.Models = d.models(ctx, settings)
 	}
+	snapshot.Update = attachUpdateAdvisory(ctx, cliupdate.OpenCodePackage, snapshot.Version)
 	return snapshot
 }
 

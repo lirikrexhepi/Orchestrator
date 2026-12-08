@@ -84,6 +84,11 @@ func main() {
 		startState = options.Maximised
 	}
 
+	var webviewDataPath string
+	if profileSuffix() != "" {
+		webviewDataPath = filepath.Join(configRoot(), "webview2")
+	}
+
 	// Create application with options
 	err := wails.Run(&options.App{
 		Title:                    "Orchestrator",
@@ -127,6 +132,7 @@ func main() {
 			// When false, GPU hardware acceleration is active.
 			// When true, software rasterization is used.
 			WebviewGpuIsDisabled: disableGpu,
+			WebviewUserDataPath:  webviewDataPath,
 
 			WebviewIsTransparent: false,
 			WindowIsTranslucent:  false,

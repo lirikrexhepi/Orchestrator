@@ -11,8 +11,45 @@ import (
 	"time"
 )
 
-// ClaudePackage is the npm release the update check tracks for Claude Code.
-const ClaudePackage = "@anthropic-ai/claude-code"
+// npm packages tracked for published CLI update advisories.
+const (
+	ClaudePackage   = "@anthropic-ai/claude-code"
+	CodexPackage    = "@openai/codex"
+	OpenCodePackage = "opencode-ai"
+)
+
+// Status describes update state for a CLI provider.
+type Status struct {
+	Driver            string `json:"driver"`
+	Installed         string `json:"installed"`
+	Latest            string `json:"latest"`
+	Available         bool   `json:"available"`
+	CheckedAt         int64  `json:"checkedAt"`
+	SupportsSelfCheck bool   `json:"supportsSelfCheck"`
+}
+
+// UpdateResult reports the outcome of a user-initiated CLI upgrade.
+type UpdateResult struct {
+	Driver    string `json:"driver"`
+	Updated   bool   `json:"updated"`
+	Installed string `json:"installed"`
+	Latest    string `json:"latest"`
+	Output    string `json:"output"`
+}
+
+// PackageForDriver returns the npm package name for drivers with an npm update feed.
+func PackageForDriver(driver string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "claude":
+		return ClaudePackage, true
+	case "codex":
+		return CodexPackage, true
+	case "opencode":
+		return OpenCodePackage, true
+	default:
+		return "", false
+	}
+}
 
 // checkTTL bounds how often any caller can hit the npm registry. Provider
 // probes run far more often than releases ship, so without this every model

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"composer/internal/domain"
+	"composer/internal/provider"
 )
 
 func TestResumeRejectsMissingWorkingDirectory(t *testing.T) {
@@ -82,5 +83,89 @@ func TestCoordinatorThreadIsPerWorkspace(t *testing.T) {
 	}
 	if got := CoordinatorThreadFor(""); got != CoordinatorThreadID {
 		t.Errorf("an unbound coordinator should keep the live thread id, got %q", got)
+	}
+}
+
+type fakeReviveAdapter struct {
+	started []domain.SessionStartInput
+}
+
+func (f *fakeReviveAdapter) Driver() domain.DriverKind           { return domain.DriverClaude }
+func (f *fakeReviveAdapter) Capabilities() provider.Capabilities { return provider.Capabilities{Resume: true} }
+func (f *fakeReviveAdapter) StartSession(_ context.Context, in domain.SessionStartInput) (domain.Session, error) {
+	f.started = append(f.started, in)
+	return domain.Session{
+		ThreadID:          in.ThreadID,
+		Driver:            domain.DriverClaude,
+		ProviderSessionID: in.Resume,
+		Cwd:               in.Cwd,
+		Model:             in.Model,
+	}, nil
+}
+func (f *fakeReviveAdapter) SendTurn(context.Context, domain.SendTurnInput) error { return nil }
+func (f *fakeReviveAdapter) InterruptTurn(context.Context, string) error        { return nil }
+func (f *fakeReviveAdapter) RespondToApproval(context.Context, string, string, domain.ApprovalDecision) error {
+	return nil
+}
+func (f *fakeReviveAdapter) RespondToQuestion(context.Context, string, string, []string) error {
+	return nil
+}
+func (f *fakeReviveAdapter) StopSession(context.Context, string) error { return nil }
+func (f *fakeReviveAdapter) StopAll(context.Context) error             { return nil }
+func (f *fakeReviveAdapter) HasSession(string) bool                    { return false }
+
+type fakeResumeRecorder struct {
+	resumeID string
+	events   []domain.RuntimeEvent
+}
+
+func (r *fakeResumeRecorder) Record(_ string, ev domain.RuntimeEvent) {
+	r.events = append(r.events, ev)
+}
+func (r *fakeResumeRecorder) NoteProviderSession(_, id string) {
+	r.resumeID = id
+}
+func (r *fakeResumeRecorder) ResumeID(string) string {
+	return r.resumeID
+}
+
+func TestReviveRecoversResumeIDFromRecorderEvenWhenHistoryTrimmed(t *testing.T) {
+	mgr := NewManager(nil)
+	rec := &fakeResumeRecorder{resumeID: "claude-sess-xyz"}
+	mgr.SetRecorder(rec)
+
+	adapter := &fakeReviveAdapter{}
+	entry := &record{
+		session: domain.Session{
+			ThreadID: "th-revive",
+			Driver:   domain.DriverClaude,
+			Cwd:      t.TempDir(),
+			Model:    "claude-sonnet-4-6",
+		},
+		adapter: adapter,
+		input: domain.SessionStartInput{
+			ThreadID: "th-revive",
+			Cwd:      t.TempDir(),
+			Model:    "claude-sonnet-4-6",
+		},
+	}
+	mgr.adapters[adapterKey{driver: domain.DriverClaude, account: domain.DefaultAccountID}] = adapter
+	mgr.threads["th-revive"] = entry
+	// In-memory history has only user/assistant turns without EventSessionStarted.
+	mgr.history["th-revive"] = []domain.RuntimeEvent{
+		{Kind: domain.EventUserMessage, Text: "earlier"},
+	}
+
+	if err := mgr.revive(context.Background(), "th-revive", entry); err != nil {
+		t.Fatalf("revive failed: %v", err)
+	}
+	if len(adapter.started) != 1 {
+		t.Fatalf("started = %d, want 1", len(adapter.started))
+	}
+	if adapter.started[0].Resume != "claude-sess-xyz" {
+		t.Fatalf("Resume = %q, want claude-sess-xyz", adapter.started[0].Resume)
+	}
+	if got := mgr.takeHandoff("th-revive"); got != "" {
+		t.Fatalf("expected no handoff queued when native resume succeeded, got %q", got)
 	}
 }

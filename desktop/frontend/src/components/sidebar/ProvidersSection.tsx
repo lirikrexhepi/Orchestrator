@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { DefaultModels } from './useDefaultModels';
 import { useProviderAccounts } from './useProviderAccounts';
-import { ClaudeUpdateState } from '../orchestrator/useClaudeUpdate';
+import { ClaudeUpdateState, useProviderUpdates } from '../orchestrator/useClaudeUpdate';
 import { useUsage } from './useUsage';
 import { ProviderCard } from './ProviderCard';
 
@@ -24,6 +24,7 @@ export const ProvidersSection: React.FC<ProvidersSectionProps> = ({
   active = true,
 }) => {
   const accounts = useProviderAccounts();
+  const cliUpdates = useProviderUpdates();
   const [visible, setVisible] = useState(() => (typeof document === 'undefined' ? true : !document.hidden));
   useEffect(() => {
     const onVisibility = () => setVisible(!document.hidden);
@@ -55,6 +56,13 @@ export const ProvidersSection: React.FC<ProvidersSectionProps> = ({
               snapshot={snapshot}
               usage={driverUsage}
               claudeUpdate={entry.provider.id === 'claude' ? claudeUpdate : null}
+              cliUpdate={{
+                status: cliUpdates.statuses[entry.provider.id],
+                updating: Boolean(cliUpdates.updating[entry.provider.id]),
+                output: cliUpdates.output[entry.provider.id] ?? null,
+                error: cliUpdates.error[entry.provider.id] ?? null,
+                onUpdate: () => cliUpdates.startUpdate(entry.provider.id),
+              }}
               isLight={isLight}
             />
           );

@@ -87,6 +87,11 @@ func TestDefaultWindowWithoutExtendedContext(t *testing.T) {
 	if got := s.contextLimit(); got != 1_000_000 {
 		t.Fatalf("got %d with the 1m option, want 1000000", got)
 	}
+	// An auxiliary 200k model in modelUsage must never clamp an explicit 1m session back to 200k.
+	s.noteContextWindow(200_000)
+	if got := s.contextLimit(); got != 1_000_000 {
+		t.Fatalf("got %d after noteContextWindow(200000) on 1m session, want 1000000", got)
+	}
 }
 
 func TestLaunchRequestsThinkingSummaries(t *testing.T) {

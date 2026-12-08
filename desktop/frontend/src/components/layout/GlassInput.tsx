@@ -176,24 +176,26 @@ export const GlassInput: React.FC<GlassInputProps> = ({
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setIsModelPickerOpen(false);
         store.setEffortPickerOpen(false);
         setIsProjectPickerOpen(false);
       }
     };
     document.addEventListener('mousedown', handleDown);
-    document.addEventListener('keydown', handleKey);
+    document.addEventListener('keydown', handleKey, true);
     return () => {
       document.removeEventListener('mousedown', handleDown);
-      document.removeEventListener('keydown', handleKey);
+      document.removeEventListener('keydown', handleKey, true);
     };
   }, [isModelPickerOpen, isProjectPickerOpen]);
 
   const store = useOrchestratorStore();
   const selectedModel = store.getSelectedModel();
   const selectedModelId = selectedModel?.id;
-  const provider = selectedModel?.providerId ?? 'antigravity';
-  const icon = providerIcon(provider, isLight);
+  const provider = selectedModel?.providerId || store.selectedProviderId || '';
+  const icon = provider ? providerIcon(provider, isLight) : undefined;
   const selectedSettings = selectedModel ? store.getCurrentModelSettings(selectedModel.id, provider) : undefined;
   const variantLabel = (() => {
     const opt = selectedModel?.options?.find(
@@ -257,24 +259,28 @@ export const GlassInput: React.FC<GlassInputProps> = ({
     }
 
     const driverId = activeChatDriver || store.selectedProviderId;
-    const accountPool = driverId ? store.getModelsForProvider(driverId, activeChatAccount || undefined) : [];
-    const pool = [
-      ...accountPool,
-      ...store.models.filter((m) => !accountPool.some((am) => am.id === m.id && am.providerId === m.providerId)),
-    ];
-    if (pool.length === 0) return;
+    const pool = driverId
+      ? store.getModelsForProvider(driverId, activeChatAccount || undefined)
+      : store.models;
+    if (pool.length === 0) {
+      if (driverId && !store.fetchedAccountModels[`${driverId}:${activeChatAccount || 'default'}`]) {
+        void store.loadAccountModels(driverId, activeChatAccount || 'default');
+      }
+      return;
+    }
 
     const target = resolveMatchingModel(pool, activeChatModel, driverId);
     const targetProviderId = target?.providerId || driverId || store.selectedProviderId;
     const targetModelId = target?.id || activeChatModel;
 
-    // If a specific chat model was requested for an account whose models aren't cached yet,
+    // If a specific chat model was requested for an account whose models aren't fetched yet,
     // trigger loading and do NOT lock lastSyncedChatKey yet so it can sync once models arrive.
     if (activeChatModel && !target) {
-      if (activeChatAccount && targetProviderId && !store.accountModels[`${targetProviderId}:${activeChatAccount}`]) {
-        void store.loadAccountModels(targetProviderId, activeChatAccount);
+      const targetAccount = activeChatAccount || 'default';
+      if (targetProviderId && !store.fetchedAccountModels[`${targetProviderId}:${targetAccount}`]) {
+        void store.loadAccountModels(targetProviderId, targetAccount);
+        return;
       }
-      return;
     }
 
     // Crucial: Only sync once on chat tab switch.
@@ -299,7 +305,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         }
       }
     }
-  }, [activeChatKey, activeChatModel, activeChatDriver, activeChatAccount, store.models, store.accountModels]);
+  }, [activeChatKey, activeChatModel, activeChatDriver, activeChatAccount, store.models, store.accountModels, store.fetchedAccountModels]);
 
   // Auto-resize textarea
   useEffect(() => {
@@ -605,10 +611,10 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                   className="w-3.5 h-3.5 object-contain rounded-sm"
                 />
               ) : (
-                <div className="w-3 h-3 rounded-full bg-blue-500/80" />
+                <div className={`w-2.5 h-2.5 rounded-full ${isLight ? 'bg-black/25' : 'bg-white/30'}`} />
               )}
               <span className="text-[12px] font-medium tracking-tight">
-                {selectedModel?.name ?? 'Gemini Carbon'}
+                {selectedModel?.name ?? (store.isLoadingProviders ? 'Loading models…' : 'Select model')}
                 {variantLabel ? ` · ${variantLabel}` : ''}
               </span>
               {accountName && (

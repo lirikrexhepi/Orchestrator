@@ -2,6 +2,7 @@ package skills
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,7 @@ type Info struct {
 	Description string `json:"description"`
 	Source      string `json:"source"`
 	Path        string `json:"path"`
+	FilePath    string `json:"filePath"`
 }
 
 func claudeDir(home string) string {
@@ -29,9 +31,12 @@ func userRoots() []string {
 		return roots
 	}
 	return append(roots,
+		filepath.Join(home, ".codex", "skills"),
+		filepath.Join(home, ".gemini", "antigravity", "skills"),
+		filepath.Join(home, ".gemini", "config", "skills"),
+		filepath.Join(home, ".gemini", "skills"),
 		filepath.Join(home, ".config", "opencode", "skill"),
 		filepath.Join(home, ".config", "opencode", "skills"),
-		filepath.Join(home, ".gemini", "config", "skills"),
 		filepath.Join(home, ".agents", "skills"),
 	)
 }
@@ -70,6 +75,9 @@ func scan(root, source string, found map[string]Info, depth int) {
 		return
 	}
 	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
 		dir := filepath.Join(root, entry.Name())
 		stat, err := os.Stat(dir)
 		if err != nil || !stat.IsDir() {
@@ -88,8 +96,46 @@ func scan(root, source string, found map[string]Info, depth int) {
 		if existing, seen := found[name]; seen && existing.Source == "project" && source != "project" {
 			continue
 		}
-		found[name] = Info{Name: name, Description: description, Source: source, Path: dir}
+		found[name] = Info{
+			Name:        name,
+			Description: description,
+			Source:      source,
+			Path:        dir,
+			FilePath:    filepath.Join(dir, "SKILL.md"),
+		}
 	}
+}
+
+const maxSkillFileBytes = 512 * 1024
+
+// ReadFile safely reads the markdown body of a discovered SKILL.md file.
+func ReadFile(path string) (string, error) {
+	cleaned := strings.TrimSpace(path)
+	if cleaned == "" {
+		return "", fmt.Errorf("skill path is required")
+	}
+	abs, err := filepath.Abs(cleaned)
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(filepath.Base(abs), "SKILL.md") {
+		return "", fmt.Errorf("refusing to read non-SKILL.md file %q", filepath.Base(abs))
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%q is not a regular file", abs)
+	}
+	if info.Size() > maxSkillFileBytes {
+		return "", fmt.Errorf("SKILL.md exceeds size limit (%d bytes)", maxSkillFileBytes)
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 func frontMatter(path string) (string, string, bool) {

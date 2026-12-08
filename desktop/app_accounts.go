@@ -43,12 +43,12 @@ func (a *App) AddAccount(driver, name string, copySettings bool) (AccountAdded, 
 		return AccountAdded{}, err
 	}
 	if kind == domain.DriverAntigravity {
-		account.AuthMode = "keyring"
-		_ = store.SetAuthMode(kind, account.ID, "keyring")
+		account.AuthMode = "isolated"
+		_ = store.SetAuthMode(kind, account.ID, "isolated")
 		_ = provider.WriteAccountMeta(account.ConfigDir, provider.AccountMeta{
 			ID:       account.ID,
 			Name:     account.Name,
-			AuthMode: "keyring",
+			AuthMode: "isolated",
 		})
 	}
 	logger.Infof("Accounts", "Added %s account %q at %s", kind, account.Name, account.ConfigDir)
@@ -70,7 +70,7 @@ func (a *App) AddAntigravityAccount(name, authMode, apiKey string) (AccountAdded
 		return AccountAdded{}, provider.ErrAccountsUnsupport
 	}
 	if authMode == "" {
-		authMode = "keyring"
+		authMode = "isolated"
 	}
 	account, err := store.AddWithMode(kind, name, authMode)
 	if err != nil {
@@ -159,17 +159,17 @@ func (a *App) antigravityAccountStatus(id string) (provider.AccountStatus, error
 		return provider.AccountStatus{SignedIn: false, Known: true, Detail: "No API key configured"}, nil
 	}
 
-	normID := domain.NormalizeAccount(id)
-	if antigravity.DefaultKeyringStore.HasProfile(normID) {
-		email, _ := antigravity.DefaultKeyringStore.GetProfileEmail(normID)
+	geminiDir := antigravity.AccountGeminiDir(account)
+	_ = antigravity.MigrateLegacyKeyringToDir(account.ID, geminiDir)
+	if signedIn, email := antigravity.AccountHasAuth(geminiDir); signedIn {
 		if email != "" {
 			return provider.AccountStatus{SignedIn: true, Known: true, Detail: email + " · Google Subscription"}, nil
 		}
 		return provider.AccountStatus{SignedIn: true, Known: true, Detail: "Active · Google Subscription"}, nil
 	}
 
-	// Check if user just completed sign-in in the active slot
-	if captured, email, _ := antigravity.DefaultKeyringStore.CheckActiveSecret(normID); captured {
+	if account.IsDefault() && antigravity.DefaultKeyringStore.HasProfile(domain.DefaultAccountID) {
+		email, _ := antigravity.DefaultKeyringStore.GetProfileEmail(domain.DefaultAccountID)
 		if email != "" {
 			return provider.AccountStatus{SignedIn: true, Known: true, Detail: email + " · Google Subscription"}, nil
 		}
@@ -207,7 +207,7 @@ func (a *App) GetAccountModels(driver, id string) ([]domain.Model, error) {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		return antigravity.FetchAccountModels(ctx, binary, account.ID, account.AuthMode, apiKey)
+		return antigravity.FetchAccountModels(ctx, binary, account.ID, account.AuthMode, apiKey, antigravity.AccountGeminiDir(account))
 	}
 
 	for _, snap := range a.registry.Snapshots() {
@@ -221,12 +221,7 @@ func (a *App) GetAccountModels(driver, id string) ([]domain.Model, error) {
 func (a *App) SignInAccount(driver, id string) error {
 	kind := domain.DriverKind(driver)
 	if kind == domain.DriverAntigravity {
-		account, ok := a.registry.Account(kind, id)
-		if ok && (account.AuthMode == "keyring" || account.AuthMode == "") {
-			if err := antigravity.DefaultKeyringStore.PrepareSignIn(id); err != nil {
-				logger.Warnf("Accounts", "PrepareSignIn failed for %s: %v", id, err)
-			}
-		}
+		antigravity.InvalidateAccountModels(id)
 	}
 	command, err := a.registry.SignInCommand(kind, id)
 	if err != nil {
@@ -338,7 +333,7 @@ func (a *App) antigravityAccountQuotaSource(account domain.Account) *antigravity
 	if source, ok := a.accountQuota.agSources[account.ID]; ok {
 		return source
 	}
-	source := antigravity.NewQuotaSource(account.ID)
+	source := antigravity.NewAccountQuotaSource(account.ID, antigravity.AccountGeminiDir(account))
 	source.OnUpdate(func() {
 		if !a.antigravityAccountStillActive(account.ID, source) {
 			return

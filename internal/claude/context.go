@@ -1,6 +1,10 @@
 package claude
 
-import "strings"
+import (
+	"strings"
+
+	"composer/internal/domain"
+)
 
 type ModelUsage struct {
 	ContextWindow int64 `json:"contextWindow,omitempty"`
@@ -34,15 +38,20 @@ func (s *session) noteContextWindow(window int64) {
 func (s *session) contextLimit() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.contextWindow > 0 {
-		return s.contextWindow
-	}
 	model := s.runningModel
 	if model == "" {
 		model = ResolveModelID(s.model, s.options)
 	}
-	if strings.Contains(strings.ToLower(model), "[1m]") {
+	if s.options.String(domain.OptionContextWindow) == "1m" ||
+		strings.Contains(strings.ToLower(model), "[1m]") ||
+		strings.Contains(strings.ToLower(s.model), "[1m]") {
+		if s.contextWindow > extendedContextWindow {
+			return s.contextWindow
+		}
 		return extendedContextWindow
+	}
+	if s.contextWindow > 0 {
+		return s.contextWindow
 	}
 	return defaultContextWindow
 }

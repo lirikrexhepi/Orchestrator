@@ -168,16 +168,9 @@ func (m *Manager) ConsoleLogs(id string, clear bool) ([]ConsoleEntry, error) {
 
 // Evaluate executes a JavaScript expression in the tab's main world and returns the JSON-serializable result.
 func (m *Manager) Evaluate(ctx context.Context, id, expression string) (any, error) {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return nil, ErrTabNotFound
-	}
-	if cdp == nil {
-		return nil, ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return nil, err
 	}
 
 	var evalRes struct {
@@ -829,16 +822,9 @@ func (m *Manager) PressKey(ctx context.Context, id, key string, modifiers []stri
 
 // CaptureScreenshotJPEG captures a JPEG screenshot (smaller for MCP vision payloads) and returns base64 + dimensions.
 func (m *Manager) CaptureScreenshotJPEG(ctx context.Context, id string, quality int) (string, int, int, error) {
-	m.mu.Lock()
-	t, ok := m.tabs[id]
-	cdp := m.cdp
-	m.mu.Unlock()
-
-	if !ok || t == nil {
-		return "", 0, 0, ErrTabNotFound
-	}
-	if cdp == nil {
-		return "", 0, 0, ErrBrowserClosed
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return "", 0, 0, err
 	}
 
 	if quality <= 0 || quality > 100 {

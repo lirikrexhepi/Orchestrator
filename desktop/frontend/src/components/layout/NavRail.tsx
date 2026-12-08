@@ -20,6 +20,10 @@ export interface NavRailProps {
   onProjectsClick: () => void;
   onSettingsClick: () => void;
   isSettingsOpen?: boolean;
+  onSkillsClick?: () => void;
+  isSkillsOpen?: boolean;
+  onMcpClick?: () => void;
+  isMcpOpen?: boolean;
   hasAppUpdate?: boolean;
   appUpdateVersion?: string;
   appUpdate?: AppUpdateState;
@@ -46,6 +50,10 @@ export const NavRail: React.FC<NavRailProps> = ({
   onProjectsClick,
   onSettingsClick,
   isSettingsOpen = false,
+  onSkillsClick,
+  isSkillsOpen = false,
+  onMcpClick,
+  isMcpOpen = false,
   hasAppUpdate = false,
   appUpdateVersion,
   appUpdate,
@@ -53,9 +61,6 @@ export const NavRail: React.FC<NavRailProps> = ({
   cardMode = 'chat',
   onModeSelect,
   onGitClick,
-  hasPreview = false,
-  hasServers = false,
-  hasChanges = false,
   hasActiveBrowser = false,
   bookmarks = [],
   currentBrowserUrl,
@@ -64,40 +69,36 @@ export const NavRail: React.FC<NavRailProps> = ({
   onAddBookmark,
 }) => {
   const iconBase =
-    'w-[28px] h-[28px] rounded-[7px] flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90';
+    'w-[28px] h-[28px] rounded-[9px] flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90';
 
   const getIconClass = (isActive: boolean) => {
     if (isLight) {
       return `${iconBase} ${
         isActive
-          ? 'text-black bg-black/[0.08]'
-          : 'text-black/40 hover:text-black/80 hover:bg-black/[0.04]'
+          ? 'text-black bg-black/[0.09]'
+          : 'text-black/45 hover:text-black/85 hover:bg-black/[0.05]'
       }`;
     }
     return `${iconBase} ${
       isActive
-        ? 'text-white bg-white/[0.08]'
-        : 'text-white/40 hover:text-white/90 hover:bg-white/[0.04]'
+        ? 'text-white bg-white/[0.11]'
+        : 'text-white/45 hover:text-white/90 hover:bg-white/[0.06]'
     }`;
   };
 
-  const getModeIconClass = (isActive: boolean, isAvailable: boolean) => {
-    if (!isAvailable) {
-      return `${iconBase} opacity-20 cursor-not-allowed pointer-events-none ${
-        isLight ? 'text-black' : 'text-white'
-      }`;
-    }
-    return getIconClass(isActive);
-  };
+  const dividerClass = `w-3.5 h-[1px] my-0.5 ${isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`;
 
   return (
     <aside
-      className={`w-[36px] h-full shrink-0 flex flex-col items-center justify-between py-3 px-1 select-none z-30 ${
-        isLight ? 'bg-[#e6e6eb]' : 'bg-[#141414]'
-      }`}
+      className="w-[52px] h-full shrink-0 flex items-start justify-center pl-2 pt-3 select-none z-30"
     >
-      {/* Top action icons */}
-      <div className="flex flex-col items-center gap-1.5">
+      <div
+        className={`w-[38px] max-h-[calc(100vh-24px)] rounded-[18px] py-2 px-1 flex flex-col items-center gap-1 backdrop-blur-xl border overflow-y-auto no-scrollbar ${
+          isLight
+            ? 'bg-white/82 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.12)]'
+            : 'bg-[#121215]/78 border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)]'
+        }`}
+      >
         {/* Home / New Chat icon */}
         <button
           type="button"
@@ -106,7 +107,7 @@ export const NavRail: React.FC<NavRailProps> = ({
           title="Home / New Chat (Ctrl+N)"
           aria-label="Home / New Chat"
         >
-          <House size={16} strokeWidth={1.8} />
+          <House size={15} strokeWidth={1.8} />
         </button>
 
         {/* Workspaces / Folder icon -> triggers Dynamic Island projects view */}
@@ -117,11 +118,10 @@ export const NavRail: React.FC<NavRailProps> = ({
           title="Projects"
           aria-label="Projects"
         >
-          <Folder size={16} strokeWidth={1.8} />
+          <Folder size={15} strokeWidth={1.8} />
         </button>
 
-        {/* Subtle Divider */}
-        <div className={`w-3.5 h-[1px] my-1 ${isLight ? 'bg-black/10' : 'bg-white/10'}`} />
+        <div className={dividerClass} />
 
         {/* Chat view icon */}
         <button
@@ -131,10 +131,10 @@ export const NavRail: React.FC<NavRailProps> = ({
           title="Chat"
           aria-label="Chat"
         >
-          <MaterialIcon name="chat" size="15px" />
+          <MaterialIcon name="chat" size="14px" />
         </button>
 
-        {/* Preview / Browser view icon - Accessible at all times */}
+        {/* Preview / Browser view icon */}
         <button
           type="button"
           onClick={() => onModeSelect?.('browser')}
@@ -142,13 +142,13 @@ export const NavRail: React.FC<NavRailProps> = ({
           title={hasActiveBrowser ? 'Web Browser (active session)' : 'Web Browser'}
           aria-label="Web Browser"
         >
-          <Globe size={15} strokeWidth={1.8} />
+          <Globe size={14} strokeWidth={1.8} />
           {hasActiveBrowser && cardMode !== 'browser' && (
-            <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-white/85" />
+            <span className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${isLight ? 'bg-black/75' : 'bg-white/85'}`} />
           )}
         </button>
 
-        {/* Terminal view icon - Dedicated and always accessible */}
+        {/* Terminal view icon */}
         <button
           type="button"
           onClick={() => onModeSelect?.('terminal')}
@@ -156,22 +156,10 @@ export const NavRail: React.FC<NavRailProps> = ({
           title="Terminal"
           aria-label="Terminal"
         >
-          <Terminal size={15} strokeWidth={1.8} />
+          <Terminal size={14} strokeWidth={1.8} />
         </button>
 
-        {/* Servers view icon */}
-        <button
-          type="button"
-          disabled={!hasServers}
-          onClick={() => onModeSelect?.('servers')}
-          className={getModeIconClass(cardMode === 'servers', hasServers)}
-          title={hasServers ? 'Servers' : 'Servers (none running)'}
-          aria-label="Servers"
-        >
-          <MaterialIcon name="dns" size="15px" />
-        </button>
-
-        {/* Changes / Git icon - Accessible, opens Git remote repo in built-in browser */}
+        {/* Changes / Git icon */}
         <button
           type="button"
           onClick={() => {
@@ -185,15 +173,39 @@ export const NavRail: React.FC<NavRailProps> = ({
           title="Git Repository"
           aria-label="Git Repository"
         >
-          <GitBranch size={15} strokeWidth={1.8} />
+          <GitBranch size={14} strokeWidth={1.8} />
         </button>
 
-        {/* Bookmarks Section (Universal & Project Bookmarks on Side Panel) */}
+        <div className={dividerClass} />
+
+        {/* Skills modal trigger */}
+        <button
+          type="button"
+          onClick={onSkillsClick}
+          className={getIconClass(isSkillsOpen)}
+          title="Skills"
+          aria-label="Skills"
+        >
+          <MaterialIcon name="auto_awesome" size="14px" />
+        </button>
+
+        {/* MCP Servers modal trigger */}
+        <button
+          type="button"
+          onClick={onMcpClick}
+          className={getIconClass(isMcpOpen)}
+          title="MCP Servers"
+          aria-label="MCP Servers"
+        >
+          <MaterialIcon name="hub" size="14px" />
+        </button>
+
+        {/* Bookmarks Section */}
         {((bookmarks && bookmarks.length > 0) || onAddBookmark) && (
           <div className="flex flex-col items-center w-full">
-            <div className={`w-3.5 h-[1px] my-1.5 ${isLight ? 'bg-black/10' : 'bg-white/10'}`} />
+            <div className={`${dividerClass} mx-auto my-1`} />
 
-            <div className="flex flex-col items-center gap-1.5 w-full max-h-[220px] overflow-y-auto no-scrollbar py-0.5">
+            <div className="flex flex-col items-center gap-1 w-full max-h-[180px] overflow-y-auto no-scrollbar py-0.5">
               {bookmarks.map((bm) => {
                 const isCurrent =
                   currentBrowserUrl &&
@@ -209,11 +221,11 @@ export const NavRail: React.FC<NavRailProps> = ({
                       onBookmarkEdit?.(bm);
                     }}
                     title={`${bm.title}\n${bm.url}${bm.project ? `\n(Project: ${bm.project})` : '\n(Universal)'}\nRight-click to edit`}
-                    className={`w-[28px] h-[28px] rounded-[7px] flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 relative group ${
+                    className={`w-[28px] h-[28px] rounded-[9px] flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 relative group ${
                       isCurrent
                         ? isLight
-                          ? 'bg-black/15 shadow-xs ring-1 ring-black/20'
-                          : 'bg-white/20 shadow-xs ring-1 ring-white/30'
+                          ? 'bg-black/15'
+                          : 'bg-white/18'
                         : isLight
                         ? 'hover:bg-black/[0.06]'
                         : 'hover:bg-white/[0.08]'
@@ -222,16 +234,17 @@ export const NavRail: React.FC<NavRailProps> = ({
                     <img
                       src={getFaviconUrl(bm.url, bm.favicon)}
                       alt={bm.title}
-                      className="w-[15px] h-[15px] object-contain rounded-xs pointer-events-none"
+                      className="w-[14px] h-[14px] object-contain rounded-xs pointer-events-none"
                       onError={(e) => {
                         (e.currentTarget as HTMLElement).style.display = 'none';
                       }}
                     />
-                    {/* Project-specific indicator dot */}
                     {bm.project && (
                       <span
                         title={`Project: ${bm.project}`}
-                        className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-blue-400 ring-1 ring-[#141414]"
+                        className={`absolute top-1 right-1 w-1 h-1 rounded-full ${
+                          isLight ? 'bg-black/60' : 'bg-white/75'
+                        }`}
                       />
                     )}
                   </button>
@@ -244,22 +257,18 @@ export const NavRail: React.FC<NavRailProps> = ({
                   onClick={onAddBookmark}
                   title="Add Web Bookmark"
                   aria-label="Add Web Bookmark"
-                  className={`w-[28px] h-[28px] rounded-[7px] flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
-                    isLight
-                      ? 'text-black/35 hover:text-black/80 hover:bg-black/[0.04]'
-                      : 'text-white/35 hover:text-white/90 hover:bg-white/[0.04]'
-                  }`}
+                  className={getIconClass(false)}
                 >
-                  <Plus size={15} strokeWidth={1.8} />
+                  <Plus size={14} strokeWidth={1.8} />
                 </button>
               )}
             </div>
           </div>
         )}
-      </div>
 
-      {/* Bottom action icons: Update (when available/installing) + Settings */}
-      <div className="flex flex-col items-center gap-1.5 relative">
+        <div className={dividerClass} />
+
+        {/* Update & Settings */}
         <NavRailUpdateButton
           appUpdate={appUpdate}
           isLight={isLight}
@@ -272,9 +281,9 @@ export const NavRail: React.FC<NavRailProps> = ({
           title={hasAppUpdate && appUpdateVersion ? `Settings · Update v${appUpdateVersion} available` : 'Settings'}
           aria-label="Settings"
         >
-          <Settings size={16} strokeWidth={1.8} />
+          <Settings size={15} strokeWidth={1.8} />
           {hasAppUpdate && !appUpdate?.status?.available && (
-            <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#0A84FF] ring-1 ring-[#141414]" />
+            <span className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${isLight ? 'bg-black/80' : 'bg-white/85'}`} />
           )}
         </button>
       </div>

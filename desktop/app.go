@@ -88,6 +88,8 @@ type App struct {
 	terminalServer *terminal.Server
 	browsers       *browser.Manager
 	browserServer  *browser.Server
+	artifactSrv    *artifactMediaServer
+	secrets        *secretBroker
 	stopFeed       func()
 
 	// headless is set when the app runs without a window (see headless.go).
@@ -229,6 +231,8 @@ func NewApp() *App {
 		browsers:       browser.NewManager(filepath.Join(configRoot(), "browser-profile")),
 		appUpdater:     newAppUpdater(),
 	}
+	app.artifactSrv = newArtifactMediaServer(app)
+	app.secrets = newSecretBroker(app)
 	if activityRepo != nil {
 		app.activity = activity.NewTracker(activityRepo, app.activityThread)
 	}
@@ -299,6 +303,12 @@ func (a *App) startCore(ctx context.Context) {
 		logger.Infof("App", "Loopback browser server bound to %s", wsURL)
 	}
 	traceStartup("browser server started")
+	if a.artifactSrv != nil {
+		if err := a.artifactSrv.Start(); err != nil {
+			logger.Errorf("App", "Failed to start artifact media server: %v", err)
+		}
+	}
+	traceStartup("artifact server started")
 	a.orchestrator.SetOnSpawn(func(result session.SpawnResult) {
 		if a.sessionService != nil {
 			for _, task := range result.Tasks {
@@ -464,6 +474,18 @@ func (a *App) domReady(ctx context.Context) {
 	traceStartup("dom ready")
 	runtime.WindowShow(ctx)
 	go a.syncAppIcon()
+	go func() {
+		if a.browsers == nil {
+			return
+		}
+		for i := 0; i < 20; i++ {
+			if hwnd := primaryWindowHWND(); hwnd != 0 {
+				a.browsers.SetParentWindow(hwnd)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
 }
 
 // trackTaskState keeps a task's stored state in step with its turns, so a
@@ -517,6 +539,11 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.browserServer != nil {
 		browserCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = a.browserServer.Close(browserCtx)
+		cancel()
+	}
+	if a.artifactSrv != nil {
+		artCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = a.artifactSrv.Close(artCtx)
 		cancel()
 	}
 	if a.browsers != nil {

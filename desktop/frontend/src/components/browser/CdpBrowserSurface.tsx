@@ -10,6 +10,7 @@ export interface CdpBrowserAction {
   navigate(url: string): void;
   retry(): void;
   captureScreenshot(): Promise<string | null>;
+  openDevTools?(): void;
 }
 
 export interface CdpBrowserSurfaceProps {
@@ -20,6 +21,7 @@ export interface CdpBrowserSurfaceProps {
   paused?: boolean;
   isFocused?: boolean;
   selectMode?: boolean;
+  snapshotMode?: boolean;
   onSelectElement?: (el: browser.InspectedElement, x: number, y: number) => void;
   hideErrorOverlay?: boolean;
   externalNav?: { url: string; nonce: number };
@@ -73,7 +75,56 @@ const PREVENT_KEYS = new Set([
   'Enter',
 ]);
 
-export const CdpBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
+let confirmedNativeMode = false;
+
+async function detectBrowserMode(): Promise<'native' | 'screencast'> {
+  if (confirmedNativeMode) return 'native';
+  const app = (window as unknown as { go?: { main?: { App?: { BrowserMode?: () => Promise<string> } } } })?.go?.main?.App;
+  if (!app?.BrowserMode) return 'screencast';
+  try {
+    const mode = await app.BrowserMode();
+    if (mode === 'native') {
+      confirmedNativeMode = true;
+      return 'native';
+    }
+  } catch {
+    // ignore
+  }
+  return 'screencast';
+}
+
+const NativeBrowserSurface = React.lazy(() => import('./NativeBrowserSurface'));
+
+export const CdpBrowserSurface: React.FC<CdpBrowserSurfaceProps> = (props) => {
+  const [mode, setMode] = useState<'pending' | 'native' | 'screencast'>(() =>
+    confirmedNativeMode ? 'native' : 'pending',
+  );
+
+  useEffect(() => {
+    if (mode !== 'pending') return;
+    let alive = true;
+    void detectBrowserMode().then((resolved) => {
+      if (alive) setMode(resolved);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [mode]);
+
+  if (mode === 'pending') {
+    return <div className={`relative w-full h-full min-h-0 bg-[#0A0A0A] ${props.className || ''}`} />;
+  }
+  if (mode === 'native') {
+    return (
+      <React.Suspense fallback={<div className={`relative w-full h-full min-h-0 bg-[#0A0A0A] ${props.className || ''}`} />}>
+        <NativeBrowserSurface {...props} />
+      </React.Suspense>
+    );
+  }
+  return <ScreencastBrowserSurface {...props} />;
+};
+
+const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   threadId = '',
   tabId = 'default',
   existingSessionId,

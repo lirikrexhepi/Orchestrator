@@ -13,6 +13,7 @@ import { useTheme } from '../../themes';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { providerIcon } from '../orchestrator/providerIcons';
 import { windowLabel } from '../sidebar/usageBars';
+import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
 
 export interface DynamicIslandNotification {
   id: string;
@@ -563,6 +564,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
 }) => {
   // Mode: 'idle' (compact), 'projects' (expanded project picker), 'project-chats' (project's past chats), 'claude-chats' (native Claude Code chats), 'usage' (expanded usage card)
   const [mode, setMode] = useState<'idle' | 'projects' | 'project-chats' | 'claude-chats' | 'usage'>('idle');
+  useSuppressNativeBrowser(mode !== 'idle');
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const islandRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -606,7 +608,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
   const selectedModelId = useOrchestratorStore((s) => s.selectedModelId);
 
   // Active task and model detection
-  const activeTask = activeTasks[0];
+  const activeTask = (activeThreadId ? activeTasks.find((t) => t.threadId === activeThreadId) : undefined) ?? activeTasks[0];
   const anyBusyTask = useMemo(
     () =>
       activeTasks.find(
@@ -895,15 +897,17 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setMode('idle');
       }
     };
 
     window.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
       window.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [mode]);
 

@@ -1,0 +1,35 @@
+package browser
+
+import "context"
+
+// cdpCaller abstracts Chrome DevTools Protocol RPC transport so browser tabs
+// work identically whether backed by WebView2 COM CallDevToolsProtocolMethod or
+// headless Chromium's WebSocket CDP client.
+type cdpCaller interface {
+	Call(ctx context.Context, sessionID, method string, params any, out any) error
+	Send(sessionID, method string, params any) error
+}
+
+// nativeTabBackend represents a single embedded OS WebView tab (Windows WebView2 child HWND).
+type nativeTabBackend interface {
+	Caller() cdpCaller
+	Navigate(ctx context.Context, url string) error
+	Back(ctx context.Context) error
+	Forward(ctx context.Context) error
+	Reload(ctx context.Context) error
+	Stop(ctx context.Context) error
+	SetBounds(x, y, width, height int, visible bool) error
+	OpenDevTools(ctx context.Context) error
+	EnsureResumed()
+	Close() error
+}
+
+// nativeHostBackend manages the shared low-RAM native OS WebView environment and child tabs.
+type nativeHostBackend interface {
+	SetParentWindow(hwnd uintptr)
+	Available() bool
+	OpenTab(ctx context.Context, t *tab, width, height int) (nativeTabBackend, error)
+	HideAll() error
+	CloseIdleEnvironment()
+	CloseAll()
+}

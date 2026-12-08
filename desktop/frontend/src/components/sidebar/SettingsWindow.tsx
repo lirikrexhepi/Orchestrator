@@ -11,6 +11,7 @@ import { useClaudeUpdate } from '../orchestrator/useClaudeUpdate';
 import { ScrollArea } from '../common/ScrollArea';
 import { AppIconPicker, FontPicker, GeneralSettings, SectionLabel, ThemePicker, WallpaperPicker } from './SettingsParts';
 import { AppUpdateState } from './useAppUpdate';
+import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
 
 type SectionId = 'general' | 'providers' | 'instructions' | 'appearance' | 'remote';
 
@@ -36,6 +37,7 @@ export function SettingsWindow({
   appUpdate?: AppUpdateState;
 }) {
   const { currentTheme } = useTheme();
+  useSuppressNativeBrowser(open);
   const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';
   const isGlass = currentTheme.id === 'glass';
   const claudeUpdate = useClaudeUpdate();

@@ -189,3 +189,11 @@ func setWindowIcon(small, big []byte) error {
 	}
 	return nil
 }
+
+func primaryWindowHWND() uintptr {
+	windows := processWindows()
+	if len(windows) == 0 {
+		return 0
+	}
+	return windows[0]
+}

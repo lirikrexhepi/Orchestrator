@@ -72,6 +72,24 @@ type Backend interface {
 	StopThread(ctx context.Context, callerThreadID, targetThreadID string, interruptOnly bool) error
 }
 
+type SecretRequestInput struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	EnvVar      string `json:"envVar,omitempty"`
+}
+
+type SecretRequestResult struct {
+	Value     string `json:"value,omitempty"`
+	Cancelled bool   `json:"cancelled,omitempty"`
+}
+
+// SecretBackend is an optional extension of Backend for prompting the user
+// with a masked input card to supply a secret without pasting it in chat.
+type SecretBackend interface {
+	RequestSecret(ctx context.Context, callerThreadID string, req SecretRequestInput) (SecretRequestResult, error)
+}
+
 type Tool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
@@ -189,6 +207,20 @@ var allTools = []Tool{
 			Required: []string{"threadId"},
 		},
 	},
+	{
+		Name:        "request_secret",
+		Description: "Prompt the user with a masked card to supply a secret, API key, token, or password. Blocks until submitted or cancelled.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"name":        {Type: "string"},
+				"description": {Type: "string"},
+				"placeholder": {Type: "string"},
+				"envVar":      {Type: "string"},
+			},
+			Required: []string{"name"},
+		},
+	},
 }
 
 // AllTools returns a slice of registered tools.
@@ -222,6 +254,7 @@ var toolAcceptedKeys = map[string][]string{
 	"read_thread":               {"limit", "maxChars", "threadId", "view"},
 	"send_to_thread":            {"message", "threadId"},
 	"stop_thread":               {"interruptOnly", "threadId"},
+	"request_secret":            {"description", "envVar", "name", "placeholder"},
 }
 
 // ValidateToolArguments checks for any unrecognized top-level arguments.
@@ -521,6 +554,27 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			return toolError(err.Error())
 		}
 		return toolSuccess(map[string]bool{"ok": true})
+
+	case "request_secret":
+		var args SecretRequestInput
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		args.Name = strings.TrimSpace(args.Name)
+		if args.Name == "" {
+			return toolError("name is required")
+		}
+		sb, ok := backend.(SecretBackend)
+		if !ok {
+			return toolError("secret prompts are not supported")
+		}
+		res, err := sb.RequestSecret(ctx, scope.ThreadID, args)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
 
 	default:
 		if isBrowserTool(name) {

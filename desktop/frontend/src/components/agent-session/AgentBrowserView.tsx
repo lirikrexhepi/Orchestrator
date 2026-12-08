@@ -19,6 +19,7 @@ import {
 import { useWebBookmarks, getDomain, getFaviconUrl, rememberBrowserFavicon, type WebBookmark } from './useWebBookmarks';
 import { BookmarkModal } from './BookmarkModal';
 import { CdpBrowserAction, CdpBrowserSurface } from '../browser/CdpBrowserSurface';
+import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
 
 export interface BrowserTabItem {
   id: string;
@@ -380,6 +381,8 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const overflowRef = useRef<HTMLDivElement>(null);
+
+  useSuppressNativeBrowser(overflowOpen || isBookmarkModalOpen);
 
   useEffect(() => {
     if (!overflowOpen) return;
@@ -893,6 +896,20 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   <MaterialIcon name="open_in_new" size={13} className="text-white/55" />
                   <span>Open in External Browser</span>
                 </button>
+                {activeSurfaceAction?.openDevTools && (
+                  <button
+                    type="button"
+                    disabled={isBlank}
+                    onClick={() => {
+                      activeSurfaceAction.openDevTools?.();
+                      setOverflowOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] hover:bg-white/[0.08] disabled:opacity-40 text-left cursor-pointer"
+                  >
+                    <MaterialIcon name="code" size={13} className="text-white/55" />
+                    <span>Open DevTools</span>
+                  </button>
+                )}
 
                 <div className="my-1 border-t border-white/[0.08]" />
                 <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-white/35 font-semibold">
@@ -1122,6 +1139,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                 paused={shouldPause || !isTabActive}
                 isFocused={isFocused && !isAnimating && isTabActive && (tool === 'interact' || tool === 'select')}
                 selectMode={tool === 'select'}
+                snapshotMode={tool !== 'interact' && tool !== 'select'}
                 onSelectElement={() => {
                   void handleSendToChat();
                   setTool('interact');

@@ -26,8 +26,20 @@ export function AddProject(arg1) {
   return window['go']['main']['App']['AddProject'](arg1);
 }
 
+export function ArtifactServerEndpoint() {
+  return window['go']['main']['App']['ArtifactServerEndpoint']();
+}
+
 export function AvailableEditors() {
   return window['go']['main']['App']['AvailableEditors']();
+}
+
+export function BrowserBack(arg1) {
+  return window['go']['main']['App']['BrowserBack'](arg1);
+}
+
+export function BrowserCaptureSnapshot(arg1) {
+  return window['go']['main']['App']['BrowserCaptureSnapshot'](arg1);
 }
 
 export function BrowserClose(arg1) {
@@ -38,6 +50,14 @@ export function BrowserEndpoint() {
   return window['go']['main']['App']['BrowserEndpoint']();
 }
 
+export function BrowserForward(arg1) {
+  return window['go']['main']['App']['BrowserForward'](arg1);
+}
+
+export function BrowserHideAll() {
+  return window['go']['main']['App']['BrowserHideAll']();
+}
+
 export function BrowserInspectAt(arg1, arg2, arg3) {
   return window['go']['main']['App']['BrowserInspectAt'](arg1, arg2, arg3);
 }
@@ -46,8 +66,36 @@ export function BrowserListTabs(arg1) {
   return window['go']['main']['App']['BrowserListTabs'](arg1);
 }
 
+export function BrowserMode() {
+  return window['go']['main']['App']['BrowserMode']();
+}
+
+export function BrowserNavigate(arg1, arg2) {
+  return window['go']['main']['App']['BrowserNavigate'](arg1, arg2);
+}
+
 export function BrowserOpen(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['BrowserOpen'](arg1, arg2, arg3, arg4);
+}
+
+export function BrowserOpenDevTools(arg1) {
+  return window['go']['main']['App']['BrowserOpenDevTools'](arg1);
+}
+
+export function BrowserReload(arg1) {
+  return window['go']['main']['App']['BrowserReload'](arg1);
+}
+
+export function BrowserSetBounds(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['BrowserSetBounds'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function BrowserStop(arg1) {
+  return window['go']['main']['App']['BrowserStop'](arg1);
+}
+
+export function CancelSecretRequest(arg1) {
+  return window['go']['main']['App']['CancelSecretRequest'](arg1);
 }
 
 export function CaptureAntigravityProfile(arg1) {
@@ -108,6 +156,10 @@ export function CoordinatorSendFiles(arg1, arg2, arg3) {
 
 export function CopyAccountSettings(arg1, arg2) {
   return window['go']['main']['App']['CopyAccountSettings'](arg1, arg2);
+}
+
+export function CopyImageToClipboard(arg1) {
+  return window['go']['main']['App']['CopyImageToClipboard'](arg1);
 }
 
 export function DeleteHistory(arg1) {
@@ -286,6 +338,14 @@ export function ListHistory() {
   return window['go']['main']['App']['ListHistory']();
 }
 
+export function ListInstalledMCPServers(arg1) {
+  return window['go']['main']['App']['ListInstalledMCPServers'](arg1);
+}
+
+export function ListInstalledSkills(arg1) {
+  return window['go']['main']['App']['ListInstalledSkills'](arg1);
+}
+
 export function ListManagedServers() {
   return window['go']['main']['App']['ListManagedServers']();
 }
@@ -398,6 +458,14 @@ export function ProjectTreeStatus(arg1) {
   return window['go']['main']['App']['ProjectTreeStatus'](arg1);
 }
 
+export function ProviderUpdateStatuses() {
+  return window['go']['main']['App']['ProviderUpdateStatuses']();
+}
+
+export function ReadSkillFile(arg1) {
+  return window['go']['main']['App']['ReadSkillFile'](arg1);
+}
+
 export function RecapPrompt(arg1) {
   return window['go']['main']['App']['RecapPrompt'](arg1);
 }
@@ -438,6 +506,10 @@ export function RenameSession(arg1, arg2) {
   return window['go']['main']['App']['RenameSession'](arg1, arg2);
 }
 
+export function ResolveArtifact(arg1, arg2) {
+  return window['go']['main']['App']['ResolveArtifact'](arg1, arg2);
+}
+
 export function ResolveFileRepos(arg1) {
   return window['go']['main']['App']['ResolveFileRepos'](arg1);
 }
@@ -460,6 +532,10 @@ export function ResumeHistory(arg1) {
 
 export function ResumeHistoryThread(arg1, arg2) {
   return window['go']['main']['App']['ResumeHistoryThread'](arg1, arg2);
+}
+
+export function RevealInExplorer(arg1) {
+  return window['go']['main']['App']['RevealInExplorer'](arg1);
 }
 
 export function RevealPath(arg1) {
@@ -554,6 +630,10 @@ export function StopSession(arg1) {
   return window['go']['main']['App']['StopSession'](arg1);
 }
 
+export function SubmitSecret(arg1, arg2) {
+  return window['go']['main']['App']['SubmitSecret'](arg1, arg2);
+}
+
 export function SwitchTaskAccountWithOptions(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
   return window['go']['main']['App']['SwitchTaskAccountWithOptions'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9);
 }
@@ -594,8 +674,16 @@ export function ThreadHistory(arg1) {
   return window['go']['main']['App']['ThreadHistory'](arg1);
 }
 
+export function ToggleMCPServer(arg1, arg2) {
+  return window['go']['main']['App']['ToggleMCPServer'](arg1, arg2);
+}
+
 export function UpdateClaudeCode() {
   return window['go']['main']['App']['UpdateClaudeCode']();
+}
+
+export function UpdateProviderCLI(arg1) {
+  return window['go']['main']['App']['UpdateProviderCLI'](arg1);
 }
 
 export function UpdateProviderSettings(arg1, arg2) {

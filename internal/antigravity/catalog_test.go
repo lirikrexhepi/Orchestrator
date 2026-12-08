@@ -179,3 +179,50 @@ func TestCatalogWithRealProfile(t *testing.T) {
 		t.Logf("[%d] ID=%q DisplayName=%q Efforts=[%s]", i, m.ID, m.DisplayName, strings.TrimSpace(choices))
 	}
 }
+
+func TestParseACPModelsAndIsolatedProfileMigration(t *testing.T) {
+	rawModels := json.RawMessage(`{
+		"availableModels": [
+			{"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+			{"modelId": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"}
+		]
+	}`)
+	cfgOpts := []acpConfigOption{
+		{
+			ID:       "model",
+			Category: "model",
+			Options: []acpConfigOptionChoice{
+				{Value: "gemini-4-neon-medium", Name: "Gemini 4 Neon (Medium)"},
+				{Value: "gemini-pro-orchestrator-argon", Name: "Orchestrator (Argon)"},
+			},
+		},
+	}
+
+	models := ParseACPModels(rawModels, cfgOpts)
+	if len(models) != 2 {
+		t.Fatalf("len(ParseACPModels) = %d, want 2: %+v", len(models), models)
+	}
+	if models[0].ID != "gemini-4-neon" || models[1].ID != "gemini-pro-orchestrator" {
+		t.Fatalf("unexpected models: %+v", models)
+	}
+
+	// Verify MigrateLegacyKeyringToDir migrates read-only into <dir>/antigravity-acp without mutating active keyring slot.
+	origStore := quotaKeyringStore
+	mock := newMockKeyring()
+	_ = mock.Set(KeyringService, ProfileAccountPrefix+"neon-acc", `{"email":"neon@example.com","access_token":"tok"}`)
+	_ = mock.Set(KeyringService, KeyringAccount, "active-unchanged")
+	quotaKeyringStore = NewKeyringStore(mock)
+	t.Cleanup(func() { quotaKeyringStore = origStore })
+
+	isoDir := filepath.Join(t.TempDir(), "isolated-neon")
+	if err := MigrateLegacyKeyringToDir("neon-acc", isoDir); err != nil {
+		t.Fatalf("MigrateLegacyKeyringToDir: %v", err)
+	}
+	hasAuth, email := AccountHasAuth(isoDir)
+	if !hasAuth || email != "neon@example.com" {
+		t.Fatalf("AccountHasAuth = (%v, %q), want (true, neon@example.com)", hasAuth, email)
+	}
+	if active, _ := mock.Get(KeyringService, KeyringAccount); active != "active-unchanged" {
+		t.Fatalf("MigrateLegacyKeyringToDir mutated active keyring slot to %q", active)
+	}
+}

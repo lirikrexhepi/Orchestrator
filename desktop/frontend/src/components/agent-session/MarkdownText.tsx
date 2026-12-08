@@ -1,8 +1,32 @@
 import { MaterialIcon } from '../common/icons';
-import React, { useState } from 'react';
+import { ArtifactContextMenu, ArtifactContextState } from '../common/ArtifactContextMenu';
+import { openArtifact } from '../overlay/artifactStore';
+import React, { useEffect, useState } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
+
+interface ArtifactEndpoint {
+  baseUrl: string;
+  token: string;
+}
+
+let cachedEndpointPromise: Promise<ArtifactEndpoint | null> | null = null;
+function getArtifactEndpoint(): Promise<ArtifactEndpoint | null> {
+  if (!cachedEndpointPromise) {
+    const fn = (window as unknown as { go?: { main?: { App?: { ArtifactServerEndpoint?: () => Promise<ArtifactEndpoint> } } } })?.go?.main?.App?.ArtifactServerEndpoint;
+    cachedEndpointPromise = fn ? fn().catch(() => null) : Promise.resolve(null);
+  }
+  return cachedEndpointPromise;
+}
+
+function isLocalArtifactTarget(raw: string): boolean {
+  if (!raw) return false;
+  if (/^file:/i.test(raw)) return true;
+  if (/^[a-zA-Z]:[\\/]/.test(raw)) return true;
+  if (raw.startsWith('/') && !raw.startsWith('//')) return true;
+  return false;
+}
 
 export interface MarkdownTextProps {
   content: string;
@@ -68,49 +92,107 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
 
 const MarkdownImage: React.FC<{ src?: string; alt?: string }> = ({ src, alt }) => {
   const [failed, setFailed] = useState(false);
+  const [resolvedSrc, setResolvedSrc] = useState<string>(src || '');
+  const [menu, setMenu] = useState<ArtifactContextState | null>(null);
+
+  const isLocalFile = Boolean(src && isLocalArtifactTarget(src));
+  const fileName = src ? (src.split(/[/\\]/).pop() || alt || 'image') : (alt || 'image');
+
+  useEffect(() => {
+    setFailed(false);
+    if (!src) {
+      setResolvedSrc('');
+      return;
+    }
+    if (!isLocalArtifactTarget(src)) {
+      setResolvedSrc(src);
+      return;
+    }
+    let cancelled = false;
+    getArtifactEndpoint().then((ep) => {
+      if (cancelled || !ep?.baseUrl || !ep?.token) return;
+      const url = `${ep.baseUrl}/media?path=${encodeURIComponent(src)}&token=${encodeURIComponent(ep.token)}`;
+      setResolvedSrc(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
 
   if (!src) return null;
 
-  const isLocalFile = src.startsWith('file:///') || /^[a-zA-Z]:[\\/]/.test(src);
-  const fileName = src.split(/[/\\]/).pop() || alt || 'image';
+  const openViewer = () => {
+    if (isLocalFile) {
+      openArtifact({ path: src, title: fileName });
+    } else {
+      openArtifact({ dataUrl: src, title: fileName });
+    }
+  };
+
+  const handleContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      path: isLocalFile ? src : undefined,
+      dataUrl: !isLocalFile ? src : undefined,
+      title: fileName,
+      isImage: true,
+    });
+  };
 
   if (failed) {
     return (
-      <div className="my-2.5 inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-neutral-300">
-        <MaterialIcon name="image" className="text-base text-white/50" />
-        <span className="truncate max-w-[280px]" title={src}>{fileName}</span>
-        {isLocalFile && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              void BrowserOpenURL(src);
-            }}
-            className="ml-1 text-[11px] font-medium text-sky-400 hover:text-sky-300 underline cursor-pointer"
-          >
-            Open
-          </button>
-        )}
-      </div>
+      <>
+        <div
+          onContextMenu={handleContextMenu}
+          className="my-2.5 inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-neutral-300"
+        >
+          <MaterialIcon name="image" className="text-base text-white/50" />
+          <span className="truncate max-w-[280px]" title={src}>{fileName}</span>
+          {isLocalFile && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openViewer();
+              }}
+              className="ml-1 text-[11px] font-medium text-white/85 hover:text-white underline cursor-pointer"
+            >
+              Open
+            </button>
+          )}
+        </div>
+        <ArtifactContextMenu menu={menu} onClose={() => setMenu(null)} />
+      </>
     );
   }
 
   return (
-    <div className="my-2.5 relative inline-block group/img">
-      <img
-        src={src}
-        alt={alt || 'Image'}
-        loading="lazy"
-        onError={() => setFailed(true)}
-        className="rounded-xl max-h-[460px] max-w-full object-contain border border-white/10 bg-black/25 shadow-md cursor-pointer hover:opacity-95 transition-opacity"
-        onClick={() => {
-          if (isLocalFile) {
-            void BrowserOpenURL(src);
-          }
-        }}
-      />
-    </div>
+    <>
+      <div
+        onContextMenu={handleContextMenu}
+        className="my-2.5 relative inline-block group/img"
+      >
+        <img
+          src={resolvedSrc || src}
+          alt={alt || 'Image'}
+          loading="lazy"
+          onError={() => {
+            if (!isLocalFile || resolvedSrc !== src) setFailed(true);
+          }}
+          className="rounded-xl max-h-[460px] max-w-full object-contain border border-white/10 bg-black/25 shadow-md cursor-pointer hover:opacity-95 transition-opacity"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openViewer();
+          }}
+        />
+      </div>
+      <ArtifactContextMenu menu={menu} onClose={() => setMenu(null)} />
+    </>
   );
 };
 
@@ -128,9 +210,14 @@ const COMPONENTS: Components = {
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (href && /^(https?:|mailto:|file:)/i.test(href)) void BrowserOpenURL(href);
+        if (!href) return;
+        if (isLocalArtifactTarget(href)) {
+          openArtifact({ path: href });
+          return;
+        }
+        if (/^(https?:|mailto:)/i.test(href)) void BrowserOpenURL(href);
       }}
-      className="text-sky-400 hover:text-sky-300 underline underline-offset-2 decoration-current/25"
+      className="text-white/90 hover:text-white underline underline-offset-2 decoration-white/30"
     >
       {children}
     </a>

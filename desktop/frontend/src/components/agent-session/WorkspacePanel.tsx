@@ -367,7 +367,7 @@ export const SubagentFullView: React.FC<SubagentFullViewProps> = ({
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: 28 }}
       transition={SLIDE}
-      className={`absolute inset-0 z-30 flex flex-col ${isLight ? 'bg-white' : 'bg-[#0b0b0d]'}`}
+      className={`absolute inset-0 z-50 flex flex-col ${isLight ? 'bg-white' : 'bg-[#0b0b0d]'}`}
       onClick={(event) => event.stopPropagation()}
     >
       <div className={`flex h-10 shrink-0 items-center gap-1.5 border-b px-4 text-[12px] font-(family-name:--app-font) ${tone.divider}`}>
@@ -383,7 +383,7 @@ export const SubagentFullView: React.FC<SubagentFullViewProps> = ({
       </div>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-5 pb-6 pt-4">
+        <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-5 pb-12 pt-4">
           <button
             type="button"
             onClick={onBack}

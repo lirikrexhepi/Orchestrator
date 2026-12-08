@@ -328,6 +328,10 @@ function reduceMain(blocks: AgentStreamBlock[], event: RuntimeEvent): AgentStrea
       return upsertQuestion(closeStreaming(blocks), event);
     case 'question.answered':
       return resolveQuestion(blocks, event);
+    case 'secret.request':
+      return upsertSecretRequest(closeStreaming(blocks), event);
+    case 'secret.resolved':
+      return resolveSecretRequest(blocks, event);
     case 'turn.completed':
     case 'turn.failed':
       return settle(blocks, event);
@@ -413,6 +417,67 @@ function resolveApproval(blocks: AgentStreamBlock[], event: RuntimeEvent): Agent
         status: isDenied ? 'denied' : 'resolved',
         decision: decision || b.decision,
       };
+    }
+    return b;
+  });
+}
+
+interface EventSecretPayload {
+  requestId?: string;
+  requestID?: string;
+  name?: string;
+  description?: string;
+  placeholder?: string;
+  envVar?: string;
+  status?: string;
+}
+
+function upsertSecretRequest(blocks: AgentStreamBlock[], event: RuntimeEvent): AgentStreamBlock[] {
+  const sec = (event as unknown as { secret?: EventSecretPayload }).secret;
+  if (!sec) return blocks;
+  blocks = closeThinking(blocks);
+
+  const reqID = sec.requestId || sec.requestID || '';
+  const id = `secret-${reqID || event.seq}`;
+  const rawStatus = (sec.status || 'pending').toLowerCase();
+  const status: 'pending' | 'submitted' | 'cancelled' | 'expired' =
+    rawStatus === 'submitted' || rawStatus === 'cancelled' || rawStatus === 'expired'
+      ? rawStatus
+      : 'pending';
+
+  const block: AgentStreamBlock = {
+    type: 'secret_request',
+    id,
+    requestId: reqID,
+    name: sec.name || 'Secret',
+    description: sec.description,
+    placeholder: sec.placeholder,
+    envVar: sec.envVar,
+    status,
+  };
+
+  const existingIdx = findLastIndex(
+    blocks,
+    (b) => b.type === 'secret_request' && (b.id === id || (reqID !== '' && b.requestId === reqID)),
+  );
+  if (existingIdx >= 0) {
+    const next = [...blocks];
+    next[existingIdx] = block;
+    return next;
+  }
+  return [...blocks, block];
+}
+
+function resolveSecretRequest(blocks: AgentStreamBlock[], event: RuntimeEvent): AgentStreamBlock[] {
+  const sec = (event as unknown as { secret?: EventSecretPayload }).secret;
+  const reqID = sec?.requestId || sec?.requestID || '';
+  const rawStatus = (sec?.status || 'submitted').toLowerCase();
+  const status: 'submitted' | 'cancelled' | 'expired' =
+    rawStatus === 'cancelled' ? 'cancelled' : rawStatus === 'expired' ? 'expired' : 'submitted';
+
+  return blocks.map((b) => {
+    if (b.type === 'secret_request' && (!reqID || b.requestId === reqID)) {
+      return { ...b, status };
     }
     return b;
   });

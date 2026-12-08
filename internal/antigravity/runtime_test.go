@@ -1066,3 +1066,33 @@ func TestLoadingHistoryDoesNotTriggerWakeup(t *testing.T) {
 		t.Fatalf("expected 0 events while loadingHistory=true, got %d", len(rec.events))
 	}
 }
+
+func TestPrepareProcessSpecIncludesAppDataDirForAllAccounts(t *testing.T) {
+	isoDir := filepath.Join(t.TempDir(), "isolated-gemini")
+
+	defArgs, _, _, normDef := prepareProcessSpec(domain.ProviderSettings{}, domain.SessionStartInput{
+		Cwd:     t.TempDir(),
+		Account: "",
+	})
+	if normDef != domain.DefaultAccountID {
+		t.Fatalf("expected default account, got %q", normDef)
+	}
+	joinedDef := strings.Join(defArgs, " ")
+	if !strings.Contains(joinedDef, "--app-data-dir "+acpAppDataDirName) {
+		t.Fatalf("expected --app-data-dir %s in default args: %v", acpAppDataDirName, defArgs)
+	}
+	if strings.Contains(joinedDef, "--gemini-dir") {
+		t.Fatalf("unexpected --gemini-dir in default args: %v", defArgs)
+	}
+
+	isoArgs, _, _, _ := prepareProcessSpec(domain.ProviderSettings{
+		Env: map[string]string{"GEMINI_DIR": isoDir},
+	}, domain.SessionStartInput{
+		Cwd:     t.TempDir(),
+		Account: "work",
+	})
+	joinedIso := strings.Join(isoArgs, " ")
+	if !strings.Contains(joinedIso, "--gemini-dir "+isoDir) || !strings.Contains(joinedIso, "--app-data-dir "+acpAppDataDirName) {
+		t.Fatalf("expected isolated --gemini-dir and --app-data-dir in args: %v", isoArgs)
+	}
+}

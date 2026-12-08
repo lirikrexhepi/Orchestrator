@@ -189,55 +189,55 @@ func pickAuthMethod(methods []acpAuthMethod, preferred string) string {
 	return methods[0].ID
 }
 
-func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput) (domain.Session, error) {
-	env := provider.LaunchEnv(a.settings)
-	if _, ok := shell.LookPath(a.binary(), env); !ok {
-		return domain.Session{}, fmt.Errorf("%w: %s", process.ErrNotFound, a.binary())
+func stripAmbientGeminiEnv(env, configured map[string]string) map[string]string {
+	out := make(map[string]string, len(env))
+	for k, v := range env {
+		if strings.EqualFold(k, "GEMINI_HOME") {
+			if configured == nil || strings.TrimSpace(configured["GEMINI_HOME"]) == "" {
+				continue
+			}
+		}
+		out[k] = v
 	}
+	return out
+}
 
+func prepareProcessSpec(settings domain.ProviderSettings, in domain.SessionStartInput) (args []string, env map[string]string, authMethod string, normAccount string) {
+	env = stripAmbientGeminiEnv(provider.LaunchEnv(settings), settings.Env)
+	normAccount = domain.NormalizeAccount(in.Account)
+	args = []string{"acp", "--stdio", "--add-dir", in.Cwd}
+
+	geminiDir := firstNonEmpty(env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"])
+	if normAccount != domain.DefaultAccountID && geminiDir != "" && filepath.IsAbs(geminiDir) {
+		_ = MigrateLegacyKeyringToDir(normAccount, geminiDir)
+		args = append(args, "--gemini-dir", geminiDir, "--app-data-dir", acpAppDataDirName)
+	} else {
+		args = append(args, "--app-data-dir", acpAppDataDirName)
+	}
+	if in.Permission == domain.PermissionBypass {
+		args = append(args, "--dangerously-skip-permissions")
+	}
+	args = append(args, shell.TokenizeArgs(settings.LaunchArgs)...)
+
+	authMethod = "oauth-personal"
+	if env["GEMINI_API_KEY"] != "" {
+		authMethod = "gemini-api-key"
+	} else {
+		env = provider.Without(env, "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "ANTIGRAVITY_API_KEY")
+	}
+	return args, env, authMethod, normAccount
+}
+
+func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput) (domain.Session, error) {
 	cwd := strings.TrimSpace(in.Cwd)
 	if cwd == "" {
 		return domain.Session{}, errors.New("working directory is required")
 	}
 	in.Cwd = cwd
 
-	normAccount := domain.NormalizeAccount(in.Account)
-	args := []string{"acp", "--stdio", "--add-dir", cwd}
-	if normAccount != domain.DefaultAccountID {
-		if geminiDir := firstNonEmpty(env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"]); geminiDir != "" && filepath.IsAbs(geminiDir) {
-			args = append(args, "--gemini-dir", geminiDir)
-		}
-	}
-	if in.Permission == domain.PermissionBypass {
-		args = append(args, "--dangerously-skip-permissions")
-	}
-	args = append(args, shell.TokenizeArgs(a.settings.LaunchArgs)...)
-
-	authMethod := "oauth-personal"
-	if env["GEMINI_API_KEY"] != "" {
-		authMethod = "gemini-api-key"
-	}
-
-	var unlockSpawn func()
-	if env["GEMINI_API_KEY"] == "" {
-		SpawnMutex.Lock()
-		activatedNonDefault := normAccount != domain.DefaultAccountID
-		unlockSpawn = sync.OnceFunc(func() {
-			if activatedNonDefault {
-				if err := DefaultKeyringStore.RestoreDefault(); err != nil {
-					logger.Warnf("Antigravity", "restore default keyring profile: %v", err)
-				}
-			}
-			SpawnMutex.Unlock()
-		})
-		defer func() {
-			if unlockSpawn != nil {
-				unlockSpawn()
-			}
-		}()
-		if err := DefaultKeyringStore.ActivateProfile(in.Account); err != nil {
-			return domain.Session{}, fmt.Errorf("activate antigravity profile %q: %w", in.Account, err)
-		}
+	args, env, authMethod, normAccount := prepareProcessSpec(a.settings, in)
+	if _, ok := shell.LookPath(a.binary(), env); !ok {
+		return domain.Session{}, fmt.Errorf("%w: %s", process.ErrNotFound, a.binary())
 	}
 
 	procCtx, cancel := context.WithCancel(context.Background())
@@ -282,11 +282,6 @@ func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput)
 		cancel()
 		_ = proc.Shutdown(2 * time.Second)
 		return domain.Session{}, err
-	}
-
-	if unlockSpawn != nil {
-		unlockSpawn()
-		unlockSpawn = nil
 	}
 
 	a.mu.Lock()

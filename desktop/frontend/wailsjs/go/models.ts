@@ -179,11 +179,11 @@ export namespace browser {
 	    y: number;
 	    width: number;
 	    height: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new InspectedElement(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.tag = source["tag"];
@@ -198,12 +198,13 @@ export namespace browser {
 	        this.height = source["height"];
 	    }
 	}
-
 	export class SessionInfo {
 	    id: string;
 	    threadId: string;
 	    url: string;
 	    title: string;
+	    favicon?: string;
+	    cursor?: string;
 	    loading: boolean;
 	    canGoBack: boolean;
 	    canGoForward: boolean;
@@ -220,6 +221,8 @@ export namespace browser {
 	        this.threadId = source["threadId"];
 	        this.url = source["url"];
 	        this.title = source["title"];
+	        this.favicon = source["favicon"];
+	        this.cursor = source["cursor"];
 	        this.loading = source["loading"];
 	        this.canGoBack = source["canGoBack"];
 	        this.canGoForward = source["canGoForward"];
@@ -297,6 +300,31 @@ export namespace claudeimport {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace cliupdate {
+	
+	export class UpdateResult {
+	    driver: string;
+	    updated: boolean;
+	    installed: string;
+	    latest: string;
+	    output: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.driver = source["driver"];
+	        this.updated = source["updated"];
+	        this.installed = source["installed"];
+	        this.latest = source["latest"];
+	        this.output = source["output"];
+	    }
 	}
 
 }
@@ -1061,6 +1089,28 @@ export namespace domain {
 	        this.costUsd = source["costUsd"];
 	    }
 	}
+	export class SecretRequest {
+	    requestId: string;
+	    name: string;
+	    description?: string;
+	    placeholder?: string;
+	    envVar?: string;
+	    status?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SecretRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.requestId = source["requestId"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.placeholder = source["placeholder"];
+	        this.envVar = source["envVar"];
+	        this.status = source["status"];
+	    }
+	}
 	export class RuntimeEvent {
 	    kind: string;
 	    threadId: string;
@@ -1081,6 +1131,7 @@ export namespace domain {
 	    plan?: PlanEntry[];
 	    approval?: ApprovalRequest;
 	    question?: QuestionRequest;
+	    secret?: SecretRequest;
 	    usage?: Usage;
 	    rateLimits?: RateLimit[];
 	    stopReason?: string;
@@ -1111,6 +1162,7 @@ export namespace domain {
 	        this.plan = this.convertValues(source["plan"], PlanEntry);
 	        this.approval = this.convertValues(source["approval"], ApprovalRequest);
 	        this.question = this.convertValues(source["question"], QuestionRequest);
+	        this.secret = this.convertValues(source["secret"], SecretRequest);
 	        this.usage = this.convertValues(source["usage"], Usage);
 	        this.rateLimits = this.convertValues(source["rateLimits"], RateLimit);
 	        this.stopReason = source["stopReason"];
@@ -1135,6 +1187,7 @@ export namespace domain {
 		    return a;
 		}
 	}
+	
 	export class SendTurnInput {
 	    threadId: string;
 	    turnId: string;
@@ -1886,6 +1939,48 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ArtifactEndpointInfo {
+	    baseUrl: string;
+	    token: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ArtifactEndpointInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.baseUrl = source["baseUrl"];
+	        this.token = source["token"];
+	    }
+	}
+	export class ArtifactInfo {
+	    kind: string;
+	    absPath: string;
+	    fileName: string;
+	    ext: string;
+	    size: number;
+	    mimeType: string;
+	    language?: string;
+	    mediaUrl: string;
+	    content?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ArtifactInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.absPath = source["absPath"];
+	        this.fileName = source["fileName"];
+	        this.ext = source["ext"];
+	        this.size = source["size"];
+	        this.mimeType = source["mimeType"];
+	        this.language = source["language"];
+	        this.mediaUrl = source["mediaUrl"];
+	        this.content = source["content"];
+	    }
+	}
 	export class BackgroundSettings {
 	    startMode: string;
 	    keepRunningOnClose: boolean;
@@ -1916,6 +2011,36 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.wsUrl = source["wsUrl"];
 	        this.token = source["token"];
+	    }
+	}
+	export class InstalledMCPServer {
+	    id: string;
+	    name: string;
+	    source: string;
+	    sourcePath: string;
+	    transport: string;
+	    command?: string;
+	    args?: string[];
+	    url?: string;
+	    envKeys?: string[];
+	    enabled: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new InstalledMCPServer(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.source = source["source"];
+	        this.sourcePath = source["sourcePath"];
+	        this.transport = source["transport"];
+	        this.command = source["command"];
+	        this.args = source["args"];
+	        this.url = source["url"];
+	        this.envKeys = source["envKeys"];
+	        this.enabled = source["enabled"];
 	    }
 	}
 	export class TerminalEndpointInfo {
@@ -2495,6 +2620,31 @@ export namespace session {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace skills {
+	
+	export class Info {
+	    name: string;
+	    description: string;
+	    source: string;
+	    path: string;
+	    filePath: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Info(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.source = source["source"];
+	        this.path = source["path"];
+	        this.filePath = source["filePath"];
+	    }
 	}
 
 }

@@ -58,3 +58,30 @@ func TestListReadsEveryAgentsSkills(t *testing.T) {
 		t.Errorf("antigravity project skill not found: %+v", byName["agy-project"])
 	}
 }
+
+func TestListSkipsHiddenDirectories(t *testing.T) {
+	config := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+
+	write(t, filepath.Join(config, "skills", "visible-skill", "SKILL.md"), "---\nname: visible-skill\ndescription: Kept.\n---\n")
+	write(t, filepath.Join(config, "skills", ".trash", "123", "deleted-skill", "SKILL.md"), "---\nname: deleted-skill\n---\n")
+	write(t, filepath.Join(config, "skills", "synced", ".staging", "100", "staged-skill", "SKILL.md"), "---\nname: staged-skill\n---\n")
+
+	got := List("")
+	byName := map[string]Info{}
+	for _, info := range got {
+		byName[info.Name] = info
+	}
+	if _, ok := byName["visible-skill"]; !ok {
+		t.Fatalf("expected visible-skill to be listed, got %+v", got)
+	}
+	if _, ok := byName["deleted-skill"]; ok {
+		t.Fatalf("expected .trash skill to be ignored, got %+v", byName["deleted-skill"])
+	}
+	if _, ok := byName["staged-skill"]; ok {
+		t.Fatalf("expected .staging skill to be ignored, got %+v", byName["staged-skill"])
+	}
+}

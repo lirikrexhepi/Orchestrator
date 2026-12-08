@@ -13,10 +13,12 @@ import {remote} from '../models';
 import {instructions} from '../models';
 import {claudeimport} from '../models';
 import {history} from '../models';
+import {skills} from '../models';
 import {devserver} from '../models';
 import {servers} from '../models';
 import {slashcmd} from '../models';
 import {files} from '../models';
+import {cliupdate} from '../models';
 import {terminal} from '../models';
 
 export function AccountStatus(arg1:string,arg2:string):Promise<provider.AccountStatus>;
@@ -31,17 +33,41 @@ export function AddAntigravityAccount(arg1:string,arg2:string,arg3:string):Promi
 
 export function AddProject(arg1:string):Promise<projects.Project>;
 
+export function ArtifactServerEndpoint():Promise<main.ArtifactEndpointInfo>;
+
 export function AvailableEditors():Promise<Array<string>>;
+
+export function BrowserBack(arg1:string):Promise<void>;
+
+export function BrowserCaptureSnapshot(arg1:string):Promise<string>;
 
 export function BrowserClose(arg1:string):Promise<void>;
 
 export function BrowserEndpoint():Promise<main.BrowserEndpointInfo>;
 
-export function BrowserInspectAt(arg1:string,arg2:number,arg3:number):Promise<browser.InspectedElement | null>;
+export function BrowserForward(arg1:string):Promise<void>;
+
+export function BrowserHideAll():Promise<void>;
+
+export function BrowserInspectAt(arg1:string,arg2:number,arg3:number):Promise<browser.InspectedElement>;
 
 export function BrowserListTabs(arg1:string):Promise<Array<browser.SessionInfo>>;
 
+export function BrowserMode():Promise<string>;
+
+export function BrowserNavigate(arg1:string,arg2:string):Promise<void>;
+
 export function BrowserOpen(arg1:string,arg2:string,arg3:number,arg4:number):Promise<browser.SessionInfo>;
+
+export function BrowserOpenDevTools(arg1:string):Promise<void>;
+
+export function BrowserReload(arg1:string):Promise<void>;
+
+export function BrowserSetBounds(arg1:string,arg2:number,arg3:number,arg4:number,arg5:number,arg6:boolean):Promise<void>;
+
+export function BrowserStop(arg1:string):Promise<void>;
+
+export function CancelSecretRequest(arg1:string):Promise<void>;
 
 export function CaptureAntigravityProfile(arg1:string):Promise<void>;
 
@@ -72,6 +98,8 @@ export function CoordinatorSend(arg1:session.Config,arg2:string):Promise<string>
 export function CoordinatorSendFiles(arg1:session.Config,arg2:string,arg3:Array<domain.FileRef>):Promise<string>;
 
 export function CopyAccountSettings(arg1:string,arg2:string):Promise<Array<string>>;
+
+export function CopyImageToClipboard(arg1:string):Promise<void>;
 
 export function DeleteHistory(arg1:string):Promise<void>;
 
@@ -161,6 +189,10 @@ export function ListClaudeCodeSessionsPage(arg1:number,arg2:number):Promise<clau
 
 export function ListHistory():Promise<Array<history.Meta>>;
 
+export function ListInstalledMCPServers(arg1:string):Promise<Array<main.InstalledMCPServer>>;
+
+export function ListInstalledSkills(arg1:string):Promise<Array<skills.Info>>;
+
 export function ListManagedServers():Promise<Array<devserver.Snapshot>>;
 
 export function ListProjects():Promise<Array<projects.Project>>;
@@ -217,6 +249,10 @@ export function ProjectTree(arg1:string,arg2:string):Promise<Array<files.Entry>>
 
 export function ProjectTreeStatus(arg1:string):Promise<files.TreeStatus>;
 
+export function ProviderUpdateStatuses():Promise<Record<string, cliupdate.Status>>;
+
+export function ReadSkillFile(arg1:string):Promise<string>;
+
 export function RecapPrompt(arg1:string):Promise<string>;
 
 export function RefreshUsage():Promise<session.UsageReport>;
@@ -237,6 +273,8 @@ export function RenameChat(arg1:string,arg2:string):Promise<void>;
 
 export function RenameSession(arg1:string,arg2:string):Promise<void>;
 
+export function ResolveArtifact(arg1:string,arg2:string):Promise<main.ArtifactInfo>;
+
 export function ResolveFileRepos(arg1:Array<string>):Promise<Record<string, main.FileRepoScope>>;
 
 export function RespondToApproval(arg1:string,arg2:string,arg3:string):Promise<void>;
@@ -248,6 +286,8 @@ export function RestoreAntigravityDefault():Promise<void>;
 export function ResumeHistory(arg1:string):Promise<session.ResumeResult>;
 
 export function ResumeHistoryThread(arg1:string,arg2:string):Promise<session.ResumeResult>;
+
+export function RevealInExplorer(arg1:string):Promise<void>;
 
 export function RevealPath(arg1:string):Promise<void>;
 
@@ -295,6 +335,8 @@ export function StopServer(arg1:number):Promise<void>;
 
 export function StopSession(arg1:string):Promise<void>;
 
+export function SubmitSecret(arg1:string,arg2:string):Promise<void>;
+
 export function SwitchTaskAccountWithOptions(arg1:string,arg2:string,arg3:string,arg4:string,arg5:domain.ModelOptions,arg6:string,arg7:string,arg8:string,arg9:Array<domain.FileRef>):Promise<domain.Task>;
 
 export function SwitchTaskProvider(arg1:string,arg2:string,arg3:string):Promise<domain.Task>;
@@ -315,7 +357,11 @@ export function TerminalResize(arg1:string,arg2:number,arg3:number):Promise<void
 
 export function ThreadHistory(arg1:string):Promise<Array<domain.RuntimeEvent>>;
 
+export function ToggleMCPServer(arg1:string,arg2:boolean):Promise<void>;
+
 export function UpdateClaudeCode():Promise<string>;
+
+export function UpdateProviderCLI(arg1:string):Promise<cliupdate.UpdateResult>;
 
 export function UpdateProviderSettings(arg1:string,arg2:domain.ProviderSettings):Promise<void>;
 

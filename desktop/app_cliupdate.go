@@ -24,7 +24,7 @@ func (a *App) ClaudeUpdateStatus() (domain.ProviderUpdate, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	snapshot := provider.ProbeVersion(ctx, "claude", domain.ProviderSettings{})
+	snapshot := provider.ProbeVersion(ctx, a.driverBinary(domain.DriverClaude, "claude"), a.driverSettings(domain.DriverClaude))
 	if snapshot.Availability != domain.AvailabilityReady || snapshot.Version == "" {
 		return domain.ProviderUpdate{}, fmt.Errorf("claude CLI is not available")
 	}
@@ -40,35 +40,161 @@ func (a *App) ClaudeUpdateStatus() (domain.ProviderUpdate, error) {
 	}, nil
 }
 
-// UpdateClaudeCode runs `claude update` the way T3 runs provider updates:
-// explicit and user-initiated, never silent, with the provider list
-// re-probed afterwards so the new version shows up immediately.
-func (a *App) UpdateClaudeCode() (string, error) {
-	env := shell.BaseEnvironment()
-	if _, found := shell.LookPath("claude", env); !found {
-		return "", fmt.Errorf("claude was not found on PATH")
+// ProviderUpdateStatuses returns cached or current CLI version and update state
+// across all supported providers (claude, antigravity, opencode, codex).
+func (a *App) ProviderUpdateStatuses() map[string]cliupdate.Status {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	specs := []struct {
+		kind        domain.DriverKind
+		fallbackBin string
+	}{
+		{domain.DriverClaude, "claude"},
+		{domain.DriverAntigravity, "agy"},
+		{domain.DriverOpenCode, "opencode"},
+		{domain.DriverCodex, "codex"},
 	}
+
+	out := make(map[string]cliupdate.Status, len(specs))
+	for _, spec := range specs {
+		driverKey := string(spec.kind)
+		settings := a.driverSettings(spec.kind)
+		snap := provider.ProbeVersion(ctx, a.driverBinary(spec.kind, spec.fallbackBin), settings)
+		pkg, hasFeed := cliupdate.PackageForDriver(driverKey)
+		st := cliupdate.Status{
+			Driver:            driverKey,
+			Installed:         snap.Version,
+			SupportsSelfCheck: hasFeed,
+		}
+		if snap.Availability == domain.AvailabilityReady && snap.Version != "" && hasFeed {
+			adv := cliupdate.Check(ctx, pkg, snap.Version)
+			st.Latest = adv.Latest
+			st.Available = adv.Available
+			st.CheckedAt = adv.CheckedAt
+		}
+		out[driverKey] = st
+	}
+	return out
+}
+
+// UpdateClaudeCode runs `claude update` and re-probes providers afterwards.
+func (a *App) UpdateClaudeCode() (string, error) {
+	res, err := a.UpdateProviderCLI(string(domain.DriverClaude))
+	return res.Output, err
+}
+
+// UpdateProviderCLI upgrades a provider CLI on explicit user action and re-probes
+// the provider registry afterwards so the new version and model catalog update immediately.
+func (a *App) UpdateProviderCLI(driver string) (cliupdate.UpdateResult, error) {
+	kind := domain.DriverKind(strings.ToLower(strings.TrimSpace(driver)))
+	env := shell.BaseEnvironment()
+
+	var cmdBin string
+	var cmdArgs []string
+	var displayName string
+
+	switch kind {
+	case domain.DriverClaude:
+		displayName = "claude"
+		cmdBin = a.driverBinary(kind, "claude")
+		cmdArgs = []string{"update"}
+	case domain.DriverAntigravity:
+		displayName = "agy"
+		cmdBin = a.driverBinary(kind, "agy")
+		cmdArgs = []string{"update"}
+	case domain.DriverOpenCode:
+		displayName = "opencode"
+		cmdBin = a.driverBinary(kind, "opencode")
+		cmdArgs = []string{"upgrade"}
+	case domain.DriverCodex:
+		displayName = "npm"
+		cmdBin = "npm"
+		cmdArgs = []string{"install", "-g", cliupdate.CodexPackage + "@latest"}
+	default:
+		return cliupdate.UpdateResult{Driver: string(kind)}, fmt.Errorf("unsupported CLI updater for provider %q", driver)
+	}
+
+	if _, found := shell.LookPath(cmdBin, env); !found {
+		return cliupdate.UpdateResult{Driver: string(kind)}, fmt.Errorf("%s was not found on PATH", displayName)
+	}
+
+	beforeVer := provider.ProbeVersion(context.Background(), a.defaultBinaryForUpdate(kind), a.driverSettings(kind)).Version
 
 	ctx, cancel := context.WithTimeout(context.Background(), updateTimeout)
 	defer cancel()
 
-	resolved := shell.SpawnCommand("claude", []string{"update"}, env)
+	resolved := shell.SpawnCommand(cmdBin, cmdArgs, env)
 	cmd := updateExec(ctx, resolved.Command, resolved.Args...)
 	cmd.Env = shell.Slice(env)
 
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
-	if err := cmd.Run(); err != nil {
-		return tailLines(output.String(), 6), fmt.Errorf("claude update failed: %w", err)
+	runErr := cmd.Run()
+	tail := tailLines(output.String(), 8)
+	if runErr != nil {
+		return cliupdate.UpdateResult{
+			Driver:    string(kind),
+			Installed: beforeVer,
+			Output:    tail,
+		}, fmt.Errorf("%s update failed: %w", kind, runErr)
 	}
 
-	cliupdate.Forget(cliupdate.ClaudePackage)
+	if pkg, ok := cliupdate.PackageForDriver(string(kind)); ok {
+		cliupdate.Forget(pkg)
+	}
+
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer probeCancel()
-	a.registry.Probe(probeCtx, true)
+	if a.registry != nil {
+		a.registry.Probe(probeCtx, true)
+	}
 
-	return tailLines(output.String(), 6), nil
+	afterVer := provider.ProbeVersion(probeCtx, a.defaultBinaryForUpdate(kind), a.driverSettings(kind)).Version
+	latest := ""
+	if pkg, ok := cliupdate.PackageForDriver(string(kind)); ok && afterVer != "" {
+		latest = cliupdate.Check(probeCtx, pkg, afterVer).Latest
+	}
+
+	a.emit(providersChangedChannel)
+	return cliupdate.UpdateResult{
+		Driver:    string(kind),
+		Updated:   afterVer != "" && afterVer != beforeVer,
+		Installed: afterVer,
+		Latest:    latest,
+		Output:    tail,
+	}, nil
+}
+
+func (a *App) driverSettings(kind domain.DriverKind) domain.ProviderSettings {
+	if a.registry == nil {
+		return domain.ProviderSettings{}
+	}
+	return a.registry.Settings(kind)
+}
+
+func (a *App) driverBinary(kind domain.DriverKind, fallback string) string {
+	settings := a.driverSettings(kind)
+	if strings.TrimSpace(settings.BinaryPath) != "" {
+		return strings.TrimSpace(settings.BinaryPath)
+	}
+	return fallback
+}
+
+func (a *App) defaultBinaryForUpdate(kind domain.DriverKind) string {
+	switch kind {
+	case domain.DriverClaude:
+		return a.driverBinary(kind, "claude")
+	case domain.DriverAntigravity:
+		return a.driverBinary(kind, "agy")
+	case domain.DriverOpenCode:
+		return a.driverBinary(kind, "opencode")
+	case domain.DriverCodex:
+		return a.driverBinary(kind, "codex")
+	default:
+		return string(kind)
+	}
 }
 
 // watchClaudeUpdates checks for a newer Claude Code release after startup

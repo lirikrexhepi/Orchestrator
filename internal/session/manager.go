@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,9 +31,12 @@ type Manager struct {
 
 	// recorder persists transcripts. Optional: a manager without one behaves
 	// exactly as before, which keeps every existing test unchanged.
-	recorder Recorder
-	notes    TurnNotes
-	handoffs map[string]string
+	recorder      Recorder
+	notes         TurnNotes
+	handoffs      map[string]string
+
+	secretToolIDs map[string]bool
+	threadSecrets map[string][]string
 
 	accountFor AccountResolver
 	expandRefs RefExpander
@@ -100,6 +104,18 @@ type Recorder interface {
 	NoteProviderSession(threadID, providerSessionID string)
 }
 
+// ResumeLookupRecorder is an optional extension of Recorder that resolves a
+// persisted native CLI session id even after in-memory event bounds are trimmed.
+type ResumeLookupRecorder interface {
+	ResumeID(threadID string) string
+}
+
+// ThreadSecretObserver is an optional extension of Recorder that scrubs
+// submitted secrets across delta-coalesced durable transcripts in RAM only.
+type ThreadSecretObserver interface {
+	NoteThreadSecret(threadID, value string)
+}
+
 // SetRecorder attaches durable storage. Safe to call before any session starts.
 func (m *Manager) SetRecorder(recorder Recorder) {
 	m.mu.Lock()
@@ -121,12 +137,43 @@ const historyLimit = 2000
 
 func NewManager(registry *provider.Registry) *Manager {
 	return &Manager{
-		registry: registry,
-		bus:      NewBus(),
-		adapters: make(map[adapterKey]provider.Adapter),
-		threads:  make(map[string]*record),
-		history:  make(map[string][]domain.RuntimeEvent),
-		handoffs: make(map[string]string),
+		registry:      registry,
+		bus:           NewBus(),
+		adapters:      make(map[adapterKey]provider.Adapter),
+		threads:       make(map[string]*record),
+		history:       make(map[string][]domain.RuntimeEvent),
+		handoffs:      make(map[string]string),
+		secretToolIDs: make(map[string]bool),
+		threadSecrets: make(map[string][]string),
+	}
+}
+
+// RegisterThreadSecret retains a submitted secret in memory for the lifetime of
+// threadID so record() redacts accidental echoes across thoughts, replies, logs,
+// and tool calls before anything hits transcripts, UI streams, or disk.
+func (m *Manager) RegisterThreadSecret(threadID, value string) {
+	if threadID == "" || len(value) < 4 {
+		return
+	}
+	m.mu.Lock()
+	if m.threadSecrets == nil {
+		m.threadSecrets = make(map[string][]string)
+	}
+	seen := false
+	for _, existing := range m.threadSecrets[threadID] {
+		if existing == value {
+			seen = true
+			break
+		}
+	}
+	if !seen {
+		m.threadSecrets[threadID] = append(m.threadSecrets[threadID], value)
+	}
+	rec := m.recorder
+	m.mu.Unlock()
+
+	if obs, ok := rec.(ThreadSecretObserver); ok {
+		obs.NoteThreadSecret(threadID, value)
 	}
 }
 
@@ -197,6 +244,35 @@ func (m *Manager) record(event domain.RuntimeEvent) {
 		}
 	}
 
+	if event.Tool != nil {
+		if (event.Kind == domain.EventToolCall || event.Kind == domain.EventSubagentToolCall) &&
+			isSecretToolName(event.Tool.Name) && event.Tool.ID != "" {
+			if m.secretToolIDs == nil {
+				m.secretToolIDs = make(map[string]bool)
+			}
+			m.secretToolIDs[event.Tool.ID] = true
+		}
+		if event.Kind == domain.EventToolResult || event.Kind == domain.EventSubagentToolDone {
+			isSecret := isSecretToolName(event.Tool.Name)
+			if !isSecret && event.Tool.ID != "" && m.secretToolIDs[event.Tool.ID] {
+				isSecret = true
+				delete(m.secretToolIDs, event.Tool.ID)
+			}
+			if isSecret {
+				toolCopy := *event.Tool
+				toolCopy.Output = "[Secret provided securely — redacted]"
+				event.Tool = &toolCopy
+			}
+		}
+	}
+	var secrets []string
+	if event.ThreadID != "" {
+		secrets = m.threadSecrets[event.ThreadID]
+		if len(secrets) > 0 {
+			event = scrubEventSecrets(event, secrets)
+		}
+	}
+
 	published := m.bus.Prepare(event)
 
 	if published.ThreadID != "" {
@@ -212,6 +288,9 @@ func (m *Manager) record(event domain.RuntimeEvent) {
 		if n := len(transcript); n > 0 && published.Delta && sameStream(transcript[n-1], published) {
 			merged := transcript[n-1]
 			merged.Text += published.Text
+			if len(secrets) > 0 {
+				merged.Text = scrubSecretText(merged.Text, secrets)
+			}
 			// The merged event carries the newest seq, so a snapshot's highest
 			// seq marks exactly what it already contains.
 			merged.Seq = published.Seq
@@ -244,10 +323,11 @@ func (m *Manager) record(event domain.RuntimeEvent) {
 	if recorder != nil {
 		recorder.Record(published.ThreadID, published)
 
-		// A turn boundary is the cheap moment to catch a resume id that only
-		// became known once the stream opened.
-		switch published.Kind {
-		case domain.EventSessionStarted, domain.EventTurnCompleted, domain.EventTurnFailed:
+		// Capture resume id synchronously on session.started so a quick crash or
+		// rate limit still preserves native --resume without a uncached handoff.
+		if published.Kind == domain.EventSessionStarted && published.Text != "" {
+			recorder.NoteProviderSession(published.ThreadID, published.Text)
+		} else if published.Kind == domain.EventTurnCompleted || published.Kind == domain.EventTurnFailed {
 			go m.refreshProviderSession(published.ThreadID)
 		}
 	}
@@ -258,6 +338,64 @@ func sameStream(prev, next domain.RuntimeEvent) bool {
 	return prev.Delta && prev.Kind == next.Kind && prev.ThreadID == next.ThreadID &&
 		prev.TurnID == next.TurnID && prev.ItemID == next.ItemID &&
 		(next.Kind == domain.EventAgentMessage || next.Kind == domain.EventAgentThought)
+}
+
+func isSecretToolName(name string) bool {
+	return name == "request_secret" ||
+		strings.HasSuffix(name, "__request_secret") ||
+		strings.HasSuffix(name, "_request_secret") ||
+		strings.HasSuffix(name, ".request_secret")
+}
+
+func scrubSecretText(s string, secrets []string) string {
+	if s == "" || len(secrets) == 0 {
+		return s
+	}
+	for _, sec := range secrets {
+		if sec != "" && strings.Contains(s, sec) {
+			s = strings.ReplaceAll(s, sec, "[redacted]")
+		}
+	}
+	return s
+}
+
+func scrubSecretAny(v any, secrets []string) any {
+	switch val := v.(type) {
+	case string:
+		return scrubSecretText(val, secrets)
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = scrubSecretAny(item, secrets)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			out[k] = scrubSecretAny(item, secrets)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func scrubEventSecrets(ev domain.RuntimeEvent, secrets []string) domain.RuntimeEvent {
+	ev.Text = scrubSecretText(ev.Text, secrets)
+	ev.Error = scrubSecretText(ev.Error, secrets)
+	if ev.Tool != nil {
+		tc := *ev.Tool
+		tc.Target = scrubSecretText(tc.Target, secrets)
+		tc.Summary = scrubSecretText(tc.Summary, secrets)
+		tc.Output = scrubSecretText(tc.Output, secrets)
+		if len(tc.Input) > 0 {
+			if cloned, ok := scrubSecretAny(tc.Input, secrets).(map[string]any); ok {
+				tc.Input = cloned
+			}
+		}
+		ev.Tool = &tc
+	}
+	return ev
 }
 
 // LastActivity reports when the thread last produced an event.
@@ -447,16 +585,26 @@ func (m *Manager) revive(ctx context.Context, threadID string, entry *record) er
 	in.MCP = nil
 	if resume := entry.session.ProviderSessionID; resume != "" {
 		in.Resume = resume
-	} else if in.Resume == "" {
-		// Fall back to the latest session.started event in memory so a crashed
-		// or rate-limited CLI still resumes natively instead of starting fresh
-		// with a handoff prompt.
-		hist := m.History(threadID)
-		for i := len(hist) - 1; i >= 0; i-- {
-			ev := hist[i]
-			if ev.Kind == domain.EventSessionStarted && ev.Text != "" && (ev.Driver == "" || ev.Driver == entry.session.Driver) {
-				in.Resume = ev.Text
-				break
+	} else {
+		m.mu.RLock()
+		rec := m.recorder
+		m.mu.RUnlock()
+		if lookup, ok := rec.(ResumeLookupRecorder); ok {
+			if rid := lookup.ResumeID(threadID); rid != "" {
+				in.Resume = rid
+			}
+		}
+		if in.Resume == "" {
+			// Fall back to the latest session.started event in memory so a crashed
+			// or rate-limited CLI still resumes natively instead of starting fresh
+			// with a handoff prompt.
+			hist := m.History(threadID)
+			for i := len(hist) - 1; i >= 0; i-- {
+				ev := hist[i]
+				if ev.Kind == domain.EventSessionStarted && ev.Text != "" && (ev.Driver == "" || ev.Driver == entry.session.Driver) {
+					in.Resume = ev.Text
+					break
+				}
 			}
 		}
 	}
@@ -705,6 +853,7 @@ func (m *Manager) Stop(ctx context.Context, threadID string) error {
 	m.mu.Lock()
 	entry, ok := m.threads[threadID]
 	delete(m.threads, threadID)
+	delete(m.threadSecrets, threadID)
 	mcpProv := m.mcp
 	m.mu.Unlock()
 	if mcpProv != nil {
@@ -731,6 +880,7 @@ func (m *Manager) StopAll(ctx context.Context) {
 	m.adapters = make(map[adapterKey]provider.Adapter)
 	threads := m.threads
 	m.threads = make(map[string]*record)
+	m.threadSecrets = make(map[string][]string)
 	mcpProv := m.mcp
 	m.mu.Unlock()
 

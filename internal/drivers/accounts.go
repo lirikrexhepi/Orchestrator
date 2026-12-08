@@ -15,9 +15,10 @@ import (
 )
 
 var (
-	_ provider.AccountDriver = (*claudeDriver)(nil)
-	_ provider.AccountDriver = (*openCodeDriver)(nil)
-	_ provider.AccountDriver = (*antigravityDriver)(nil)
+	_ provider.AccountDriver       = (*claudeDriver)(nil)
+	_ provider.AccountDriver       = (*openCodeDriver)(nil)
+	_ provider.AccountDriver       = (*antigravityDriver)(nil)
+	_ provider.AccountSignInDriver = (*antigravityDriver)(nil)
 )
 
 func (d *claudeDriver) Binary(settings domain.ProviderSettings) string {
@@ -33,20 +34,23 @@ func (d *antigravityDriver) Binary(settings domain.ProviderSettings) string {
 }
 
 func (d *antigravityDriver) AccountEnv(dir string) map[string]string {
-	meta, err := provider.ReadAccountMeta(dir)
-	if err == nil {
-		env := make(map[string]string)
+	env := make(map[string]string)
+	if trimmed := strings.TrimSpace(dir); trimmed != "" {
+		env["GEMINI_DIR"] = trimmed
+		env["AGY_GEMINI_DIR"] = trimmed
+	}
+	if meta, err := provider.ReadAccountMeta(dir); err == nil {
 		if meta.AuthMode == "api_key" && meta.APIKey != "" {
 			env["GEMINI_API_KEY"] = meta.APIKey
 		}
 		for k, v := range meta.Env {
 			env[k] = v
 		}
-		if len(env) > 0 {
-			return env
-		}
 	}
-	return nil
+	if len(env) == 0 {
+		return nil
+	}
+	return env
 }
 
 func (d *antigravityDriver) AccountUnset() []string {
@@ -55,6 +59,10 @@ func (d *antigravityDriver) AccountUnset() []string {
 		"GOOGLE_API_KEY",
 		"GOOGLE_GENERATIVE_AI_API_KEY",
 		"ANTIGRAVITY_API_KEY",
+		"GEMINI_HOME",
+		"GEMINI_DIR",
+		"GEMINI_CONFIG_DIR",
+		"AGY_GEMINI_DIR",
 	}
 }
 
@@ -71,7 +79,14 @@ func (d *antigravityDriver) SharedSettings() []string {
 }
 
 func (d *antigravityDriver) SignInArgs() []string {
-	return []string{"--login"}
+	return []string{"acp", "--login"}
+}
+
+func (d *antigravityDriver) AccountSignInArgs(account domain.Account) []string {
+	if !account.IsDefault() && strings.TrimSpace(account.ConfigDir) != "" {
+		return []string{"acp", "--gemini-dir", account.ConfigDir, "--app-data-dir", "antigravity-acp", "--login"}
+	}
+	return []string{"acp", "--login"}
 }
 
 func (d *antigravityDriver) StatusArgs() []string {

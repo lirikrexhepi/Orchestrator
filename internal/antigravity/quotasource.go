@@ -34,11 +34,17 @@ type QuotaSource struct {
 
 // NewQuotaSource creates a QuotaSource for accountID (default profile when "" or "default").
 func NewQuotaSource(accountID string) *QuotaSource {
+	return NewAccountQuotaSource(accountID, "")
+}
+
+// NewAccountQuotaSource creates a QuotaSource for accountID bound to an isolated geminiDir.
+func NewAccountQuotaSource(accountID, geminiDir string) *QuotaSource {
 	normID := domain.NormalizeAccount(accountID)
+	dir := geminiDir
 	return &QuotaSource{
 		accountID: normID,
 		fetch: func(ctx context.Context, client *http.Client) ([]domain.RateLimit, int64, error) {
-			return FetchQuota(ctx, normID, client)
+			return FetchQuotaForDir(ctx, normID, dir, client)
 		},
 		ttl:    quotaTTL,
 		client: newQuotaClient(&http.Client{Timeout: quotaTimeout}),

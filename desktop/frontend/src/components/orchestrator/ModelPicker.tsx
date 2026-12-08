@@ -46,7 +46,7 @@ const AccountRow: React.FC<AccountRowProps> = ({ accounts, selectedId, onSelect,
             <span>{account.name}</span>
             {account.authMode && (
               <span className="text-[9px] font-normal px-1 py-0.2 rounded uppercase opacity-60">
-                {account.authMode === 'api_key' ? 'API' : 'Keyring'}
+                {account.authMode === 'api_key' ? 'API' : 'Sub'}
               </span>
             )}
           </button>

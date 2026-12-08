@@ -3,6 +3,7 @@ import { X, Trash2, Check, Globe } from '../common/icons';
 import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 import { useTheme } from '../../themes';
 import { getDomain, getFaviconUrl } from './useWebBookmarks';
+import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
 
 export interface BookmarkModalProps {
   isOpen: boolean;
@@ -31,6 +32,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
   isEditing = false,
 }) => {
   const { currentTheme } = useTheme();
+  useSuppressNativeBrowser(isOpen);
   const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';
 
   const [url, setUrl] = useState(() => initialData?.url || 'https://');
