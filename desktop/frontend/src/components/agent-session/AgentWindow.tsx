@@ -7,6 +7,8 @@ import { ActivityOverview } from '../activity/ActivityOverview';
 import { AgentSessionFeed, VirtualFeedOptions } from './AgentSessionFeed';
 import { AgentBrowserView } from './AgentBrowserView';
 import { AgentGitView } from './AgentGitView';
+import { ArtifactPane } from '../overlay/ArtifactViewer';
+import { useArtifactViewerStore } from '../overlay/artifactStore';
 import { AgentServersView } from './AgentServersView';
 import { domain, servers } from '../../../wailsjs/go/models';
 import { GitState, useGit } from '../git';
@@ -227,6 +229,12 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
   const hideChatChrome = activeMode === 'browser' || activeMode === 'terminal' || activeMode === 'changes';
   const immersive = isBrowserImmersive && isFullscreen && browserHeader;
   const isSplitBrowser = splitBrowser && activeMode === 'browser' && mode !== 'grid';
+  const artifactTarget = useArtifactViewerStore((s) => s.target);
+  const artifactSplitRatio = useArtifactViewerStore((s) => s.splitRatio);
+  const setArtifactSplitRatio = useArtifactViewerStore((s) => s.setSplitRatio);
+  const isSplitArtifact = Boolean(artifactTarget) && activeMode === 'chat' && mode !== 'grid';
+  const isSplitChat = isSplitBrowser || isSplitArtifact;
+  const effectiveSplitRatio = isSplitBrowser ? splitRatio : artifactSplitRatio;
 
   const driverProgression = useMemo(() => {
     const steps: Array<{ driver: string; model?: string }> = [];
@@ -458,7 +466,11 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0) return;
       const ratio = Math.max(0.25, Math.min(0.75, (ev.clientX - rect.left) / rect.width));
-      setSplitRatio(ratio);
+      if (isSplitBrowser) {
+        setSplitRatio(ratio);
+      } else {
+        setArtifactSplitRatio(ratio);
+      }
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
@@ -668,7 +680,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
   const feedVirtual = useMemo<VirtualFeedOptions>(
     () => ({
       className: `absolute inset-0 overflow-y-auto overflow-x-hidden custom-scrollbar ${
-        isSplitBrowser
+        isSplitChat
           ? 'pt-[58px] pb-[150px] px-4'
           : isFullscreen
             ? 'pt-4 pb-[180px] px-4'
@@ -677,7 +689,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
         isGrid ? 'pointer-events-none select-none' : ''
       }`,
       style: { ...FEED_SCROLL_STYLE },
-      itemClassName: `w-full min-w-0 flex flex-col ${isFullscreen && !isSplitBrowser ? 'max-w-[880px] mx-auto' : ''}`,
+      itemClassName: `w-full min-w-0 flex flex-col ${isFullscreen && !isSplitChat ? 'max-w-[880px] mx-auto' : ''}`,
       onScrollElement: attachFeedScroll,
       footer:
         isWorking && !hasLiveIndicator ? (
@@ -692,7 +704,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
           </div>
         ) : undefined,
     }),
-    [isSplitBrowser, isFullscreen, isGrid, isWorking, hasLiveIndicator, attachFeedScroll],
+    [isSplitChat, isFullscreen, isGrid, isWorking, hasLiveIndicator, attachFeedScroll],
   );
 
   const repoGroups = useMemo(
@@ -980,13 +992,13 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                 isGrid ? 'pointer-events-none select-none' : ''
               }`}
               style={{
-                ...(isSplitBrowser
+                ...(isSplitChat
                   ? {
                       top: 0,
                       bottom: 0,
                       left: 0,
                       right: 'auto',
-                      width: `${splitRatio * 100}%`,
+                      width: `${effectiveSplitRatio * 100}%`,
                       transform: 'none',
                       opacity: 1,
                       visibility: 'visible' as const,
@@ -1064,17 +1076,37 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
               </div>
             </div>
 
-            {isSplitBrowser && (
+            {isSplitChat && (
               <div
                 role="separator"
                 aria-orientation="vertical"
                 onPointerDown={handleSplitDividerPointerDown}
-                style={{ left: `${splitRatio * 100}%` }}
+                style={{ left: `${effectiveSplitRatio * 100}%` }}
                 className="absolute top-0 bottom-0 -translate-x-1/2 w-2 z-20 cursor-col-resize flex items-center justify-center group"
               >
                 <div className="w-px h-full bg-white/10 group-hover:bg-white/30 transition-colors" />
               </div>
             )}
+
+            {/* Docked Side-by-Side Artifact Pane (matches Split Browser layout) */}
+            <AnimatePresence>
+              {isSplitArtifact && (
+                <motion.div
+                  key="artifact-side-pane"
+                  initial={{ x: 24, opacity: 0 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={{ x: 20, opacity: 0, transition: { duration: 0.14 } }}
+                  transition={{ type: 'spring', stiffness: 400, damping: 34, mass: 0.9 }}
+                  className="absolute top-0 bottom-0 right-0 flex flex-col pt-1 z-10 overflow-hidden"
+                  style={{
+                    left: 'auto',
+                    width: `calc(${(1 - artifactSplitRatio) * 100}% - 1px)`,
+                  }}
+                >
+                  <ArtifactPane />
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Embedded Browser / Web Preview View */}
             <div

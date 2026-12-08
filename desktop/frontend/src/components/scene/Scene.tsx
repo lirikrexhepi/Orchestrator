@@ -25,7 +25,7 @@ import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 import { useWebBookmarks, type WebBookmark } from '../agent-session/useWebBookmarks';
 import { BookmarkModal } from '../agent-session/BookmarkModal';
 import { ArtifactViewer } from '../overlay/ArtifactViewer';
-import { openArtifact } from '../overlay/artifactStore';
+import { openArtifact, useArtifactViewerStore } from '../overlay/artifactStore';
 import { BrowserListTabs, GetUserPreference, GitWebURL, RespondToQuestion, SetUserPreference } from '../../../wailsjs/go/main/App';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { playTaskComplete } from '../../sound';
@@ -112,6 +112,8 @@ export const Scene: React.FC<SceneProps> = () => {
   const [projectsTrigger, setProjectsTrigger] = useState(0);
   const [historyTrigger, setHistoryTrigger] = useState(0);
   const isSubagentViewOpen = useOrchestratorStore((s) => s.isSubagentViewOpen);
+  const artifactTarget = useArtifactViewerStore((s) => s.target);
+  const artifactSplitRatio = useArtifactViewerStore((s) => s.splitRatio);
 
   const defaultModels = useDefaultModels(isSettingsOpen);
   const appUpdate = useAppUpdate();
@@ -163,6 +165,8 @@ export const Scene: React.FC<SceneProps> = () => {
       (payload: { threadId?: string; path?: string; title?: string }) => {
         const currentTid = activeTaskThreadIdRef.current;
         if (!payload?.path || !payload?.threadId || !currentTid || payload.threadId !== currentTid) return;
+        setCardMode('chat');
+        setActiveView('chat');
         openArtifact({
           path: payload.path,
           title: payload.title,
@@ -1044,7 +1048,10 @@ export const Scene: React.FC<SceneProps> = () => {
         )}
 
         {/* Bottom Right Navigation Indicator */}
-        {rightTarget && cardMode !== 'browser' && cardMode !== 'terminal' && (
+        {rightTarget &&
+          cardMode !== 'browser' &&
+          cardMode !== 'terminal' &&
+          !(activeView === 'chat' && cardMode === 'chat' && Boolean(artifactTarget)) && (
           <button
             type="button"
             onClick={rightTarget.onClick}
@@ -1104,7 +1111,12 @@ export const Scene: React.FC<SceneProps> = () => {
                     left: `${browserSplitRatio * 50}%`,
                     maxWidth: `min(640px, calc(${browserSplitRatio * 100}% - 24px))`,
                   }
-                : undefined
+                : activeView === 'chat' && cardMode === 'chat' && Boolean(artifactTarget)
+                  ? {
+                      left: `${artifactSplitRatio * 50}%`,
+                      maxWidth: `min(640px, calc(${artifactSplitRatio * 100}% - 24px))`,
+                    }
+                  : undefined
             }
           >
             <GlassInput
@@ -1188,8 +1200,8 @@ export const Scene: React.FC<SceneProps> = () => {
         </Suspense>
       )}
 
-      {/* Unified In-App Artifact Viewer */}
-      <ArtifactViewer />
+      {/* Fallback Artifact Drawer when not in docked chat split view (e.g. Home / Skills) */}
+      {!(activeView === 'chat' && cardMode === 'chat') && <ArtifactViewer />}
     </div>
   );
 };
