@@ -30,7 +30,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Resolve version & validate release notes
         id: meta
@@ -112,13 +112,41 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: desktop/frontend/package-lock.json
+          cache-dependency-path: |
+            desktop/frontend/package-lock.json
+            internal/remote/mobile/package-lock.json
+
+      - name: Speed up Windows I/O (exclude workspace & caches from Defender)
+        shell: pwsh
+        run: |
+          try {
+            $paths = @(
+              $env:GITHUB_WORKSPACE,
+              (go env GOCACHE),
+              (go env GOMODCACHE),
+              (npm config get cache)
+            ) | Where-Object { $_ -and (Test-Path $_) }
+            foreach ($p in $paths) {
+              Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue
+            }
+          } catch {
+            Write-Host "Skipped Defender exclusions: $_"
+          }
+
+      - name: Cache Wails CLI
+        id: cache-wails
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin/wails.exe
+          key: wails-cli-windows-v2.13.0
 
       - name: Install Wails CLI & ensure NSIS
         shell: pwsh
         run: |
-          go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
           $goBin = Join-Path (go env GOPATH) "bin"
+          if (-not (Test-Path (Join-Path $goBin "wails.exe"))) {
+            go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+          }
           "$goBin" | Out-File -FilePath $env:GITHUB_PATH -Append
           $env:PATH = "$goBin;$env:PATH"
 
@@ -141,11 +169,35 @@ jobs:
           $json = ($cfg | ConvertTo-Json -Depth 10) + "`n"
           [System.IO.File]::WriteAllText($path, $json, [System.Text.UTF8Encoding]::new($false))
 
+      - name: Cache mobile web UI dist
+        id: cache-mobile
+        uses: actions/cache@v4
+        with:
+          path: internal/remote/mobile/dist
+          key: mobile-dist-${{ hashFiles('internal/remote/mobile/src/**', 'internal/remote/mobile/package-lock.json', 'internal/remote/mobile/index.html', 'internal/remote/mobile/vite.config.*') }}
+
       - name: Build mobile web UI
+        if: steps.cache-mobile.outputs.cache-hit != 'true'
         shell: pwsh
         working-directory: internal/remote/mobile
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run build
+
+      - name: Cache desktop frontend node_modules
+        id: cache-frontend-deps
+        uses: actions/cache@v4
+        with:
+          path: desktop/frontend/node_modules
+          key: frontend-deps-${{ runner.os }}-${{ hashFiles('desktop/frontend/package-lock.json') }}
+
+      - name: Build desktop frontend
+        shell: pwsh
+        working-directory: desktop/frontend
+        run: |
+          if ("${{ steps.cache-frontend-deps.outputs.cache-hit }}" -ne "true") {
+            npm ci --prefer-offline --no-audit --no-fund
+          }
           npm run build
 
       - name: Build Windows NSIS installer
@@ -153,13 +205,13 @@ jobs:
         working-directory: desktop
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
-          wails build -clean -nsis -installscope user -platform windows/amd64 -ldflags "-X main.AppVersion=$ver"
+          wails build -clean -s -nsis -installscope user -platform windows/amd64 -ldflags "-X main.AppVersion=$ver"
 
       - name: Run vet and unit tests
         shell: pwsh
         run: |
           go vet ./...
-          go test ./internal/updater ./internal/domain ./internal/provider ./internal/antigravity ./internal/history
+          go test ./internal/updater ./internal/domain ./internal/provider ./internal/antigravity ./internal/history ./internal/bots ./internal/botsmcp ./internal/presence
 
       - name: Prepare release artifacts & latest.json
         shell: pwsh
