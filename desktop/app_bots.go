@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -19,8 +20,9 @@ const (
 	botsChangedChannel  = "bots:changed"
 	botRunEventChannel  = "bots:run_event"
 	quotaLimitChannel   = "quota:limit_hit"
-	presencePrefKey     = "presence.tracking.enabled"
-	botsMCPEnabledKey   = "bots.mcp.enabled"
+	presencePrefKey       = "presence.tracking.enabled"
+	botsMCPEnabledKey     = "bots.mcp.enabled"
+	botsAllowedDriversKey = "bots.allowed_drivers"
 )
 
 func (a *App) initBots() {
@@ -54,6 +56,12 @@ func (a *App) initBots() {
 			a.emit(botRunEventChannel, ev)
 		},
 	})
+	if pref, err := a.GetUserPreference(botsAllowedDriversKey); err == nil && strings.TrimSpace(pref) != "" {
+		var allowed []string
+		if err := json.Unmarshal([]byte(pref), &allowed); err == nil {
+			a.bots.SetAllowedDrivers(allowed)
+		}
+	}
 	a.botsMCP = botsmcp.NewServer(a.bots)
 	a.botsMCP.SetDiscoveryPath(filepath.Join(configRoot(), "bots_mcp.json"))
 }
@@ -635,6 +643,24 @@ func (a *App) SetBotsGlobalPaused(paused bool) bool {
 	}
 	a.bots.SetGlobalPaused(paused)
 	return a.bots.GlobalPaused()
+}
+
+func (a *App) GetBotAllowedDrivers() []string {
+	if a.bots == nil {
+		return []string{}
+	}
+	return a.bots.AllowedDrivers()
+}
+
+func (a *App) SetBotAllowedDrivers(drivers []string) ([]string, error) {
+	if a.bots == nil {
+		return []string{}, nil
+	}
+	a.bots.SetAllowedDrivers(drivers)
+	clean := a.bots.AllowedDrivers()
+	raw, _ := json.Marshal(clean)
+	_ = a.SetUserPreference(botsAllowedDriversKey, string(raw))
+	return clean, nil
 }
 
 func (a *App) TriggerBotRun(botID, prompt string) (bots.BotRun, error) {

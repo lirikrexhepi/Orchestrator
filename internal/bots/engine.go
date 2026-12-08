@@ -97,13 +97,14 @@ type Engine struct {
 	sentinel     *Sentinel
 	globalPaused atomic.Bool
 
-	mu          sync.Mutex
-	activeRuns  map[string]context.CancelFunc // runID -> cancel
-	botActive   map[string]string             // botID -> runID
-	threadBot   map[string]string             // threadID ("bot-<runID>") -> botID
-	parked      map[string]ParkedInput        // runID -> parked approval/question
-	transcripts map[string][]RunEvent         // runID -> in-memory live events while running
-	schedCancel context.CancelFunc
+	mu             sync.Mutex
+	activeRuns     map[string]context.CancelFunc // runID -> cancel
+	botActive      map[string]string             // botID -> runID
+	threadBot      map[string]string             // threadID ("bot-<runID>") -> botID
+	parked         map[string]ParkedInput        // runID -> parked approval/question
+	transcripts    map[string][]RunEvent         // runID -> in-memory live events while running
+	allowedDrivers map[string]bool               // empty = all installed CLIs allowed
+	schedCancel    context.CancelFunc
 }
 
 func NewEngine(opts EngineOptions) *Engine {
@@ -166,6 +167,54 @@ func (e *Engine) SetGlobalPaused(paused bool) {
 	}
 	e.globalPaused.Store(paused)
 	e.notify()
+}
+
+// SetAllowedDrivers restricts which CLI providers bots are allowed to run or fail over to.
+// Passing an empty slice allows all installed providers.
+func (e *Engine) SetAllowedDrivers(drivers []string) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	if len(drivers) == 0 {
+		e.allowedDrivers = nil
+	} else {
+		m := make(map[string]bool, len(drivers))
+		for _, d := range drivers {
+			k := strings.ToLower(strings.TrimSpace(d))
+			if k != "" {
+				m[k] = true
+			}
+		}
+		e.allowedDrivers = m
+	}
+	e.mu.Unlock()
+	e.notify()
+}
+
+func (e *Engine) AllowedDrivers() []string {
+	if e == nil {
+		return []string{}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]string, 0, len(e.allowedDrivers))
+	for d := range e.allowedDrivers {
+		out = append(out, d)
+	}
+	return out
+}
+
+func (e *Engine) IsDriverAllowed(driver string) bool {
+	if e == nil {
+		return true
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.allowedDrivers) == 0 {
+		return true
+	}
+	return e.allowedDrivers[strings.ToLower(strings.TrimSpace(driver))]
 }
 
 func (e *Engine) HasActiveRuns() bool {
@@ -905,20 +954,40 @@ func (e *Engine) quotaAllowsStart(driver, account string, sched SchedulePolicy) 
 }
 
 func (e *Engine) selectDriverForStart(bot Bot, origin RunOrigin) (driver, model string, quotaOK bool, resetsAt time.Time) {
+	primaryAllowed := e.IsDriverAllowed(bot.Driver)
+	fallbackAllowed := bot.FallbackDriver != "" &&
+		!strings.EqualFold(bot.FallbackDriver, bot.Driver) &&
+		e.IsDriverAllowed(bot.FallbackDriver)
+
 	if origin == OriginPerson {
-		return bot.Driver, bot.Model, true, time.Time{}
-	}
-	if ok, rAt := e.quotaAllowsStart(bot.Driver, bot.Account, bot.Schedule); ok {
-		return bot.Driver, bot.Model, true, rAt
-	} else {
-		// Failover to configured fallback provider if available and within quota.
-		if bot.FallbackDriver != "" && !strings.EqualFold(bot.FallbackDriver, bot.Driver) {
-			if fOK, fAt := e.quotaAllowsStart(bot.FallbackDriver, "", bot.Schedule); fOK {
-				return bot.FallbackDriver, bot.FallbackModel, true, fAt
-			}
+		if primaryAllowed {
+			return bot.Driver, bot.Model, true, time.Time{}
 		}
-		return bot.Driver, bot.Model, false, rAt
+		if fallbackAllowed {
+			return bot.FallbackDriver, bot.FallbackModel, true, time.Time{}
+		}
+		return "", "", true, time.Time{}
 	}
+	if primaryAllowed {
+		if ok, rAt := e.quotaAllowsStart(bot.Driver, bot.Account, bot.Schedule); ok {
+			return bot.Driver, bot.Model, true, rAt
+		} else {
+			if fallbackAllowed {
+				if fOK, fAt := e.quotaAllowsStart(bot.FallbackDriver, "", bot.Schedule); fOK {
+					return bot.FallbackDriver, bot.FallbackModel, true, fAt
+				}
+			}
+			return bot.Driver, bot.Model, false, rAt
+		}
+	}
+	if fallbackAllowed {
+		if fOK, fAt := e.quotaAllowsStart(bot.FallbackDriver, "", bot.Schedule); fOK {
+			return bot.FallbackDriver, bot.FallbackModel, true, fAt
+		} else {
+			return bot.FallbackDriver, bot.FallbackModel, false, fAt
+		}
+	}
+	return "", "", true, time.Time{}
 }
 
 // TriggerRun enqueues and asynchronously executes a bot run while enforcing rate limits,
@@ -983,6 +1052,10 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 	}
 
 	driver, model, okQuota, resetsAt := e.selectDriverForStart(bot, origin)
+	if driver == "" {
+		releaseClaim()
+		return BotRun{}, fmt.Errorf("provider %q is disabled in Allowed Bot CLIs", bot.Driver)
+	}
 	if !okQuota {
 		releaseClaim()
 		run.Status = StatusWaitingQuota
@@ -1259,7 +1332,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 		res := execOnce(driver, model)
 
 		// Automatic fallback provider failover if primary hit quota during execution.
-		if res.QuotaHit && bot.FallbackDriver != "" && !strings.EqualFold(driver, bot.FallbackDriver) {
+		if res.QuotaHit && bot.FallbackDriver != "" && !strings.EqualFold(driver, bot.FallbackDriver) && e.IsDriverAllowed(bot.FallbackDriver) {
 			e.appendRunEvent(RunEvent{
 				RunID: run.ID,
 				BotID: bot.ID,

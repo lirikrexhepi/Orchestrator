@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Bot as BotIcon, Hash, Pause, Play, Plus, Search } from 'lucide-react';
+import { Hash, Pause, Play, Plus, Search } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
+import { BotAvatar } from './BotAvatar';
 import { BOT_TEMPLATES, BotDigestRow, BotRoomModel, BotTemplate } from './types';
 
 interface BotRosterProps {
@@ -126,10 +127,10 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                 : 'text-white/55 hover:bg-white/[0.04]'
           }`}
         >
-          <BotIcon size={15} className="shrink-0 opacity-75" />
+          <BotAvatar icon="cat" size={18} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12.5px] font-medium truncate">Overview</span>
+              <span className="text-[12.5px] font-medium truncate">overview</span>
               {needsCount > 0 && (
                 <span className={`text-[10.5px] tabular-nums ${fg}`}>{needsCount}</span>
               )}
@@ -157,12 +158,8 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                     : 'text-white/70 hover:bg-white/[0.04]'
               }`}
             >
-              <div
-                className={`w-[26px] h-[26px] rounded-[8px] shrink-0 flex items-center justify-center text-[10.5px] font-medium ${
-                  isLight ? 'bg-black/[0.06] text-black/75' : 'bg-white/[0.07] text-white/80'
-                }`}
-              >
-                {row.botName.slice(0, 2).toUpperCase()}
+              <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
+                <BotAvatar icon={row.botIcon} seed={row.botId} size={22} status={row.status} />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">

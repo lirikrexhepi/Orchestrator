@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Folder, KeyRound, Plus, Trash2, X } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
+import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
 import {
   BotMemoryEntryModel,
   BotModel,
@@ -55,6 +56,8 @@ interface BotInspectorProps {
   onSaveRoom: () => void;
   onDeleteRoom: (id: string) => void;
   providers: ProviderOption[];
+  allowedDrivers: string[];
+  onToggleAllowedDriver: (driver: string) => void;
   usageDrivers: UsageDriverSnapshot[];
   triggers: BotTriggerModel[];
   memoryFile: string;
@@ -82,6 +85,8 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   onSaveRoom,
   onDeleteRoom,
   providers,
+  allowedDrivers,
+  onToggleAllowedDriver,
   usageDrivers,
   triggers,
   memoryFile,
@@ -361,8 +366,35 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
   if (!creating && !selectedBot) {
     return (
-      <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg} p-5 space-y-6`}>
+      <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg} p-5 space-y-6 overflow-y-auto`}>
         {presenceSection}
+
+        <div className={`pt-4 border-t ${hairline} space-y-2.5 text-[12px]`}>
+          <div>
+            <div className={fg}>allowed bot clis</div>
+            <div className={`text-[10.5px] mt-0.5 ${muted}`}>
+              restrict which cli providers bots can run or fail over to
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            {providers.map((p) => {
+              const isAllowed = allowedDrivers.length === 0 || allowedDrivers.includes(p.driver.toLowerCase());
+              return (
+                <div key={p.driver} className="flex items-center justify-between py-0.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ProviderLogo driver={p.driver} isLight={isLight} size={14} />
+                    <span className={`truncate ${isAllowed ? fg : muted}`}>{p.label}</span>
+                  </div>
+                  <ToggleSwitch
+                    checked={isAllowed}
+                    onChange={() => onToggleAllowedDriver(p.driver)}
+                    isLight={isLight}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
         <div className={`pt-4 border-t ${hairline} space-y-2.5 text-[12px]`}>
           <div className="flex items-center justify-between">
@@ -431,14 +463,32 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   return (
     <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
       <div className="px-5 pt-5 pb-3 flex flex-col items-center text-center">
-        <div
-          className={`w-[40px] h-[40px] rounded-[12px] flex items-center justify-center text-[13.5px] font-medium mb-2 ${
-            isLight ? 'bg-black/[0.07] text-black/80' : 'bg-white/[0.07] text-white/85'
-          }`}
-        >
-          {(draft.name || 'NB').slice(0, 2).toUpperCase()}
+        <div className="w-[44px] h-[44px] flex items-center justify-center mb-2">
+          <BotAvatar icon={draft.icon} seed={draft.id || draft.name} size={36} />
         </div>
-        <div className={`text-[13.5px] font-medium truncate max-w-full ${fg}`}>{draft.name || 'New bot'}</div>
+        <div className={`text-[13.5px] font-medium truncate max-w-full ${fg}`}>{draft.name || 'new bot'}</div>
+        <div className="flex items-center justify-center gap-1.5 mt-2">
+          {PIXEL_MASCOTS.map((m) => {
+            const active = draft.icon === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onDraftChange((d) => ({ ...d, icon: m.id }))}
+                title={m.label}
+                className={`p-1 rounded-[7px] cursor-pointer transition-all ${
+                  active
+                    ? isLight
+                      ? 'bg-black/[0.09] scale-110'
+                      : 'bg-white/[0.11] scale-110'
+                    : 'opacity-50 hover:opacity-90'
+                }`}
+              >
+                <BotAvatar icon={m.id} size={16} />
+              </button>
+            );
+          })}
+        </div>
 
         {/* Typography-driven tabs (zero pill boxes or borders) */}
         <div className="flex items-center gap-4 mt-3.5 text-[12px]">

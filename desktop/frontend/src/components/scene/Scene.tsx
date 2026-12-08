@@ -882,6 +882,7 @@ export const Scene: React.FC<SceneProps> = () => {
       <div className="relative flex-1 h-full overflow-hidden flex flex-col z-10">
         {/* Top Window TitleBar with Drag Handle & Traffic Lights (Minimise / Maximise / Close) */}
         <TitleBar>
+          {appMode === 'agents' && (
           <DynamicIsland
             cardMode={activeView === 'chat' || cardMode === 'browser' ? cardMode : 'chat'}
             projects={projects}
@@ -951,6 +952,7 @@ export const Scene: React.FC<SceneProps> = () => {
               void history.refresh();
             }}
           />
+          )}
         </TitleBar>
 
         {/* View Content */}

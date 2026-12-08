@@ -45,6 +45,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
   });
   const [presenceSlots, setPresenceSlots] = useState<PresenceSlotModel[]>([]);
   const [providers, setProviders] = useState<ProviderOption[]>([]);
+  const [allowedDrivers, setAllowedDrivers] = useState<string[]>([]);
   const [usageDrivers, setUsageDrivers] = useState<UsageDriverSnapshot[]>([]);
   const [parkedInputs, setParkedInputs] = useState<ParkedInputModel[]>([]);
   const [secretNames, setSecretNames] = useState<string[]>([]);
@@ -72,13 +73,14 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     const api = botsApi();
     if (!api) return;
     try {
-      const [ov, pr, slots, parked, secrets, provs, usage] = await Promise.all([
+      const [ov, pr, slots, parked, secrets, provs, allowedDrv, usage] = await Promise.all([
         api.GetBotsOverview?.(),
         api.GetPresenceStatus?.(),
         api.GetPresenceSlots?.(),
         api.ListBotParkedInputs?.(),
         api.ListBotSecrets?.(),
         api.ListProviders?.(false),
+        api.GetBotAllowedDrivers?.(),
         api.UsageReport?.(),
       ]);
       if (ov) setOverview(normalizeBotsOverview(ov));
@@ -86,6 +88,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
       if (Array.isArray(slots)) setPresenceSlots(slots);
       if (Array.isArray(parked)) setParkedInputs(parked);
       if (Array.isArray(secrets)) setSecretNames(secrets);
+      if (Array.isArray(allowedDrv)) setAllowedDrivers(allowedDrv.map((d) => d.toLowerCase()));
       if (Array.isArray(provs)) {
         setProviders(
           provs.map((p) => ({
@@ -223,6 +226,23 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     setErrorMsg(null);
   };
 
+  const handleToggleAllowedDriver = (driver: string) => {
+    const api = botsApi();
+    if (!api?.SetBotAllowedDrivers) return;
+    const key = driver.toLowerCase();
+    const allKeys = providers.map((p) => p.driver.toLowerCase());
+    const current = allowedDrivers.length === 0 ? allKeys : allowedDrivers;
+    const next = current.includes(key)
+      ? current.filter((d) => d !== key)
+      : [...current, key];
+    // Prevent locking out every single provider accidentally.
+    if (next.length === 0) return;
+    const payload = next.length >= allKeys.length ? [] : next;
+    void api.SetBotAllowedDrivers(payload).then((saved) => {
+      if (Array.isArray(saved)) setAllowedDrivers(saved.map((d) => d.toLowerCase()));
+    });
+  };
+
   const handleSaveRoom = async () => {
     const api = botsApi();
     if (!api?.SaveBotRoom || !roomDraft.name.trim()) return;
@@ -286,7 +306,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
   };
 
   return (
-    <div className="flex-1 min-h-0 flex pt-[48px] overflow-hidden font-(family-name:--app-font)">
+    <div className="flex-1 min-h-0 flex pt-[34px] overflow-hidden font-(family-name:--app-font)">
       <BotRoster
         isLight={isLight}
         digest={filteredDigest}
@@ -395,6 +415,8 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
             })
         }
         providers={providers}
+        allowedDrivers={allowedDrivers}
+        onToggleAllowedDriver={handleToggleAllowedDriver}
         usageDrivers={usageDrivers}
         triggers={triggers}
         memoryFile={memoryFile}

@@ -206,6 +206,8 @@ export interface UsageDriverSnapshot {
 
 export interface BotsBindings {
   GetBotsOverview?: () => Promise<BotsOverviewModel>;
+  GetBotAllowedDrivers?: () => Promise<string[]>;
+  SetBotAllowedDrivers?: (drivers: string[]) => Promise<string[]>;
   ResetBotSession?: (botId: string) => Promise<void>;
   CompactBotSession?: (botId: string) => Promise<string>;
   ListBotRooms?: () => Promise<BotRoomModel[]>;

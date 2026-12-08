@@ -8,7 +8,9 @@ import {
   Plus,
   MaterialIcon,
 } from '../common/icons';
-import { Bot, GitBranch, Sparkles, Blocks, Layers } from 'lucide-react';
+import { GitBranch, Sparkles, Blocks } from 'lucide-react';
+import composerMark from '../../assets/logo/composer-mark.svg';
+import { BotAvatar } from '../bots/BotAvatar';
 import type { AgentCardMode } from '../agent-session';
 import { getFaviconUrl, type WebBookmark } from '../agent-session/useWebBookmarks';
 import type { AppUpdateState } from '../sidebar/useAppUpdate';
@@ -93,6 +95,64 @@ export const NavRail: React.FC<NavRailProps> = ({
   };
 
   const dividerClass = `w-3.5 h-[1px] my-0.5 ${isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`;
+
+  const modeSwitcher = onAppModeChange ? (
+    <div
+      className={`w-[38px] rounded-[18px] py-1.5 px-1 flex flex-col items-center gap-1 backdrop-blur-xl border ${
+        isLight
+          ? 'bg-white/82 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.12)]'
+          : 'bg-[#121215]/78 border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)]'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onAppModeChange('agents')}
+        className={getIconClass(appMode === 'agents')}
+        title="Agent Mode"
+        aria-label="Agent Mode"
+      >
+        <img
+          src={composerMark}
+          alt="Agents"
+          width={15}
+          height={15}
+          className={`object-contain transition-opacity ${
+            appMode === 'agents' ? 'opacity-95' : 'opacity-45 hover:opacity-80'
+          } ${isLight ? 'invert' : ''}`}
+          draggable={false}
+        />
+      </button>
+      <button
+        type="button"
+        onClick={() => onAppModeChange('bots')}
+        className={`relative ${getIconClass(appMode === 'bots')}`}
+        title="Bot Mode"
+        aria-label="Bot Mode"
+      >
+        <BotAvatar
+          icon="cat"
+          size={16}
+          monochrome={appMode !== 'bots'}
+          className={appMode === 'bots' ? '' : 'opacity-65'}
+        />
+        {hasActiveBots && (
+          <span
+            className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+              isLight ? 'bg-black/80' : 'bg-white/85 animate-pulse'
+            }`}
+          />
+        )}
+      </button>
+    </div>
+  ) : null;
+
+  if (appMode === 'bots') {
+    return (
+      <div className="fixed left-3 bottom-12 z-40 select-none">
+        {modeSwitcher}
+      </div>
+    );
+  }
 
   return (
     <aside
@@ -295,41 +355,7 @@ export const NavRail: React.FC<NavRailProps> = ({
       </div>
 
       {/* Bottom-Left Agent ↔ Bot Mode Switcher */}
-      {onAppModeChange && (
-        <div
-          className={`w-[38px] rounded-[18px] py-1.5 px-1 flex flex-col items-center gap-1 backdrop-blur-xl border ${
-            isLight
-              ? 'bg-white/82 border-black/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.12)]'
-              : 'bg-[#121215]/78 border-white/[0.08] shadow-[0_14px_36px_rgba(0,0,0,0.55)]'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => onAppModeChange('agents')}
-            className={getIconClass(appMode === 'agents')}
-            title="Agent Mode"
-            aria-label="Agent Mode"
-          >
-            <Layers size={15} strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            onClick={() => onAppModeChange('bots')}
-            className={`relative ${getIconClass(appMode === 'bots')}`}
-            title="Bot Mode"
-            aria-label="Bot Mode"
-          >
-            <Bot size={15} strokeWidth={1.8} />
-            {hasActiveBots && (
-              <span
-                className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-                  isLight ? 'bg-black/80' : 'bg-white/85 animate-pulse'
-                }`}
-              />
-            )}
-          </button>
-        </div>
-      )}
+      {modeSwitcher}
     </aside>
   );
 };

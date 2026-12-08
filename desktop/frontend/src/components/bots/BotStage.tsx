@@ -14,6 +14,7 @@ import {
 import { ScrollArea } from '../common/ScrollArea';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { openArtifact } from '../overlay/artifactStore';
+import { BotAvatar, ProviderLogo } from './BotAvatar';
 
 const AgentBrowserView = React.lazy(() =>
   import('../agent-session/AgentBrowserView').then((m) => ({ default: m.AgentBrowserView })),
@@ -235,8 +236,18 @@ export const BotStage: React.FC<BotStageProps> = ({
                 </div>
                 <div className={`divide-y ${isLight ? 'divide-black/[0.05]' : 'divide-white/[0.05]'}`}>
                   {overview.digest.length === 0 ? (
-                    <div className={`py-10 text-[12.5px] ${muted}`}>
-                      No bots yet. Click <span className={fg}>+</span> on the left to pick a template or create a custom bot.
+                    <div className="py-14 flex flex-col items-center text-center space-y-3">
+                      <div className="flex items-center gap-3">
+                        <BotAvatar icon="cat" size={26} />
+                        <BotAvatar icon="blob" size={26} />
+                        <BotAvatar icon="star" size={26} />
+                        <BotAvatar icon="ghost" size={26} />
+                        <BotAvatar icon="crab" size={26} />
+                      </div>
+                      <div className={`text-[13.5px] font-medium ${fg}`}>your own team of bots</div>
+                      <div className={`text-[12px] max-w-[340px] ${muted}`}>
+                        click <span className={fg}>+</span> on the left to pick a template or create a custom bot.
+                      </div>
                     </div>
                   ) : (
                     overview.digest.map((row) => (
@@ -300,10 +311,16 @@ export const BotStage: React.FC<BotStageProps> = ({
             selectedBot && (
               <>
                 <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className={`text-[15px] font-medium truncate ${fg}`}>{selectedBot.name}</div>
-                    <div className={`text-[12px] mt-0.5 truncate ${muted}`}>
-                      {selectedBot.description || selectedBot.systemPrompt.slice(0, 100) || 'Autonomous bot'}
+                  <div className="min-w-0 flex items-center gap-3">
+                    <BotAvatar icon={selectedBot.icon} seed={selectedBot.id} size={28} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[15px] font-medium truncate ${fg}`}>{selectedBot.name}</span>
+                        <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={13} />
+                      </div>
+                      <div className={`text-[12px] mt-0.5 truncate ${muted}`}>
+                        {selectedBot.description || selectedBot.systemPrompt.slice(0, 100) || 'autonomous bot'}
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-4 shrink-0">
