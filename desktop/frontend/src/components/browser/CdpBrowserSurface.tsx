@@ -35,11 +35,12 @@ export interface CdpBrowserSurfaceProps {
     canGoForward: boolean;
   }) => void;
   onError?: (message: string) => void;
+  onAgentActivity?: () => void;
   className?: string;
 }
 
 interface AgentActionPayload {
-  kind: 'move' | 'click' | 'drag_start' | 'drag_move' | 'drag_end' | 'wheel' | 'type' | 'key' | 'navigate' | 'screenshot';
+  kind: 'move' | 'click' | 'drag_start' | 'drag_move' | 'drag_end' | 'wheel' | 'type' | 'key' | 'navigate' | 'screenshot' | 'active';
   x?: number;
   y?: number;
   toX?: number;
@@ -138,6 +139,7 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   actionRef,
   onStateChange,
   onError,
+  onAgentActivity,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -204,6 +206,8 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   onStateChangeRef.current = onStateChange;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const onAgentActivityRef = useRef(onAgentActivity);
+  onAgentActivityRef.current = onAgentActivity;
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [cursorStyle, setCursorStyle] = useState<string>('default');
@@ -568,6 +572,8 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
               } else if (payload.type === 'agent_action' && payload.action) {
                 const act = payload.action as AgentActionPayload;
                 lastAgentActionAtRef.current = Date.now();
+                onAgentActivityRef.current?.();
+                if (act.kind === 'active') return;
                 const hasPoint = typeof act.x === 'number' && typeof act.y === 'number' && (act.x > 0 || act.y > 0);
                 setAgentCursor((prev) => {
                   const nextX = hasPoint ? act.x! : prev?.x ?? tabStateRef.current.width / 2;

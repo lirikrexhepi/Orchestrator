@@ -28,6 +28,10 @@ const (
 	wmClose          = 0x0010
 	wsChild          = 0x40000000
 	wsClipChildren   = 0x02000000
+	wsClipSiblings   = 0x04000000
+	gwlStyle         = ^uintptr(15)
+	gwChild          = 5
+	gwHwndNext       = 2
 	swHide           = 0
 	swShowNA         = 8
 	swpNoActivate    = 0x0010
@@ -56,6 +60,9 @@ var (
 	procWvPostQuitMessage    = wvUser32.NewProc("PostQuitMessage")
 	procWvDefWindowProcW     = wvUser32.NewProc("DefWindowProcW")
 	procWvIsWindow           = wvUser32.NewProc("IsWindow")
+	procWvGetWindow          = wvUser32.NewProc("GetWindow")
+	procWvGetWindowLongPtrW  = wvUser32.NewProc("GetWindowLongPtrW")
+	procWvSetWindowLongPtrW  = wvUser32.NewProc("SetWindowLongPtrW")
 	procWvGetModuleHandleW   = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
 	procWvCoInitializeEx     = wvOle32.NewProc("CoInitializeEx")
 	procWvCoUninitialize     = wvOle32.NewProc("CoUninitialize")
@@ -350,6 +357,8 @@ type webview2Host struct {
 	envWaiters []chan error
 	tabs       map[*webview2Tab]struct{}
 	closed     bool
+	hostShown  bool
+	hostRect   wvRect
 }
 
 var (
@@ -459,7 +468,7 @@ func (h *webview2Host) runSTAThread(parentHWND uintptr) {
 			0,
 			uintptr(unsafe.Pointer(className)),
 			0,
-			wsChild|wsClipChildren,
+			wsChild|wsClipChildren|wsClipSiblings,
 			0, 0, 1, 1,
 			parentHWND,
 			0,
@@ -473,6 +482,9 @@ func (h *webview2Host) runSTAThread(parentHWND uintptr) {
 	readyCh := h.staReady
 	h.mu.Unlock()
 	close(readyCh)
+	if hostHWND != 0 {
+		clipSiblingWindows(parentHWND)
+	}
 
 	if hostHWND == 0 {
 		logger.Warnf("BrowserWebView2", "failed to create child host HWND")
@@ -617,6 +629,7 @@ func (h *webview2Host) ensureEnvironment(ctx context.Context) (uintptr, error) {
 			loaderErr := webviewloader.CreateCoreWebView2EnvironmentWithOptions(
 				adapter,
 				webviewloader.WithUserDataFolder(userData),
+				webviewloader.WithAdditionalBrowserArguments(backgroundThrottleArgs),
 			)
 			if loaderErr != nil {
 				h.mu.Lock()
@@ -739,39 +752,136 @@ func (h *webview2Host) OpenTab(ctx context.Context, t *tab, width, height int) (
 	return wt, nil
 }
 
-func (h *webview2Host) syncHostWindowVisibility() {
+const backgroundThrottleArgs = "--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
+
+func clipSiblingWindows(parentHWND uintptr) {
+	if parentHWND == 0 {
+		return
+	}
+	child, _, _ := procWvGetWindow.Call(parentHWND, gwChild)
+	for i := 0; child != 0 && i < 64; i++ {
+		style, _, _ := procWvGetWindowLongPtrW.Call(child, gwlStyle)
+		if style&wsClipSiblings == 0 {
+			_, _, _ = procWvSetWindowLongPtrW.Call(child, gwlStyle, style|wsClipSiblings)
+		}
+		child, _, _ = procWvGetWindow.Call(child, gwHwndNext)
+	}
+}
+
+func (h *webview2Host) layoutOnSTA() {
 	h.mu.Lock()
 	hostHWND := h.hostHWND
-	var vx, vy, vw, vh int
-	var found bool
+	tabs := make([]*webview2Tab, 0, len(h.tabs))
 	for wt := range h.tabs {
-		wt.mu.Lock()
-		vis := wt.visible
-		x, y, w, h := wt.x, wt.y, wt.width, wt.height
-		wt.mu.Unlock()
-		if vis {
-			vx, vy, vw, vh = x, y, w, h
-			found = true
-			break
-		}
+		tabs = append(tabs, wt)
 	}
 	h.mu.Unlock()
 	if hostHWND == 0 {
 		return
 	}
-	if !found {
-		_, _, _ = procWvShowWindow.Call(hostHWND, swHide)
+
+	now := time.Now()
+	var fg *webview2Tab
+	var hostRect wvRect
+	for _, wt := range tabs {
+		wt.mu.Lock()
+		if wt.visible && !wt.closed && wt.clipW > 0 && wt.clipH > 0 {
+			fg = wt
+			hostRect = wvRect{Left: int32(wt.clipX), Top: int32(wt.clipY), Right: int32(wt.clipX + wt.clipW), Bottom: int32(wt.clipY + wt.clipH)}
+			wt.mu.Unlock()
+			break
+		}
+		wt.mu.Unlock()
+	}
+
+	for _, wt := range tabs {
+		wt.mu.Lock()
+		if wt.closed || wt.ctrlPtr == 0 {
+			wt.mu.Unlock()
+			continue
+		}
+		w := maxInt(wt.width, 1)
+		hgt := maxInt(wt.height, 1)
+		var bounds wvRect
+		show := false
+		switch {
+		case wt == fg:
+			left := int32(wt.x - wt.clipX)
+			top := int32(wt.y - wt.clipY)
+			bounds = wvRect{Left: left, Top: top, Right: left + int32(w), Bottom: top + int32(hgt)}
+			show = true
+		case now.Before(wt.keepAliveUntil):
+			bounds = wvRect{Left: -int32(w) - 64, Top: 0, Right: -64, Bottom: int32(hgt)}
+			show = true
+		}
+		ctrl := wt.ctrlPtr
+		boundsChanged := show && (!wt.applied || wt.appliedBounds != bounds)
+		visChanged := !wt.applied || wt.appliedVisible != show
+		wt.applied = true
+		if show {
+			wt.appliedBounds = bounds
+		}
+		wt.appliedVisible = show
+		if !show {
+			wt.scheduleSuspendLocked()
+		}
+		wt.mu.Unlock()
+
+		if show {
+			wt.ensureResumedOnSTA()
+		}
+		if boundsChanged {
+			comCall(ctrl, slotCtrlPutBounds, uintptr(unsafe.Pointer(&bounds)))
+		}
+		if visChanged {
+			if show {
+				comCall(ctrl, slotCtrlPutIsVisible, 1)
+			} else {
+				comCall(ctrl, slotCtrlPutIsVisible, 0)
+			}
+		}
+	}
+
+	h.mu.Lock()
+	wasShown := h.hostShown
+	prevRect := h.hostRect
+	parentHWND := h.parentHWND
+	if fg != nil {
+		h.hostShown = true
+		h.hostRect = hostRect
+	} else {
+		h.hostShown = false
+	}
+	h.mu.Unlock()
+
+	if fg == nil {
+		if wasShown {
+			_, _, _ = procWvShowWindow.Call(hostHWND, swHide)
+		}
 		return
+	}
+	if wasShown && prevRect == hostRect {
+		return
+	}
+	if !wasShown {
+		clipSiblingWindows(parentHWND)
 	}
 	_, _, _ = procWvSetWindowPos.Call(
 		hostHWND,
 		hwndTop,
-		uintptr(vx),
-		uintptr(vy),
-		uintptr(vw),
-		uintptr(vh),
+		uintptr(hostRect.Left),
+		uintptr(hostRect.Top),
+		uintptr(hostRect.Right-hostRect.Left),
+		uintptr(hostRect.Bottom-hostRect.Top),
 		swpShowWindow|swpNoActivate,
 	)
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func (h *webview2Host) HideAll() error {
@@ -791,14 +901,9 @@ func (h *webview2Host) HideAll() error {
 		for _, wt := range list {
 			wt.mu.Lock()
 			wt.visible = false
-			ctrl := wt.ctrlPtr
-			wt.scheduleSuspendLocked()
 			wt.mu.Unlock()
-			if ctrl != 0 {
-				comCall(ctrl, slotCtrlPutIsVisible, 0)
-			}
 		}
-		_, _, _ = procWvShowWindow.Call(hostHWND, swHide)
+		h.layoutOnSTA()
 		return nil
 	})
 }
@@ -812,6 +917,7 @@ func (h *webview2Host) CloseIdleEnvironment() {
 	env := h.envPtr
 	h.envPtr = 0
 	hostHWND := h.hostHWND
+	h.hostShown = false
 	h.mu.Unlock()
 
 	if hostHWND != 0 {
@@ -866,15 +972,22 @@ type webview2Tab struct {
 	wvPtr   uintptr
 	wv3Ptr  uintptr
 
-	mu           sync.Mutex
-	x, y         int
-	width        int
-	height       int
-	visible      bool
-	suspended    bool
-	suspendTimer *time.Timer
-	pendingCB    []*comCallbackObj
-	closed       bool
+	mu             sync.Mutex
+	x, y           int
+	width          int
+	height         int
+	clipX, clipY   int
+	clipW, clipH   int
+	visible        bool
+	keepAliveUntil time.Time
+	keepAliveTimer *time.Timer
+	applied        bool
+	appliedBounds  wvRect
+	appliedVisible bool
+	suspended      bool
+	suspendTimer   *time.Timer
+	pendingCB      []*comCallbackObj
+	closed         bool
 }
 
 func (wt *webview2Tab) registerHandler(obj *comCallbackObj) {
@@ -1071,14 +1184,14 @@ func (wt *webview2Tab) scheduleSuspendLocked() {
 	}
 	wt.suspendTimer = time.AfterFunc(idleSuspendDelay, func() {
 		wt.mu.Lock()
-		shouldSuspend := !wt.visible && !wt.closed && !wt.suspended && wt.wv3Ptr != 0
+		shouldSuspend := !wt.visible && !wt.closed && !wt.suspended && wt.wv3Ptr != 0 && !time.Now().Before(wt.keepAliveUntil)
 		wt.mu.Unlock()
 		if !shouldSuspend {
 			return
 		}
 		_ = wt.host.postSTA(func() {
 			wt.mu.Lock()
-			if wt.visible || wt.closed || wt.wv3Ptr == 0 {
+			if wt.visible || wt.closed || wt.wv3Ptr == 0 || time.Now().Before(wt.keepAliveUntil) {
 				wt.mu.Unlock()
 				return
 			}
@@ -1183,12 +1296,25 @@ func (wt *webview2Tab) Stop(ctx context.Context) error {
 	})
 }
 
-func (wt *webview2Tab) SetBounds(x, y, width, height int, visible bool) error {
-	if width < 1 {
-		width = 1
+func (wt *webview2Tab) SetBounds(b NativeBounds) error {
+	if b.Width < 1 {
+		b.Width = 1
 	}
-	if height < 1 {
-		height = 1
+	if b.Height < 1 {
+		b.Height = 1
+	}
+	if b.ClipW < 0 {
+		b.ClipW = 0
+	}
+	if b.ClipH < 0 {
+		b.ClipH = 0
+	}
+	wt.mu.Lock()
+	unchanged := wt.applied && wt.x == b.X && wt.y == b.Y && wt.width == b.Width && wt.height == b.Height &&
+		wt.clipX == b.ClipX && wt.clipY == b.ClipY && wt.clipW == b.ClipW && wt.clipH == b.ClipH && wt.visible == b.Visible
+	wt.mu.Unlock()
+	if unchanged {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -1197,45 +1323,62 @@ func (wt *webview2Tab) SetBounds(x, y, width, height int, visible bool) error {
 			return nil
 		}
 		wt.mu.Lock()
-		wt.x = x
-		wt.y = y
-		wt.width = width
-		wt.height = height
-		wt.visible = visible
-		if visible {
-			wt.mu.Unlock()
-			wt.ensureResumedOnSTA()
-			bounds := wvRect{Left: 0, Top: 0, Right: int32(width), Bottom: int32(height)}
-			comCall(wt.ctrlPtr, slotCtrlPutBounds, uintptr(unsafe.Pointer(&bounds)))
-			comCall(wt.ctrlPtr, slotCtrlPutIsVisible, 1)
-		} else {
-			wt.scheduleSuspendLocked()
-			wt.mu.Unlock()
-			comCall(wt.ctrlPtr, slotCtrlPutIsVisible, 0)
-		}
+		wt.x = b.X
+		wt.y = b.Y
+		wt.width = b.Width
+		wt.height = b.Height
+		wt.clipX = b.ClipX
+		wt.clipY = b.ClipY
+		wt.clipW = b.ClipW
+		wt.clipH = b.ClipH
+		wt.visible = b.Visible
+		wt.mu.Unlock()
 
-		if visible {
+		if b.Visible {
 			wt.host.mu.Lock()
 			for other := range wt.host.tabs {
-				if other != wt {
-					other.mu.Lock()
-					otherVis := other.visible
-					if otherVis {
-						other.visible = false
-						other.scheduleSuspendLocked()
-					}
-					otherCtrl := other.ctrlPtr
-					other.mu.Unlock()
-					if otherVis && otherCtrl != 0 {
-						comCall(otherCtrl, slotCtrlPutIsVisible, 0)
-					}
+				if other == wt {
+					continue
 				}
+				other.mu.Lock()
+				other.visible = false
+				other.mu.Unlock()
 			}
 			wt.host.mu.Unlock()
 		}
-		wt.host.syncHostWindowVisibility()
+		wt.host.layoutOnSTA()
 		return nil
 	})
+}
+
+func (wt *webview2Tab) KeepAlive(d time.Duration) {
+	until := time.Now().Add(d)
+	wt.mu.Lock()
+	if wt.closed {
+		wt.mu.Unlock()
+		return
+	}
+	wasAlive := time.Now().Before(wt.keepAliveUntil)
+	wt.keepAliveUntil = until
+	if wt.suspendTimer != nil {
+		wt.suspendTimer.Stop()
+		wt.suspendTimer = nil
+	}
+	if wt.keepAliveTimer != nil {
+		wt.keepAliveTimer.Stop()
+	}
+	wt.keepAliveTimer = time.AfterFunc(d+50*time.Millisecond, func() {
+		_ = wt.host.postSTA(wt.host.layoutOnSTA)
+	})
+	wt.mu.Unlock()
+	if !wasAlive {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = wt.host.runSyncSTA(ctx, func() error {
+			wt.host.layoutOnSTA()
+			return nil
+		})
+	}
 }
 
 func (wt *webview2Tab) OpenDevTools(ctx context.Context) error {
@@ -1263,6 +1406,10 @@ func (wt *webview2Tab) closeOnSTA() {
 	if wt.suspendTimer != nil {
 		wt.suspendTimer.Stop()
 		wt.suspendTimer = nil
+	}
+	if wt.keepAliveTimer != nil {
+		wt.keepAliveTimer.Stop()
+		wt.keepAliveTimer = nil
 	}
 	cbs := wt.pendingCB
 	wt.pendingCB = nil
@@ -1299,7 +1446,7 @@ func (wt *webview2Tab) Close() error {
 	defer cancel()
 	_ = wt.host.runSyncSTA(ctx, func() error {
 		wt.closeOnSTA()
-		wt.host.syncHostWindowVisibility()
+		wt.host.layoutOnSTA()
 		return nil
 	})
 	if remaining == 0 {

@@ -153,6 +153,8 @@ export const Scene: React.FC<SceneProps> = () => {
   const activeTask = activeTasks[activeCardIndex] ?? null;
   const activeTaskThreadIdRef = useRef<string | undefined>(activeTask?.threadId);
   activeTaskThreadIdRef.current = activeTask?.threadId;
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
 
   // Track active bot runs for the bottom-left Bot Mode indicator dot
   useEffect(() => {
@@ -193,10 +195,10 @@ export const Scene: React.FC<SceneProps> = () => {
       const currentTid = activeTaskThreadIdRef.current;
       if (!payload?.threadId || !currentTid || payload.threadId !== currentTid) return;
       setHasActiveBrowser(true);
+      if (activeViewRef.current !== 'chat') return;
       setIsBrowserSplit(true);
       closeArtifact();
       setCardMode('browser');
-      setActiveView('chat');
     });
     return () => {
       if (typeof off === 'function') off();

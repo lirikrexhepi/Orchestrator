@@ -1142,6 +1142,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                   targetUrlNonce={browserTargetNonce}
                   projectName={projectName}
                   projectPath={projectPath}
+                  agentDriver={activeDriver}
                   onEnterImmersive={
                     onBrowserImmersiveChange && onEnterFullscreen && !isGrid
                       ? () => onBrowserImmersiveChange(true)

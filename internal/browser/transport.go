@@ -1,6 +1,25 @@
 package browser
 
-import "context"
+import (
+	"context"
+	"time"
+)
+
+type NativeBounds struct {
+	X       int
+	Y       int
+	Width   int
+	Height  int
+	ClipX   int
+	ClipY   int
+	ClipW   int
+	ClipH   int
+	Visible bool
+}
+
+func fullClip(x, y, width, height int, visible bool) NativeBounds {
+	return NativeBounds{X: x, Y: y, Width: width, Height: height, ClipX: x, ClipY: y, ClipW: width, ClipH: height, Visible: visible}
+}
 
 // cdpCaller abstracts Chrome DevTools Protocol RPC transport so browser tabs
 // work identically whether backed by WebView2 COM CallDevToolsProtocolMethod or
@@ -18,7 +37,8 @@ type nativeTabBackend interface {
 	Forward(ctx context.Context) error
 	Reload(ctx context.Context) error
 	Stop(ctx context.Context) error
-	SetBounds(x, y, width, height int, visible bool) error
+	SetBounds(b NativeBounds) error
+	KeepAlive(d time.Duration)
 	OpenDevTools(ctx context.Context) error
 	EnsureResumed()
 	Close() error

@@ -161,6 +161,10 @@ function orchestratorAction(name: string): string | null {
       return 'Dragged browser';
     case 'browser_wheel':
       return 'Scrolled browser';
+    case 'browser_move':
+      return 'Moved pointer';
+    case 'browser_init_script':
+      return 'Set page setup script';
     case 'browser_type':
       return 'Typed in browser';
     case 'browser_press':

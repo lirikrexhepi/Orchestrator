@@ -1,0 +1,196 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"composer/internal/browser"
+)
+
+type fakeBrowserBackend struct {
+	mockBackend
+	shotOpts     BrowserScreenshotOptions
+	moveOpts     browser.MoveOptions
+	evalOpts     BrowserEvalOptions
+	batchTimeout int
+	batchSteps   int
+	initSource   string
+	initRunNow   bool
+	removed      string
+}
+
+func (f *fakeBrowserBackend) BrowserOpen(context.Context, string, string, int, int) (browser.SessionInfo, error) {
+	return browser.SessionInfo{}, nil
+}
+func (f *fakeBrowserBackend) BrowserListTabs(context.Context, string) ([]browser.SessionInfo, error) {
+	return nil, nil
+}
+func (f *fakeBrowserBackend) BrowserNavigate(context.Context, string, string, string) (browser.SessionInfo, error) {
+	return browser.SessionInfo{}, nil
+}
+func (f *fakeBrowserBackend) BrowserScreenshot(_ context.Context, _, _ string, opts BrowserScreenshotOptions) (BrowserScreenshotResult, error) {
+	f.shotOpts = opts
+	mime := "image/jpeg"
+	if opts.Format == "png" {
+		mime = "image/png"
+	}
+	return BrowserScreenshotResult{TabID: "t1", Base64Data: "AAAA", MimeType: mime, Clip: opts.Clip}, nil
+}
+func (f *fakeBrowserBackend) BrowserSnapshot(context.Context, string, string) (browser.SnapshotResult, error) {
+	return browser.SnapshotResult{}, nil
+}
+func (f *fakeBrowserBackend) BrowserClick(context.Context, string, string, browser.ClickOptions) (BrowserPointResult, error) {
+	return BrowserPointResult{}, nil
+}
+func (f *fakeBrowserBackend) BrowserDrag(context.Context, string, string, browser.DragOptions) ([]browser.ConsoleEntry, error) {
+	return nil, nil
+}
+func (f *fakeBrowserBackend) BrowserWheel(context.Context, string, string, float64, float64, float64, float64, []string) error {
+	return nil
+}
+func (f *fakeBrowserBackend) BrowserType(context.Context, string, string, string, string, string) ([]browser.ConsoleEntry, error) {
+	return nil, nil
+}
+func (f *fakeBrowserBackend) BrowserPress(context.Context, string, string, string, []string) ([]browser.ConsoleEntry, error) {
+	return nil, nil
+}
+func (f *fakeBrowserBackend) BrowserEval(_ context.Context, _, _, _ string, opts BrowserEvalOptions) (any, error) {
+	f.evalOpts = opts
+	return true, nil
+}
+func (f *fakeBrowserBackend) BrowserConsole(context.Context, string, string, bool) ([]browser.ConsoleEntry, error) {
+	return nil, nil
+}
+func (f *fakeBrowserBackend) BrowserResize(context.Context, string, string, int, int) (browser.SessionInfo, error) {
+	return browser.SessionInfo{}, nil
+}
+func (f *fakeBrowserBackend) BrowserBatch(_ context.Context, _, _ string, steps []browser.BatchStep, timeoutMs int) (browser.BatchResult, []browser.ConsoleEntry, error) {
+	f.batchSteps = len(steps)
+	f.batchTimeout = timeoutMs
+	return browser.BatchResult{TabID: "t1", CompletedSteps: len(steps), TotalSteps: len(steps)}, nil, nil
+}
+func (f *fakeBrowserBackend) BrowserMove(_ context.Context, _, _ string, opts browser.MoveOptions) (BrowserMoveResult, error) {
+	f.moveOpts = opts
+	return BrowserMoveResult{TabID: "t1", X: 1, Y: 2}, nil
+}
+func (f *fakeBrowserBackend) BrowserAddInitScript(_ context.Context, _, _, source string, runNow bool) (string, error) {
+	f.initSource = source
+	f.initRunNow = runNow
+	return "9", nil
+}
+func (f *fakeBrowserBackend) BrowserRemoveInitScript(_ context.Context, _, _, identifier string) error {
+	f.removed = identifier
+	return nil
+}
+
+func runBrowserTool(t *testing.T, fb *fakeBrowserBackend, name, args string) CallToolResult {
+	t.Helper()
+	if err := ValidateToolArguments(name, json.RawMessage(args)); err != nil {
+		t.Fatalf("ValidateToolArguments(%s): %v", name, err)
+	}
+	return executeBrowserTool(context.Background(), fb, CallerScope{ThreadID: "th"}, name, json.RawMessage(args))
+}
+
+func TestBrowserScreenshotZoomRegion(t *testing.T) {
+	fb := &fakeBrowserBackend{}
+	res := runBrowserTool(t, fb, "browser_screenshot", `{"x":10,"y":20,"width":200,"height":100,"scale":3,"format":"png","grid":true}`)
+	if res.IsError {
+		t.Fatalf("unexpected error: %+v", res)
+	}
+	if fb.shotOpts.Clip == nil || fb.shotOpts.Clip.X != 10 || fb.shotOpts.Clip.Height != 100 || fb.shotOpts.Scale != 3 || !fb.shotOpts.Grid {
+		t.Fatalf("unexpected options %+v", fb.shotOpts)
+	}
+	if res.Content[0].MimeType != "image/png" {
+		t.Fatalf("mime = %q", res.Content[0].MimeType)
+	}
+
+	res = runBrowserTool(t, fb, "browser_screenshot", `{"x":10}`)
+	if !res.IsError {
+		t.Fatal("expected error when region lacks width/height")
+	}
+
+	res = runBrowserTool(t, fb, "browser_screenshot", `{}`)
+	if res.IsError || fb.shotOpts.Clip != nil || res.Content[0].MimeType != "image/jpeg" {
+		t.Fatalf("default screenshot changed: %+v %+v", fb.shotOpts, res)
+	}
+}
+
+func TestBrowserMoveTool(t *testing.T) {
+	fb := &fakeBrowserBackend{}
+	res := runBrowserTool(t, fb, "browser_move", `{"x":5,"y":6,"toX":50,"toY":60,"steps":8,"down":true,"button":"right"}`)
+	if res.IsError {
+		t.Fatalf("unexpected error: %+v", res)
+	}
+	o := fb.moveOpts
+	if o.X == nil || *o.X != 5 || o.ToY == nil || *o.ToY != 60 || o.Steps != 8 || !o.Down || o.Up || o.Button != "right" {
+		t.Fatalf("unexpected move options %+v", o)
+	}
+}
+
+func TestBrowserBatchLimitAndTimeout(t *testing.T) {
+	fb := &fakeBrowserBackend{}
+	steps := make([]string, maxBatchSteps)
+	for i := range steps {
+		steps[i] = `{"action":"wait","ms":1}`
+	}
+	res := runBrowserTool(t, fb, "browser_batch", `{"timeoutMs":90000,"steps":[`+strings.Join(steps, ",")+`]}`)
+	if res.IsError || fb.batchSteps != maxBatchSteps || fb.batchTimeout != 90000 {
+		t.Fatalf("batch of %d rejected or timeout lost: %+v", maxBatchSteps, res)
+	}
+	over := append(steps, `{"action":"wait","ms":1}`)
+	res = runBrowserTool(t, fb, "browser_batch", `{"steps":[`+strings.Join(over, ",")+`]}`)
+	if !res.IsError {
+		t.Fatal("expected error above step limit")
+	}
+}
+
+func TestBrowserEvalUntil(t *testing.T) {
+	fb := &fakeBrowserBackend{}
+	res := runBrowserTool(t, fb, "browser_eval", `{"expression":"window.ready","until":true,"timeoutMs":8000}`)
+	if res.IsError || !fb.evalOpts.Until || fb.evalOpts.TimeoutMs != 8000 {
+		t.Fatalf("unexpected eval options %+v %+v", fb.evalOpts, res)
+	}
+}
+
+func TestBrowserInitScriptTool(t *testing.T) {
+	fb := &fakeBrowserBackend{}
+	res := runBrowserTool(t, fb, "browser_init_script", `{"source":"window.h=1"}`)
+	if res.IsError || fb.initSource != "window.h=1" || !fb.initRunNow {
+		t.Fatalf("unexpected add: %+v", res)
+	}
+	if !strings.Contains(res.Content[0].Text, `"identifier":"9"`) {
+		t.Fatalf("identifier missing: %s", res.Content[0].Text)
+	}
+	runBrowserTool(t, fb, "browser_init_script", `{"source":"x","runNow":false}`)
+	if fb.initRunNow {
+		t.Fatal("runNow:false ignored")
+	}
+	res = runBrowserTool(t, fb, "browser_init_script", `{"remove":"9"}`)
+	if res.IsError || fb.removed != "9" {
+		t.Fatalf("unexpected remove: %+v", res)
+	}
+	res = runBrowserTool(t, fb, "browser_init_script", `{}`)
+	if !res.IsError {
+		t.Fatal("expected error without source or remove")
+	}
+}
+
+func TestBrowserToolsHaveAcceptedKeys(t *testing.T) {
+	for _, tool := range browserTools {
+		keys, ok := browserToolAcceptedKeys[tool.Name]
+		if !ok {
+			t.Fatalf("%s has no accepted keys entry", tool.Name)
+		}
+		set := map[string]bool{}
+		for _, k := range keys {
+			set[k] = true
+		}
+		for prop := range tool.InputSchema.Properties {
+			if !set[prop] {
+				t.Errorf("%s: schema property %q not in accepted keys", tool.Name, prop)
+			}
+		}
+	}
+}

@@ -65,6 +65,8 @@ export function BrowserReload(arg1:string):Promise<void>;
 
 export function BrowserSetBounds(arg1:string,arg2:number,arg3:number,arg4:number,arg5:number,arg6:boolean):Promise<void>;
 
+export function BrowserSetViewport(arg1:string,arg2:number,arg3:number,arg4:number,arg5:number,arg6:number,arg7:number,arg8:number,arg9:number,arg10:boolean):Promise<void>;
+
 export function BrowserStop(arg1:string):Promise<void>;
 
 export function CancelSecretRequest(arg1:string):Promise<void>;

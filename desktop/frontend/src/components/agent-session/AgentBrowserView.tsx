@@ -20,6 +20,7 @@ import { useWebBookmarks, getDomain, getFaviconUrl, rememberBrowserFavicon, type
 import { BookmarkModal } from './BookmarkModal';
 import { CdpBrowserAction, CdpBrowserSurface } from '../browser/CdpBrowserSurface';
 import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
+import { providerIcon } from '../orchestrator/providerIcons';
 
 export interface BrowserTabItem {
   id: string;
@@ -85,7 +86,10 @@ export interface AgentBrowserViewProps {
   targetUrlNonce?: number;
   projectName?: string;
   projectPath?: string;
+  agentDriver?: string;
 }
+
+const AGENT_ACTIVE_WINDOW_MS = 8000;
 
 export function smartNormalizeUrl(input: string, fallbackPort?: number): string {
   const trimmed = input.trim();
@@ -139,6 +143,33 @@ function makeTab(url: string, id?: string): BrowserTabItem {
     canGoForward: false,
     error: null,
   };
+}
+
+function describeAnnotations(ann: AnnotationState, width: number, height: number): string {
+  if (width < 1 || height < 1) return '';
+  const px = (v: number, size: number) => Math.round(v * size);
+  const parts: string[] = [];
+  for (const r of ann.rects) {
+    parts.push(
+      `box x=${px(r.x, width)} y=${px(r.y, height)} w=${px(r.w, width)} h=${px(r.h, height)}, center (${px(r.x + r.w / 2, width)}, ${px(r.y + r.h / 2, height)})`,
+    );
+  }
+  for (const t of ann.texts) {
+    if (!t.text.trim()) continue;
+    parts.push(`note "${t.text.trim()}" at (${px(t.x, width)}, ${px(t.y, height)})`);
+  }
+  for (const st of ann.strokes) {
+    if (st.points.length < 2) continue;
+    const xs = st.points.map((p) => p.x);
+    const ys = st.points.map((p) => p.y);
+    const first = st.points[0];
+    const last = st.points[st.points.length - 1];
+    parts.push(
+      `line from (${px(first.x, width)}, ${px(first.y, height)}) to (${px(last.x, width)}, ${px(last.y, height)}), bounds x=${px(Math.min(...xs), width)} y=${px(Math.min(...ys), height)} w=${px(Math.max(...xs) - Math.min(...xs), width)} h=${px(Math.max(...ys) - Math.min(...ys), height)}`,
+    );
+  }
+  if (parts.length === 0) return '';
+  return `Browser marks in page CSS px (viewport ${Math.round(width)}×${Math.round(height)}, same coordinates as browser_click): ${parts.join('; ')}`;
 }
 
 function drawAnnotationsToContext(
@@ -232,6 +263,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
   targetUrl,
   targetUrlNonce,
   projectName,
+  agentDriver,
 }) => {
   const {
     visibleBookmarks,
@@ -271,6 +303,40 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId],
   );
+
+  const [agentActiveTabs, setAgentActiveTabs] = useState<ReadonlySet<string>>(() => new Set());
+  const agentActiveTimersRef = useRef<Map<string, number>>(new Map());
+  const markAgentActive = useCallback((id: string) => {
+    setAgentActiveTabs((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    const timers = agentActiveTimersRef.current;
+    const existing = timers.get(id);
+    if (existing !== undefined) window.clearTimeout(existing);
+    timers.set(
+      id,
+      window.setTimeout(() => {
+        timers.delete(id);
+        setAgentActiveTabs((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }, AGENT_ACTIVE_WINDOW_MS),
+    );
+  }, []);
+  useEffect(() => {
+    const timers = agentActiveTimersRef.current;
+    return () => {
+      for (const t of timers.values()) window.clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
+  const agentLogo = agentDriver ? providerIcon(agentDriver.toLowerCase()) : undefined;
 
   const [inputUrl, setInputUrl] = useState<string>(() =>
     initialDefaultUrl === 'about:blank' ? '' : initialDefaultUrl,
@@ -735,8 +801,13 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
         });
       }
 
+      const frameRect = viewportFrameRef.current?.getBoundingClientRect();
+      const marks = hasAnnotations && frameRect ? describeAnnotations(annotations, frameRect.width, frameRect.height) : '';
       clearAnnotations();
       await onAttachImage?.(finalDataUrl, 'browser-capture.png');
+      if (marks) {
+        window.dispatchEvent(new CustomEvent('orchestrator:insert-composer-text', { detail: { text: marks } }));
+      }
     } finally {
       setIsCapturing(false);
     }
@@ -776,7 +847,15 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   title={tab.url === 'about:blank' ? 'New Tab' : `${tab.title} — ${tab.url}`}
                   className="flex items-center gap-1.5 pl-2.5 pr-1 py-1 text-[11.5px] font-medium min-w-0 flex-1 text-left cursor-pointer"
                 >
-                  {tab.loading ? (
+                  {agentLogo && agentActiveTabs.has(tab.id) ? (
+                    <img
+                      src={agentLogo}
+                      alt=""
+                      title="Agent is using this tab"
+                      draggable={false}
+                      className="w-3.5 h-3.5 object-contain shrink-0"
+                    />
+                  ) : tab.loading ? (
                     <span className="w-3 h-3 rounded-full border border-white/60 border-t-transparent animate-spin shrink-0" />
                   ) : tab.favicon && !tabBlank && !tabLocal ? (
                     <img
@@ -1169,6 +1248,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   });
                 }}
                 onError={(err) => updateTab(tab.id, { error: err })}
+                onAgentActivity={() => markAgentActive(tab.id)}
                 className={isTabActive ? 'w-full h-full' : 'hidden'}
               />
             );

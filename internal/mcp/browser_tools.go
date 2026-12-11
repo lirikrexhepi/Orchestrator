@@ -9,14 +9,39 @@ import (
 	"composer/internal/browser"
 )
 
-// BrowserScreenshotResult holds a captured JPEG screenshot plus tab metadata.
+// BrowserScreenshotResult holds a captured screenshot plus tab metadata.
 type BrowserScreenshotResult struct {
-	TabID      string `json:"tabId"`
-	URL        string `json:"url"`
-	Width      int    `json:"width"`
-	Height     int    `json:"height"`
-	Base64JPEG string `json:"-"`
+	TabID      string                  `json:"tabId"`
+	URL        string                  `json:"url"`
+	Width      int                     `json:"width"`
+	Height     int                     `json:"height"`
+	Clip       *browser.ScreenshotClip `json:"clip,omitempty"`
+	Scale      float64                 `json:"scale,omitempty"`
+	Base64Data string                  `json:"-"`
+	MimeType   string                  `json:"-"`
 }
+
+type BrowserScreenshotOptions struct {
+	Grid   bool
+	Clip   *browser.ScreenshotClip
+	Scale  float64
+	Format string
+}
+
+type BrowserEvalOptions struct {
+	TimeoutMs int
+	Until     bool
+}
+
+type BrowserMoveResult struct {
+	TabID  string                 `json:"tabId"`
+	X      float64                `json:"x"`
+	Y      float64                `json:"y"`
+	Held   string                 `json:"held,omitempty"`
+	Errors []browser.ConsoleEntry `json:"errors,omitempty"`
+}
+
+const maxBatchSteps = 100
 
 // BrowserPointResult reports the coordinates of a click/interaction.
 type BrowserPointResult struct {
@@ -38,17 +63,20 @@ type BrowserBackend interface {
 	BrowserOpen(ctx context.Context, threadID, url string, width, height int) (browser.SessionInfo, error)
 	BrowserListTabs(ctx context.Context, threadID string) ([]browser.SessionInfo, error)
 	BrowserNavigate(ctx context.Context, threadID, tabID, url string) (browser.SessionInfo, error)
-	BrowserScreenshot(ctx context.Context, threadID, tabID string, grid bool) (BrowserScreenshotResult, error)
+	BrowserScreenshot(ctx context.Context, threadID, tabID string, opts BrowserScreenshotOptions) (BrowserScreenshotResult, error)
 	BrowserSnapshot(ctx context.Context, threadID, tabID string) (browser.SnapshotResult, error)
 	BrowserClick(ctx context.Context, threadID, tabID string, opts browser.ClickOptions) (BrowserPointResult, error)
 	BrowserDrag(ctx context.Context, threadID, tabID string, opts browser.DragOptions) ([]browser.ConsoleEntry, error)
 	BrowserWheel(ctx context.Context, threadID, tabID string, x, y, deltaX, deltaY float64, modifiers []string) error
 	BrowserType(ctx context.Context, threadID, tabID, text, ref, selector string) ([]browser.ConsoleEntry, error)
 	BrowserPress(ctx context.Context, threadID, tabID, key string, modifiers []string) ([]browser.ConsoleEntry, error)
-	BrowserEval(ctx context.Context, threadID, tabID, expression string) (any, error)
+	BrowserEval(ctx context.Context, threadID, tabID, expression string, opts BrowserEvalOptions) (any, error)
 	BrowserConsole(ctx context.Context, threadID, tabID string, clear bool) ([]browser.ConsoleEntry, error)
 	BrowserResize(ctx context.Context, threadID, tabID string, width, height int) (browser.SessionInfo, error)
-	BrowserBatch(ctx context.Context, threadID, tabID string, steps []browser.BatchStep) (browser.BatchResult, []browser.ConsoleEntry, error)
+	BrowserBatch(ctx context.Context, threadID, tabID string, steps []browser.BatchStep, timeoutMs int) (browser.BatchResult, []browser.ConsoleEntry, error)
+	BrowserMove(ctx context.Context, threadID, tabID string, opts browser.MoveOptions) (BrowserMoveResult, error)
+	BrowserAddInitScript(ctx context.Context, threadID, tabID, source string, runNow bool) (string, error)
+	BrowserRemoveInitScript(ctx context.Context, threadID, tabID, identifier string) error
 }
 
 var browserTools = []Tool{
@@ -85,12 +113,18 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_screenshot",
-		Description: "Capture a visual screenshot of the current browser viewport and return it as an image. Set grid:true for a 100px coordinate ruler on canvas apps.",
+		Description: "Capture the viewport. grid:true adds a coordinate ruler. Zoom by passing a region x,y,width,height (CSS px) and optional scale (max 4). format png is lossless.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"grid":  {Type: "boolean"},
-				"tabId": {Type: "string"},
+				"grid":   {Type: "boolean"},
+				"x":      {Type: "number"},
+				"y":      {Type: "number"},
+				"width":  {Type: "number"},
+				"height": {Type: "number"},
+				"scale":  {Type: "number"},
+				"format": {Type: "string", Enum: []string{"jpeg", "png"}},
+				"tabId":  {Type: "string"},
 			},
 		},
 	},
@@ -145,6 +179,28 @@ var browserTools = []Tool{
 		},
 	},
 	{
+		Name:        "browser_move",
+		Description: "Move the real mouse without clicking (hover, sweeps). (x,y) hovers; toX/toY moves along a path from x,y or the last pointer. down presses at start, up releases at end, so a held drag can span calls.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"x":          {Type: "number"},
+				"y":          {Type: "number"},
+				"toX":        {Type: "number"},
+				"toY":        {Type: "number"},
+				"steps":      {Type: "integer"},
+				"durationMs": {Type: "integer"},
+				"button":     {Type: "string", Enum: []string{"left", "middle", "right"}},
+				"down":       {Type: "boolean"},
+				"up":         {Type: "boolean"},
+				"modifiers":  {Type: "array", Items: &PropertySchema{Type: "string", Enum: []string{"ctrl", "shift", "alt", "meta"}}},
+				"screenshot": {Type: "boolean"},
+				"grid":       {Type: "boolean"},
+				"tabId":      {Type: "string"},
+			},
+		},
+	},
+	{
 		Name:        "browser_wheel",
 		Description: "Scroll or zoom (mouse wheel) at viewport coordinates (x, y).",
 		InputSchema: ToolInputSchema{
@@ -191,11 +247,12 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_batch",
-		Description: "Execute a sequence of browser actions (click, drag, wheel, type, press, wait, eval, navigate, snapshot) in one fast call, stopping on error. Optionally capture a final snapshot and/or screenshot.",
+		Description: "Run up to 100 actions in one call, stopping on error: click, move, drag, wheel, type, press, wait (ms), waitFor (expression, ms), eval, navigate, snapshot. Optional final snapshot/screenshot.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
 				"steps":      {Type: "array", Items: &PropertySchema{Type: "object"}},
+				"timeoutMs":  {Type: "integer"},
 				"snapshot":   {Type: "boolean"},
 				"screenshot": {Type: "boolean"},
 				"grid":       {Type: "boolean"},
@@ -206,14 +263,29 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_eval",
-		Description: "Evaluate a JavaScript expression in the page and return the JSON result.",
+		Description: "Evaluate JavaScript in the page and return the JSON result. until:true polls until truthy.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
 				"expression": {Type: "string"},
+				"until":      {Type: "boolean"},
+				"timeoutMs":  {Type: "integer"},
 				"tabId":      {Type: "string"},
 			},
 			Required: []string{"expression"},
+		},
+	},
+	{
+		Name:        "browser_init_script",
+		Description: "Register JS that runs on every page load so helpers survive reloads; also runs now unless runNow:false. Returns an identifier for remove.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"source": {Type: "string"},
+				"runNow": {Type: "boolean"},
+				"remove": {Type: "string"},
+				"tabId":  {Type: "string"},
+			},
 		},
 	},
 	{
@@ -243,20 +315,22 @@ var browserTools = []Tool{
 }
 
 var browserToolAcceptedKeys = map[string][]string{
-	"browser_open":       {"height", "newTab", "url", "width"},
-	"browser_tabs":       {},
-	"browser_navigate":   {"tabId", "url"},
-	"browser_screenshot": {"grid", "tabId"},
-	"browser_snapshot":   {"tabId"},
-	"browser_click":      {"button", "clickCount", "grid", "modifiers", "ref", "screenshot", "selector", "tabId", "x", "y"},
-	"browser_drag":       {"button", "durationMs", "fromX", "fromY", "grid", "modifiers", "screenshot", "steps", "tabId", "toX", "toY"},
-	"browser_wheel":      {"deltaX", "deltaY", "modifiers", "tabId", "x", "y"},
-	"browser_type":       {"ref", "screenshot", "selector", "tabId", "text"},
-	"browser_press":      {"key", "modifiers", "screenshot", "tabId"},
-	"browser_batch":      {"grid", "screenshot", "snapshot", "steps", "tabId"},
-	"browser_eval":       {"expression", "tabId"},
-	"browser_console":    {"clear", "tabId"},
-	"browser_resize":     {"height", "tabId", "width"},
+	"browser_open":        {"height", "newTab", "url", "width"},
+	"browser_tabs":        {},
+	"browser_navigate":    {"tabId", "url"},
+	"browser_screenshot":  {"format", "grid", "height", "scale", "tabId", "width", "x", "y"},
+	"browser_snapshot":    {"tabId"},
+	"browser_click":       {"button", "clickCount", "grid", "modifiers", "ref", "screenshot", "selector", "tabId", "x", "y"},
+	"browser_drag":        {"button", "durationMs", "fromX", "fromY", "grid", "modifiers", "screenshot", "steps", "tabId", "toX", "toY"},
+	"browser_move":        {"button", "down", "durationMs", "grid", "modifiers", "screenshot", "steps", "tabId", "toX", "toY", "up", "x", "y"},
+	"browser_wheel":       {"deltaX", "deltaY", "modifiers", "tabId", "x", "y"},
+	"browser_type":        {"ref", "screenshot", "selector", "tabId", "text"},
+	"browser_press":       {"key", "modifiers", "screenshot", "tabId"},
+	"browser_batch":       {"grid", "screenshot", "snapshot", "steps", "tabId", "timeoutMs"},
+	"browser_eval":        {"expression", "tabId", "timeoutMs", "until"},
+	"browser_init_script": {"remove", "runNow", "source", "tabId"},
+	"browser_console":     {"clear", "tabId"},
+	"browser_resize":      {"height", "tabId", "width"},
 }
 
 func isBrowserTool(name string) bool {
@@ -329,13 +403,35 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 
 	case "browser_screenshot":
 		var args struct {
-			Grid  bool   `json:"grid"`
-			TabID string `json:"tabId"`
+			Grid   bool     `json:"grid"`
+			X      *float64 `json:"x"`
+			Y      *float64 `json:"y"`
+			Width  *float64 `json:"width"`
+			Height *float64 `json:"height"`
+			Scale  float64  `json:"scale"`
+			Format string   `json:"format"`
+			TabID  string   `json:"tabId"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
-			_ = json.Unmarshal(rawArgs, &args)
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
 		}
-		shot, err := bb.BrowserScreenshot(ctx, scope.ThreadID, args.TabID, args.Grid)
+		opts := BrowserScreenshotOptions{Grid: args.Grid, Scale: args.Scale, Format: args.Format}
+		if args.Width != nil || args.Height != nil || args.X != nil || args.Y != nil {
+			if args.Width == nil || args.Height == nil {
+				return toolError("a zoomed screenshot needs width and height (x and y default to 0)")
+			}
+			clip := browser.ScreenshotClip{Width: *args.Width, Height: *args.Height}
+			if args.X != nil {
+				clip.X = *args.X
+			}
+			if args.Y != nil {
+				clip.Y = *args.Y
+			}
+			opts.Clip = &clip
+		}
+		shot, err := bb.BrowserScreenshot(ctx, scope.ThreadID, args.TabID, opts)
 		if err != nil {
 			return toolError(err.Error())
 		}
@@ -344,8 +440,8 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			Content: []ContentItem{
 				{
 					Type:     "image",
-					Data:     shot.Base64JPEG,
-					MimeType: "image/jpeg",
+					Data:     shot.Base64Data,
+					MimeType: screenshotMime(shot),
 				},
 				{
 					Type: "text",
@@ -431,6 +527,44 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		}
 		return withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Screenshot, args.Grid, BrowserActionResult{OK: true, Errors: errs})
 
+	case "browser_move":
+		var args struct {
+			X          *float64 `json:"x"`
+			Y          *float64 `json:"y"`
+			ToX        *float64 `json:"toX"`
+			ToY        *float64 `json:"toY"`
+			Steps      int      `json:"steps"`
+			DurationMs int      `json:"durationMs"`
+			Button     string   `json:"button"`
+			Down       bool     `json:"down"`
+			Up         bool     `json:"up"`
+			Modifiers  []string `json:"modifiers"`
+			Screenshot bool     `json:"screenshot"`
+			Grid       bool     `json:"grid"`
+			TabID      string   `json:"tabId"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		res, err := bb.BrowserMove(ctx, scope.ThreadID, args.TabID, browser.MoveOptions{
+			X:          args.X,
+			Y:          args.Y,
+			ToX:        args.ToX,
+			ToY:        args.ToY,
+			Steps:      args.Steps,
+			DurationMs: args.DurationMs,
+			Button:     args.Button,
+			Down:       args.Down,
+			Up:         args.Up,
+			Modifiers:  args.Modifiers,
+		})
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return withOptionalScreenshot(ctx, bb, scope.ThreadID, res.TabID, args.Screenshot, args.Grid, res)
+
 	case "browser_wheel":
 		var args struct {
 			X         float64  `json:"x"`
@@ -484,6 +618,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 	case "browser_batch":
 		var args struct {
 			Steps      []browser.BatchStep `json:"steps"`
+			TimeoutMs  int                 `json:"timeoutMs"`
 			Snapshot   bool                `json:"snapshot"`
 			Screenshot bool                `json:"screenshot"`
 			Grid       bool                `json:"grid"`
@@ -495,10 +630,10 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if len(args.Steps) == 0 {
 			return toolError("steps must not be empty")
 		}
-		if len(args.Steps) > 25 {
-			return toolError("maximum 25 steps per batch")
+		if len(args.Steps) > maxBatchSteps {
+			return toolError(fmt.Sprintf("maximum %d steps per batch", maxBatchSteps))
 		}
-		res, errs, err := bb.BrowserBatch(ctx, scope.ThreadID, args.TabID, args.Steps)
+		res, errs, err := bb.BrowserBatch(ctx, scope.ThreadID, args.TabID, args.Steps, args.TimeoutMs)
 		if err != nil {
 			return toolError(err.Error())
 		}
@@ -516,16 +651,46 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 	case "browser_eval":
 		var args struct {
 			Expression string `json:"expression"`
+			Until      bool   `json:"until"`
+			TimeoutMs  int    `json:"timeoutMs"`
 			TabID      string `json:"tabId"`
 		}
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return toolError(fmt.Sprintf("invalid arguments: %v", err))
 		}
-		val, err := bb.BrowserEval(ctx, scope.ThreadID, args.TabID, args.Expression)
+		val, err := bb.BrowserEval(ctx, scope.ThreadID, args.TabID, args.Expression, BrowserEvalOptions{TimeoutMs: args.TimeoutMs, Until: args.Until})
 		if err != nil {
 			return toolError(err.Error())
 		}
 		return toolSuccess(map[string]any{"result": val})
+
+	case "browser_init_script":
+		var args struct {
+			Source string `json:"source"`
+			RunNow *bool  `json:"runNow"`
+			Remove string `json:"remove"`
+			TabID  string `json:"tabId"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		if strings.TrimSpace(args.Remove) != "" {
+			if err := bb.BrowserRemoveInitScript(ctx, scope.ThreadID, args.TabID, strings.TrimSpace(args.Remove)); err != nil {
+				return toolError(err.Error())
+			}
+			return toolSuccess(map[string]any{"ok": true, "removed": strings.TrimSpace(args.Remove)})
+		}
+		if strings.TrimSpace(args.Source) == "" {
+			return toolError("source is required (or remove:<identifier>)")
+		}
+		runNow := args.RunNow == nil || *args.RunNow
+		identifier, err := bb.BrowserAddInitScript(ctx, scope.ThreadID, args.TabID, args.Source, runNow)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(map[string]any{"ok": true, "identifier": identifier})
 
 	case "browser_console":
 		var args struct {
@@ -572,14 +737,21 @@ func withOptionalScreenshot(ctx context.Context, bb BrowserBackend, threadID, ta
 	if !wantShot {
 		return CallToolResult{Content: []ContentItem{{Type: "text", Text: string(b)}}}
 	}
-	shot, shotErr := bb.BrowserScreenshot(ctx, threadID, tabID, grid)
+	shot, shotErr := bb.BrowserScreenshot(ctx, threadID, tabID, BrowserScreenshotOptions{Grid: grid})
 	if shotErr != nil {
 		return CallToolResult{Content: []ContentItem{{Type: "text", Text: string(b)}}}
 	}
 	return CallToolResult{
 		Content: []ContentItem{
-			{Type: "image", Data: shot.Base64JPEG, MimeType: "image/jpeg"},
+			{Type: "image", Data: shot.Base64Data, MimeType: screenshotMime(shot)},
 			{Type: "text", Text: string(b)},
 		},
 	}
+}
+
+func screenshotMime(shot BrowserScreenshotResult) string {
+	if shot.MimeType != "" {
+		return shot.MimeType
+	}
+	return "image/jpeg"
 }

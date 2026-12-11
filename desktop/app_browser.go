@@ -70,6 +70,17 @@ func (a *App) BrowserSetBounds(id string, x, y, w, h int, visible bool) error {
 	return a.browsers.SetBounds(id, x, y, w, h, visible)
 }
 
+func (a *App) BrowserSetViewport(id string, x, y, w, h, clipX, clipY, clipW, clipH int, visible bool) error {
+	if a.browsers == nil {
+		return nil
+	}
+	return a.browsers.SetViewport(id, browser.NativeBounds{
+		X: x, Y: y, Width: w, Height: h,
+		ClipX: clipX, ClipY: clipY, ClipW: clipW, ClipH: clipH,
+		Visible: visible,
+	})
+}
+
 // BrowserHideAll hides any active native browser HWNDs so modal overlays stay unobscured.
 func (a *App) BrowserHideAll() error {
 	if a.browsers == nil {

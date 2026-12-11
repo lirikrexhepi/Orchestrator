@@ -8,19 +8,37 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"image/png"
+	"math"
 )
 
-// OverlayGrid draws a subtle 100px coordinate grid and axis labels onto a base64 JPEG
-// in memory so vision models can read exact (x, y) pixel coordinates on <canvas>
-// without mutating the live page DOM or the user's screencast.
 func OverlayGrid(b64JPEG string, cssWidth, cssHeight int) (string, error) {
-	raw, err := base64.StdEncoding.DecodeString(b64JPEG)
-	if err != nil {
-		return b64JPEG, err
+	return OverlayGridRegion(b64JPEG, "image/jpeg", 0, 0, float64(cssWidth), float64(cssHeight))
+}
+
+func gridStep(span float64) int {
+	for _, step := range []int{10, 25, 50, 100} {
+		if span/float64(step) <= 14 {
+			return step
+		}
 	}
-	src, err := jpeg.Decode(bytes.NewReader(raw))
+	return 100
+}
+
+func OverlayGridRegion(b64 string, mimeType string, originX, originY, cssWidth, cssHeight float64) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
-		return b64JPEG, err
+		return b64, err
+	}
+	isPNG := mimeType == "image/png"
+	var src image.Image
+	if isPNG {
+		src, err = png.Decode(bytes.NewReader(raw))
+	} else {
+		src, err = jpeg.Decode(bytes.NewReader(raw))
+	}
+	if err != nil {
+		return b64, err
 	}
 
 	bounds := src.Bounds()
@@ -30,13 +48,13 @@ func OverlayGrid(b64JPEG string, cssWidth, cssHeight int) (string, error) {
 	imgW := bounds.Dx()
 	imgH := bounds.Dy()
 	if cssWidth <= 0 {
-		cssWidth = imgW
+		cssWidth = float64(imgW)
 	}
 	if cssHeight <= 0 {
-		cssHeight = imgH
+		cssHeight = float64(imgH)
 	}
-	scaleX := float64(imgW) / float64(cssWidth)
-	scaleY := float64(imgH) / float64(cssHeight)
+	scaleX := float64(imgW) / cssWidth
+	scaleY := float64(imgH) / cssHeight
 
 	lineCol := color.RGBA{R: 59, G: 130, B: 246, A: 85}
 	majorCol := color.RGBA{R: 59, G: 130, B: 246, A: 145}
@@ -58,11 +76,15 @@ func OverlayGrid(b64JPEG string, cssWidth, cssHeight int) (string, error) {
 		})
 	}
 
-	// Draw vertical grid lines every 100 CSS px
-	for cx := 100; cx < cssWidth; cx += 100 {
-		px := int(float64(cx) * scaleX)
+	step := gridStep(math.Max(cssWidth, cssHeight))
+	first := func(origin float64) int {
+		return int(math.Floor(origin/float64(step)))*step + step
+	}
+
+	for cx := first(originX); float64(cx) < originX+cssWidth; cx += step {
+		px := int((float64(cx) - originX) * scaleX)
 		col := lineCol
-		if cx%200 == 0 {
+		if cx%(step*2) == 0 {
 			col = majorCol
 		}
 		for y := 0; y < imgH; y++ {
@@ -71,11 +93,10 @@ func OverlayGrid(b64JPEG string, cssWidth, cssHeight int) (string, error) {
 		drawLabel(dst, px+3, 4, fmt.Sprintf("%d", cx), badgeBg, badgeFg)
 	}
 
-	// Draw horizontal grid lines every 100 CSS px
-	for cy := 100; cy < cssHeight; cy += 100 {
-		py := int(float64(cy) * scaleY)
+	for cy := first(originY); float64(cy) < originY+cssHeight; cy += step {
+		py := int((float64(cy) - originY) * scaleY)
 		col := lineCol
-		if cy%200 == 0 {
+		if cy%(step*2) == 0 {
 			col = majorCol
 		}
 		for x := 0; x < imgW; x++ {
@@ -85,8 +106,13 @@ func OverlayGrid(b64JPEG string, cssWidth, cssHeight int) (string, error) {
 	}
 
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 82}); err != nil {
-		return b64JPEG, err
+	if isPNG {
+		err = png.Encode(&out, dst)
+	} else {
+		err = jpeg.Encode(&out, dst, &jpeg.Options{Quality: 82})
+	}
+	if err != nil {
+		return b64, err
 	}
 	return base64.StdEncoding.EncodeToString(out.Bytes()), nil
 }

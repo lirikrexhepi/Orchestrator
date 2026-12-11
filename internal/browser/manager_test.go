@@ -708,10 +708,11 @@ func (n *mockNativeTab) Back(_ context.Context) error          { n.backed++; ret
 func (n *mockNativeTab) Forward(_ context.Context) error       { n.fwd++; return nil }
 func (n *mockNativeTab) Reload(_ context.Context) error        { n.reloaded++; return nil }
 func (n *mockNativeTab) Stop(_ context.Context) error          { n.stopped++; return nil }
-func (n *mockNativeTab) SetBounds(_, _, _, _ int, visible bool) error {
-	n.lastVis = visible
+func (n *mockNativeTab) SetBounds(b NativeBounds) error {
+	n.lastVis = b.Visible
 	return nil
 }
+func (n *mockNativeTab) KeepAlive(_ time.Duration) {}
 func (n *mockNativeTab) OpenDevTools(_ context.Context) error { n.devtools++; return nil }
 func (n *mockNativeTab) EnsureResumed()                       {}
 func (n *mockNativeTab) Close() error                         { n.closed++; return nil }

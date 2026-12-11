@@ -7,6 +7,18 @@ import { useNativeBrowserSuppressed } from './nativeOverlay';
 
 interface NativeBrowserBindings {
   BrowserSetBounds?: (id: string, x: number, y: number, w: number, h: number, visible: boolean) => Promise<void>;
+  BrowserSetViewport?: (
+    id: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    clipX: number,
+    clipY: number,
+    clipW: number,
+    clipH: number,
+    visible: boolean,
+  ) => Promise<void>;
   BrowserNavigate?: (id: string, url: string) => Promise<void>;
   BrowserBack?: (id: string) => Promise<void>;
   BrowserForward?: (id: string) => Promise<void>;
@@ -19,8 +31,46 @@ function nativeApp(): NativeBrowserBindings | undefined {
   return (window as unknown as { go?: { main?: { App?: NativeBrowserBindings } } })?.go?.main?.App;
 }
 
+function isClippingOverflow(value: string): boolean {
+  return value !== 'visible' && value !== '';
+}
+
+function clippingAncestors(el: HTMLElement): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  let node = el.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const style = getComputedStyle(node);
+    if (isClippingOverflow(style.overflowX) || isClippingOverflow(style.overflowY) || style.clipPath !== 'none') {
+      out.push(node);
+    }
+    node = node.parentElement;
+  }
+  return out;
+}
+
+const OCCLUSION_SAMPLES: Array<[number, number]> = [
+  [0.5, 0.5],
+  [0.25, 0.25],
+  [0.75, 0.25],
+  [0.25, 0.75],
+  [0.75, 0.75],
+];
+
+function isOccluded(el: HTMLElement, left: number, top: number, right: number, bottom: number): boolean {
+  const w = right - left;
+  const h = bottom - top;
+  if (w < 8 || h < 8) return false;
+  for (const [fx, fy] of OCCLUSION_SAMPLES) {
+    const hit = document.elementFromPoint(left + w * fx, top + h * fy);
+    if (!hit) continue;
+    if (el.contains(hit) || hit.contains(el)) continue;
+    return true;
+  }
+  return false;
+}
+
 interface AgentActionPayload {
-  kind: 'move' | 'click' | 'drag_start' | 'drag_move' | 'drag_end' | 'wheel' | 'type' | 'key' | 'navigate' | 'screenshot';
+  kind: 'move' | 'click' | 'drag_start' | 'drag_move' | 'drag_end' | 'wheel' | 'type' | 'key' | 'navigate' | 'screenshot' | 'active';
   x?: number;
   y?: number;
   toX?: number;
@@ -43,6 +93,7 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   actionRef,
   onStateChange,
   onError,
+  onAgentActivity,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -55,6 +106,8 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   onStateChangeRef.current = onStateChange;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const onAgentActivityRef = useRef(onAgentActivity);
+  onAgentActivityRef.current = onAgentActivity;
   const onSelectElementRef = useRef(onSelectElement);
   onSelectElementRef.current = onSelectElement;
 
@@ -84,29 +137,90 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     }
   }, []);
 
+  const lastSentRef = useRef<string>('');
+  const clipAncestorsRef = useRef<{ list: HTMLElement[]; at: number }>({ list: [], at: 0 });
+  const occlusionRef = useRef<{ value: boolean; at: number }>({ value: false, at: 0 });
+
+  const sendViewport = useCallback((id: string, values: number[], visible: boolean) => {
+    const key = `${id}|${values.join(',')}|${visible ? 1 : 0}`;
+    if (key === lastSentRef.current) return;
+    lastSentRef.current = key;
+    const app = nativeApp();
+    const [x, y, w, h, cx, cy, cw, ch] = values;
+    if (app?.BrowserSetViewport) {
+      void app.BrowserSetViewport(id, x, y, w, h, cx, cy, cw, ch, visible).catch(() => {});
+    } else {
+      void app?.BrowserSetBounds?.(id, x, y, w, h, visible)?.catch(() => {});
+    }
+  }, []);
+
   const syncBounds = useCallback(() => {
     const id = sessionRef.current?.id;
     const el = containerRef.current;
     if (!id || !el) return;
 
+    const now = performance.now();
+    if (now - clipAncestorsRef.current.at > 1000) {
+      clipAncestorsRef.current = { list: clippingAncestors(el), at: now };
+    }
+
     const rect = el.getBoundingClientRect();
+    let left = Math.max(0, rect.left);
+    let top = Math.max(0, rect.top);
+    let right = Math.min(window.innerWidth, rect.right);
+    let bottom = Math.min(window.innerHeight, rect.bottom);
+    for (const ancestor of clipAncestorsRef.current.list) {
+      const a = ancestor.getBoundingClientRect();
+      left = Math.max(left, a.left);
+      top = Math.max(top, a.top);
+      right = Math.min(right, a.right);
+      bottom = Math.min(bottom, a.bottom);
+    }
+
+    const shown =
+      el.isConnected &&
+      (typeof el.checkVisibility === 'function'
+        ? el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+        : el.offsetParent !== null);
+
+    if (shown && now - occlusionRef.current.at > 120) {
+      occlusionRef.current = { value: isOccluded(el, left, top, right, bottom), at: now };
+    }
+
     const dpr = window.devicePixelRatio || 1;
     const x = Math.round(rect.left * dpr);
     const y = Math.round(rect.top * dpr);
     const w = Math.max(0, Math.round(rect.width * dpr));
     const h = Math.max(0, Math.round(rect.height * dpr));
+    const cx = Math.round(left * dpr);
+    const cy = Math.round(top * dpr);
+    const cw = Math.max(0, Math.round((right - left) * dpr));
+    const ch = Math.max(0, Math.round((bottom - top) * dpr));
 
     const visible =
+      shown &&
       !paused &&
       !wantsSnapshotOverlay &&
       !overlaySuppressed &&
       !errorMessage &&
+      !occlusionRef.current.value &&
       w >= 4 &&
       h >= 4 &&
-      el.offsetParent !== null;
+      cw >= 4 &&
+      ch >= 4;
 
-    void nativeApp()?.BrowserSetBounds?.(id, x, y, w, h, visible)?.catch(() => {});
-  }, [paused, wantsSnapshotOverlay, overlaySuppressed, errorMessage]);
+    sendViewport(id, [x, y, w, h, cx, cy, cw, ch], visible);
+  }, [paused, wantsSnapshotOverlay, overlaySuppressed, errorMessage, sendViewport]);
+
+  const hideNative = useCallback((id: string) => {
+    lastSentRef.current = '';
+    const app = nativeApp();
+    if (app?.BrowserSetViewport) {
+      void app.BrowserSetViewport(id, 0, 0, 1, 1, 0, 0, 0, 0, false).catch(() => {});
+    } else {
+      void app?.BrowserSetBounds?.(id, 0, 0, 1, 1, false)?.catch(() => {});
+    }
+  }, []);
 
   // Capture a crisp 1:1 frozen PNG whenever selectMode or annotation tools activate so
   // native HWND steps aside cleanly and element highlights/drawings render without occlusion.
@@ -126,25 +240,26 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     };
   }, [wantsSnapshotOverlay, sessionId, captureScreenshot, syncBounds]);
 
-  // Keep native child HWND geometry & visibility synced with DOM layout and modals.
+  const syncBoundsRef = useRef(syncBounds);
+  syncBoundsRef.current = syncBounds;
+
   useEffect(() => {
     syncBounds();
-    const el = containerRef.current;
-    if (!el) return;
-
-    const ro = new ResizeObserver(() => syncBounds());
-    ro.observe(el);
-    window.addEventListener('resize', syncBounds);
-    window.addEventListener('scroll', syncBounds, true);
-    const interval = window.setInterval(syncBounds, 250);
-
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', syncBounds);
-      window.removeEventListener('scroll', syncBounds, true);
-      window.clearInterval(interval);
-    };
   }, [syncBounds, sessionId]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    let frame = 0;
+    const tick = () => {
+      syncBoundsRef.current();
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      hideNative(sessionId);
+    };
+  }, [sessionId, hideNative]);
 
   const retry = useCallback(() => {
     setErrorMessage(null);
@@ -287,6 +402,8 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
                 canGoForward: Boolean(s.canGoForward),
               });
             } else if (payload.type === 'agent_action' && payload.action) {
+              onAgentActivityRef.current?.();
+              if ((payload.action as AgentActionPayload).kind === 'active') return;
               setAgentCursor(payload.action as AgentActionPayload);
               if (fadeTimerRef.current !== null) window.clearTimeout(fadeTimerRef.current);
               fadeTimerRef.current = window.setTimeout(() => setAgentCursor(null), 2200);

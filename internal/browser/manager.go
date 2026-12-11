@@ -185,6 +185,7 @@ type tab struct {
 	consoleCursor  int
 	subscribers    map[chan tabEvent]struct{}
 	native         nativeTabBackend
+	lastAgentPing  time.Time
 	mu             sync.RWMutex
 }
 
@@ -1190,22 +1191,50 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 
 // SetBounds positions and toggles visibility of a native child WebView tab.
 func (m *Manager) SetBounds(id string, x, y, width, height int, visible bool) error {
+	return m.SetViewport(id, fullClip(x, y, width, height, visible))
+}
+
+func (m *Manager) SetViewport(id string, b NativeBounds) error {
 	m.mu.Lock()
 	t, ok := m.tabs[id]
 	m.mu.Unlock()
 	if !ok || t == nil {
 		return ErrTabNotFound
 	}
-	if width > 0 && height > 0 {
+	if b.Width > 0 && b.Height > 0 {
 		t.mu.Lock()
-		t.width = clamp(width, 1, 7680)
-		t.height = clamp(height, 1, 4320)
+		t.width = clamp(b.Width, 1, 7680)
+		t.height = clamp(b.Height, 1, 4320)
 		t.mu.Unlock()
 	}
 	if t.native != nil {
-		return t.native.SetBounds(x, y, width, height, visible)
+		return t.native.SetBounds(b)
 	}
 	return nil
+}
+
+const agentKeepAlive = 90 * time.Second
+
+func (m *Manager) MarkAgentActivity(id string) {
+	m.mu.Lock()
+	t, ok := m.tabs[id]
+	m.mu.Unlock()
+	if !ok || t == nil {
+		return
+	}
+	if t.native != nil {
+		t.native.KeepAlive(agentKeepAlive)
+	}
+	now := time.Now()
+	t.mu.Lock()
+	recent := now.Sub(t.lastAgentPing) < time.Second
+	if !recent {
+		t.lastAgentPing = now
+	}
+	t.mu.Unlock()
+	if !recent {
+		m.broadcastAgentAction(t, AgentAction{Kind: "active"})
+	}
 }
 
 // HideAll hides any visible native WebView child HWNDs (e.g. when a modal overlay opens).

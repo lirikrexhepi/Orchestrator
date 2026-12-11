@@ -110,19 +110,39 @@ func (b *appMCPBackend) BrowserNavigate(ctx context.Context, threadID, tabID, ur
 	return browser.SessionInfo{ID: id, ThreadID: threadID, URL: url}, nil
 }
 
-func (b *appMCPBackend) BrowserScreenshot(ctx context.Context, threadID, tabID string, grid bool) (mcp.BrowserScreenshotResult, error) {
+func clampTimeout(ms, def, max int) time.Duration {
+	if ms <= 0 {
+		ms = def
+	}
+	if ms > max {
+		ms = max
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+func (b *appMCPBackend) BrowserScreenshot(ctx context.Context, threadID, tabID string, opts mcp.BrowserScreenshotOptions) (mcp.BrowserScreenshotResult, error) {
 	mgr, id, err := b.resolveTab(threadID, tabID)
 	if err != nil {
 		return mcp.BrowserScreenshotResult{}, err
 	}
 	shotCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	b64, w, h, err := mgr.CaptureScreenshotJPEG(shotCtx, id, 82)
+	shot, err := mgr.CaptureAgentScreenshot(shotCtx, id, browser.ScreenshotOptions{
+		Clip:    opts.Clip,
+		Scale:   opts.Scale,
+		Format:  opts.Format,
+		Quality: 82,
+	})
 	if err != nil {
 		return mcp.BrowserScreenshotResult{}, err
 	}
-	if grid && b64 != "" {
-		if gridded, gErr := browser.OverlayGrid(b64, w, h); gErr == nil {
+	b64, w, h, mime := shot.Data, shot.Width, shot.Height, shot.MimeType
+	if opts.Grid && b64 != "" {
+		ox, oy, cw, ch := 0.0, 0.0, float64(w), float64(h)
+		if shot.Clip != nil {
+			ox, oy, cw, ch = shot.Clip.X, shot.Clip.Y, shot.Clip.Width, shot.Clip.Height
+		}
+		if gridded, gErr := browser.OverlayGridRegion(b64, mime, ox, oy, cw, ch); gErr == nil {
 			b64 = gridded
 		}
 	}
@@ -135,7 +155,7 @@ func (b *appMCPBackend) BrowserScreenshot(ctx context.Context, threadID, tabID s
 			"url":      info.URL,
 			"width":    w,
 			"height":   h,
-			"dataUrl":  "data:image/jpeg;base64," + b64,
+			"dataUrl":  "data:" + mime + ";base64," + b64,
 			"at":       time.Now().UnixMilli(),
 		})
 	}
@@ -144,7 +164,10 @@ func (b *appMCPBackend) BrowserScreenshot(ctx context.Context, threadID, tabID s
 		URL:        info.URL,
 		Width:      w,
 		Height:     h,
-		Base64JPEG: b64,
+		Clip:       shot.Clip,
+		Scale:      shot.Scale,
+		Base64Data: b64,
+		MimeType:   mime,
 	}, nil
 }
 
@@ -191,6 +214,43 @@ func (b *appMCPBackend) BrowserDrag(ctx context.Context, threadID, tabID string,
 	return mgr.DrainNewErrors(id), nil
 }
 
+func (b *appMCPBackend) BrowserMove(ctx context.Context, threadID, tabID string, opts browser.MoveOptions) (mcp.BrowserMoveResult, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return mcp.BrowserMoveResult{}, err
+	}
+	moveCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if info, ok := mgr.GetTabInfo(id); ok {
+		b.emitBrowserTabOpened(threadID, info)
+	}
+	res, err := mgr.Move(moveCtx, id, opts)
+	if err != nil {
+		return mcp.BrowserMoveResult{}, err
+	}
+	return mcp.BrowserMoveResult{TabID: id, X: res.X, Y: res.Y, Held: res.Held, Errors: mgr.DrainNewErrors(id)}, nil
+}
+
+func (b *appMCPBackend) BrowserAddInitScript(ctx context.Context, threadID, tabID, source string, runNow bool) (string, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return "", err
+	}
+	scriptCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return mgr.AddInitScript(scriptCtx, id, source, runNow)
+}
+
+func (b *appMCPBackend) BrowserRemoveInitScript(ctx context.Context, threadID, tabID, identifier string) error {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return err
+	}
+	scriptCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return mgr.RemoveInitScript(scriptCtx, id, identifier)
+}
+
 func (b *appMCPBackend) BrowserWheel(ctx context.Context, threadID, tabID string, x, y, deltaX, deltaY float64, modifiers []string) error {
 	mgr, id, err := b.resolveTab(threadID, tabID)
 	if err != nil {
@@ -234,12 +294,12 @@ func (b *appMCPBackend) BrowserPress(ctx context.Context, threadID, tabID, key s
 	return mgr.DrainNewErrors(id), nil
 }
 
-func (b *appMCPBackend) BrowserBatch(ctx context.Context, threadID, tabID string, steps []browser.BatchStep) (browser.BatchResult, []browser.ConsoleEntry, error) {
+func (b *appMCPBackend) BrowserBatch(ctx context.Context, threadID, tabID string, steps []browser.BatchStep, timeoutMs int) (browser.BatchResult, []browser.ConsoleEntry, error) {
 	mgr, id, err := b.resolveTab(threadID, tabID)
 	if err != nil {
 		return browser.BatchResult{}, nil, err
 	}
-	batchCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	batchCtx, cancel := context.WithTimeout(ctx, clampTimeout(timeoutMs, 35000, 180000))
 	defer cancel()
 	if info, ok := mgr.GetTabInfo(id); ok {
 		b.emitBrowserTabOpened(threadID, info)
@@ -248,12 +308,18 @@ func (b *appMCPBackend) BrowserBatch(ctx context.Context, threadID, tabID string
 	return res, mgr.DrainNewErrors(id), nil
 }
 
-func (b *appMCPBackend) BrowserEval(ctx context.Context, threadID, tabID, expression string) (any, error) {
+func (b *appMCPBackend) BrowserEval(ctx context.Context, threadID, tabID, expression string, opts mcp.BrowserEvalOptions) (any, error) {
 	mgr, id, err := b.resolveTab(threadID, tabID)
 	if err != nil {
 		return nil, err
 	}
-	evalCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	if opts.Until {
+		wait := clampTimeout(opts.TimeoutMs, 5000, 120000)
+		evalCtx, cancel := context.WithTimeout(ctx, wait+5*time.Second)
+		defer cancel()
+		return mgr.WaitFor(evalCtx, id, expression, wait)
+	}
+	evalCtx, cancel := context.WithTimeout(ctx, clampTimeout(opts.TimeoutMs, 15000, 120000))
 	defer cancel()
 	return mgr.Evaluate(evalCtx, id, expression)
 }

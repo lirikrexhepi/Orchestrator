@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -113,6 +114,14 @@ func (m *Manager) ListTabs(threadID string) []SessionInfo {
 
 // ResolveTabID finds an existing tab matching tabID (if given) or the most recently created tab for threadID.
 func (m *Manager) ResolveTabID(threadID, tabID string) (string, error) {
+	id, err := m.resolveTabID(threadID, tabID)
+	if err == nil {
+		m.MarkAgentActivity(id)
+	}
+	return id, err
+}
+
+func (m *Manager) resolveTabID(threadID, tabID string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -535,6 +544,7 @@ func (m *Manager) Click(ctx context.Context, id string, opts ClickOptions) (floa
 			time.Sleep(35 * time.Millisecond)
 		}
 	}
+	storePointer(id, pointerState{x: x, y: y, known: true})
 	return x, y, nil
 }
 
@@ -655,6 +665,7 @@ func (m *Manager) Drag(ctx context.Context, id string, opts DragOptions) error {
 		Button: btn,
 		Label:  label,
 	})
+	storePointer(id, pointerState{x: opts.ToX, y: opts.ToY, known: true})
 	return m.DispatchMouse(ctx, id, MouseEvent{
 		Type:       "mouseReleased",
 		X:          opts.ToX,
@@ -680,6 +691,8 @@ func (m *Manager) Wheel(ctx context.Context, id string, x, y, deltaX, deltaY flo
 		Y:     y,
 		Label: fmt.Sprintf("Scroll (%.0f, %.0f)", deltaX, deltaY),
 	})
+	prev := loadPointer(id)
+	storePointer(id, pointerState{x: x, y: y, known: true, button: prev.button, mask: prev.mask})
 	return m.DispatchMouse(ctx, id, MouseEvent{
 		Type:      "mouseWheel",
 		X:         x,
@@ -688,6 +701,222 @@ func (m *Manager) Wheel(ctx context.Context, id string, x, y, deltaX, deltaY flo
 		DeltaY:    deltaY,
 		Modifiers: ParseModifiers(modifiers),
 	})
+}
+
+type pointerState struct {
+	x      float64
+	y      float64
+	known  bool
+	button string
+	mask   int
+}
+
+var pointerStates sync.Map
+
+func loadPointer(id string) pointerState {
+	if v, ok := pointerStates.Load(id); ok {
+		if st, ok := v.(pointerState); ok {
+			return st
+		}
+	}
+	return pointerState{}
+}
+
+func storePointer(id string, st pointerState) {
+	pointerStates.Store(id, st)
+}
+
+type MoveOptions struct {
+	X          *float64
+	Y          *float64
+	ToX        *float64
+	ToY        *float64
+	Steps      int
+	DurationMs int
+	Button     string
+	Down       bool
+	Up         bool
+	Modifiers  []string
+}
+
+type MoveResult struct {
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	Held string  `json:"held,omitempty"`
+}
+
+func lerpPoint(sx, sy, ex, ey, frac float64) (float64, float64) {
+	return sx + (ex-sx)*frac, sy + (ey-sy)*frac
+}
+
+func movePlan(opts MoveOptions, prev pointerState) (sx, sy, ex, ey float64, explicitStart bool, steps int, delay time.Duration, err error) {
+	switch {
+	case opts.ToX != nil && opts.ToY != nil:
+		ex, ey = *opts.ToX, *opts.ToY
+		if opts.X != nil && opts.Y != nil {
+			sx, sy = *opts.X, *opts.Y
+			explicitStart = true
+		} else if prev.known {
+			sx, sy = prev.x, prev.y
+		} else {
+			sx, sy = ex, ey
+			explicitStart = true
+		}
+	case opts.X != nil && opts.Y != nil:
+		ex, ey = *opts.X, *opts.Y
+		if prev.known {
+			sx, sy = prev.x, prev.y
+		} else {
+			sx, sy = ex, ey
+			explicitStart = true
+		}
+	default:
+		return 0, 0, 0, 0, false, 0, 0, fmt.Errorf("move requires (x, y) or (toX, toY)")
+	}
+
+	steps = opts.Steps
+	if steps <= 0 {
+		if opts.ToX != nil && opts.ToY != nil && (sx != ex || sy != ey) {
+			steps = 12
+		} else {
+			steps = 1
+		}
+	}
+	if steps > 240 {
+		steps = 240
+	}
+	durMs := opts.DurationMs
+	if durMs <= 0 {
+		durMs = 16 * (steps - 1)
+	}
+	if durMs > 10000 {
+		durMs = 10000
+	}
+	if steps > 1 {
+		delay = time.Duration(durMs/steps) * time.Millisecond
+	}
+	return sx, sy, ex, ey, explicitStart, steps, delay, nil
+}
+
+func (m *Manager) Move(ctx context.Context, id string, opts MoveOptions) (MoveResult, error) {
+	m.mu.Lock()
+	t, ok := m.tabs[id]
+	m.mu.Unlock()
+	if !ok || t == nil {
+		return MoveResult{}, ErrTabNotFound
+	}
+
+	prev := loadPointer(id)
+	sx, sy, ex, ey, explicitStart, steps, delay, err := movePlan(opts, prev)
+	if err != nil {
+		return MoveResult{}, err
+	}
+	mods := ParseModifiers(opts.Modifiers)
+
+	heldBtn, heldMask := prev.button, prev.mask
+	if strings.TrimSpace(opts.Button) != "" && !opts.Down {
+		heldBtn, heldMask = buttonBit(opts.Button)
+	}
+	pressBtn, pressMask := buttonBit(opts.Button)
+	if strings.TrimSpace(opts.Button) == "" && heldBtn != "" {
+		pressBtn, pressMask = heldBtn, heldMask
+	}
+
+	moveButton := func() string {
+		if heldBtn == "" {
+			return "none"
+		}
+		return heldBtn
+	}
+
+	label := fmt.Sprintf("Hover (%d, %d)", int(math.Round(ex)), int(math.Round(ey)))
+	if steps > 1 && (sx != ex || sy != ey) {
+		label = fmt.Sprintf("Move (%d,%d) → (%d,%d)", int(math.Round(sx)), int(math.Round(sy)), int(math.Round(ex)), int(math.Round(ey)))
+	}
+	if opts.Down || heldBtn != "" {
+		label = "Hold " + label
+	}
+
+	if explicitStart {
+		if err := m.DispatchMouse(ctx, id, MouseEvent{
+			Type:      "mouseMoved",
+			X:         sx,
+			Y:         sy,
+			Button:    moveButton(),
+			Buttons:   heldMask,
+			Modifiers: mods,
+		}); err != nil {
+			return MoveResult{}, err
+		}
+	}
+
+	if opts.Down {
+		if err := m.DispatchMouse(ctx, id, MouseEvent{
+			Type:       "mousePressed",
+			X:          sx,
+			Y:          sy,
+			Button:     pressBtn,
+			Buttons:    pressMask,
+			ClickCount: 1,
+			Modifiers:  mods,
+		}); err != nil {
+			return MoveResult{}, err
+		}
+		heldBtn, heldMask = pressBtn, pressMask
+	}
+
+	cx, cy := sx, sy
+	for i := 1; i <= steps; i++ {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			storePointer(id, pointerState{x: cx, y: cy, known: true, button: heldBtn, mask: heldMask})
+			return MoveResult{X: cx, Y: cy, Held: heldBtn}, ctxErr
+		}
+		cx, cy = lerpPoint(sx, sy, ex, ey, float64(i)/float64(steps))
+		if err := m.DispatchMouse(ctx, id, MouseEvent{
+			Type:      "mouseMoved",
+			X:         cx,
+			Y:         cy,
+			Button:    moveButton(),
+			Buttons:   heldMask,
+			Modifiers: mods,
+		}); err != nil {
+			return MoveResult{}, err
+		}
+		m.broadcastAgentAction(t, AgentAction{
+			Kind:   "move",
+			X:      cx,
+			Y:      cy,
+			ToX:    ex,
+			ToY:    ey,
+			Button: heldBtn,
+			Label:  label,
+		})
+		if delay > 0 && i < steps {
+			time.Sleep(delay)
+		}
+	}
+
+	if opts.Up {
+		releaseBtn := heldBtn
+		if releaseBtn == "" {
+			releaseBtn = pressBtn
+		}
+		if err := m.DispatchMouse(ctx, id, MouseEvent{
+			Type:       "mouseReleased",
+			X:          ex,
+			Y:          ey,
+			Button:     releaseBtn,
+			Buttons:    0,
+			ClickCount: 1,
+			Modifiers:  mods,
+		}); err != nil {
+			return MoveResult{}, err
+		}
+		heldBtn, heldMask = "", 0
+	}
+
+	storePointer(id, pointerState{x: ex, y: ey, known: true, button: heldBtn, mask: heldMask})
+	return MoveResult{X: ex, Y: ey, Held: heldBtn}, nil
 }
 
 // TypeText optionally clicks a target ref/selector, then inserts text.
@@ -822,33 +1051,218 @@ func (m *Manager) PressKey(ctx context.Context, id, key string, modifiers []stri
 
 // CaptureScreenshotJPEG captures a JPEG screenshot (smaller for MCP vision payloads) and returns base64 + dimensions.
 func (m *Manager) CaptureScreenshotJPEG(ctx context.Context, id string, quality int) (string, int, int, error) {
-	t, cdp, err := m.tabCaller(id)
+	res, err := m.CaptureAgentScreenshot(ctx, id, ScreenshotOptions{Format: "jpeg", Quality: quality})
 	if err != nil {
 		return "", 0, 0, err
 	}
+	return res.Data, res.Width, res.Height, nil
+}
 
+type ScreenshotClip struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+type ScreenshotOptions struct {
+	Clip    *ScreenshotClip
+	Scale   float64
+	Format  string
+	Quality int
+}
+
+type ScreenshotResult struct {
+	Data     string
+	MimeType string
+	Width    int
+	Height   int
+	Clip     *ScreenshotClip
+	Scale    float64
+}
+
+const maxScreenshotEdge = 2400.0
+
+func normalizeScreenshotFormat(format string) (string, string) {
+	if strings.EqualFold(strings.TrimSpace(format), "png") {
+		return "png", "image/png"
+	}
+	return "jpeg", "image/jpeg"
+}
+
+func clipScale(clip ScreenshotClip, requested, dpr float64) float64 {
+	if dpr <= 0 {
+		dpr = 1
+	}
+	edge := math.Max(clip.Width, clip.Height)
+	scale := requested
+	if scale <= 0 {
+		scale = 1000 / edge
+		if scale < 1 {
+			scale = 1
+		}
+		if scale > 4 {
+			scale = 4
+		}
+	}
+	if scale < 0.25 {
+		scale = 0.25
+	}
+	if scale > 4 {
+		scale = 4
+	}
+	if edge*scale*dpr > maxScreenshotEdge {
+		scale = maxScreenshotEdge / (edge * dpr)
+	}
+	return scale
+}
+
+func (m *Manager) CaptureAgentScreenshot(ctx context.Context, id string, opts ScreenshotOptions) (ScreenshotResult, error) {
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return ScreenshotResult{}, err
+	}
+	format, mime := normalizeScreenshotFormat(opts.Format)
+	quality := opts.Quality
 	if quality <= 0 || quality > 100 {
 		quality = 82
 	}
 
+	params := map[string]any{"format": format}
+	if format == "jpeg" {
+		params["quality"] = quality
+	}
+
+	t.mu.RLock()
+	w, h := t.width, t.height
+	t.mu.RUnlock()
+	out := ScreenshotResult{MimeType: mime, Width: w, Height: h}
+
+	label := "Captured screenshot"
+	if opts.Clip != nil {
+		clip := *opts.Clip
+		if clip.Width < 1 || clip.Height < 1 {
+			return ScreenshotResult{}, fmt.Errorf("clip width and height must be at least 1")
+		}
+		raw, evalErr := m.Evaluate(ctx, id, `[window.scrollX || 0, window.scrollY || 0, window.devicePixelRatio || 1]`)
+		if evalErr != nil {
+			return ScreenshotResult{}, evalErr
+		}
+		sx, sy, dpr := 0.0, 0.0, 1.0
+		if arr, ok := raw.([]any); ok && len(arr) == 3 {
+			sx, _ = arr[0].(float64)
+			sy, _ = arr[1].(float64)
+			dpr, _ = arr[2].(float64)
+		}
+		scale := clipScale(clip, opts.Scale, dpr)
+		params["clip"] = map[string]any{
+			"x":      clip.X + sx,
+			"y":      clip.Y + sy,
+			"width":  clip.Width,
+			"height": clip.Height,
+			"scale":  scale,
+		}
+		out.Clip = &clip
+		out.Scale = math.Round(scale*100) / 100
+		label = fmt.Sprintf("Zoomed screenshot %.1fx", out.Scale)
+	}
+
 	m.broadcastAgentAction(t, AgentAction{
 		Kind:  "screenshot",
-		Label: "Captured screenshot",
+		Label: label,
 	})
 
 	var res struct {
 		Data string `json:"data"`
 	}
-	if err := cdp.Call(ctx, t.sessionID, "Page.captureScreenshot", map[string]any{
-		"format":  "jpeg",
-		"quality": quality,
-	}, &res); err != nil {
-		return "", 0, 0, err
+	if err := cdp.Call(ctx, t.sessionID, "Page.captureScreenshot", params, &res); err != nil {
+		return ScreenshotResult{}, err
 	}
-	t.mu.RLock()
-	w, h := t.width, t.height
-	t.mu.RUnlock()
-	return res.Data, w, h, nil
+	out.Data = res.Data
+	return out, nil
+}
+
+func (m *Manager) AddInitScript(ctx context.Context, id, source string, runNow bool) (string, error) {
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(source) == "" {
+		return "", fmt.Errorf("source is required")
+	}
+	var res struct {
+		Identifier string `json:"identifier"`
+	}
+	if err := cdp.Call(ctx, t.sessionID, "Page.addScriptToEvaluateOnNewDocument", map[string]any{
+		"source": source,
+	}, &res); err != nil {
+		return "", err
+	}
+	if runNow {
+		if _, err := m.Evaluate(ctx, id, source); err != nil {
+			return res.Identifier, fmt.Errorf("registered as %s, but running it on the current page failed: %w", res.Identifier, err)
+		}
+	}
+	return res.Identifier, nil
+}
+
+func (m *Manager) RemoveInitScript(ctx context.Context, id, identifier string) error {
+	t, cdp, err := m.tabCaller(id)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(identifier) == "" {
+		return fmt.Errorf("identifier is required")
+	}
+	return cdp.Call(ctx, t.sessionID, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{
+		"identifier": identifier,
+	}, nil)
+}
+
+func isTruthy(v any) bool {
+	switch val := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return val
+	case float64:
+		return val != 0 && !math.IsNaN(val)
+	case string:
+		return val != ""
+	default:
+		return true
+	}
+}
+
+func (m *Manager) WaitFor(ctx context.Context, id, expression string, timeout time.Duration) (any, error) {
+	if strings.TrimSpace(expression) == "" {
+		return nil, fmt.Errorf("expression is required")
+	}
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	var last any
+	var lastErr error
+	for {
+		val, err := m.Evaluate(ctx, id, expression)
+		if err == nil && isTruthy(val) {
+			return val, nil
+		}
+		last, lastErr = val, err
+		if time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return last, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	if lastErr != nil {
+		return last, fmt.Errorf("condition not met within %dms: %v", timeout.Milliseconds(), lastErr)
+	}
+	return last, fmt.Errorf("condition not met within %dms (last value: %v)", timeout.Milliseconds(), last)
 }
 
 // InspectedElement describes a DOM element under a viewport coordinate for selection mode.
@@ -916,14 +1330,16 @@ func (m *Manager) InspectElementAt(ctx context.Context, id string, x, y float64)
 
 // BatchStep defines one action inside a browser_batch sequence.
 type BatchStep struct {
-	Action     string   `json:"action"`         // "click", "drag", "wheel", "type", "press", "wait", "eval", "navigate", "snapshot"
-	Type       string   `json:"type,omitempty"` // alias for action
+	Action     string   `json:"action"`
+	Type       string   `json:"type,omitempty"`
 	X          *float64 `json:"x,omitempty"`
 	Y          *float64 `json:"y,omitempty"`
 	FromX      float64  `json:"fromX,omitempty"`
 	FromY      float64  `json:"fromY,omitempty"`
-	ToX        float64  `json:"toX,omitempty"`
-	ToY        float64  `json:"toY,omitempty"`
+	ToX        *float64 `json:"toX,omitempty"`
+	ToY        *float64 `json:"toY,omitempty"`
+	Down       bool     `json:"down,omitempty"`
+	Up         bool     `json:"up,omitempty"`
 	DeltaX     float64  `json:"deltaX,omitempty"`
 	DeltaY     float64  `json:"deltaY,omitempty"`
 	Ref        string   `json:"ref,omitempty"`
@@ -975,16 +1391,49 @@ func (m *Manager) Batch(ctx context.Context, id string, steps []BatchStep) Batch
 				Modifiers:  st.Modifiers,
 			})
 		case "drag":
+			var tx, ty float64
+			if st.ToX != nil {
+				tx = *st.ToX
+			}
+			if st.ToY != nil {
+				ty = *st.ToY
+			}
 			stepErr = m.Drag(ctx, id, DragOptions{
 				FromX:      st.FromX,
 				FromY:      st.FromY,
-				ToX:        st.ToX,
-				ToY:        st.ToY,
+				ToX:        tx,
+				ToY:        ty,
 				Button:     st.Button,
 				Steps:      st.Steps,
 				DurationMs: st.DurationMs,
 				Modifiers:  st.Modifiers,
 			})
+		case "move", "hover":
+			_, stepErr = m.Move(ctx, id, MoveOptions{
+				X:          st.X,
+				Y:          st.Y,
+				ToX:        st.ToX,
+				ToY:        st.ToY,
+				Steps:      st.Steps,
+				DurationMs: st.DurationMs,
+				Button:     st.Button,
+				Down:       st.Down,
+				Up:         st.Up,
+				Modifiers:  st.Modifiers,
+			})
+		case "waitfor", "wait_for":
+			ms := st.Ms
+			if ms <= 0 {
+				ms = 5000
+			}
+			if ms > 60000 {
+				ms = 60000
+			}
+			var val any
+			val, stepErr = m.WaitFor(ctx, id, st.Expression, time.Duration(ms)*time.Millisecond)
+			if stepErr == nil {
+				res.LastEval = val
+			}
 		case "wheel":
 			var wx, wy float64
 			if st.X != nil {
@@ -1017,8 +1466,8 @@ func (m *Manager) Batch(ctx context.Context, id string, steps []BatchStep) Batch
 			if ms <= 0 {
 				ms = 250
 			}
-			if ms > 5000 {
-				ms = 5000
+			if ms > 30000 {
+				ms = 30000
 			}
 			select {
 			case <-ctx.Done():
