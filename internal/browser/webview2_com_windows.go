@@ -65,6 +65,7 @@ var (
 	wvGdi32                  = windows.NewLazySystemDLL("gdi32.dll")
 	procWvCreateRectRgn      = wvGdi32.NewProc("CreateRectRgn")
 	procWvCombineRgn         = wvGdi32.NewProc("CombineRgn")
+	procWvCreateRoundRectRgn = wvGdi32.NewProc("CreateRoundRectRgn")
 	procWvDeleteObject       = wvGdi32.NewProc("DeleteObject")
 	procWvGetWindowLongPtrW  = wvUser32.NewProc("GetWindowLongPtrW")
 	procWvSetWindowLongPtrW  = wvUser32.NewProc("SetWindowLongPtrW")
@@ -921,7 +922,13 @@ func applyHostRegion(hostHWND uintptr, hostRect wvRect, holes []NativeRect) {
 	for _, hole := range holes {
 		left := int32(hole.X) - hostRect.Left
 		top := int32(hole.Y) - hostRect.Top
-		hr, _, _ := procWvCreateRectRgn.Call(uintptr(left), uintptr(top), uintptr(left+int32(hole.W)), uintptr(top+int32(hole.H)))
+		var hr uintptr
+		if hole.R > 0 {
+			d := uintptr(2 * hole.R)
+			hr, _, _ = procWvCreateRoundRectRgn.Call(uintptr(left), uintptr(top), uintptr(left+int32(hole.W)+1), uintptr(top+int32(hole.H)+1), d, d)
+		} else {
+			hr, _, _ = procWvCreateRectRgn.Call(uintptr(left), uintptr(top), uintptr(left+int32(hole.W)), uintptr(top+int32(hole.H)))
+		}
 		if hr == 0 {
 			continue
 		}

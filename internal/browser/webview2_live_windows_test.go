@@ -143,7 +143,7 @@ func TestLiveWebView2Visibility(t *testing.T) {
 	}
 	report("visible, clipped to a quarter")
 
-	holes := []NativeRect{{X: 100, Y: 100, W: 200, H: 150}}
+	holes := []NativeRect{{X: 100, Y: 100, W: 200, H: 150, R: 12}, {X: 400, Y: 300, W: 120, H: 40}}
 	if err := mgr.SetViewport(id, NativeBounds{X: 20, Y: 20, Width: 800, Height: 600, ClipX: 20, ClipY: 20, ClipW: 800, ClipH: 600, Holes: holes, Visible: true}); err != nil {
 		t.Fatal(err)
 	}

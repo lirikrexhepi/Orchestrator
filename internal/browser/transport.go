@@ -10,6 +10,7 @@ type NativeRect struct {
 	Y int `json:"y"`
 	W int `json:"w"`
 	H int `json:"h"`
+	R int `json:"r"`
 }
 
 type NativeBounds struct {

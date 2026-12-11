@@ -203,6 +203,7 @@ export namespace browser {
 	    y: number;
 	    w: number;
 	    h: number;
+	    r: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new NativeRect(source);
@@ -214,6 +215,7 @@ export namespace browser {
 	        this.y = source["y"];
 	        this.w = source["w"];
 	        this.h = source["h"];
+	        this.r = source["r"];
 	    }
 	}
 	export class UserMark {

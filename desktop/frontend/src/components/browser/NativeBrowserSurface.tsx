@@ -4,6 +4,7 @@ import { browser } from '../../../wailsjs/go/models';
 import { CircleAlert, RefreshCw } from '../common/icons';
 import { syncUserMarks, type CdpBrowserAction, type CdpBrowserSurfaceProps } from './CdpBrowserSurface';
 import { useNativeBrowserSuppressed } from './nativeOverlay';
+import { EMPTY_OCCLUSION, scanOcclusion, type OcclusionResult } from './occlusion';
 
 interface NativeBrowserBindings {
   BrowserSetBounds?: (id: string, x: number, y: number, w: number, h: number, visible: boolean) => Promise<void>;
@@ -54,74 +55,7 @@ interface HoleRect {
   y: number;
   w: number;
   h: number;
-}
-
-interface OcclusionResult {
-  full: boolean;
-  holes: Array<{ left: number; top: number; right: number; bottom: number }>;
-}
-
-const OCCLUSION_STEP = 56;
-const HOLE_PADDING = 6;
-const EMPTY_OCCLUSION: OcclusionResult = { full: false, holes: [] };
-
-function intersectArea(r: DOMRect, left: number, top: number, right: number, bottom: number): number {
-  const w = Math.min(right, r.right) - Math.max(left, r.left);
-  const h = Math.min(bottom, r.bottom) - Math.max(top, r.top);
-  return w > 0 && h > 0 ? w * h : 0;
-}
-
-function scanOcclusion(el: HTMLElement, left: number, top: number, right: number, bottom: number): OcclusionResult {
-  const w = right - left;
-  const h = bottom - top;
-  if (w < 8 || h < 8) return EMPTY_OCCLUSION;
-  const area = w * h;
-  const cols = Math.min(32, Math.max(5, Math.round(w / OCCLUSION_STEP)));
-  const rows = Math.min(24, Math.max(4, Math.round(h / OCCLUSION_STEP)));
-  const seen = new Set<Element>();
-  const roots = new Set<Element>();
-  for (let row = 0; row <= rows; row++) {
-    for (let col = 0; col <= cols; col++) {
-      const px = Math.min(right - 1, Math.max(left + 1, left + (w * col) / cols));
-      const py = Math.min(bottom - 1, Math.max(top + 1, top + (h * row) / rows));
-      const hit = document.elementFromPoint(px, py);
-      if (!hit || seen.has(hit)) continue;
-      seen.add(hit);
-      if (el.contains(hit) || hit.contains(el) || hit.closest('[data-browser-underlay]')) continue;
-      let best: Element | null = null;
-      let bestArea = 0;
-      let node: Element | null = hit;
-      while (node && node !== document.body && node !== document.documentElement && !node.contains(el)) {
-        const r = node.getBoundingClientRect();
-        if (r.width * r.height >= area * 0.85) {
-          if (!best) return { full: true, holes: [] };
-          break;
-        }
-        const covered = intersectArea(r, left, top, right, bottom);
-        if (covered >= bestArea) {
-          best = node;
-          bestArea = covered;
-        }
-        node = node.parentElement;
-      }
-      if (best && bestArea > 0) roots.add(best);
-    }
-  }
-  if (roots.size === 0) return EMPTY_OCCLUSION;
-  const holes: OcclusionResult['holes'] = [];
-  let covered = 0;
-  for (const root of roots) {
-    const r = root.getBoundingClientRect();
-    const hl = Math.max(left, r.left - HOLE_PADDING);
-    const ht = Math.max(top, r.top - HOLE_PADDING);
-    const hr = Math.min(right, r.right + HOLE_PADDING);
-    const hb = Math.min(bottom, r.bottom + HOLE_PADDING);
-    if (hr - hl < 12 + HOLE_PADDING || hb - ht < 12 + HOLE_PADDING) continue;
-    holes.push({ left: hl, top: ht, right: hr, bottom: hb });
-    covered += (hr - hl) * (hb - ht);
-  }
-  if (covered >= area * 0.6) return { full: true, holes: [] };
-  return { full: false, holes };
+  r: number;
 }
 
 interface AgentActionPayload {
@@ -201,7 +135,7 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   const [stillDataUrl, setStillDataUrl] = useState<string | null>(null);
 
   const sendViewport = useCallback((id: string, values: number[], visible: boolean, holes: HoleRect[]) => {
-    const key = `${id}|${values.join(',')}|${visible ? 1 : 0}|${holes.map((r) => `${r.x},${r.y},${r.w},${r.h}`).join(';')}`;
+    const key = `${id}|${values.join(',')}|${visible ? 1 : 0}|${holes.map((r) => `${r.x},${r.y},${r.w},${r.h},${r.r}`).join(';')}`;
     if (key === lastSentRef.current) return;
     lastSentRef.current = key;
     const app = nativeApp();
@@ -246,7 +180,7 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     if (!shown) {
       occlusionRef.current = { value: EMPTY_OCCLUSION, at: 0 };
     } else if (now - occlusionRef.current.at > occlusionInterval) {
-      occlusionRef.current = { value: scanOcclusion(el, left, top, right, bottom), at: now };
+      occlusionRef.current = { value: scanOcclusion(el, { left, top, right, bottom }), at: now };
     }
     const occlusion = occlusionRef.current.value;
 
@@ -278,6 +212,7 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
           y: Math.floor(r.top * dpr),
           w: Math.ceil((r.right - r.left) * dpr),
           h: Math.ceil((r.bottom - r.top) * dpr),
+          r: Math.round(r.radius * dpr),
         }))
       : [];
 
