@@ -328,6 +328,7 @@ const snapshotJS = `(() => {
 			['window.__ORCHESTRATOR_BRIDGE__', window.__ORCHESTRATOR_BRIDGE__],
 			['window.__APP_BRIDGE__', window.__APP_BRIDGE__],
 			['window.planner.agent', window.planner && window.planner.agent],
+			['window.__orchestrator3d', window.__orchestrator3d && window.__orchestrator3d.ready && window.__orchestrator3d.ready() ? window.__orchestrator3d : null],
 		];
 		const out = {};
 		let count = 0;

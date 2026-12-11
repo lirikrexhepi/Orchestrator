@@ -18,7 +18,7 @@ import {
 } from '../common/icons';
 import { useWebBookmarks, getDomain, getFaviconUrl, rememberBrowserFavicon, type WebBookmark } from './useWebBookmarks';
 import { BookmarkModal } from './BookmarkModal';
-import { CdpBrowserAction, CdpBrowserSurface } from '../browser/CdpBrowserSurface';
+import { CdpBrowserAction, CdpBrowserSurface, type BrowserUserMark } from '../browser/CdpBrowserSurface';
 import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
 import { providerIcon } from '../orchestrator/providerIcons';
 
@@ -35,7 +35,7 @@ export interface BrowserTabItem {
 }
 
 export type ViewportPreset = 'responsive' | 1440 | 768 | 390;
-type AnnotationTool = 'interact' | 'select' | 'draw' | 'rect' | 'text';
+type AnnotationTool = 'interact' | 'select' | 'draw' | 'rect' | 'text' | 'pin';
 
 interface StrokeAnnotation {
   points: Array<{ x: number; y: number }>;
@@ -59,13 +59,19 @@ interface TextAnnotation {
   color: string;
 }
 
+interface PinAnnotation {
+  x: number;
+  y: number;
+}
+
 interface AnnotationState {
   strokes: StrokeAnnotation[];
   rects: RectAnnotation[];
   texts: TextAnnotation[];
+  pins: PinAnnotation[];
 }
 
-const EMPTY_ANNOTATIONS: AnnotationState = { strokes: [], rects: [], texts: [] };
+const EMPTY_ANNOTATIONS: AnnotationState = { strokes: [], rects: [], texts: [], pins: [] };
 const ANNOTATION_COLOR = '#f43f5e';
 
 export interface AgentBrowserViewProps {
@@ -149,6 +155,9 @@ function describeAnnotations(ann: AnnotationState, width: number, height: number
   if (width < 1 || height < 1) return '';
   const px = (v: number, size: number) => Math.round(v * size);
   const parts: string[] = [];
+  ann.pins.forEach((p, i) => {
+    parts.push(`pin ${i + 1} at (${px(p.x, width)}, ${px(p.y, height)})`);
+  });
   for (const r of ann.rects) {
     parts.push(
       `box x=${px(r.x, width)} y=${px(r.y, height)} w=${px(r.w, width)} h=${px(r.h, height)}, center (${px(r.x + r.w / 2, width)}, ${px(r.y + r.h / 2, height)})`,
@@ -170,6 +179,38 @@ function describeAnnotations(ann: AnnotationState, width: number, height: number
   }
   if (parts.length === 0) return '';
   return `Browser marks in page CSS px (viewport ${Math.round(width)}×${Math.round(height)}, same coordinates as browser_click): ${parts.join('; ')}`;
+}
+
+function annotationsToMarks(ann: AnnotationState, width: number, height: number): BrowserUserMark[] {
+  if (width < 1 || height < 1) return [];
+  const at = Date.now();
+  const marks: BrowserUserMark[] = [];
+  ann.pins.forEach((p, i) => {
+    marks.push({ kind: 'pin', x: p.x * width, y: p.y * height, w: 0, h: 0, label: `pin ${i + 1}`, index: i + 1, at });
+  });
+  ann.rects.forEach((r, i) => {
+    marks.push({ kind: 'box', x: r.x * width, y: r.y * height, w: r.w * width, h: r.h * height, label: `box ${i + 1}`, index: i + 1, at });
+  });
+  ann.texts.forEach((t, i) => {
+    if (!t.text.trim()) return;
+    marks.push({ kind: 'note', x: t.x * width, y: t.y * height, w: 0, h: 0, label: t.text.trim(), index: i + 1, at });
+  });
+  ann.strokes.forEach((st, i) => {
+    if (st.points.length < 2) return;
+    const first = st.points[0];
+    const last = st.points[st.points.length - 1];
+    marks.push({
+      kind: 'line',
+      x: first.x * width,
+      y: first.y * height,
+      w: (last.x - first.x) * width,
+      h: (last.y - first.y) * height,
+      label: `line ${i + 1}, points at its end`,
+      index: i + 1,
+      at,
+    });
+  });
+  return marks.map((m) => ({ ...m, x: Math.round(m.x), y: Math.round(m.y), w: Math.round(m.w), h: Math.round(m.h) }));
 }
 
 function drawAnnotationsToContext(
@@ -216,6 +257,26 @@ function drawAnnotationsToContext(
   if (draftStroke) drawStroke(draftStroke);
   for (const r of ann.rects) drawRect(r);
   if (draftRect) drawRect(draftRect);
+
+  ann.pins.forEach((p, i) => {
+    const cx = p.x * width;
+    const cy = p.y * height;
+    const radius = 9 * scale;
+    ctx.save();
+    ctx.fillStyle = ANNOTATION_COLOR;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5 * scale;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 ${Math.round(10 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), cx, cy + 0.5 * scale);
+    ctx.restore();
+  });
 
   for (const t of ann.texts) {
     if (!t.text.trim()) continue;
@@ -482,7 +543,8 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
   const hasAnnotations =
     annotations.strokes.length > 0 ||
     annotations.rects.length > 0 ||
-    annotations.texts.length > 0;
+    annotations.texts.length > 0 ||
+    annotations.pins.length > 0;
 
   const redrawAnnotations = useCallback(() => {
     const canvas = annotationCanvasRef.current;
@@ -524,6 +586,13 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
   useEffect(() => {
     redrawAnnotations();
   }, [redrawAnnotations]);
+
+  const [userMarks, setUserMarks] = useState<BrowserUserMark[]>([]);
+  useEffect(() => {
+    const frame = viewportFrameRef.current?.getBoundingClientRect();
+    const marks = frame ? annotationsToMarks(annotations, frame.width, frame.height) : [];
+    if (marks.length > 0) setUserMarks(marks);
+  }, [annotations]);
 
   const updateTab = useCallback((id: string, patch: Partial<BrowserTabItem>) => {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
@@ -681,6 +750,11 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
 
     if (tool === 'text') {
       setTextDraft({ x: pt.x, y: pt.y, value: '' });
+      return;
+    }
+
+    if (tool === 'pin') {
+      setAnnotations((prev) => ({ ...prev, pins: [...prev.pins, { x: pt.x, y: pt.y }] }));
       return;
     }
 
@@ -899,6 +973,22 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
 
         {/* Top-Right Browser Controls: Split with Chat, ... Overflow Menu, Close Browser */}
         <div className="flex items-center gap-1 shrink-0">
+          {!isBlank && (
+            <button
+              type="button"
+              onClick={() => setTool((t) => (t === 'interact' || t === 'select' ? 'pin' : 'interact'))}
+              title={tool === 'interact' || tool === 'select' ? 'Mark the page for the agent' : 'Back to the live page'}
+              aria-label="Mark the page"
+              className={`w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
+                tool !== 'interact' && tool !== 'select' ? 'text-white' : 'text-white/45 hover:text-white/80'
+              }`}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 14.5s4.5-4.1 4.5-7.6A4.5 4.5 0 0 0 3.5 6.9c0 3.5 4.5 7.6 4.5 7.6z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+                <circle cx="8" cy="6.9" r="1.6" fill="currentColor" />
+              </svg>
+            </button>
+          )}
           {onToggleSplit && (
             <button
               type="button"
@@ -1249,6 +1339,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                 }}
                 onError={(err) => updateTab(tab.id, { error: err })}
                 onAgentActivity={() => markAgentActive(tab.id)}
+                userMarks={isTabActive ? userMarks : undefined}
                 className={isTabActive ? 'w-full h-full' : 'hidden'}
               />
             );
@@ -1401,7 +1492,10 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
 
           {/* Floating Bottom Annotation & Selection Toolbar (compact icon-only pill) */}
           {!isBlank && !activeTab?.error && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[#16171a]/92 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)]">
+            <div
+              data-browser-underlay={tool === 'interact' ? '' : undefined}
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[#16171a]/92 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
+            >
               <button
                 type="button"
                 onClick={() => setTool((t) => (t === 'select' ? 'interact' : 'select'))}
@@ -1414,6 +1508,21 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M3 2l9.5 6.2-4.4 1.1-2.1 4.2L3 2z" />
                 </svg>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTool((t) => (t === 'pin' ? 'interact' : 'pin'))}
+                title="Drop a numbered pin"
+                aria-label="Drop a pin"
+                className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                  tool === 'pin' ? 'bg-white/15 text-white' : 'text-white/65 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 14.5s4.5-4.1 4.5-7.6A4.5 4.5 0 0 0 3.5 6.9c0 3.5 4.5 7.6 4.5 7.6z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+                <circle cx="8" cy="6.9" r="1.6" fill="currentColor" />
+              </svg>
               </button>
 
               <button
@@ -1468,7 +1577,10 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               {(hasAnnotations || tool !== 'interact') && (
                 <button
                   type="button"
-                  onClick={clearAnnotations}
+                  onClick={() => {
+                    clearAnnotations();
+                    setUserMarks([]);
+                  }}
                   title="Clear & return to interact"
                   aria-label="Clear annotations"
                   className="w-[28px] h-[28px] rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"

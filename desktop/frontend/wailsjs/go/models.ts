@@ -198,6 +198,50 @@ export namespace browser {
 	        this.height = source["height"];
 	    }
 	}
+	export class NativeRect {
+	    x: number;
+	    y: number;
+	    w: number;
+	    h: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new NativeRect(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.w = source["w"];
+	        this.h = source["h"];
+	    }
+	}
+	export class UserMark {
+	    kind: string;
+	    x: number;
+	    y: number;
+	    w?: number;
+	    h?: number;
+	    label?: string;
+	    index: number;
+	    at: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new UserMark(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.w = source["w"];
+	        this.h = source["h"];
+	        this.label = source["label"];
+	        this.index = source["index"];
+	        this.at = source["at"];
+	    }
+	}
 	export class SessionInfo {
 	    id: string;
 	    threadId: string;

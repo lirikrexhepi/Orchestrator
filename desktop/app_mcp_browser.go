@@ -125,26 +125,75 @@ func (b *appMCPBackend) BrowserScreenshot(ctx context.Context, threadID, tabID s
 	if err != nil {
 		return mcp.BrowserScreenshotResult{}, err
 	}
-	shotCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	shot, err := mgr.CaptureAgentScreenshot(shotCtx, id, browser.ScreenshotOptions{
-		Clip:    opts.Clip,
-		Scale:   opts.Scale,
-		Format:  opts.Format,
-		Quality: 82,
-	})
-	if err != nil {
-		return mcp.BrowserScreenshotResult{}, err
+	frames := opts.Frames
+	if frames < 2 {
+		frames = 1
 	}
-	b64, w, h, mime := shot.Data, shot.Width, shot.Height, shot.MimeType
-	if opts.Grid && b64 != "" {
-		ox, oy, cw, ch := 0.0, 0.0, float64(w), float64(h)
-		if shot.Clip != nil {
-			ox, oy, cw, ch = shot.Clip.X, shot.Clip.Y, shot.Clip.Width, shot.Clip.Height
+	if frames > 12 {
+		frames = 12
+	}
+	interval := time.Duration(opts.IntervalMs) * time.Millisecond
+	if opts.IntervalMs <= 0 {
+		interval = 150 * time.Millisecond
+	}
+	if interval > 2*time.Second {
+		interval = 2 * time.Second
+	}
+	shotCtx, cancel := context.WithTimeout(ctx, 15*time.Second+time.Duration(frames)*(interval+2*time.Second))
+	defer cancel()
+
+	var shot browser.ScreenshotResult
+	images := make([]string, 0, frames)
+	labels := make([]string, 0, frames)
+	start := time.Now()
+	for i := 0; i < frames; i++ {
+		if i > 0 {
+			wait := time.Until(start.Add(time.Duration(i) * interval))
+			if wait > 0 {
+				select {
+				case <-shotCtx.Done():
+					return mcp.BrowserScreenshotResult{}, shotCtx.Err()
+				case <-time.After(wait):
+				}
+			}
 		}
-		if gridded, gErr := browser.OverlayGridRegion(b64, mime, ox, oy, cw, ch); gErr == nil {
-			b64 = gridded
+		taken := time.Now()
+		next, err := mgr.CaptureAgentScreenshot(shotCtx, id, browser.ScreenshotOptions{
+			Clip:    opts.Clip,
+			Scale:   opts.Scale,
+			Format:  opts.Format,
+			Quality: 82,
+		})
+		if err != nil {
+			return mcp.BrowserScreenshotResult{}, err
 		}
+		shot = next
+		data := next.Data
+		ox, oy, cw, ch := 0.0, 0.0, float64(next.Width), float64(next.Height)
+		if next.Clip != nil {
+			ox, oy, cw, ch = next.Clip.X, next.Clip.Y, next.Clip.Width, next.Clip.Height
+		}
+		if opts.Grid && frames == 1 && data != "" {
+			if gridded, gErr := browser.OverlayGridRegion(data, next.MimeType, ox, oy, cw, ch); gErr == nil {
+				data = gridded
+			}
+		}
+		if len(opts.Marks) > 0 && data != "" {
+			if marked, mErr := browser.DrawAimMarks(data, next.MimeType, ox, oy, cw, ch, opts.Marks); mErr == nil {
+				data = marked
+			}
+		}
+		images = append(images, data)
+		labels = append(labels, fmt.Sprintf("%d %dms", i+1, taken.Sub(start).Milliseconds()))
+	}
+
+	b64, w, h, mime := images[0], shot.Width, shot.Height, shot.MimeType
+	if frames > 1 {
+		sheet, _, _, sErr := browser.ContactSheet(images, mime, labels)
+		if sErr != nil {
+			return mcp.BrowserScreenshotResult{}, sErr
+		}
+		b64 = sheet
 	}
 	info, _ := mgr.GetTabInfo(id)
 	b.emitBrowserTabOpened(threadID, info)
@@ -159,16 +208,21 @@ func (b *appMCPBackend) BrowserScreenshot(ctx context.Context, threadID, tabID s
 			"at":       time.Now().UnixMilli(),
 		})
 	}
-	return mcp.BrowserScreenshotResult{
+	result := mcp.BrowserScreenshotResult{
 		TabID:      id,
 		URL:        info.URL,
 		Width:      w,
 		Height:     h,
 		Clip:       shot.Clip,
 		Scale:      shot.Scale,
+		UserMarks:  len(mgr.UserMarks(id)),
 		Base64Data: b64,
 		MimeType:   mime,
-	}, nil
+	}
+	if frames > 1 {
+		result.Frames = frames
+	}
+	return result, nil
 }
 
 func (b *appMCPBackend) BrowserSnapshot(ctx context.Context, threadID, tabID string) (browser.SnapshotResult, error) {
@@ -344,4 +398,21 @@ func (b *appMCPBackend) BrowserResize(ctx context.Context, threadID, tabID strin
 	}
 	info, _ := mgr.GetTabInfo(id)
 	return info, nil
+}
+
+func (b *appMCPBackend) BrowserMarks(ctx context.Context, threadID, tabID string, clear bool) ([]browser.MarkTarget, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return nil, err
+	}
+	inspectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	marks, err := mgr.InspectUserMarks(inspectCtx, id)
+	if err != nil {
+		return nil, err
+	}
+	if clear {
+		mgr.ClearUserMarks(id)
+	}
+	return marks, nil
 }

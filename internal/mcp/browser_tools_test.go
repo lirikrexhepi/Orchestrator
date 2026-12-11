@@ -19,6 +19,7 @@ type fakeBrowserBackend struct {
 	initSource   string
 	initRunNow   bool
 	removed      string
+	marksClear   bool
 }
 
 func (f *fakeBrowserBackend) BrowserOpen(context.Context, string, string, int, int) (browser.SessionInfo, error) {
@@ -83,6 +84,11 @@ func (f *fakeBrowserBackend) BrowserAddInitScript(_ context.Context, _, _, sourc
 func (f *fakeBrowserBackend) BrowserRemoveInitScript(_ context.Context, _, _, identifier string) error {
 	f.removed = identifier
 	return nil
+}
+
+func (f *fakeBrowserBackend) BrowserMarks(_ context.Context, _, _ string, clear bool) ([]browser.MarkTarget, error) {
+	f.marksClear = clear
+	return []browser.MarkTarget{{UserMark: browser.UserMark{Kind: "pin", X: 10, Y: 20, Index: 1}, TargetX: 10, TargetY: 20}}, nil
 }
 
 func runBrowserTool(t *testing.T, fb *fakeBrowserBackend, name, args string) CallToolResult {
@@ -192,5 +198,38 @@ func TestBrowserToolsHaveAcceptedKeys(t *testing.T) {
 				t.Errorf("%s: schema property %q not in accepted keys", tool.Name, prop)
 			}
 		}
+	}
+}
+
+func TestBrowserScreenshotMarksAndFrames(t *testing.T) {
+	fb := &fakeBrowserBackend{}
+	res := runBrowserTool(t, fb, "browser_screenshot", `{"marks":[{"x":12,"y":34,"label":"stair"}],"frames":4,"intervalMs":200}`)
+	if res.IsError {
+		t.Fatalf("unexpected error: %+v", res)
+	}
+	if len(fb.shotOpts.Marks) != 1 || fb.shotOpts.Marks[0].X != 12 || fb.shotOpts.Marks[0].Label != "stair" {
+		t.Fatalf("marks not forwarded: %+v", fb.shotOpts.Marks)
+	}
+	if fb.shotOpts.Frames != 4 || fb.shotOpts.IntervalMs != 200 {
+		t.Fatalf("frames not forwarded: %+v", fb.shotOpts)
+	}
+	for _, bad := range []string{`{"frames":1}`, `{"frames":13}`, `{"intervalMs":5000}`} {
+		if r := runBrowserTool(t, fb, "browser_screenshot", bad); !r.IsError {
+			t.Fatalf("expected error for %s", bad)
+		}
+	}
+}
+
+func TestBrowserMarksTool(t *testing.T) {
+	fb := &fakeBrowserBackend{}
+	res := runBrowserTool(t, fb, "browser_marks", `{"clear":true}`)
+	if res.IsError {
+		t.Fatalf("unexpected error: %+v", res)
+	}
+	if !fb.marksClear {
+		t.Fatal("clear not forwarded")
+	}
+	if !strings.Contains(res.Content[0].Text, `"targetX":10`) || !strings.Contains(res.Content[0].Text, `"count":1`) {
+		t.Fatalf("unexpected marks payload: %s", res.Content[0].Text)
 	}
 }

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserClose, BrowserEndpoint, BrowserInspectAt, BrowserOpen } from '../../../wailsjs/go/main/App';
 import { browser } from '../../../wailsjs/go/models';
 import { CircleAlert, RefreshCw } from '../common/icons';
-import type { CdpBrowserAction, CdpBrowserSurfaceProps } from './CdpBrowserSurface';
+import { syncUserMarks, type CdpBrowserAction, type CdpBrowserSurfaceProps } from './CdpBrowserSurface';
 import { useNativeBrowserSuppressed } from './nativeOverlay';
 
 interface NativeBrowserBindings {
@@ -18,6 +18,7 @@ interface NativeBrowserBindings {
     clipW: number,
     clipH: number,
     visible: boolean,
+    holes: HoleRect[],
   ) => Promise<void>;
   BrowserNavigate?: (id: string, url: string) => Promise<void>;
   BrowserBack?: (id: string) => Promise<void>;
@@ -48,25 +49,79 @@ function clippingAncestors(el: HTMLElement): HTMLElement[] {
   return out;
 }
 
-const OCCLUSION_SAMPLES: Array<[number, number]> = [
-  [0.5, 0.5],
-  [0.25, 0.25],
-  [0.75, 0.25],
-  [0.25, 0.75],
-  [0.75, 0.75],
-];
+interface HoleRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
-function isOccluded(el: HTMLElement, left: number, top: number, right: number, bottom: number): boolean {
+interface OcclusionResult {
+  full: boolean;
+  holes: Array<{ left: number; top: number; right: number; bottom: number }>;
+}
+
+const OCCLUSION_STEP = 56;
+const HOLE_PADDING = 6;
+const EMPTY_OCCLUSION: OcclusionResult = { full: false, holes: [] };
+
+function intersectArea(r: DOMRect, left: number, top: number, right: number, bottom: number): number {
+  const w = Math.min(right, r.right) - Math.max(left, r.left);
+  const h = Math.min(bottom, r.bottom) - Math.max(top, r.top);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+function scanOcclusion(el: HTMLElement, left: number, top: number, right: number, bottom: number): OcclusionResult {
   const w = right - left;
   const h = bottom - top;
-  if (w < 8 || h < 8) return false;
-  for (const [fx, fy] of OCCLUSION_SAMPLES) {
-    const hit = document.elementFromPoint(left + w * fx, top + h * fy);
-    if (!hit) continue;
-    if (el.contains(hit) || hit.contains(el)) continue;
-    return true;
+  if (w < 8 || h < 8) return EMPTY_OCCLUSION;
+  const area = w * h;
+  const cols = Math.min(32, Math.max(5, Math.round(w / OCCLUSION_STEP)));
+  const rows = Math.min(24, Math.max(4, Math.round(h / OCCLUSION_STEP)));
+  const seen = new Set<Element>();
+  const roots = new Set<Element>();
+  for (let row = 0; row <= rows; row++) {
+    for (let col = 0; col <= cols; col++) {
+      const px = Math.min(right - 1, Math.max(left + 1, left + (w * col) / cols));
+      const py = Math.min(bottom - 1, Math.max(top + 1, top + (h * row) / rows));
+      const hit = document.elementFromPoint(px, py);
+      if (!hit || seen.has(hit)) continue;
+      seen.add(hit);
+      if (el.contains(hit) || hit.contains(el) || hit.closest('[data-browser-underlay]')) continue;
+      let best: Element | null = null;
+      let bestArea = 0;
+      let node: Element | null = hit;
+      while (node && node !== document.body && node !== document.documentElement && !node.contains(el)) {
+        const r = node.getBoundingClientRect();
+        if (r.width * r.height >= area * 0.85) {
+          if (!best) return { full: true, holes: [] };
+          break;
+        }
+        const covered = intersectArea(r, left, top, right, bottom);
+        if (covered >= bestArea) {
+          best = node;
+          bestArea = covered;
+        }
+        node = node.parentElement;
+      }
+      if (best && bestArea > 0) roots.add(best);
+    }
   }
-  return false;
+  if (roots.size === 0) return EMPTY_OCCLUSION;
+  const holes: OcclusionResult['holes'] = [];
+  let covered = 0;
+  for (const root of roots) {
+    const r = root.getBoundingClientRect();
+    const hl = Math.max(left, r.left - HOLE_PADDING);
+    const ht = Math.max(top, r.top - HOLE_PADDING);
+    const hr = Math.min(right, r.right + HOLE_PADDING);
+    const hb = Math.min(bottom, r.bottom + HOLE_PADDING);
+    if (hr - hl < 12 + HOLE_PADDING || hb - ht < 12 + HOLE_PADDING) continue;
+    holes.push({ left: hl, top: ht, right: hr, bottom: hb });
+    covered += (hr - hl) * (hb - ht);
+  }
+  if (covered >= area * 0.6) return { full: true, holes: [] };
+  return { full: false, holes };
 }
 
 interface AgentActionPayload {
@@ -94,6 +149,7 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   onStateChange,
   onError,
   onAgentActivity,
+  userMarks,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -139,16 +195,19 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
 
   const lastSentRef = useRef<string>('');
   const clipAncestorsRef = useRef<{ list: HTMLElement[]; at: number }>({ list: [], at: 0 });
-  const occlusionRef = useRef<{ value: boolean; at: number }>({ value: false, at: 0 });
+  const occlusionRef = useRef<{ value: OcclusionResult; at: number }>({ value: EMPTY_OCCLUSION, at: 0 });
+  const coverStateRef = useRef<'clear' | 'covered'>('clear');
+  const stillTimerRef = useRef<number | null>(null);
+  const [stillDataUrl, setStillDataUrl] = useState<string | null>(null);
 
-  const sendViewport = useCallback((id: string, values: number[], visible: boolean) => {
-    const key = `${id}|${values.join(',')}|${visible ? 1 : 0}`;
+  const sendViewport = useCallback((id: string, values: number[], visible: boolean, holes: HoleRect[]) => {
+    const key = `${id}|${values.join(',')}|${visible ? 1 : 0}|${holes.map((r) => `${r.x},${r.y},${r.w},${r.h}`).join(';')}`;
     if (key === lastSentRef.current) return;
     lastSentRef.current = key;
     const app = nativeApp();
     const [x, y, w, h, cx, cy, cw, ch] = values;
     if (app?.BrowserSetViewport) {
-      void app.BrowserSetViewport(id, x, y, w, h, cx, cy, cw, ch, visible).catch(() => {});
+      void app.BrowserSetViewport(id, x, y, w, h, cx, cy, cw, ch, visible, holes).catch(() => {});
     } else {
       void app?.BrowserSetBounds?.(id, x, y, w, h, visible)?.catch(() => {});
     }
@@ -183,9 +242,13 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
         ? el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
         : el.offsetParent !== null);
 
-    if (shown && now - occlusionRef.current.at > 120) {
-      occlusionRef.current = { value: isOccluded(el, left, top, right, bottom), at: now };
+    const occlusionInterval = occlusionRef.current.value.holes.length > 0 ? 32 : 120;
+    if (!shown) {
+      occlusionRef.current = { value: EMPTY_OCCLUSION, at: 0 };
+    } else if (now - occlusionRef.current.at > occlusionInterval) {
+      occlusionRef.current = { value: scanOcclusion(el, left, top, right, bottom), at: now };
     }
+    const occlusion = occlusionRef.current.value;
 
     const dpr = window.devicePixelRatio || 1;
     const x = Math.round(rect.left * dpr);
@@ -203,20 +266,46 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
       !wantsSnapshotOverlay &&
       !overlaySuppressed &&
       !errorMessage &&
-      !occlusionRef.current.value &&
+      !occlusion.full &&
       w >= 4 &&
       h >= 4 &&
       cw >= 4 &&
       ch >= 4;
 
-    sendViewport(id, [x, y, w, h, cx, cy, cw, ch], visible);
-  }, [paused, wantsSnapshotOverlay, overlaySuppressed, errorMessage, sendViewport]);
+    const holes: HoleRect[] = visible
+      ? occlusion.holes.map((r) => ({
+          x: Math.floor(r.left * dpr),
+          y: Math.floor(r.top * dpr),
+          w: Math.ceil((r.right - r.left) * dpr),
+          h: Math.ceil((r.bottom - r.top) * dpr),
+        }))
+      : [];
+
+    const covered = shown && !paused && !errorMessage && (overlaySuppressed || occlusion.full || holes.length > 0);
+    const nextCover = covered ? 'covered' : 'clear';
+    if (nextCover !== coverStateRef.current) {
+      coverStateRef.current = nextCover;
+      if (stillTimerRef.current !== null) {
+        window.clearTimeout(stillTimerRef.current);
+        stillTimerRef.current = null;
+      }
+      if (covered) {
+        void captureScreenshot().then((url) => {
+          if (url && coverStateRef.current === 'covered') setStillDataUrl(url);
+        });
+      } else {
+        stillTimerRef.current = window.setTimeout(() => setStillDataUrl(null), 250);
+      }
+    }
+
+    sendViewport(id, [x, y, w, h, cx, cy, cw, ch], visible, holes);
+  }, [paused, wantsSnapshotOverlay, overlaySuppressed, errorMessage, sendViewport, captureScreenshot]);
 
   const hideNative = useCallback((id: string) => {
     lastSentRef.current = '';
     const app = nativeApp();
     if (app?.BrowserSetViewport) {
-      void app.BrowserSetViewport(id, 0, 0, 1, 1, 0, 0, 0, 0, false).catch(() => {});
+      void app.BrowserSetViewport(id, 0, 0, 1, 1, 0, 0, 0, 0, false, []).catch(() => {});
     } else {
       void app?.BrowserSetBounds?.(id, 0, 0, 1, 1, false)?.catch(() => {});
     }
@@ -240,6 +329,10 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     };
   }, [wantsSnapshotOverlay, sessionId, captureScreenshot, syncBounds]);
 
+  useEffect(() => {
+    syncUserMarks(sessionId, userMarks);
+  }, [sessionId, userMarks]);
+
   const syncBoundsRef = useRef(syncBounds);
   syncBoundsRef.current = syncBounds;
 
@@ -257,6 +350,8 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     frame = window.requestAnimationFrame(tick);
     return () => {
       window.cancelAnimationFrame(frame);
+      if (stillTimerRef.current !== null) window.clearTimeout(stillTimerRef.current);
+      coverStateRef.current = 'clear';
       hideNative(sessionId);
     };
   }, [sessionId, hideNative]);
@@ -487,6 +582,15 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
         selectMode ? 'cursor-crosshair' : ''
       } ${className}`}
     >
+      {!wantsSnapshotOverlay && stillDataUrl && (
+        <img
+          src={stillDataUrl}
+          alt=""
+          draggable={false}
+          className="absolute inset-0 w-full h-full object-fill select-none pointer-events-none"
+        />
+      )}
+
       {wantsSnapshotOverlay && snapshotDataUrl && (
         <img
           src={snapshotDataUrl}

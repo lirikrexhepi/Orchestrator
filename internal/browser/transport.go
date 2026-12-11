@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+type NativeRect struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+	W int `json:"w"`
+	H int `json:"h"`
+}
+
 type NativeBounds struct {
 	X       int
 	Y       int
@@ -14,6 +21,7 @@ type NativeBounds struct {
 	ClipY   int
 	ClipW   int
 	ClipH   int
+	Holes   []NativeRect
 	Visible bool
 }
 

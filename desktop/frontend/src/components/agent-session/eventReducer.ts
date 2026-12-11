@@ -165,6 +165,8 @@ function orchestratorAction(name: string): string | null {
       return 'Moved pointer';
     case 'browser_init_script':
       return 'Set page setup script';
+    case 'browser_marks':
+      return 'Read your marks';
     case 'browser_type':
       return 'Typed in browser';
     case 'browser_press':

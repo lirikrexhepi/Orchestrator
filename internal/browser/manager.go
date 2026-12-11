@@ -634,6 +634,10 @@ func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, 
 		m.tabs[tabID] = t
 		m.mu.Unlock()
 
+		_ = nativeTab.Caller().Call(ctx, "", "Page.addScriptToEvaluateOnNewDocument", map[string]any{
+			"source": threeHelperInitScript,
+		}, nil)
+
 		if initialURL != "" && initialURL != "about:blank" {
 			go func() {
 				navCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -724,6 +728,9 @@ func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, 
 	}, nil)
 	_ = m.cdp.Call(ctx, t.sessionID, "Page.addScriptToEvaluateOnNewDocument", map[string]any{
 		"source": stealthInitScript,
+	}, nil)
+	_ = m.cdp.Call(ctx, t.sessionID, "Page.addScriptToEvaluateOnNewDocument", map[string]any{
+		"source": threeHelperInitScript,
 	}, nil)
 	_ = m.cdp.Call(ctx, t.sessionID, "Emulation.setFocusEmulationEnabled", map[string]any{
 		"enabled": true,

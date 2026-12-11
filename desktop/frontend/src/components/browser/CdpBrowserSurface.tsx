@@ -13,6 +13,25 @@ export interface CdpBrowserAction {
   openDevTools?(): void;
 }
 
+export interface BrowserUserMark {
+  kind: 'pin' | 'box' | 'note' | 'line';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label: string;
+  index: number;
+  at: number;
+}
+
+export function syncUserMarks(sessionId: string, marks: BrowserUserMark[] | undefined): void {
+  if (!sessionId || !marks) return;
+  const app = (window as unknown as {
+    go?: { main?: { App?: { BrowserSetUserMarks?: (id: string, marks: BrowserUserMark[]) => Promise<void> } } };
+  })?.go?.main?.App;
+  void app?.BrowserSetUserMarks?.(sessionId, marks)?.catch(() => {});
+}
+
 export interface CdpBrowserSurfaceProps {
   threadId?: string;
   tabId?: string;
@@ -36,6 +55,7 @@ export interface CdpBrowserSurfaceProps {
   }) => void;
   onError?: (message: string) => void;
   onAgentActivity?: () => void;
+  userMarks?: BrowserUserMark[];
   className?: string;
 }
 
@@ -140,6 +160,7 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   onStateChange,
   onError,
   onAgentActivity,
+  userMarks,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -208,6 +229,11 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   onErrorRef.current = onError;
   const onAgentActivityRef = useRef(onAgentActivity);
   onAgentActivityRef.current = onAgentActivity;
+  const userMarksRef = useRef(userMarks);
+  userMarksRef.current = userMarks;
+  useEffect(() => {
+    syncUserMarks(sessionRef.current?.id ?? '', userMarks);
+  }, [userMarks]);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [cursorStyle, setCursorStyle] = useState<string>('default');
@@ -430,6 +456,7 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
         const activeUrl = session.url && session.url !== 'about:blank' ? session.url : startUrl;
         createdSessionId = existingSessionId ? null : session.id;
         sessionRef.current = session;
+        syncUserMarks(session.id, userMarksRef.current);
         tabStateRef.current = {
           width: session.width || w,
           height: session.height || h,

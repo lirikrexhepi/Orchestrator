@@ -61,6 +61,11 @@ var (
 	procWvDefWindowProcW     = wvUser32.NewProc("DefWindowProcW")
 	procWvIsWindow           = wvUser32.NewProc("IsWindow")
 	procWvGetWindow          = wvUser32.NewProc("GetWindow")
+	procWvSetWindowRgn       = wvUser32.NewProc("SetWindowRgn")
+	wvGdi32                  = windows.NewLazySystemDLL("gdi32.dll")
+	procWvCreateRectRgn      = wvGdi32.NewProc("CreateRectRgn")
+	procWvCombineRgn         = wvGdi32.NewProc("CombineRgn")
+	procWvDeleteObject       = wvGdi32.NewProc("DeleteObject")
 	procWvGetWindowLongPtrW  = wvUser32.NewProc("GetWindowLongPtrW")
 	procWvSetWindowLongPtrW  = wvUser32.NewProc("SetWindowLongPtrW")
 	procWvGetModuleHandleW   = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
@@ -359,6 +364,7 @@ type webview2Host struct {
 	closed     bool
 	hostShown  bool
 	hostRect   wvRect
+	hostHoles  []NativeRect
 }
 
 var (
@@ -747,6 +753,7 @@ func (h *webview2Host) OpenTab(ctx context.Context, t *tab, width, height int) (
 	// Inject stealth script and enable Runtime/Network events asynchronously/best-effort.
 	_ = wt.addStealthScript(ctx)
 	caller := wt.Caller()
+	_ = caller.Call(ctx, "", "Page.enable", nil, nil)
 	_ = caller.Call(ctx, "", "Runtime.enable", nil, nil)
 	_ = caller.Call(ctx, "", "Network.enable", nil, nil)
 	return wt, nil
@@ -783,11 +790,13 @@ func (h *webview2Host) layoutOnSTA() {
 	now := time.Now()
 	var fg *webview2Tab
 	var hostRect wvRect
+	var holes []NativeRect
 	for _, wt := range tabs {
 		wt.mu.Lock()
 		if wt.visible && !wt.closed && wt.clipW > 0 && wt.clipH > 0 {
 			fg = wt
 			hostRect = wvRect{Left: int32(wt.clipX), Top: int32(wt.clipY), Right: int32(wt.clipX + wt.clipW), Bottom: int32(wt.clipY + wt.clipH)}
+			holes = append([]NativeRect(nil), wt.holes...)
 			wt.mu.Unlock()
 			break
 		}
@@ -845,10 +854,12 @@ func (h *webview2Host) layoutOnSTA() {
 	h.mu.Lock()
 	wasShown := h.hostShown
 	prevRect := h.hostRect
+	prevHoles := h.hostHoles
 	parentHWND := h.parentHWND
 	if fg != nil {
 		h.hostShown = true
 		h.hostRect = hostRect
+		h.hostHoles = holes
 	} else {
 		h.hostShown = false
 	}
@@ -860,7 +871,12 @@ func (h *webview2Host) layoutOnSTA() {
 		}
 		return
 	}
-	if wasShown && prevRect == hostRect {
+	rectChanged := !wasShown || prevRect != hostRect
+	holesChanged := rectChanged || !sameRects(prevHoles, holes)
+	if holesChanged && (len(holes) > 0 || len(prevHoles) > 0) {
+		applyHostRegion(hostHWND, hostRect, holes)
+	}
+	if !rectChanged {
 		return
 	}
 	if !wasShown {
@@ -875,6 +891,47 @@ func (h *webview2Host) layoutOnSTA() {
 		uintptr(hostRect.Bottom-hostRect.Top),
 		swpShowWindow|swpNoActivate,
 	)
+}
+
+const rgnDiff = 4
+
+func sameRects(a, b []NativeRect) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func applyHostRegion(hostHWND uintptr, hostRect wvRect, holes []NativeRect) {
+	if len(holes) == 0 {
+		_, _, _ = procWvSetWindowRgn.Call(hostHWND, 0, 1)
+		return
+	}
+	w := hostRect.Right - hostRect.Left
+	hgt := hostRect.Bottom - hostRect.Top
+	rgn, _, _ := procWvCreateRectRgn.Call(0, 0, uintptr(w), uintptr(hgt))
+	if rgn == 0 {
+		return
+	}
+	for _, hole := range holes {
+		left := int32(hole.X) - hostRect.Left
+		top := int32(hole.Y) - hostRect.Top
+		hr, _, _ := procWvCreateRectRgn.Call(uintptr(left), uintptr(top), uintptr(left+int32(hole.W)), uintptr(top+int32(hole.H)))
+		if hr == 0 {
+			continue
+		}
+		_, _, _ = procWvCombineRgn.Call(rgn, rgn, hr, rgnDiff)
+		_, _, _ = procWvDeleteObject.Call(hr)
+	}
+	ret, _, _ := procWvSetWindowRgn.Call(hostHWND, rgn, 1)
+	if ret == 0 {
+		_, _, _ = procWvDeleteObject.Call(rgn)
+	}
 }
 
 func maxInt(a, b int) int {
@@ -978,6 +1035,7 @@ type webview2Tab struct {
 	height         int
 	clipX, clipY   int
 	clipW, clipH   int
+	holes          []NativeRect
 	visible        bool
 	keepAliveUntil time.Time
 	keepAliveTimer *time.Timer
@@ -1311,7 +1369,8 @@ func (wt *webview2Tab) SetBounds(b NativeBounds) error {
 	}
 	wt.mu.Lock()
 	unchanged := wt.applied && wt.x == b.X && wt.y == b.Y && wt.width == b.Width && wt.height == b.Height &&
-		wt.clipX == b.ClipX && wt.clipY == b.ClipY && wt.clipW == b.ClipW && wt.clipH == b.ClipH && wt.visible == b.Visible
+		wt.clipX == b.ClipX && wt.clipY == b.ClipY && wt.clipW == b.ClipW && wt.clipH == b.ClipH && wt.visible == b.Visible &&
+		sameRects(wt.holes, b.Holes)
 	wt.mu.Unlock()
 	if unchanged {
 		return nil
@@ -1323,6 +1382,11 @@ func (wt *webview2Tab) SetBounds(b NativeBounds) error {
 			return nil
 		}
 		wt.mu.Lock()
+		wasShowing := wt.visible && wt.applied && wt.appliedVisible
+		if wasShowing && !b.Visible {
+			wt.extendKeepAliveLocked(hiddenGraceKeepAlive)
+		}
+		wt.holes = append([]NativeRect(nil), b.Holes...)
 		wt.x = b.X
 		wt.y = b.Y
 		wt.width = b.Width
@@ -1348,6 +1412,26 @@ func (wt *webview2Tab) SetBounds(b NativeBounds) error {
 		}
 		wt.host.layoutOnSTA()
 		return nil
+	})
+}
+
+const hiddenGraceKeepAlive = 3 * time.Second
+
+func (wt *webview2Tab) extendKeepAliveLocked(d time.Duration) {
+	until := time.Now().Add(d)
+	if until.Before(wt.keepAliveUntil) {
+		return
+	}
+	wt.keepAliveUntil = until
+	if wt.suspendTimer != nil {
+		wt.suspendTimer.Stop()
+		wt.suspendTimer = nil
+	}
+	if wt.keepAliveTimer != nil {
+		wt.keepAliveTimer.Stop()
+	}
+	wt.keepAliveTimer = time.AfterFunc(d+50*time.Millisecond, func() {
+		_ = wt.host.postSTA(wt.host.layoutOnSTA)
 	})
 }
 

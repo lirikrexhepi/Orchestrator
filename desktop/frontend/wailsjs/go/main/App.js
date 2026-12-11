@@ -90,8 +90,12 @@ export function BrowserSetBounds(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['main']['App']['BrowserSetBounds'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
-export function BrowserSetViewport(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10) {
-  return window['go']['main']['App']['BrowserSetViewport'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10);
+export function BrowserSetUserMarks(arg1, arg2) {
+  return window['go']['main']['App']['BrowserSetUserMarks'](arg1, arg2);
+}
+
+export function BrowserSetViewport(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11) {
+  return window['go']['main']['App']['BrowserSetViewport'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11);
 }
 
 export function BrowserStop(arg1) {

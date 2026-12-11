@@ -17,15 +17,20 @@ type BrowserScreenshotResult struct {
 	Height     int                     `json:"height"`
 	Clip       *browser.ScreenshotClip `json:"clip,omitempty"`
 	Scale      float64                 `json:"scale,omitempty"`
+	Frames     int                     `json:"frames,omitempty"`
+	UserMarks  int                     `json:"userMarks,omitempty"`
 	Base64Data string                  `json:"-"`
 	MimeType   string                  `json:"-"`
 }
 
 type BrowserScreenshotOptions struct {
-	Grid   bool
-	Clip   *browser.ScreenshotClip
-	Scale  float64
-	Format string
+	Grid       bool
+	Clip       *browser.ScreenshotClip
+	Scale      float64
+	Format     string
+	Marks      []browser.AimMark
+	Frames     int
+	IntervalMs int
 }
 
 type BrowserEvalOptions struct {
@@ -77,6 +82,7 @@ type BrowserBackend interface {
 	BrowserMove(ctx context.Context, threadID, tabID string, opts browser.MoveOptions) (BrowserMoveResult, error)
 	BrowserAddInitScript(ctx context.Context, threadID, tabID, source string, runNow bool) (string, error)
 	BrowserRemoveInitScript(ctx context.Context, threadID, tabID, identifier string) error
+	BrowserMarks(ctx context.Context, threadID, tabID string, clear bool) ([]browser.MarkTarget, error)
 }
 
 var browserTools = []Tool{
@@ -113,18 +119,21 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_screenshot",
-		Description: "Capture the viewport. grid:true adds a coordinate ruler. Zoom by passing a region x,y,width,height (CSS px) and optional scale (max 4). format png is lossless.",
+		Description: "Capture the viewport. grid:true adds a ruler. Zoom: region x,y,width,height (CSS px) + scale (max 4). marks [{x,y,label}] draws crosshairs to check aim. frames 2-12 + intervalMs returns one contact sheet for motion.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"grid":   {Type: "boolean"},
-				"x":      {Type: "number"},
-				"y":      {Type: "number"},
-				"width":  {Type: "number"},
-				"height": {Type: "number"},
-				"scale":  {Type: "number"},
-				"format": {Type: "string", Enum: []string{"jpeg", "png"}},
-				"tabId":  {Type: "string"},
+				"grid":       {Type: "boolean"},
+				"x":          {Type: "number"},
+				"y":          {Type: "number"},
+				"width":      {Type: "number"},
+				"height":     {Type: "number"},
+				"scale":      {Type: "number"},
+				"format":     {Type: "string", Enum: []string{"jpeg", "png"}},
+				"marks":      {Type: "array", Items: &PropertySchema{Type: "object"}},
+				"frames":     {Type: "integer"},
+				"intervalMs": {Type: "integer"},
+				"tabId":      {Type: "string"},
 			},
 		},
 	},
@@ -289,6 +298,17 @@ var browserTools = []Tool{
 		},
 	},
 	{
+		Name:        "browser_marks",
+		Description: "Read spots the user marked in the browser (pins, boxes, notes, lines) in CSS px, with the DOM element and 3D objects under each.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"clear": {Type: "boolean"},
+				"tabId": {Type: "string"},
+			},
+		},
+	},
+	{
 		Name:        "browser_console",
 		Description: "Read recent browser console logs, uncaught JS exceptions, and failed network requests.",
 		InputSchema: ToolInputSchema{
@@ -318,7 +338,7 @@ var browserToolAcceptedKeys = map[string][]string{
 	"browser_open":        {"height", "newTab", "url", "width"},
 	"browser_tabs":        {},
 	"browser_navigate":    {"tabId", "url"},
-	"browser_screenshot":  {"format", "grid", "height", "scale", "tabId", "width", "x", "y"},
+	"browser_screenshot":  {"format", "frames", "grid", "height", "intervalMs", "marks", "scale", "tabId", "width", "x", "y"},
 	"browser_snapshot":    {"tabId"},
 	"browser_click":       {"button", "clickCount", "grid", "modifiers", "ref", "screenshot", "selector", "tabId", "x", "y"},
 	"browser_drag":        {"button", "durationMs", "fromX", "fromY", "grid", "modifiers", "screenshot", "steps", "tabId", "toX", "toY"},
@@ -329,6 +349,7 @@ var browserToolAcceptedKeys = map[string][]string{
 	"browser_batch":       {"grid", "screenshot", "snapshot", "steps", "tabId", "timeoutMs"},
 	"browser_eval":        {"expression", "tabId", "timeoutMs", "until"},
 	"browser_init_script": {"remove", "runNow", "source", "tabId"},
+	"browser_marks":       {"clear", "tabId"},
 	"browser_console":     {"clear", "tabId"},
 	"browser_resize":      {"height", "tabId", "width"},
 }
@@ -408,16 +429,28 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			Y      *float64 `json:"y"`
 			Width  *float64 `json:"width"`
 			Height *float64 `json:"height"`
-			Scale  float64  `json:"scale"`
-			Format string   `json:"format"`
-			TabID  string   `json:"tabId"`
+			Scale      float64           `json:"scale"`
+			Format     string            `json:"format"`
+			Marks      []browser.AimMark `json:"marks"`
+			Frames     int               `json:"frames"`
+			IntervalMs int               `json:"intervalMs"`
+			TabID      string            `json:"tabId"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
 				return toolError(fmt.Sprintf("invalid arguments: %v", err))
 			}
 		}
-		opts := BrowserScreenshotOptions{Grid: args.Grid, Scale: args.Scale, Format: args.Format}
+		if args.Frames == 1 || args.Frames < 0 || args.Frames > 12 {
+			return toolError("frames must be between 2 and 12")
+		}
+		if args.IntervalMs < 0 || args.IntervalMs > 2000 {
+			return toolError("intervalMs must be between 0 and 2000")
+		}
+		if len(args.Marks) > 20 {
+			return toolError("at most 20 marks")
+		}
+		opts := BrowserScreenshotOptions{Grid: args.Grid, Scale: args.Scale, Format: args.Format, Marks: args.Marks, Frames: args.Frames, IntervalMs: args.IntervalMs}
 		if args.Width != nil || args.Height != nil || args.X != nil || args.Y != nil {
 			if args.Width == nil || args.Height == nil {
 				return toolError("a zoomed screenshot needs width and height (x and y default to 0)")
@@ -691,6 +724,25 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			return toolError(err.Error())
 		}
 		return toolSuccess(map[string]any{"ok": true, "identifier": identifier})
+
+	case "browser_marks":
+		var args struct {
+			Clear bool   `json:"clear"`
+			TabID string `json:"tabId"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		marks, err := bb.BrowserMarks(ctx, scope.ThreadID, args.TabID, args.Clear)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		if marks == nil {
+			marks = []browser.MarkTarget{}
+		}
+		return toolSuccess(map[string]any{"marks": marks, "count": len(marks)})
 
 	case "browser_console":
 		var args struct {
