@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -219,7 +220,9 @@ func NewApp() *App {
 		usage:            session.NewUsageTracker(),
 		quota:            quotaSource,
 		opencodeQuota:    opencode.NewGoQuotaSource(),
-		antigravityQuota: antigravity.NewQuotaSource(""),
+		antigravityQuota: antigravity.NewAccountQuotaSource(domain.DefaultAccountID, "", func() string {
+			return registry.Settings(domain.DriverAntigravity).BinaryPath
+		}),
 		accountQuota:     &accountQuotas{sources: make(map[string]*claude.QuotaSource), agSources: make(map[string]*antigravity.QuotaSource)},
 		scanner:        servers.NewScanner(),
 		devservers:     devservers,
@@ -346,6 +349,11 @@ func (a *App) startCore(ctx context.Context) {
 	})
 	if a.antigravityQuota != nil {
 		a.antigravityQuota.OnUpdate(func() {
+			agLimits, agFetchedAt, agErr := a.antigravityQuota.Snapshot()
+			a.usage.SetAccountLimits(domain.DriverAntigravity, domain.DefaultAccountID, agLimits, agFetchedAt)
+			if agErr != nil && !errors.Is(agErr, antigravity.ErrNoCredentials) {
+				a.usage.SetAccountQuotaError(domain.DriverAntigravity, domain.DefaultAccountID, agErr.Error())
+			}
 			a.emit(quotaChangedChannel)
 		})
 	}

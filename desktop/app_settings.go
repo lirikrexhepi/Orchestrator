@@ -94,6 +94,9 @@ func (a *App) enrichProviderSnapshots(snaps []domain.ProviderSnapshot) []domain.
 			if authMode == "" {
 				authMode = "keyring"
 			}
+			if !acc.IsDefault() && authMode != "api_key" {
+				_ = antigravity.MigrateLegacyKeyringToDir(acc.ID, antigravity.AccountGeminiDir(acc))
+			}
 			cached := antigravity.CachedAccountModels(acc.ID, authMode)
 			if len(cached) > 0 {
 				accounts[j].Models = cached
@@ -134,6 +137,9 @@ func (a *App) warmAntigravityAccountModels(ctx context.Context) {
 		authMode := acc.AuthMode
 		if authMode == "" {
 			authMode = "keyring"
+		}
+		if !acc.IsDefault() && authMode != "api_key" {
+			_ = antigravity.MigrateLegacyKeyringToDir(acc.ID, antigravity.AccountGeminiDir(acc))
 		}
 		if antigravity.IsAccountModelsFresh(acc.ID, authMode) {
 			continue

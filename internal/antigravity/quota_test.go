@@ -25,6 +25,11 @@ func withTestQuotaEnv(t *testing.T, home string, store *KeyringStore, dailyURL, 
 	clearTokenCache()
 	origDaily, origProd, origOAuth := dailyQuotaEndpoint, prodQuotaEndpoint, oauthTokenEndpoint
 	origHome, origStore, origNow := userHomeDirFunc, quotaKeyringStore, nowFunc
+	origRefreshACP := refreshTokenViaACP
+
+	cliRefreshMu.Lock()
+	cliRefreshLastAttempt = make(map[string]time.Time)
+	cliRefreshMu.Unlock()
 
 	dailyQuotaEndpoint = dailyURL
 	prodQuotaEndpoint = prodURL
@@ -41,6 +46,10 @@ func withTestQuotaEnv(t *testing.T, home string, store *KeyringStore, dailyURL, 
 		userHomeDirFunc = origHome
 		quotaKeyringStore = origStore
 		nowFunc = origNow
+		refreshTokenViaACP = origRefreshACP
+		cliRefreshMu.Lock()
+		cliRefreshLastAttempt = make(map[string]time.Time)
+		cliRefreshMu.Unlock()
 	})
 }
 
@@ -364,5 +373,92 @@ func TestQuotaSourceSnapshotOnUpdateAndInvalidate(t *testing.T) {
 	limits, fetchedAt, _ = src.Snapshot()
 	if len(limits) != 1 || *limits[0].UsedPercent != 20 || fetchedAt != 2000 {
 		t.Fatalf("refreshed snapshot = %+v, fetchedAt=%d", limits, fetchedAt)
+	}
+}
+
+func TestFetchQuotaDefaultPrefersLiveTokenOverStaleBackupProfile(t *testing.T) {
+	now := time.Date(2026, 12, 12, 14, 0, 0, 0, time.UTC)
+	home := t.TempDir()
+	mock := newMockKeyring()
+	// Stale backup snapshot from days ago (without refresh_token)
+	_ = mock.Set(KeyringService, ProfileAccountPrefix+domain.DefaultAccountID, `{"token":{"access_token":"stale-tok","expiry":"2026-12-08T12:00:00Z"}}`)
+	// Fresh live active keyring token
+	_ = mock.Set(KeyringService, KeyringAccount, `{"token":{"access_token":"live-tok","expiry":"2026-12-12T15:00:00Z"}}`)
+	store := NewKeyringStore(mock)
+
+	dailySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer live-tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"buckets": []any{
+				map[string]any{"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.8},
+			},
+		})
+	}))
+	defer dailySrv.Close()
+
+	withTestQuotaEnv(t, home, store, dailySrv.URL, "http://127.0.0.1:0", "", now)
+
+	limits, _, err := FetchQuota(context.Background(), domain.DefaultAccountID, nil)
+	if err != nil {
+		t.Fatalf("FetchQuota failed despite valid live token: %v", err)
+	}
+	if len(limits) != 1 || limits[0].UsedPercent == nil || *limits[0].UsedPercent != 20 {
+		t.Fatalf("unexpected limits: %+v", limits)
+	}
+}
+
+func TestFetchQuotaExpiredRefreshableTokenUsesNonInteractiveACP(t *testing.T) {
+	now := time.Date(2026, 12, 12, 14, 0, 0, 0, time.UTC)
+	home := t.TempDir()
+	isoDir := filepath.Join(t.TempDir(), "neon-dir")
+	acpDir := AccountACPDir(isoDir)
+	if err := os.MkdirAll(acpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tokFile := filepath.Join(acpDir, "antigravity-oauth-token")
+	// Real agy format: expired access_token + refresh_token, no client_id/client_secret.
+	expiredPayload := `{"token":{"access_token":"old-tok","refresh_token":"rt-valid","expiry":"2026-12-12T12:00:00Z"},"id_token_email":"neon@example.com"}`
+	if err := os.WriteFile(tokFile, []byte(expiredPayload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dailySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fresh-acp-tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"buckets": []any{
+				map[string]any{"bucketId": "gemini-neon-5h", "window": "5h", "remainingFraction": 0.9},
+			},
+		})
+	}))
+	defer dailySrv.Close()
+
+	store := NewKeyringStore(newMockKeyring())
+	withTestQuotaEnv(t, home, store, dailySrv.URL, "http://127.0.0.1:0", "", now)
+
+	var refreshCalls atomic.Int32
+	refreshTokenViaACP = func(ctx context.Context, binary, accountID, geminiDir string) error {
+		refreshCalls.Add(1)
+		if accountID != "neon-acc" || geminiDir != isoDir || binary != "custom-agy" {
+			t.Errorf("unexpected refresh args: binary=%q accountID=%q geminiDir=%q", binary, accountID, geminiDir)
+		}
+		fresh := `{"token":{"access_token":"fresh-acp-tok","refresh_token":"rt-valid","expiry":"2026-12-12T15:00:00Z"},"id_token_email":"neon@example.com"}`
+		return os.WriteFile(tokFile, []byte(fresh), 0o600)
+	}
+
+	limits, _, err := FetchQuotaForDirWithBinary(context.Background(), "custom-agy", "neon-acc", isoDir, nil)
+	if err != nil {
+		t.Fatalf("FetchQuotaForDirWithBinary failed: %v", err)
+	}
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("refreshCalls = %d, want 1", refreshCalls.Load())
+	}
+	if len(limits) != 1 || limits[0].UsedPercent == nil || *limits[0].UsedPercent != 10 {
+		t.Fatalf("unexpected limits: %+v", limits)
 	}
 }

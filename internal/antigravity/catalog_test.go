@@ -159,8 +159,18 @@ func TestCatalogWithRealProfile(t *testing.T) {
 	if _, err := exec.LookPath("agy"); err != nil {
 		t.Skip("agy CLI not found on PATH")
 	}
+	profileDir := ""
+	if cfgDir, err := os.UserConfigDir(); err == nil {
+		candidate := filepath.Join(cfgDir, "composer", "accounts", "antigravity-lirikrexhepiii-neon")
+		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+			profileDir = candidate
+		}
+	}
+	if profileDir == "" && (quotaKeyringStore == nil || !quotaKeyringStore.HasProfile("lirikrexhepiii-neon")) {
+		t.Skip("lirikrexhepiii-neon profile not present on this machine")
+	}
 	InvalidateAccountModels("")
-	models, err := FetchAccountModels(context.Background(), "agy", "lirikrexhepiii-neon", "keyring", "")
+	models, err := FetchAccountModels(context.Background(), "agy", "lirikrexhepiii-neon", "keyring", "", profileDir)
 	if err != nil {
 		t.Fatalf("FetchAccountModels error: %v", err)
 	}
@@ -224,5 +234,97 @@ func TestParseACPModelsAndIsolatedProfileMigration(t *testing.T) {
 	}
 	if active, _ := mock.Get(KeyringService, KeyringAccount); active != "active-unchanged" {
 		t.Fatalf("MigrateLegacyKeyringToDir mutated active keyring slot to %q", active)
+	}
+}
+
+func TestMigrateLegacyKeyringRecoversCrossAccountContaminationAndRespectsMarker(t *testing.T) {
+	origStore := quotaKeyringStore
+	origHome := userHomeDirFunc
+	home := t.TempDir()
+	userHomeDirFunc = func() (string, error) { return home, nil }
+
+	cacheFile := filepath.Join(t.TempDir(), "account_models.json")
+	now := time.Now().UnixMilli()
+	seed, _ := json.Marshal(map[string]cachedAccountModels{
+		"neon-acc": {
+			Models:    []domain.Model{{ID: "gemini-4-hydrogen", DisplayName: "Gemini 4 Hydrogen"}},
+			FetchedAt: now,
+		},
+	})
+	if err := os.WriteFile(cacheFile, seed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	InitAccountModelsCache(cacheFile)
+
+	mock := newMockKeyring()
+	_ = mock.Set(KeyringService, KeyringAccount, `{"id_token_email":"default@example.com","access_token":"def-tok"}`)
+	_ = mock.Set(KeyringService, ProfileAccountPrefix+"default", `{"id_token_email":"default@example.com","access_token":"def-snap"}`)
+	_ = mock.Set(KeyringService, ProfileAccountPrefix+"neon-acc", `{"id_token_email":"neon@example.com","access_token":"neon-tok"}`)
+	quotaKeyringStore = NewKeyringStore(mock)
+
+	t.Cleanup(func() {
+		quotaKeyringStore = origStore
+		userHomeDirFunc = origHome
+		InitAccountModelsCache("")
+		InvalidateAccountModels("")
+	})
+
+	isoDir := filepath.Join(t.TempDir(), "neon-dir")
+	acpDir := AccountACPDir(isoDir)
+	if err := os.MkdirAll(acpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate pre-fix contamination where agy wrote default@example.com into neon-dir.
+	tokPath := filepath.Join(acpDir, "antigravity-oauth-token")
+	if err := os.WriteFile(tokPath, []byte(`{"id_token_email":"default@example.com","access_token":"wrong"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := MigrateLegacyKeyringToDir("neon-acc", isoDir); err != nil {
+		t.Fatalf("MigrateLegacyKeyringToDir: %v", err)
+	}
+	hasAuth, email := AccountHasAuth(isoDir)
+	if !hasAuth || email != "neon@example.com" {
+		t.Fatalf("after contamination recovery: hasAuth=%v email=%q, want (true, neon@example.com)", hasAuth, email)
+	}
+	if cached := CachedAccountModels("neon-acc", "keyring"); len(cached) != 0 {
+		t.Fatalf("expected poisoned model cache to be invalidated, got %+v", cached)
+	}
+
+	// Simulate a deliberate re-login after migration; marker must prevent overwriting it.
+	if err := os.WriteFile(tokPath, []byte(`{"id_token_email":"default@example.com","access_token":"intentional"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateLegacyKeyringToDir("neon-acc", isoDir); err != nil {
+		t.Fatalf("second MigrateLegacyKeyringToDir: %v", err)
+	}
+	if _, afterEmail := AccountHasAuth(isoDir); afterEmail != "default@example.com" {
+		t.Fatalf("expected marker to preserve post-migration login, got %q", afterEmail)
+	}
+}
+
+func TestIsolatedACPLaunchSpec(t *testing.T) {
+	t.Setenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+	t.Setenv("ANTIGRAVITY_GEMINI_DIR", `C:\stale`)
+	t.Setenv("JETSKI_APP_DATA_DIR", `C:\stale-jetski`)
+	t.Setenv("GEMINI_HOME", `C:\stale-home`)
+
+	defArgs, defEnv := isolatedACPLaunchSpec(domain.DefaultAccountID, "keyring", "", "")
+	if strings.Contains(strings.Join(defArgs, " "), "--gemini-dir") {
+		t.Fatalf("default spec must not pass --gemini-dir: %v", defArgs)
+	}
+	for _, k := range []string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "ANTIGRAVITY_GEMINI_DIR", "JETSKI_APP_DATA_DIR", "GEMINI_HOME"} {
+		if defEnv[k] != "" {
+			t.Fatalf("ambient %s leaked into default catalog env: %q", k, defEnv[k])
+		}
+	}
+
+	isoDir := filepath.Join(t.TempDir(), "iso")
+	isoArgs, isoEnv := isolatedACPLaunchSpec("neon-acc", "keyring", "", isoDir)
+	if !strings.Contains(strings.Join(isoArgs, " "), "--gemini-dir "+isoDir) {
+		t.Fatalf("isolated spec missing --gemini-dir: %v", isoArgs)
+	}
+	if isoEnv["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "1" || isoEnv["ANTIGRAVITY_GEMINI_DIR"] != isoDir {
+		t.Fatalf("isolated spec missing file token storage env: %+v", isoEnv)
 	}
 }

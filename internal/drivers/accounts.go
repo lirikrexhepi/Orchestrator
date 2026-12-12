@@ -38,6 +38,8 @@ func (d *antigravityDriver) AccountEnv(dir string) map[string]string {
 	if trimmed := strings.TrimSpace(dir); trimmed != "" {
 		env["GEMINI_DIR"] = trimmed
 		env["AGY_GEMINI_DIR"] = trimmed
+		env["ANTIGRAVITY_GEMINI_DIR"] = trimmed
+		env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
 	}
 	if meta, err := provider.ReadAccountMeta(dir); err == nil {
 		if meta.AuthMode == "api_key" && meta.APIKey != "" {
@@ -63,6 +65,10 @@ func (d *antigravityDriver) AccountUnset() []string {
 		"GEMINI_DIR",
 		"GEMINI_CONFIG_DIR",
 		"AGY_GEMINI_DIR",
+		"ANTIGRAVITY_GEMINI_DIR",
+		"JETSKI_APP_DATA_DIR",
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+		"AGY_ACCOUNT",
 	}
 }
 
@@ -79,14 +85,14 @@ func (d *antigravityDriver) SharedSettings() []string {
 }
 
 func (d *antigravityDriver) SignInArgs() []string {
-	return []string{"acp", "--login"}
+	return []string{"acp", "--app-data-dir", "antigravity-acp", "--login"}
 }
 
 func (d *antigravityDriver) AccountSignInArgs(account domain.Account) []string {
 	if !account.IsDefault() && strings.TrimSpace(account.ConfigDir) != "" {
 		return []string{"acp", "--gemini-dir", account.ConfigDir, "--app-data-dir", "antigravity-acp", "--login"}
 	}
-	return []string{"acp", "--login"}
+	return d.SignInArgs()
 }
 
 func (d *antigravityDriver) StatusArgs() []string {

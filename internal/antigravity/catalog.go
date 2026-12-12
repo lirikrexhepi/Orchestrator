@@ -501,8 +501,13 @@ func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, auth
 		_ = MigrateLegacyKeyringToDir(normID, dir)
 		hasAuth, _ = AccountHasAuth(dir)
 	}
-	if !isAPIKey && !hasAuth && normID == domain.DefaultAccountID && quotaKeyringStore != nil {
-		hasAuth = quotaKeyringStore.HasProfile(domain.DefaultAccountID)
+	hasKeyringProfile := false
+	if !isAPIKey && !hasAuth && quotaKeyringStore != nil {
+		if normID == domain.DefaultAccountID {
+			hasAuth = quotaKeyringStore.HasProfile(domain.DefaultAccountID)
+		} else {
+			hasKeyringProfile = quotaKeyringStore.HasProfile(normID)
+		}
 	}
 
 	var models []domain.Model
@@ -514,9 +519,10 @@ func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, auth
 		models, runErr = discoverModelsViaACP(ctx, binary, normID, authMode, apiKey, dir)
 	}
 
-	// 2. For OAuth/isolated profiles with credentials, try the cloudcode-pa HTTP endpoint as fallback.
-	if len(models) == 0 && !isAPIKey && (hasAuth || normID == domain.DefaultAccountID) {
-		if apiModels, apiErr := fetchModelsFromAPI(ctx, normID, dir); apiErr == nil && len(apiModels) > 0 {
+	// 2. For OAuth/isolated profiles with credentials (including keyring-only lookups),
+	// try the cloudcode-pa HTTP endpoint as fallback (and refresh via binary if needed).
+	if len(models) == 0 && !isAPIKey && (hasAuth || hasKeyringProfile || normID == domain.DefaultAccountID) {
+		if apiModels, apiErr := fetchModelsFromAPIWithBinary(ctx, binary, normID, dir); apiErr == nil && len(apiModels) > 0 {
 			models = apiModels
 			runErr = nil
 		} else if runErr == nil && apiErr != nil {
@@ -540,7 +546,7 @@ func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, auth
 		}
 	}
 
-	if !hasAuth && len(models) == 0 && normID != domain.DefaultAccountID {
+	if !hasAuth && !hasKeyringProfile && len(models) == 0 && normID != domain.DefaultAccountID {
 		runErr = ErrNoCredentials
 	}
 
@@ -572,9 +578,14 @@ func cleanAntigravityCatalogEnv(apiKey string, includeAPIKey bool) map[string]st
 		"GOOGLE_API_KEY",
 		"GOOGLE_GENERATIVE_AI_API_KEY",
 		"ANTIGRAVITY_API_KEY",
+		"GEMINI_HOME",
 		"GEMINI_DIR",
 		"GEMINI_CONFIG_DIR",
 		"AGY_GEMINI_DIR",
+		"ANTIGRAVITY_GEMINI_DIR",
+		"JETSKI_APP_DATA_DIR",
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+		"AGY_ACCOUNT",
 	)
 	if includeAPIKey && apiKey != "" {
 		env["GEMINI_API_KEY"] = apiKey
@@ -582,7 +593,7 @@ func cleanAntigravityCatalogEnv(apiKey string, includeAPIKey bool) map[string]st
 	return env
 }
 
-func discoverModelsViaACP(ctx context.Context, binary, normID, authMode, apiKey, geminiDir string) ([]domain.Model, error) {
+func isolatedACPLaunchSpec(normID, authMode, apiKey, geminiDir string) ([]string, map[string]string) {
 	isAPIKey := authMode == "api_key" && strings.TrimSpace(apiKey) != ""
 	env := cleanAntigravityCatalogEnv(apiKey, isAPIKey)
 	if normID != domain.DefaultAccountID && geminiDir != "" && !filepath.IsAbs(geminiDir) {
@@ -590,18 +601,27 @@ func discoverModelsViaACP(ctx context.Context, binary, normID, authMode, apiKey,
 			geminiDir = abs
 		}
 	}
+	args := []string{"acp", "--stdio"}
+	if normID != domain.DefaultAccountID && geminiDir != "" {
+		env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+		env["ANTIGRAVITY_GEMINI_DIR"] = geminiDir
+		env["GEMINI_DIR"] = geminiDir
+		env["AGY_GEMINI_DIR"] = geminiDir
+		args = append(args, "--gemini-dir", geminiDir, "--app-data-dir", acpAppDataDirName)
+	} else {
+		args = append(args, "--app-data-dir", acpAppDataDirName)
+	}
+	return args, env
+}
+
+func discoverModelsViaACP(ctx context.Context, binary, normID, authMode, apiKey, geminiDir string) ([]domain.Model, error) {
+	isAPIKey := authMode == "api_key" && strings.TrimSpace(apiKey) != ""
+	args, env := isolatedACPLaunchSpec(normID, authMode, apiKey, geminiDir)
 	if _, ok := shell.LookPath(binary, env); !ok {
 		return nil, fmt.Errorf("%w: %s", process.ErrNotFound, binary)
 	}
 
 	cwd := os.TempDir()
-	args := []string{"acp", "--stdio"}
-	if normID != domain.DefaultAccountID && geminiDir != "" {
-		args = append(args, "--gemini-dir", geminiDir, "--app-data-dir", acpAppDataDirName)
-	} else {
-		args = append(args, "--app-data-dir", acpAppDataDirName)
-	}
-
 	acpCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -633,12 +653,11 @@ func discoverModelsViaACP(ctx context.Context, binary, normID, authMode, apiKey,
 		return nil, err
 	}
 
-	preferredAuth := "oauth-personal"
-	if isAPIKey {
-		preferredAuth = "gemini-api-key"
-	}
-	if len(initRes.AuthMethods) > 0 && !initRes.Authenticated {
-		methodID := pickAuthMethod(initRes.AuthMethods, preferredAuth)
+	// Never call authenticate(oauth-personal) in background probes: it launches an
+	// interactive browser flow if a refresh token was revoked, whereas session/new
+	// silently refreshes valid stored OAuth tokens and fails fast if unauthenticated.
+	if isAPIKey && len(initRes.AuthMethods) > 0 && !initRes.Authenticated {
+		methodID := pickAuthMethod(initRes.AuthMethods, "gemini-api-key")
 		if err := conn.Call(acpCtx, "authenticate", authenticateParams{MethodID: methodID}, nil); err != nil {
 			return nil, err
 		}

@@ -763,12 +763,25 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
     setShowAllLimits(false);
   };
 
+  const storeProviders = useOrchestratorStore((state) => state.providers);
   const storeShownAccount = useOrchestratorStore((state) => state.shownAccount(driverName));
   const shownAccount = viewedAccounts[driverName] ?? storeShownAccount;
   const driverAccounts = useMemo(() => {
+    const byId = new Map<string, { id: string; name: string }>();
+    const providerAccounts = storeProviders.find((p) => p.id === driverName)?.accounts ?? [];
+    for (const acc of providerAccounts) {
+      const id = acc.id || 'default';
+      byId.set(id, { id, name: acc.name || id || 'Default' });
+    }
     const entries = usageReport?.drivers?.filter((d) => d.driver === driverName) ?? [];
-    return entries.map((d) => ({ id: d.account || 'default', name: d.accountName || d.account || 'Default' }));
-  }, [usageReport, driverName]);
+    for (const d of entries) {
+      const id = d.account || 'default';
+      if (!byId.has(id) || d.accountName) {
+        byId.set(id, { id, name: d.accountName || byId.get(id)?.name || id || 'Default' });
+      }
+    }
+    return Array.from(byId.values());
+  }, [storeProviders, usageReport, driverName]);
 
   const stepAccount = () => {
     if (driverAccounts.length < 2) return;
@@ -776,11 +789,15 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
     const next = driverAccounts[(index + 1) % driverAccounts.length];
     setViewedAccounts((prev) => ({ ...prev, [driverName]: next.id }));
   };
-  const shownAccountName = driverAccounts.find((account) => account.id === shownAccount)?.name;
+  const shownAccountName =
+    driverAccounts.find((account) => account.id === shownAccount)?.name ?? driverAccounts[0]?.name;
 
   const driverData = useMemo(() => {
     const entries = usageReport?.drivers?.filter((d) => d.driver === driverName) ?? [];
     const exact = entries.find((d) => (d.account || 'default') === shownAccount);
+    if (driverAccounts.length > 1) {
+      return exact;
+    }
     if (exact && (exact.limits?.length ?? 0) > 0) return exact;
     return (
       entries.find((d) => (d.limits?.length ?? 0) > 0) ||
@@ -788,7 +805,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
       entries.find((d) => (d.account || 'default') === 'default') ||
       entries[0]
     );
-  }, [usageReport, driverName, shownAccount]);
+  }, [usageReport, driverName, shownAccount, driverAccounts.length]);
 
   const limits = driverData?.limits ?? [];
   const hasQuota = limits.length > 0;

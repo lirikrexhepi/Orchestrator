@@ -38,13 +38,21 @@ func NewQuotaSource(accountID string) *QuotaSource {
 }
 
 // NewAccountQuotaSource creates a QuotaSource for accountID bound to an isolated geminiDir.
-func NewAccountQuotaSource(accountID, geminiDir string) *QuotaSource {
+func NewAccountQuotaSource(accountID, geminiDir string, binaryFn ...func() string) *QuotaSource {
 	normID := domain.NormalizeAccount(accountID)
 	dir := geminiDir
+	var resolveBin func() string
+	if len(binaryFn) > 0 {
+		resolveBin = binaryFn[0]
+	}
 	return &QuotaSource{
 		accountID: normID,
 		fetch: func(ctx context.Context, client *http.Client) ([]domain.RateLimit, int64, error) {
-			return FetchQuotaForDir(ctx, normID, dir, client)
+			bin := ""
+			if resolveBin != nil {
+				bin = resolveBin()
+			}
+			return FetchQuotaForDirWithBinary(ctx, bin, normID, dir, client)
 		},
 		ttl:    quotaTTL,
 		client: newQuotaClient(&http.Client{Timeout: quotaTimeout}),

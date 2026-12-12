@@ -10,7 +10,10 @@ import (
 	"composer/internal/domain"
 )
 
-const acpAppDataDirName = "antigravity-acp"
+const (
+	acpAppDataDirName     = "antigravity-acp"
+	keyringMigratedMarker = ".keyring-migrated"
+)
 
 // DefaultGeminiDir returns the default ~/.gemini directory when resolvable.
 func DefaultGeminiDir() string {
@@ -70,26 +73,106 @@ func AccountHasAuth(geminiDir string) (bool, string) {
 	return true, ExtractEmail(string(data))
 }
 
+// MarkIsolatedAuth records that geminiDir uses isolated file-based auth so legacy
+// keyring migration will never overwrite subsequent logins in that directory.
+func MarkIsolatedAuth(geminiDir string) error {
+	acpDir := AccountACPDir(geminiDir)
+	if acpDir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(acpDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(acpDir, keyringMigratedMarker), []byte("1\n"), 0o600)
+}
+
+func defaultAccountEmails() []string {
+	var emails []string
+	add := func(email string) {
+		email = strings.TrimSpace(email)
+		if email == "" {
+			return
+		}
+		for _, existing := range emails {
+			if strings.EqualFold(existing, email) {
+				return
+			}
+		}
+		emails = append(emails, email)
+	}
+	if _, email := AccountHasAuth(DefaultGeminiDir()); email != "" {
+		add(email)
+	}
+	if quotaKeyringStore != nil {
+		if sec, err := quotaKeyringStore.GetActiveSecret(); err == nil {
+			add(ExtractEmail(sec))
+		}
+		if email, err := quotaKeyringStore.GetProfileEmail(domain.DefaultAccountID); err == nil {
+			add(email)
+		}
+	}
+	return emails
+}
+
+func matchesAnyEmail(email string, candidates []string) bool {
+	if email == "" || len(candidates) == 0 {
+		return false
+	}
+	for _, c := range candidates {
+		if strings.EqualFold(email, c) {
+			return true
+		}
+	}
+	return false
+}
+
 // MigrateLegacyKeyringToDir performs a one-time read-only migration from a legacy
 // OS keyring profile into <geminiDir>/antigravity-acp/antigravity-oauth-token.
-// It never mutates the active OS keyring slot.
+// If an earlier un-isolated build populated the directory with the default account's
+// credentials while a distinct legacy keyring profile exists for accountID, it repairs
+// the file and invalidates the poisoned account model cache. It never mutates the
+// active OS keyring slot.
 func MigrateLegacyKeyringToDir(accountID, geminiDir string) error {
 	if strings.TrimSpace(geminiDir) == "" {
 		return nil
 	}
-	if data, _ := readExistingTokenFile(geminiDir); len(data) > 0 {
+	normID := domain.NormalizeAccount(accountID)
+	if normID == domain.DefaultAccountID {
+		return nil
+	}
+	acpDir := AccountACPDir(geminiDir)
+	markerPath := filepath.Join(acpDir, keyringMigratedMarker)
+	existingData, _ := readExistingTokenFile(geminiDir)
+	if _, err := os.Stat(markerPath); err == nil && len(existingData) > 0 {
 		return nil
 	}
 	if quotaKeyringStore == nil {
 		return nil
 	}
-	normID := domain.NormalizeAccount(accountID)
 	secret, err := quotaKeyringStore.GetProfileSecret(normID)
 	if err != nil || strings.TrimSpace(secret) == "" {
+		if len(existingData) > 0 {
+			_ = MarkIsolatedAuth(geminiDir)
+		}
 		return nil
 	}
 
-	acpDir := AccountACPDir(geminiDir)
+	contaminated := false
+	if len(existingData) > 0 {
+		existingEmail := strings.TrimSpace(ExtractEmail(string(existingData)))
+		legacyEmail := strings.TrimSpace(ExtractEmail(secret))
+		if existingEmail != "" && legacyEmail != "" && !strings.EqualFold(existingEmail, legacyEmail) {
+			defEmails := defaultAccountEmails()
+			if len(defEmails) == 0 || matchesAnyEmail(existingEmail, defEmails) {
+				contaminated = true
+			}
+		}
+		if !contaminated {
+			_ = MarkIsolatedAuth(geminiDir)
+			return nil
+		}
+	}
+
 	if err := os.MkdirAll(acpDir, 0o700); err != nil {
 		return err
 	}
@@ -119,11 +202,25 @@ func MigrateLegacyKeyringToDir(accountID, geminiDir string) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := os.Rename(tmpName, target); err == nil {
 			cleanup = false
+			_ = MarkIsolatedAuth(geminiDir)
+			if contaminated {
+				InvalidateAccountModels(normID)
+			}
 			return nil
+		}
+		if contaminated {
+			// Windows os.Rename may fail if target exists depending on stdlib/FS; replace safely.
+			if err := os.WriteFile(target, []byte(secret), 0o600); err == nil {
+				_ = MarkIsolatedAuth(geminiDir)
+				InvalidateAccountModels(normID)
+				return nil
+			}
 		} else if _, statErr := os.Stat(target); statErr == nil {
 			// Another goroutine won the migration race.
+			_ = MarkIsolatedAuth(geminiDir)
 			return nil
-		} else if !errors.Is(err, os.ErrExist) {
+		}
+		if !errors.Is(err, os.ErrExist) {
 			time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
 		}
 	}

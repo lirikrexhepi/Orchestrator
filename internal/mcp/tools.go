@@ -72,6 +72,12 @@ type Backend interface {
 	StopThread(ctx context.Context, callerThreadID, targetThreadID string, interruptOnly bool) error
 }
 
+// ScopedProviderBackend is an optional extension of Backend that resolves provider
+// capabilities (such as per-account Antigravity model catalogs) for the caller's scope.
+type ScopedProviderBackend interface {
+	ListProvidersForScope(ctx context.Context, scope CallerScope) ([]ProviderInfo, error)
+}
+
 type SecretRequestInput struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -342,7 +348,13 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 
 	switch name {
 	case "orchestrator_capabilities":
-		providers, err := backend.ListProviders(ctx)
+		var providers []ProviderInfo
+		var err error
+		if scoped, ok := backend.(ScopedProviderBackend); ok {
+			providers, err = scoped.ListProvidersForScope(ctx, scope)
+		} else {
+			providers, err = backend.ListProviders(ctx)
+		}
 		if err != nil {
 			return toolError(err.Error())
 		}

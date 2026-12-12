@@ -386,10 +386,19 @@ func (r *Registry) SignInCommand(kind domain.DriverKind, id string) (AccountComm
 			signInArgs = customArgs
 		}
 	}
+	env := LaunchEnv(settings)
+	if account.IsDefault() && kind == domain.DriverAntigravity {
+		baseConfigured := r.Settings(kind).Env
+		for _, key := range accounts.AccountUnset() {
+			if _, ok := baseConfigured[key]; !ok {
+				env = Without(env, key)
+			}
+		}
+	}
 	return AccountCommand{
 		Binary:    accounts.Binary(settings),
 		Args:      signInArgs,
-		Env:       LaunchEnv(settings),
+		Env:       env,
 		Overrides: overrides,
 		Title:     "Sign in to " + driver.DisplayName() + " (" + account.Name + ")",
 	}, nil

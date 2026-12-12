@@ -222,6 +222,9 @@ func (a *App) SignInAccount(driver, id string) error {
 	kind := domain.DriverKind(driver)
 	if kind == domain.DriverAntigravity {
 		antigravity.InvalidateAccountModels(id)
+		if account, ok := a.registry.Account(kind, id); ok && !account.IsDefault() {
+			_ = antigravity.MarkIsolatedAuth(antigravity.AccountGeminiDir(account))
+		}
 	}
 	command, err := a.registry.SignInCommand(kind, id)
 	if err != nil {
@@ -333,7 +336,9 @@ func (a *App) antigravityAccountQuotaSource(account domain.Account) *antigravity
 	if source, ok := a.accountQuota.agSources[account.ID]; ok {
 		return source
 	}
-	source := antigravity.NewAccountQuotaSource(account.ID, antigravity.AccountGeminiDir(account))
+	source := antigravity.NewAccountQuotaSource(account.ID, antigravity.AccountGeminiDir(account), func() string {
+		return a.registry.Settings(domain.DriverAntigravity).BinaryPath
+	})
 	source.OnUpdate(func() {
 		if !a.antigravityAccountStillActive(account.ID, source) {
 			return

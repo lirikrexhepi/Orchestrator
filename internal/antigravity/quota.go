@@ -22,31 +22,95 @@ import (
 	"time"
 
 	"composer/internal/domain"
+	"composer/internal/jsonrpc"
+	"composer/internal/process"
+	"composer/internal/shell"
 )
 
 var (
-	ErrNoCredentials = errors.New("not signed in to Antigravity")
-	errTokenExpired  = errors.New("Antigravity's saved sign-in has expired; sign in again to refresh limits")
+	ErrNoCredentials           = errors.New("not signed in to Antigravity")
+	errTokenExpired            = errors.New("Antigravity's saved sign-in has expired; sign in again to refresh limits")
+	errTokenExpiredRefreshable = fmt.Errorf("%w", errTokenExpired)
 
 	dailyQuotaEndpoint = "https://daily-cloudcode-pa.googleapis.com"
 	prodQuotaEndpoint  = "https://cloudcode-pa.googleapis.com"
 	oauthTokenEndpoint = "https://oauth2.googleapis.com/token"
 
-	userHomeDirFunc        = os.UserHomeDir
-	quotaKeyringStore      = DefaultKeyringStore
-	nowFunc                = time.Now
-	refreshKeyringViaCLI   = defaultRefreshKeyringViaCLI
-	cliRefreshCooldown     = 2 * time.Minute
-	cliRefreshMu           sync.Mutex
-	cliRefreshLastAttempt  = make(map[string]time.Time)
+	userHomeDirFunc       = os.UserHomeDir
+	quotaKeyringStore     = DefaultKeyringStore
+	nowFunc               = time.Now
+	refreshKeyringViaCLI  = defaultRefreshKeyringViaCLI
+	refreshTokenViaACP    = defaultRefreshTokenViaACP
+	cliRefreshCooldown    = 2 * time.Minute
+	cliRefreshMu          sync.Mutex
+	cliRefreshLastAttempt = make(map[string]time.Time)
 )
 
 func defaultRefreshKeyringViaCLI(ctx context.Context, accountID string) error {
 	_ = ctx
 	_ = accountID
 	// Never mutate the active OS keyring slot in the background; isolated
-	// `--gemini-dir` tokens refresh via OAuth or prompt the user to re-authenticate.
+	// `--gemini-dir` tokens refresh via OAuth or non-interactive ACP session/new.
 	return errTokenExpired
+}
+
+func defaultRefreshTokenViaACP(ctx context.Context, binary, accountID, geminiDir string) error {
+	normID := domain.NormalizeAccount(accountID)
+	if normID != domain.DefaultAccountID && strings.TrimSpace(geminiDir) == "" {
+		return errTokenExpired
+	}
+	if strings.TrimSpace(binary) == "" {
+		binary = "agy"
+	}
+
+	args, env := isolatedACPLaunchSpec(normID, "keyring", "", geminiDir)
+	if _, ok := shell.LookPath(binary, env); !ok {
+		return errTokenExpired
+	}
+
+	acpCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+
+	cwd := os.TempDir()
+	proc, err := process.Start(acpCtx, process.Spec{
+		Command:       binary,
+		Args:          args,
+		Cwd:           cwd,
+		Env:           env,
+		KillTree:      true,
+		DieWithParent: true,
+	})
+	if err != nil {
+		return errTokenExpired
+	}
+	conn := jsonrpc.NewConn(proc.Stdout(), proc.Stdin(), nil)
+	defer func() {
+		conn.Close(nil)
+		_ = proc.Shutdown(1 * time.Second)
+	}()
+
+	var initRes initializeResult
+	if err := conn.Call(acpCtx, "initialize", initializeParams{
+		ProtocolVersion: 1,
+		ClientCapabilities: acpClientCapabilities{
+			Fs: acpClientFsCaps{ReadTextFile: false, WriteTextFile: false},
+		},
+		ClientInfo: acpClientInfo{Name: "orchestrator-quota", Version: "0.1.0"},
+	}, &initRes); err != nil {
+		return errTokenExpired
+	}
+
+	// Only call session/new (never authenticate) so a valid refresh_token refreshes
+	// silently on disk while an invalid/revoked token fails immediately without
+	// launching an interactive browser login flow.
+	var sessRes sessionNewResult
+	if err := conn.Call(acpCtx, "session/new", sessionNewParams{
+		Cwd:        cwd,
+		MCPServers: []any{},
+	}, &sessRes); err != nil {
+		return errTokenExpired
+	}
+	return nil
 }
 
 const quotaRequestTimeout = 10 * time.Second
@@ -148,75 +212,146 @@ func resolveCredentials(ctx context.Context, accountID string, client *http.Clie
 	return resolveCredentialsForDir(ctx, accountID, "", client)
 }
 
-func resolveCredentialsFromACPDir(ctx context.Context, acpDir string, now time.Time, client *http.Client) (resolvedCreds, bool, error) {
-	if acpDir == "" {
-		return resolvedCreds{}, false, nil
-	}
-	for _, filename := range []string{"acp_token.json", "antigravity-oauth-token"} {
-		path := filepath.Join(acpDir, filename)
-		raw, err := os.ReadFile(path)
-		if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
-			continue
-		}
-		creds, parseErr := resolveSecretPayload(ctx, string(raw), now, client)
-		if parseErr != nil {
-			return resolvedCreds{}, true, parseErr
-		}
-		if creds.accessToken != "" {
-			return creds, true, nil
-		}
-	}
-	return resolvedCreds{}, false, nil
+func resolveCredentialsForDir(ctx context.Context, accountID, geminiDir string, client *http.Client) (resolvedCreds, error) {
+	return resolveCredentialsForDirWithBinary(ctx, "", accountID, geminiDir, client)
 }
 
-func resolveCredentialsForDir(ctx context.Context, accountID, geminiDir string, client *http.Client) (resolvedCreds, error) {
+type credCandidate struct {
+	raw        string
+	fromKeyring bool
+}
+
+func collectCredentialCandidates(normID, geminiDir string) []credCandidate {
+	var candidates []credCandidate
+	seenRaw := make(map[string]bool)
+	addRaw := func(raw string, fromKeyring bool) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || seenRaw[trimmed] {
+			return
+		}
+		seenRaw[trimmed] = true
+		candidates = append(candidates, credCandidate{raw: raw, fromKeyring: fromKeyring})
+	}
+	addDir := func(dir string) {
+		for _, p := range accountTokenPaths(dir) {
+			raw, err := os.ReadFile(p)
+			if err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+				addRaw(string(raw), false)
+			}
+		}
+	}
+
+	if geminiDir != "" {
+		_ = MigrateLegacyKeyringToDir(normID, geminiDir)
+		addDir(geminiDir)
+	}
+
+	if normID == domain.DefaultAccountID {
+		if defDir := DefaultGeminiDir(); defDir != "" && filepath.Clean(defDir) != filepath.Clean(geminiDir) {
+			addDir(defDir)
+		}
+		if quotaKeyringStore != nil {
+			// Check the live active keyring slot before the static backup snapshot so a stale
+			// antigravity-profile-default never shadows freshly refreshed credentials.
+			if sec, err := quotaKeyringStore.GetActiveSecret(); err == nil && sec != "" {
+				addRaw(sec, true)
+			}
+			if sec, err := quotaKeyringStore.GetProfileSecret(domain.DefaultAccountID); err == nil && sec != "" {
+				addRaw(sec, true)
+			}
+		}
+		return candidates
+	}
+
+	// Non-default accounts may fall back only to their own legacy keyring profile when
+	// no dir was provided; never read DefaultGeminiDir or the global active keyring slot.
+	if geminiDir == "" && quotaKeyringStore != nil {
+		if sec, err := quotaKeyringStore.GetProfileSecret(normID); err == nil && sec != "" {
+			addRaw(sec, true)
+		}
+	}
+	return candidates
+}
+
+func canAttemptCLIRefresh(normID string, now time.Time) bool {
+	cliRefreshMu.Lock()
+	defer cliRefreshMu.Unlock()
+	last := cliRefreshLastAttempt[normID]
+	if !last.IsZero() && now.Sub(last) < cliRefreshCooldown {
+		return false
+	}
+	cliRefreshLastAttempt[normID] = now
+	return true
+}
+
+func normalizeCredError(err error) error {
+	if errors.Is(err, errTokenExpiredRefreshable) {
+		return errTokenExpired
+	}
+	return err
+}
+
+func resolveCredentialsForDirWithBinary(ctx context.Context, binary, accountID, geminiDir string, client *http.Client) (resolvedCreds, error) {
 	normID := domain.NormalizeAccount(accountID)
 	now := nowFunc()
 	geminiDir = strings.TrimSpace(geminiDir)
 
-	// 1. Prefer isolated --gemini-dir/antigravity-acp token files when a dir is provided.
-	if geminiDir != "" {
-		_ = MigrateLegacyKeyringToDir(normID, geminiDir)
-		if creds, found, err := resolveCredentialsFromACPDir(ctx, AccountACPDir(geminiDir), now, client); found {
-			return creds, err
+	evaluate := func(allowKeyringCLI bool) (resolvedCreds, bool, error) {
+		candidates := collectCredentialCandidates(normID, geminiDir)
+		if len(candidates) == 0 {
+			return resolvedCreds{}, false, ErrNoCredentials
 		}
-	}
 
-	// 2. Fall back to read-only keyring profile secret (legacy compatibility).
-	if quotaKeyringStore != nil {
-		secret, err := quotaKeyringStore.GetProfileSecret(normID)
-		if err == nil && secret != "" {
-			creds, parseErr := resolveSecretPayload(ctx, secret, now, client)
-			if errors.Is(parseErr, errTokenExpired) && refreshKeyringViaCLI != nil {
+		var firstErr error
+		sawRefreshable := false
+		for _, cand := range candidates {
+			creds, parseErr := resolveSecretPayload(ctx, cand.raw, now, client)
+			if parseErr == nil && creds.accessToken != "" {
+				return creds, false, nil
+			}
+			if cand.fromKeyring && errors.Is(parseErr, errTokenExpired) && allowKeyringCLI && refreshKeyringViaCLI != nil {
 				if refErr := refreshKeyringViaCLI(ctx, normID); refErr == nil {
 					if freshSecret, freshErr := quotaKeyringStore.GetProfileSecret(normID); freshErr == nil && freshSecret != "" {
-						creds, parseErr = resolveSecretPayload(ctx, freshSecret, nowFunc(), client)
+						if freshCreds, fErr := resolveSecretPayload(ctx, freshSecret, nowFunc(), client); fErr == nil && freshCreds.accessToken != "" {
+							return freshCreds, false, nil
+						}
 					}
 				}
 			}
-			if parseErr != nil {
-				return resolvedCreds{}, parseErr
+			if errors.Is(parseErr, errTokenExpiredRefreshable) {
+				sawRefreshable = true
 			}
-			if creds.accessToken != "" {
-				return creds, nil
+			if firstErr == nil && parseErr != nil {
+				firstErr = parseErr
+			}
+		}
+		if firstErr == nil {
+			firstErr = ErrNoCredentials
+		}
+		return resolvedCreds{}, sawRefreshable, firstErr
+	}
+
+	creds, sawRefreshable, err := evaluate(true)
+	if err == nil && creds.accessToken != "" {
+		return creds, nil
+	}
+
+	if sawRefreshable && refreshTokenViaACP != nil {
+		refreshDir := geminiDir
+		if normID == domain.DefaultAccountID && refreshDir == "" {
+			refreshDir = DefaultGeminiDir()
+		}
+		if (normID == domain.DefaultAccountID || refreshDir != "") && canAttemptCLIRefresh(normID, now) {
+			if refErr := refreshTokenViaACP(ctx, binary, normID, refreshDir); refErr == nil {
+				clearTokenCache()
+				if freshCreds, _, fErr := evaluate(false); fErr == nil && freshCreds.accessToken != "" {
+					return freshCreds, nil
+				}
 			}
 		}
 	}
 
-	// Only default profile falls back to ~/.gemini/antigravity-acp files when no dir was specified.
-	if geminiDir != "" || normID != domain.DefaultAccountID {
-		return resolvedCreds{}, ErrNoCredentials
-	}
-
-	home, err := userHomeDirFunc()
-	if err != nil || home == "" {
-		return resolvedCreds{}, ErrNoCredentials
-	}
-	if creds, found, err := resolveCredentialsFromACPDir(ctx, filepath.Join(home, ".gemini", "antigravity-acp"), now, client); found {
-		return creds, err
-	}
-
-	return resolvedCreds{}, ErrNoCredentials
+	return resolvedCreds{}, normalizeCredError(err)
 }
 
 func resolveSecretPayload(ctx context.Context, raw string, now time.Time, client *http.Client) (resolvedCreds, error) {
@@ -275,6 +410,9 @@ func resolveSecretPayload(ctx context.Context, raw string, now time.Time, client
 	}
 
 	if hasExpiry && !expiry.After(now.Add(60*time.Second)) {
+		if refreshToken != "" {
+			return resolvedCreds{}, errTokenExpiredRefreshable
+		}
 		return resolvedCreds{}, errTokenExpired
 	}
 	return resolvedCreds{}, ErrNoCredentials
@@ -712,8 +850,12 @@ func finalizeLimits(buckets []parsedBucket) []domain.RateLimit {
 }
 
 func fetchModelsFromAPI(ctx context.Context, accountID, geminiDir string) ([]domain.Model, error) {
+	return fetchModelsFromAPIWithBinary(ctx, "", accountID, geminiDir)
+}
+
+func fetchModelsFromAPIWithBinary(ctx context.Context, binary, accountID, geminiDir string) ([]domain.Model, error) {
 	httpClient := newQuotaClient(&http.Client{Timeout: quotaRequestTimeout})
-	creds, err := resolveCredentialsForDir(ctx, accountID, geminiDir, httpClient)
+	creds, err := resolveCredentialsForDirWithBinary(ctx, binary, accountID, geminiDir, httpClient)
 	if err != nil {
 		return nil, err
 	}
@@ -796,8 +938,14 @@ func FetchQuota(ctx context.Context, accountID string, client *http.Client) ([]d
 // FetchQuotaForDir retrieves Antigravity usage quota windows using credentials resolved from
 // geminiDir (falling back to read-only keyring/default dirs when geminiDir is empty).
 func FetchQuotaForDir(ctx context.Context, accountID, geminiDir string, client *http.Client) ([]domain.RateLimit, int64, error) {
+	return FetchQuotaForDirWithBinary(ctx, "", accountID, geminiDir, client)
+}
+
+// FetchQuotaForDirWithBinary retrieves Antigravity usage quota windows using binary when
+// an expired token with a refresh_token needs a non-interactive ACP refresh.
+func FetchQuotaForDirWithBinary(ctx context.Context, binary, accountID, geminiDir string, client *http.Client) ([]domain.RateLimit, int64, error) {
 	httpClient := newQuotaClient(client)
-	creds, err := resolveCredentialsForDir(ctx, accountID, geminiDir, httpClient)
+	creds, err := resolveCredentialsForDirWithBinary(ctx, binary, accountID, geminiDir, httpClient)
 	if err != nil {
 		return nil, 0, err
 	}

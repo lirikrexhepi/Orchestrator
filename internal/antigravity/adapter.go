@@ -189,11 +189,31 @@ func pickAuthMethod(methods []acpAuthMethod, preferred string) string {
 	return methods[0].ID
 }
 
+var ambientIsolationEnvKeys = []string{
+	"GEMINI_HOME",
+	"GEMINI_DIR",
+	"GEMINI_CONFIG_DIR",
+	"AGY_GEMINI_DIR",
+	"ANTIGRAVITY_GEMINI_DIR",
+	"JETSKI_APP_DATA_DIR",
+	"AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+	"AGY_ACCOUNT",
+}
+
+func isAmbientIsolationKey(key string) bool {
+	for _, k := range ambientIsolationEnvKeys {
+		if strings.EqualFold(key, k) {
+			return true
+		}
+	}
+	return false
+}
+
 func stripAmbientGeminiEnv(env, configured map[string]string) map[string]string {
 	out := make(map[string]string, len(env))
 	for k, v := range env {
-		if strings.EqualFold(k, "GEMINI_HOME") {
-			if configured == nil || strings.TrimSpace(configured["GEMINI_HOME"]) == "" {
+		if isAmbientIsolationKey(k) {
+			if configured == nil || strings.TrimSpace(configured[k]) == "" {
 				continue
 			}
 		}
@@ -207,9 +227,14 @@ func prepareProcessSpec(settings domain.ProviderSettings, in domain.SessionStart
 	normAccount = domain.NormalizeAccount(in.Account)
 	args = []string{"acp", "--stdio", "--add-dir", in.Cwd}
 
-	geminiDir := firstNonEmpty(env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"])
+	geminiDir := firstNonEmpty(env["ANTIGRAVITY_GEMINI_DIR"], env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"])
 	if normAccount != domain.DefaultAccountID && geminiDir != "" && filepath.IsAbs(geminiDir) {
 		_ = MigrateLegacyKeyringToDir(normAccount, geminiDir)
+		// Force agy to bypass the shared global OS keyring slot and read/write only this account's directory.
+		env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+		env["ANTIGRAVITY_GEMINI_DIR"] = geminiDir
+		env["GEMINI_DIR"] = geminiDir
+		env["AGY_GEMINI_DIR"] = geminiDir
 		args = append(args, "--gemini-dir", geminiDir, "--app-data-dir", acpAppDataDirName)
 	} else {
 		args = append(args, "--app-data-dir", acpAppDataDirName)

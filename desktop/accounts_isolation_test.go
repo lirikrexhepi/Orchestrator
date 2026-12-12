@@ -12,6 +12,7 @@ import (
 	"composer/internal/antigravity"
 	"composer/internal/domain"
 	"composer/internal/history"
+	"composer/internal/mcp"
 	"composer/internal/projects"
 	"composer/internal/provider"
 	"composer/internal/session"
@@ -235,5 +236,135 @@ func TestResumeHistoryThreadPreservesAccountAndWorkspaceCwd(t *testing.T) {
 	}
 	if reloaded.Workspace.Cwd != projectA {
 		t.Fatalf("meta Workspace.Cwd overwritten to %q, want %q", reloaded.Workspace.Cwd, projectA)
+	}
+}
+
+func TestMCPOptionalScopedCapabilitiesAndDelegateAccount(t *testing.T) {
+	cacheFile := filepath.Join(t.TempDir(), "account_models.json")
+	now := time.Now().UnixMilli()
+	seed, err := json.Marshal(map[string]any{
+		"default": map[string]any{
+			"models":    []domain.Model{{ID: "gemini-4-hydrogen", DisplayName: "Gemini 4 Hydrogen"}},
+			"fetchedAt": now,
+		},
+		"lirikrexhepiii": map[string]any{
+			"models": []domain.Model{
+				{ID: "gemini-4-neon", DisplayName: "Gemini 4 Neon", Default: true},
+				{ID: "gemini-pro-orchestrator", DisplayName: "Orchestrator"},
+			},
+			"fetchedAt": now,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cacheFile, seed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	antigravity.InitAccountModelsCache(cacheFile)
+	t.Cleanup(func() {
+		antigravity.InitAccountModelsCache("")
+		antigravity.InvalidateAccountModels("")
+	})
+
+	adapter := &fakeIsolationAdapter{driver: domain.DriverAntigravity}
+	drv := &fakeIsolationDriver{kind: domain.DriverAntigravity, adapter: adapter}
+	reg := provider.NewRegistry(drv)
+	accounts := provider.NewAccounts(t.TempDir())
+	neonAcc, err := accounts.AddWithMode(domain.DriverAntigravity, "lirikrexhepiii", "keyring")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.UseAccounts(accounts)
+	if err := reg.SetSettings(domain.DriverAntigravity, domain.ProviderSettings{
+		Enabled: true,
+		Model:   "gemini-4-hydrogen",
+		AccountDefaults: map[string]domain.AccountModelDefault{
+			neonAcc.ID: {Model: "gemini-4-neon"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	projDir := t.TempDir()
+	projStore := projects.New(t.TempDir())
+	proj, err := projStore.Add(projDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projStore.SetAccount(proj.ID, string(domain.DriverAntigravity), neonAcc.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := session.NewManager(reg)
+	mgr.SetAccountResolver(func(kind domain.DriverKind, cwd string) string {
+		return projStore.AccountFor(cwd, string(kind))
+	})
+	workspaces := session.NewWorkspaces()
+	spawner := session.NewSpawner(mgr, workspaces)
+
+	app := &App{
+		ctx:        context.Background(),
+		registry:   reg,
+		manager:    mgr,
+		workspaces: workspaces,
+		spawner:    spawner,
+		projects:   projStore,
+		headless:   true,
+	}
+	backend := &appMCPBackend{app: app}
+
+	// 1. Project-scoped capabilities must list neonAcc's models, not default's gemini-4-hydrogen.
+	provs, err := backend.ListProvidersForScope(context.Background(), mcp.CallerScope{
+		ThreadID: "parent-1",
+		Driver:   domain.DriverAntigravity,
+		Cwd:      projDir,
+	})
+	if err != nil {
+		t.Fatalf("ListProvidersForScope: %v", err)
+	}
+	if len(provs) != 1 || len(provs[0].Models) != 2 || provs[0].Models[0] != "gemini-4-neon" {
+		t.Fatalf("expected neonAcc models [gemini-4-neon gemini-pro-orchestrator], got %+v", provs)
+	}
+
+	// 2. Live thread explicitly started on default account must see default's catalog even inside neonAcc's project.
+	if _, err := mgr.Start(context.Background(), domain.DriverAntigravity, domain.SessionStartInput{
+		ThreadID: "parent-default",
+		Account:  domain.DefaultAccountID,
+		Cwd:      projDir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defProvs, err := backend.ListProvidersForScope(context.Background(), mcp.CallerScope{
+		ThreadID: "parent-default",
+		Driver:   domain.DriverAntigravity,
+		Cwd:      projDir,
+	})
+	if err != nil {
+		t.Fatalf("ListProvidersForScope(default): %v", err)
+	}
+	if len(defProvs) != 1 || len(defProvs[0].Models) != 1 || defProvs[0].Models[0] != "gemini-4-hydrogen" {
+		t.Fatalf("expected default models [gemini-4-hydrogen], got %+v", defProvs)
+	}
+
+	// 3. DelegateTask without explicit model picks neonAcc's account default model and account.
+	delRes, err := backend.DelegateTask(context.Background(), mcp.DelegateRequest{
+		CallerThreadID: "parent-1",
+		Title:          "Fix in Neon",
+		Prompt:         "Investigate",
+		Driver:         domain.DriverAntigravity,
+		Cwd:            projDir,
+	})
+	if err != nil {
+		t.Fatalf("DelegateTask: %v", err)
+	}
+	if delRes.Model != "gemini-4-neon" {
+		t.Fatalf("DelegateTask Model = %q, want gemini-4-neon", delRes.Model)
+	}
+	adapter.mu.Lock()
+	lastStarted := adapter.started[len(adapter.started)-1]
+	adapter.mu.Unlock()
+	if lastStarted.Account != neonAcc.ID || lastStarted.Model != "gemini-4-neon" {
+		t.Fatalf("spawned child got account=%q model=%q, want (%q, gemini-4-neon)", lastStarted.Account, lastStarted.Model, neonAcc.ID)
 	}
 }

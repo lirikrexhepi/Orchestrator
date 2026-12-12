@@ -237,6 +237,20 @@ func ExtractEmail(secret string) string {
 	return ""
 }
 
+// GetActiveSecret reads the active gemini:antigravity slot without mutating it.
+func (s *KeyringStore) GetActiveSecret() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keyring == nil {
+		return "", errors.New("keyring not available")
+	}
+	secret, err := s.keyring.Get(KeyringService, KeyringAccount)
+	if err != nil || secret == "" {
+		return "", ErrNoActiveProfile
+	}
+	return decodeGoKeyringSecret(secret), nil
+}
+
 // GetProfileSecret reads the stored secret for accountID without mutating the active keyring slot.
 func (s *KeyringStore) GetProfileSecret(accountID string) (string, error) {
 	accountID = domain.NormalizeAccount(accountID)

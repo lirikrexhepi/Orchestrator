@@ -18,6 +18,10 @@ type appMCPBackend struct {
 }
 
 func (b *appMCPBackend) ListProviders(ctx context.Context) ([]mcp.ProviderInfo, error) {
+	return b.ListProvidersForScope(ctx, mcp.CallerScope{})
+}
+
+func (b *appMCPBackend) ListProvidersForScope(ctx context.Context, scope mcp.CallerScope) ([]mcp.ProviderInfo, error) {
 	if b.app == nil || b.app.registry == nil {
 		return []mcp.ProviderInfo{}, nil
 	}
@@ -27,8 +31,10 @@ func (b *appMCPBackend) ListProviders(ctx context.Context) ([]mcp.ProviderInfo, 
 		if s.Availability != domain.AvailabilityReady {
 			continue
 		}
+		account := b.resolveAccountForScope(scope.ThreadID, s.Driver, scope.Cwd)
+		domainModels := b.accountModelsForSnapshot(s, account)
 		var models []string
-		for _, m := range s.Models {
+		for _, m := range domainModels {
 			id := strings.TrimSpace(m.ID)
 			if id != "" {
 				models = append(models, id)
@@ -46,6 +52,43 @@ func (b *appMCPBackend) ListProviders(ctx context.Context) ([]mcp.ProviderInfo, 
 		out = []mcp.ProviderInfo{}
 	}
 	return out, nil
+}
+
+func (b *appMCPBackend) accountModelsForSnapshot(s domain.ProviderSnapshot, account string) []domain.Model {
+	if s.Driver != domain.DriverAntigravity {
+		return s.Models
+	}
+	if accModels, err := b.app.GetAccountModels(string(s.Driver), account); err == nil && len(accModels) > 0 {
+		return accModels
+	}
+	if account != domain.DefaultAccountID {
+		return nil
+	}
+	return s.Models
+}
+
+func (b *appMCPBackend) resolveAccountForScope(callerThreadID string, driver domain.DriverKind, cwd string) string {
+	if b.app == nil {
+		return domain.DefaultAccountID
+	}
+	if callerThreadID != "" {
+		if b.app.manager != nil {
+			if live, ok := b.app.manager.ThreadSession(callerThreadID); ok && live.Driver == driver && live.Account != "" {
+				return domain.NormalizeAccount(live.Account)
+			}
+		}
+		if b.app.workspaces != nil {
+			if task, ok := b.app.workspaces.TaskByThread(callerThreadID); ok && task.Driver == driver && task.Account != "" {
+				return domain.NormalizeAccount(task.Account)
+			}
+		}
+	}
+	if b.app.manager != nil {
+		if resolved, err := b.app.manager.ResolveAccount(driver, cwd, ""); err == nil && resolved != "" {
+			return resolved
+		}
+	}
+	return domain.DefaultAccountID
 }
 
 func (b *appMCPBackend) ListThreads(ctx context.Context, limit int) ([]mcp.ThreadSummary, error) {
@@ -163,21 +206,25 @@ func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateReques
 		return mcp.DelegateResult{}, err
 	}
 
+	account := b.resolveAccountForScope(req.CallerThreadID, req.Driver, cwd)
 	model := req.Model
 	if model == "" && b.app.registry != nil {
 		for _, s := range b.app.registry.Snapshots() {
 			if s.Driver == req.Driver && s.Availability == domain.AvailabilityReady {
-				if s.Settings.Model != "" {
+				if def, ok := s.Settings.AccountDefaults[account]; ok && def.Model != "" {
+					model = def.Model
+				} else if s.Settings.Model != "" && (req.Driver != domain.DriverAntigravity || account == domain.DefaultAccountID) {
 					model = s.Settings.Model
 				} else {
-					for _, m := range s.Models {
+					candidateModels := b.accountModelsForSnapshot(s, account)
+					for _, m := range candidateModels {
 						if m.Default {
 							model = m.ID
 							break
 						}
 					}
-					if model == "" && len(s.Models) > 0 {
-						model = s.Models[0].ID
+					if model == "" && len(candidateModels) > 0 {
+						model = candidateModels[0].ID
 					}
 				}
 				break
@@ -202,6 +249,7 @@ func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateReques
 		Title:          req.Title,
 		Prompt:         req.Prompt,
 		Driver:         req.Driver,
+		Account:        account,
 		Model:          model,
 		Cwd:            cwd,
 		Permission:     perm,
@@ -214,6 +262,7 @@ func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateReques
 
 	opts := session.SpawnOptions{
 		Driver:         req.Driver,
+		Account:        account,
 		Model:          model,
 		Cwd:            cwd,
 		UseWorktree:    req.UseWorktree,

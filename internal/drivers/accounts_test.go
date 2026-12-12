@@ -166,6 +166,9 @@ func TestAntigravitySupportsAccounts(t *testing.T) {
 	if cleanSettings.Env["GEMINI_DIR"] != personal.ConfigDir || cleanSettings.Env["AGY_GEMINI_DIR"] != personal.ConfigDir {
 		t.Fatalf("expected isolated GEMINI_DIR/AGY_GEMINI_DIR=%q, got %+v", personal.ConfigDir, cleanSettings.Env)
 	}
+	if cleanSettings.Env["ANTIGRAVITY_GEMINI_DIR"] != personal.ConfigDir || cleanSettings.Env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "1" {
+		t.Fatalf("expected isolated ANTIGRAVITY_GEMINI_DIR and AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, got %+v", cleanSettings.Env)
+	}
 
 	signInCmd, err := registry.SignInCommand(domain.DriverAntigravity, personal.ID)
 	if err != nil {
@@ -175,6 +178,29 @@ func TestAntigravitySupportsAccounts(t *testing.T) {
 	wantSubstr := "acp --gemini-dir " + personal.ConfigDir + " --app-data-dir antigravity-acp --login"
 	if gotArgs != wantSubstr {
 		t.Fatalf("SignInCommand Args = %q, want %q", gotArgs, wantSubstr)
+	}
+	if signInCmd.Overrides["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "1" || signInCmd.Overrides["ANTIGRAVITY_GEMINI_DIR"] != personal.ConfigDir {
+		t.Fatalf("SignInCommand Overrides missing file-token isolation: %+v", signInCmd.Overrides)
+	}
+
+	// Default sign-in must scrub ambient isolation env vars and include --app-data-dir antigravity-acp.
+	shell.SetAmbient(map[string]string{
+		"ANTIGRAVITY_GEMINI_DIR":           "/leaked/dir",
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+		"JETSKI_APP_DATA_DIR":              "/leaked/jetski",
+		"GEMINI_HOME":                      "/leaked/home",
+	})
+	defSignIn, err := registry.SignInCommand(domain.DriverAntigravity, domain.DefaultAccountID)
+	if err != nil {
+		t.Fatalf("default SignInCommand failed: %v", err)
+	}
+	if gotDefArgs := strings.Join(defSignIn.Args, " "); gotDefArgs != "acp --app-data-dir antigravity-acp --login" {
+		t.Fatalf("default SignInCommand Args = %q", gotDefArgs)
+	}
+	for _, key := range []string{"ANTIGRAVITY_GEMINI_DIR", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "JETSKI_APP_DATA_DIR", "GEMINI_HOME"} {
+		if _, leaked := defSignIn.Env[key]; leaked {
+			t.Fatalf("ambient %s leaked into default SignInCommand env", key)
+		}
 	}
 }
 
