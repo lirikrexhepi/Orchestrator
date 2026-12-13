@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Folder, KeyRound, Plus, Trash2, X } from 'lucide-react';
+import { Check, Folder, KeyRound, Plus, Trash2, X } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
 import { CleanDropdown } from '../common/CleanDropdown';
 import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
@@ -702,9 +702,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
             </div>
 
-            {/* Single / Multi-account selector when provider has multiple accounts (or Antigravity accounts) */}
-            {(activeAccounts.length > 1 || (draft.driver === 'antigravity' && activeAccounts.length > 0)) && (
-              <div className="space-y-1">
+            {/* Single / Multi-account selector when provider has configured accounts */}
+            {activeAccounts.length > 0 && (
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className={`text-[11px] ${muted}`}>
                     Accounts
@@ -735,18 +735,40 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 <div className="space-y-0.5">
                   {activeAccounts.map((acc) => {
                     const checked = selectedAccountIds.includes(acc.id);
+                    const label = acc.name || acc.id;
+                    const secondary = acc.name && acc.id && acc.id !== acc.name ? acc.id : '';
                     return (
                       <button
                         key={acc.id}
                         type="button"
                         onClick={() => toggleAccountId(acc.id)}
-                        className="w-full flex items-center justify-between py-1 text-left cursor-pointer"
+                        className={`w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[7px] text-left cursor-pointer transition-colors ${
+                          isLight ? 'hover:bg-black/[0.04]' : 'hover:bg-white/[0.04]'
+                        }`}
                       >
-                        <span className={`truncate ${checked ? `${fg} font-medium` : muted}`}>
-                          {acc.name || acc.id}
+                        <span className="min-w-0 flex items-center gap-2">
+                          <span
+                            className={`w-3.5 h-3.5 rounded-[4px] flex items-center justify-center shrink-0 transition-colors ${
+                              checked
+                                ? isLight
+                                  ? 'bg-black text-white'
+                                  : 'bg-white text-[#0b0b0d]'
+                                : isLight
+                                  ? 'bg-black/[0.08] text-transparent'
+                                  : 'bg-white/[0.09] text-transparent'
+                            }`}
+                          >
+                            <Check size={10} strokeWidth={2.5} />
+                          </span>
+                          <span className={`truncate ${checked ? `${fg} font-medium` : subtle}`}>
+                            {label}
+                          </span>
+                          {secondary && (
+                            <span className={`truncate text-[10.5px] ${muted}`}>{secondary}</span>
+                          )}
                         </span>
-                        <span className={`text-[11px] shrink-0 ml-2 ${checked ? fg : muted}`}>
-                          {checked ? 'Selected' : 'Off'}
+                        <span className={`text-[10.5px] shrink-0 ${checked ? fg : muted}`}>
+                          {checked ? 'Selected' : selectedAccountIds.length === 0 ? 'Auto' : 'Off'}
                         </span>
                       </button>
                     );

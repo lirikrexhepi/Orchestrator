@@ -114,7 +114,7 @@ export const NavRail: React.FC<NavRailProps> = ({
         className={`relative cursor-pointer select-none backdrop-blur-xl border transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.95] ${
           isHoriz
             ? 'h-[36px] w-[68px] rounded-[15px] p-[3px] flex flex-row items-center'
-            : 'w-[38px] h-[68px] rounded-[18px] p-[3px] flex flex-col items-center'
+            : 'w-[44px] h-[80px] rounded-[20px] p-[4px] flex flex-col items-center'
         } ${
           isLight
             ? 'bg-white/84 border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.12)]'
@@ -128,10 +128,14 @@ export const NavRail: React.FC<NavRailProps> = ({
           animate={
             isHoriz
               ? { x: isBots ? 30 : 0, y: 0 }
-              : { x: 0, y: isBots ? 30 : 0 }
+              : { x: 0, y: isBots ? 36 : 0 }
           }
           transition={{ type: 'spring', stiffness: 540, damping: 36, mass: 0.7 }}
-          className={`pointer-events-none absolute top-[3px] left-[3px] w-[30px] h-[30px] rounded-[12px] ${
+          className={`pointer-events-none absolute ${
+            isHoriz
+              ? 'top-[3px] left-[3px] w-[30px] h-[30px] rounded-[12px]'
+              : 'top-[4px] left-[4px] w-[36px] h-[36px] rounded-[14px]'
+          } ${
             isLight
               ? 'bg-black/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]'
               : 'bg-white/[0.11] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
@@ -140,15 +144,17 @@ export const NavRail: React.FC<NavRailProps> = ({
 
         {/* Agents slot */}
         <span
-          className={`relative z-10 w-[30px] h-[30px] flex items-center justify-center transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+          className={`relative z-10 ${
+            isHoriz ? 'w-[30px] h-[30px]' : 'w-[36px] h-[36px]'
+          } flex items-center justify-center transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
             !isBots ? 'scale-100 opacity-100' : 'scale-[0.86] opacity-55'
           }`}
         >
           <img
             src={orchestratorLogo}
             alt="Orchestrator Agents"
-            width={18}
-            height={18}
+            width={isHoriz ? 18 : 21}
+            height={isHoriz ? 18 : 21}
             className="object-contain rounded-[5px]"
             draggable={false}
           />
@@ -156,17 +162,30 @@ export const NavRail: React.FC<NavRailProps> = ({
 
         {/* Bots slot (multi-bot group cluster) */}
         <span
-          className={`relative z-10 w-[30px] h-[30px] flex items-center justify-center transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+          className={`relative z-10 ${
+            isHoriz ? 'w-[30px] h-[30px]' : 'w-[36px] h-[36px]'
+          } flex items-center justify-center transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
             isBots ? 'scale-100 opacity-100' : 'scale-[0.86] opacity-75'
           }`}
         >
-          <span className="relative w-[20px] h-[18px] shrink-0" aria-hidden="true">
-            <BotAvatar icon="ghost" size={9} className="absolute top-0 left-0 opacity-90" />
-            <BotAvatar icon="blob" size={9} className="absolute top-0 right-0 opacity-90" />
+          <span
+            className={`relative shrink-0 ${isHoriz ? 'w-[20px] h-[18px]' : 'w-[28px] h-[26px]'}`}
+            aria-hidden="true"
+          >
+            <BotAvatar
+              icon="ghost"
+              size={isHoriz ? 9 : 13}
+              className="absolute top-0 left-0 opacity-90"
+            />
+            <BotAvatar
+              icon="blob"
+              size={isHoriz ? 9 : 13}
+              className="absolute top-0 right-0 opacity-90"
+            />
             <BotAvatar
               icon="cat"
-              size={11}
-              className="absolute bottom-0 left-1/2 -translate-x-1/2 drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]"
+              size={isHoriz ? 11 : 16}
+              className="absolute bottom-0 left-1/2 -translate-x-1/2 drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]"
             />
           </span>
           {hasActiveBots && (
@@ -185,7 +204,7 @@ export const NavRail: React.FC<NavRailProps> = ({
 
   if (appMode === 'bots') {
     return onAppModeChange ? (
-      <div className="fixed left-[11px] bottom-3 z-40 select-none">
+      <div className="fixed left-[8px] bottom-3 z-40 select-none">
         {modeSwitcher}
       </div>
     ) : null;

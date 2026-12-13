@@ -1,18 +1,18 @@
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
   GitBranch,
   GitMerge,
   Play,
-  Send,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
-import { CleanDropdown } from '../common/CleanDropdown';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { openArtifact } from '../overlay/artifactStore';
 import { BotAvatar, ProviderLogo } from './BotAvatar';
@@ -51,11 +51,13 @@ interface BotStageProps {
   setupBusy: boolean;
   setupDriver: string;
   setupModel: string;
+  setupAccount: string;
   setupProposal: ParsedBotSetupProposal | null;
   showSetupInspector: boolean;
   saving: boolean;
   onSetupDriverChange: (driver: string) => void;
   onSetupModelChange: (model: string) => void;
+  onSetupAccountChange: (account: string) => void;
   onSendSetupMessage: (text: string) => void;
   onToggleSetupInspector: () => void;
   onCreateFromProposal: (proposal: ParsedBotSetupProposal) => void;
@@ -77,6 +79,30 @@ interface BotStageProps {
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E'];
 
+const SETUP_STARTERS = [
+  'Monitor my repo issues and fix bugs in a worktree',
+  'Run a daily code review on this repo',
+  'Summarize recent commits every evening',
+];
+
+function extractLetteredOptions(text: string): Array<{ key: string; label: string }> {
+  if (!text) return [];
+  const stripped = text.replace(/```[\s\S]*?```/g, '');
+  const found: Array<{ key: string; label: string }> = [];
+  for (const line of stripped.split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:[-*]\s*)?(?:\*\*|\()?([A-E])(?:\*\*|\))?\s*[).:]\s+(.+)$/);
+    if (!match) continue;
+    const key = match[1].toUpperCase();
+    const label = match[2].replace(/\*\*/g, '').trim();
+    if (!label) continue;
+    if (found.length === 0 && key !== 'A') continue;
+    if (key === OPTION_LETTERS[found.length]) {
+      found.push({ key, label });
+    }
+  }
+  return found.length >= 2 && found.length <= 5 ? found : [];
+}
+
 export const BotStage: React.FC<BotStageProps> = ({
   isLight,
   overview,
@@ -89,11 +115,13 @@ export const BotStage: React.FC<BotStageProps> = ({
   setupBusy,
   setupDriver,
   setupModel,
+  setupAccount,
   setupProposal,
   showSetupInspector,
   saving,
   onSetupDriverChange,
   onSetupModelChange,
+  onSetupAccountChange,
   onSendSetupMessage,
   onToggleSetupInspector,
   onCreateFromProposal,
@@ -119,11 +147,52 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [stageTab, setStageTab] = useState<'runs' | 'browser'>('runs');
   const [setupInput, setSetupInput] = useState('');
-  const setupScrollEndRef = React.useRef<HTMLDivElement>(null);
+  const [openPopover, setOpenPopover] = useState<'model' | 'account' | null>(null);
+  const setupScrollEndRef = useRef<HTMLDivElement>(null);
+  const setupTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const runTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const popoverContainerRef = useRef<HTMLDivElement>(null);
+
+  const resizeTextarea = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  };
+
+  useEffect(() => {
+    if (!setupInput && setupTextareaRef.current) {
+      setupTextareaRef.current.style.height = 'auto';
+    }
+  }, [setupInput]);
+
+  useEffect(() => {
+    if (!promptInput && runTextareaRef.current) {
+      runTextareaRef.current.style.height = 'auto';
+    }
+  }, [promptInput]);
+
+  useEffect(() => {
+    if (!openPopover) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (popoverContainerRef.current && !popoverContainerRef.current.contains(e.target as Node)) {
+        setOpenPopover(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenPopover(null);
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openPopover]);
 
   useEffect(() => {
     setStageTab('runs');
-  }, [selectedBot?.id]);
+    setOpenPopover(null);
+  }, [selectedBot?.id, creating]);
 
   useEffect(() => {
     if (creating) {
@@ -136,32 +205,38 @@ export const BotStage: React.FC<BotStageProps> = ({
     return ready.length > 0 ? ready : providers;
   }, [providers]);
 
-  const activeSetupProvider = React.useMemo(
-    () => readyProviders.find((p) => p.driver === setupDriver) ?? readyProviders[0],
-    [readyProviders, setupDriver],
-  );
-
-  const setupProviderOptions = React.useMemo(
+  const availableProviders = React.useMemo(
     () =>
-      (readyProviders.length > 0
+      readyProviders.length > 0
         ? readyProviders
         : [
-            { driver: 'antigravity', label: 'Antigravity', models: [] },
-            { driver: 'claude', label: 'Claude', models: [] },
-            { driver: 'opencode', label: 'OpenCode', models: [] },
-            { driver: 'codex', label: 'Codex', models: [] },
-          ]
-      ).map((p) => ({ value: p.driver, label: p.label })),
+            { driver: 'antigravity', label: 'Antigravity', models: [], accounts: [] },
+            { driver: 'claude', label: 'Claude', models: [], accounts: [] },
+            { driver: 'opencode', label: 'OpenCode', models: [], accounts: [] },
+            { driver: 'codex', label: 'Codex', models: [], accounts: [] },
+          ],
     [readyProviders],
   );
 
-  const setupModelOptions = React.useMemo(
-    () => [
-      { value: '', label: 'Default model' },
-      ...(activeSetupProvider?.models || []).map((m) => ({ value: m.id, label: m.label || m.id })),
-    ],
-    [activeSetupProvider],
+  const activeSetupProvider = React.useMemo(
+    () => availableProviders.find((p) => p.driver === setupDriver) ?? availableProviders[0],
+    [availableProviders, setupDriver],
   );
+
+  const setupAccounts = activeSetupProvider?.accounts ?? [];
+  const activeSetupModelLabel = React.useMemo(() => {
+    if (!setupModel) {
+      return `${activeSetupProvider?.label || setupDriver} · Default`;
+    }
+    const found = activeSetupProvider?.models?.find((m) => m.id === setupModel);
+    return found?.label || setupModel;
+  }, [activeSetupProvider, setupDriver, setupModel]);
+
+  const activeSetupAccountLabel = React.useMemo(() => {
+    if (!setupAccount) return 'Default account';
+    const found = setupAccounts.find((a) => a.id === setupAccount);
+    return found?.name || setupAccount;
+  }, [setupAccount, setupAccounts]);
 
   // Auto-load worktree diff for the latest repo run that still has an isolated worktree.
   useEffect(() => {
@@ -383,20 +458,14 @@ export const BotStage: React.FC<BotStageProps> = ({
               )}
             </>
           ) : creating ? (
-            <div className="space-y-6">
-              {/* Conversational Setup Header */}
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3 min-w-0">
-                  <BotAvatar icon={draft.icon} seed={draft.name || 'new-bot'} size={28} />
-                  <div className="min-w-0">
-                    <div className={`text-[15px] font-medium truncate ${fg}`}>
-                      {draft.name || 'New bot'}
-                    </div>
-                    <div className={`text-[11.5px] truncate ${muted}`}>
-                      Setup assistant — describe what you need and answer one question at a time
-                    </div>
-                  </div>
-                </div>
+            (() => {
+              const isEmptySetup = setupMessages.length <= 1 && !setupBusy;
+              const visibleMessages = setupMessages.filter((m) => m.id !== 'setup-greeting');
+              const lastAssistantIdx = visibleMessages.reduce(
+                (last, m, idx) => (m.role === 'assistant' ? idx : last),
+                -1,
+              );
+              const manualConfigToggle = (
                 <button
                   type="button"
                   onClick={onToggleSetupInspector}
@@ -412,149 +481,228 @@ export const BotStage: React.FC<BotStageProps> = ({
                 >
                   {showSetupInspector ? 'Hide manual config' : 'Manual config'}
                 </button>
-              </div>
+              );
 
-              {/* Conversational Setup Messages */}
-              <div className="space-y-4">
-                {setupMessages.map((msg) => {
-                  const parsed =
-                    msg.role === 'assistant' ? parseBotSetupConfig(msg.text, draft.cwd) : null;
-                  return (
-                    <div key={msg.id} className="space-y-3">
-                      {msg.role === 'user' ? (
-                        <div className="flex justify-end">
-                          <div
-                            className={`max-w-[82%] px-3.5 py-2 rounded-[12px] text-[12.5px] leading-relaxed select-text ${
-                              isLight ? 'bg-black/[0.06] text-black/90' : 'bg-white/[0.07] text-white/90'
+              if (isEmptySetup) {
+                return (
+                  <div className="space-y-6">
+                    <div className="flex justify-end">{manualConfigToggle}</div>
+                    <div className="py-10 flex flex-col items-center text-center">
+                      <div className="flex items-center justify-center gap-3 mb-5">
+                        <BotAvatar icon="ghost" size={22} className="opacity-85" />
+                        <BotAvatar icon="blob" size={24} className="opacity-90" />
+                        <BotAvatar icon="cat" size={28} />
+                        <BotAvatar icon="star" size={24} className="opacity-90" />
+                        <BotAvatar icon="crab" size={22} className="opacity-85" />
+                      </div>
+                      <h2 className={`text-[18px] font-medium tracking-[-0.01em] ${fg}`}>
+                        Create a bot
+                      </h2>
+                      <p className={`text-[13px] mt-1.5 max-w-[380px] leading-relaxed ${muted}`}>
+                        Tell me what you want automated and I&apos;ll set it up one question at a time.
+                      </p>
+                      <div className="mt-7 w-full max-w-[420px] space-y-1">
+                        {SETUP_STARTERS.map((starter) => (
+                          <button
+                            key={starter}
+                            type="button"
+                            onClick={() => onSendSetupMessage(starter)}
+                            className={`group w-full px-3.5 py-2 rounded-[10px] flex items-center justify-between gap-3 text-left text-[12.5px] transition-colors cursor-pointer ${
+                              isLight
+                                ? 'text-black/60 hover:text-black hover:bg-black/[0.04]'
+                                : 'text-white/55 hover:text-white/95 hover:bg-white/[0.04]'
                             }`}
                           >
-                            {msg.text}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className={`text-[13px] leading-relaxed select-text ${fg}`}>
-                          <MarkdownText content={msg.text} />
-                        </div>
-                      )}
+                            <span className="truncate">{starter}</span>
+                            <ArrowRight
+                              size={13}
+                              className="shrink-0 opacity-0 group-hover:opacity-60 transition-opacity"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
 
-                      {parsed && (
-                        <div className={`p-4 rounded-[12px] space-y-3 ${cardBg}`}>
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <BotAvatar icon={parsed.bot.icon} seed={parsed.bot.name} size={22} />
-                              <div className="min-w-0">
-                                <div className={`text-[13px] font-medium truncate ${fg}`}>
-                                  {parsed.bot.name}
+              return (
+                <div className="space-y-6">
+                  {/* Conversational Setup Header */}
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <BotAvatar icon={draft.icon} seed={draft.name || 'new-bot'} size={26} />
+                      <div className="min-w-0">
+                        <div className={`text-[14.5px] font-medium truncate ${fg}`}>
+                          {draft.name || 'New bot'}
+                        </div>
+                        <div className={`text-[11.5px] truncate ${muted}`}>
+                          Setup assistant — answering one question at a time
+                        </div>
+                      </div>
+                    </div>
+                    {manualConfigToggle}
+                  </div>
+
+                  {/* Conversational Setup Messages */}
+                  <div className="space-y-5">
+                    {visibleMessages.map((msg, idx) => {
+                      const parsed =
+                        msg.role === 'assistant' ? parseBotSetupConfig(msg.text, draft.cwd) : null;
+                      const quickOptions =
+                        msg.role === 'assistant' && !parsed && idx === lastAssistantIdx && !setupBusy
+                          ? extractLetteredOptions(msg.text)
+                          : [];
+                      return (
+                        <div key={msg.id} className="space-y-3">
+                          {msg.role === 'user' ? (
+                            <div className="flex justify-end">
+                              <div
+                                className={`max-w-[80%] px-3.5 py-2 rounded-[16px] text-[13px] leading-relaxed select-text whitespace-pre-wrap ${
+                                  isLight ? 'bg-black/[0.06] text-black/90' : 'bg-white/[0.08] text-white/90'
+                                }`}
+                              >
+                                {msg.text}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-start gap-3">
+                              <div className="pt-0.5 shrink-0">
+                                <BotAvatar icon={draft.icon} seed={draft.name || 'new-bot'} size={20} />
+                              </div>
+                              <div className="min-w-0 flex-1 space-y-2.5">
+                                <div className={`text-[13px] leading-relaxed select-text ${fg}`}>
+                                  <MarkdownText content={msg.text} />
                                 </div>
-                                {parsed.bot.description && (
-                                  <div className={`text-[11.5px] truncate ${muted}`}>
-                                    {parsed.bot.description}
+                                {quickOptions.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                    {quickOptions.map((opt) => (
+                                      <button
+                                        key={opt.key}
+                                        type="button"
+                                        onClick={() => onSendSetupMessage(`${opt.key}) ${opt.label}`)}
+                                        className={`px-2.5 py-1 rounded-[9px] text-[12px] flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                          isLight
+                                            ? 'bg-black/[0.05] hover:bg-black/[0.09] text-black/80'
+                                            : 'bg-white/[0.05] hover:bg-white/[0.1] text-white/80 hover:text-white'
+                                        }`}
+                                      >
+                                        <span className={`text-[11px] font-medium ${muted}`}>{opt.key}</span>
+                                        <span>{opt.label}</span>
+                                      </button>
+                                    ))}
                                   </div>
                                 )}
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() => onCreateFromProposal(parsed)}
-                              className={`h-[28px] px-3.5 rounded-[8px] text-[12px] font-medium cursor-pointer shrink-0 transition-opacity disabled:opacity-50 ${
-                                isLight
-                                  ? 'bg-black text-white'
-                                  : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-                              }`}
-                            >
-                              {saving ? 'Creating…' : 'Create bot'}
-                            </button>
-                          </div>
+                          )}
 
-                          <div className={`grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11.5px] pt-1 border-t ${hairline}`}>
-                            <div className="truncate">
-                              <span className={muted}>Provider: </span>
-                              <span className={subtle}>
-                                {parsed.bot.driver}
-                                {parsed.bot.model ? ` · ${parsed.bot.model}` : ''}
-                              </span>
-                            </div>
-                            <div className="truncate">
-                              <span className={muted}>Mode: </span>
-                              <span className={subtle}>
-                                {parsed.bot.kind} · {parsed.bot.approvalMode}
-                              </span>
-                            </div>
-                            {parsed.bot.cwd && (
-                              <div className="col-span-2 truncate font-mono text-[11px]">
-                                <span className={`${muted} font-sans`}>Workspace: </span>
-                                <span className={subtle}>{parsed.bot.cwd}</span>
+                          {parsed && (
+                            <div className={`ml-8 p-4 rounded-[12px] space-y-3 ${cardBg}`}>
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <BotAvatar icon={parsed.bot.icon} seed={parsed.bot.name} size={22} />
+                                  <div className="min-w-0">
+                                    <div className={`text-[13px] font-medium truncate ${fg}`}>
+                                      {parsed.bot.name}
+                                    </div>
+                                    {parsed.bot.description && (
+                                      <div className={`text-[11.5px] truncate ${muted}`}>
+                                        {parsed.bot.description}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => onCreateFromProposal(parsed)}
+                                  className={`h-[28px] px-3.5 rounded-[8px] text-[12px] font-medium cursor-pointer shrink-0 transition-opacity disabled:opacity-50 ${
+                                    isLight
+                                      ? 'bg-black text-white'
+                                      : 'bg-white text-[#0b0b0d] hover:bg-white/90'
+                                  }`}
+                                >
+                                  {saving ? 'Creating…' : 'Create bot'}
+                                </button>
                               </div>
-                            )}
-                            {parsed.bot.accountIds && parsed.bot.accountIds.length > 0 && (
-                              <div className="col-span-2 truncate">
-                                <span className={muted}>Accounts: </span>
-                                <span className={subtle}>{parsed.bot.accountIds.join(', ')}</span>
-                              </div>
-                            )}
-                            {parsed.trigger && (
-                              <div className="col-span-2 truncate">
-                                <span className={muted}>Trigger: </span>
-                                <span className={subtle}>
-                                  {parsed.trigger.label} ({parsed.trigger.kind})
-                                </span>
-                              </div>
-                            )}
-                          </div>
 
-                          <div className="flex items-center justify-end gap-4 text-[11.5px]">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!showSetupInspector) onToggleSetupInspector();
-                              }}
-                              className={`cursor-pointer ${muted} hover:text-white`}
-                            >
-                              Tweak in inspector
-                            </button>
-                          </div>
+                              <div className={`grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11.5px] pt-1 border-t ${hairline}`}>
+                                <div className="truncate">
+                                  <span className={muted}>Provider: </span>
+                                  <span className={subtle}>
+                                    {parsed.bot.driver}
+                                    {parsed.bot.model ? ` · ${parsed.bot.model}` : ''}
+                                  </span>
+                                </div>
+                                <div className="truncate">
+                                  <span className={muted}>Mode: </span>
+                                  <span className={subtle}>
+                                    {parsed.bot.kind} · {parsed.bot.approvalMode}
+                                  </span>
+                                </div>
+                                {parsed.bot.cwd && (
+                                  <div className="col-span-2 truncate font-mono text-[11px]">
+                                    <span className={`${muted} font-sans`}>Workspace: </span>
+                                    <span className={subtle}>{parsed.bot.cwd}</span>
+                                  </div>
+                                )}
+                                {parsed.bot.accountIds && parsed.bot.accountIds.length > 0 && (
+                                  <div className="col-span-2 truncate">
+                                    <span className={muted}>Accounts: </span>
+                                    <span className={subtle}>{parsed.bot.accountIds.join(', ')}</span>
+                                  </div>
+                                )}
+                                {parsed.trigger && (
+                                  <div className="col-span-2 truncate">
+                                    <span className={muted}>Trigger: </span>
+                                    <span className={subtle}>
+                                      {parsed.trigger.label} ({parsed.trigger.kind})
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex items-center justify-end gap-4 text-[11.5px]">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!showSetupInspector) onToggleSetupInspector();
+                                  }}
+                                  className={`cursor-pointer ${muted} hover:text-white`}
+                                >
+                                  Tweak in inspector
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
+                      );
+                    })}
 
-                {setupBusy && (
-                  <div className={`text-[13px] leading-relaxed select-text ${fg}`}>
-                    {setupStreamingText ? (
-                      <MarkdownText content={setupStreamingText} />
-                    ) : (
-                      <span className={muted}>Thinking…</span>
+                    {setupBusy && (
+                      <div className="flex items-start gap-3">
+                        <div className="pt-0.5 shrink-0">
+                          <BotAvatar icon={draft.icon} seed={draft.name || 'new-bot'} size={20} status="running" />
+                        </div>
+                        <div className={`min-w-0 flex-1 text-[13px] leading-relaxed select-text ${fg}`}>
+                          {setupStreamingText ? (
+                            <MarkdownText content={setupStreamingText} />
+                          ) : (
+                            <span className={muted}>Thinking…</span>
+                          )}
+                        </div>
+                      </div>
                     )}
-                  </div>
-                )}
 
-                {setupMessages.length <= 1 && !setupBusy && (
-                  <div className="flex flex-wrap gap-3 pt-1 text-[12px]">
-                    {[
-                      'Watch my Falacy board and fix issues in a worktree',
-                      'Run a daily code review on this repo',
-                      'Build an autonomous content pipeline',
-                    ].map((starter) => (
-                      <button
-                        key={starter}
-                        type="button"
-                        onClick={() => onSendSetupMessage(starter)}
-                        className={`cursor-pointer text-left transition-colors ${muted} hover:text-white`}
-                      >
-                        → {starter}
-                      </button>
-                    ))}
+                    {setupProposal && !setupMessages.some((m) => m.role === 'assistant' && parseBotSetupConfig(m.text, draft.cwd)) && (
+                      <div className={`text-[11.5px] ${muted}`}>Draft ready: {setupProposal.bot.name}</div>
+                    )}
+                    <div ref={setupScrollEndRef} />
                   </div>
-                )}
-
-                {setupProposal && !setupMessages.some((m) => m.role === 'assistant' && parseBotSetupConfig(m.text, draft.cwd)) && (
-                  <div className={`text-[11.5px] ${muted}`}>Draft ready: {setupProposal.bot.name}</div>
-                )}
-                <div ref={setupScrollEndRef} />
-              </div>
-            </div>
+                </div>
+              );
+            })()
           ) : (
             selectedBot && (
               <>
@@ -837,27 +985,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
       {/* Bottom Setup Chat Composer */}
       {creating && (
-        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <CleanDropdown
-                value={setupDriver}
-                options={setupProviderOptions}
-                onChange={(v) => {
-                  onSetupDriverChange(v);
-                  onSetupModelChange('');
-                }}
-                className="w-[126px]"
-              />
-              <CleanDropdown
-                value={setupModel}
-                options={setupModelOptions}
-                onChange={onSetupModelChange}
-                className="w-[180px]"
-              />
-            </div>
-            <span className={`text-[11px] ${muted}`}>setup interviewer</span>
-          </div>
+        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto" ref={popoverContainerRef}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -866,63 +994,324 @@ export const BotStage: React.FC<BotStageProps> = ({
               setSetupInput('');
               onSendSetupMessage(text);
             }}
-            className={`h-[42px] rounded-[14px] px-3.5 flex items-center gap-2.5 border ${hairline} ${
-              isLight ? 'bg-white/85' : 'bg-[#121215]/90'
+            className={`relative rounded-[18px] px-4 pt-3 pb-2.5 backdrop-blur-xl border ${
+              isLight
+                ? 'bg-white/90 border-black/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.08)]'
+                : 'bg-[#141518]/90 border-white/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
             }`}
           >
-            <input
-              type="text"
+            {/* Floating Provider + Model Popover */}
+            {openPopover === 'model' && (
+              <div
+                className={`absolute bottom-full left-0 mb-2 w-[310px] rounded-[14px] backdrop-blur-2xl border shadow-2xl p-1.5 z-30 ${
+                  isLight
+                    ? 'bg-white/95 border-black/[0.09]'
+                    : 'bg-[#141518]/95 border-white/[0.09]'
+                }`}
+              >
+                <div className={`flex items-center gap-3 px-2 pt-1 pb-2 mb-1 border-b overflow-x-auto no-scrollbar ${hairline}`}>
+                  {availableProviders.map((prov) => {
+                    const active = prov.driver === (activeSetupProvider?.driver || setupDriver);
+                    return (
+                      <button
+                        key={prov.driver}
+                        type="button"
+                        onClick={() => {
+                          onSetupDriverChange(prov.driver);
+                          onSetupModelChange('');
+                          onSetupAccountChange('');
+                        }}
+                        className={`flex items-center gap-1.5 text-[11.5px] shrink-0 cursor-pointer transition-colors ${
+                          active
+                            ? isLight
+                              ? 'text-black font-medium'
+                              : 'text-white font-medium'
+                            : isLight
+                              ? 'text-black/40 hover:text-black/70'
+                              : 'text-white/40 hover:text-white/70'
+                        }`}
+                      >
+                        <ProviderLogo driver={prov.driver} isLight={isLight} size={13} />
+                        <span>{prov.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="max-h-[220px] overflow-y-auto space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSetupModelChange('');
+                      setOpenPopover(null);
+                    }}
+                    className={`w-full px-2.5 py-1.5 rounded-[9px] flex items-center justify-between text-left text-[12px] cursor-pointer transition-colors ${
+                      setupModel === ''
+                        ? isLight
+                          ? 'text-black font-medium bg-black/[0.05]'
+                          : 'text-white font-medium bg-white/[0.06]'
+                        : isLight
+                          ? 'text-black/65 hover:text-black hover:bg-black/[0.04]'
+                          : 'text-white/60 hover:text-white hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <span>Default model</span>
+                    {setupModel === '' && <Check size={12} />}
+                  </button>
+                  {(activeSetupProvider?.models || []).map((m) => {
+                    const active = setupModel === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          onSetupModelChange(m.id);
+                          setOpenPopover(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-[9px] flex items-center justify-between gap-2 text-left text-[12px] cursor-pointer transition-colors ${
+                          active
+                            ? isLight
+                              ? 'text-black font-medium bg-black/[0.05]'
+                              : 'text-white font-medium bg-white/[0.06]'
+                            : isLight
+                              ? 'text-black/65 hover:text-black hover:bg-black/[0.04]'
+                              : 'text-white/60 hover:text-white hover:bg-white/[0.05]'
+                        }`}
+                      >
+                        <span className="truncate">{m.label || m.id}</span>
+                        {active && <Check size={12} className="shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Floating Account Selector Popover */}
+            {openPopover === 'account' && setupAccounts.length > 0 && (
+              <div
+                className={`absolute bottom-full left-0 mb-2 min-w-[230px] max-w-[300px] rounded-[14px] backdrop-blur-2xl border shadow-2xl p-1.5 z-30 ${
+                  isLight
+                    ? 'bg-white/95 border-black/[0.09]'
+                    : 'bg-[#141518]/95 border-white/[0.09]'
+                }`}
+              >
+                <div className="max-h-[220px] overflow-y-auto space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSetupAccountChange('');
+                      setOpenPopover(null);
+                    }}
+                    className={`w-full px-2.5 py-1.5 rounded-[9px] flex items-center justify-between gap-2 text-left text-[12px] cursor-pointer transition-colors ${
+                      setupAccount === ''
+                        ? isLight
+                          ? 'text-black font-medium bg-black/[0.05]'
+                          : 'text-white font-medium bg-white/[0.06]'
+                        : isLight
+                          ? 'text-black/65 hover:text-black hover:bg-black/[0.04]'
+                          : 'text-white/60 hover:text-white hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <span>Auto (default)</span>
+                    {setupAccount === '' && <Check size={12} className="shrink-0" />}
+                  </button>
+                  {setupAccounts.map((acc) => {
+                    const active = setupAccount === acc.id;
+                    const accWithEmail = acc as { id: string; name: string; email?: string };
+                    const secondary = accWithEmail.email || (acc.name && acc.id !== acc.name ? acc.id : '');
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => {
+                          onSetupAccountChange(acc.id);
+                          setOpenPopover(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-[9px] flex items-center justify-between gap-3 text-left text-[12px] cursor-pointer transition-colors ${
+                          active
+                            ? isLight
+                              ? 'text-black font-medium bg-black/[0.05]'
+                              : 'text-white font-medium bg-white/[0.06]'
+                            : isLight
+                              ? 'text-black/65 hover:text-black hover:bg-black/[0.04]'
+                              : 'text-white/60 hover:text-white hover:bg-white/[0.05]'
+                        }`}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate">{acc.name || acc.id}</span>
+                          {secondary && (
+                            <span className={`block truncate text-[10.5px] font-normal ${muted}`}>
+                              {secondary}
+                            </span>
+                          )}
+                        </span>
+                        {active && <Check size={12} className="shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <textarea
+              ref={setupTextareaRef}
+              rows={1}
               value={setupInput}
-              onChange={(e) => setSetupInput(e.target.value)}
               disabled={setupBusy}
+              onChange={(e) => {
+                setSetupInput(e.target.value);
+                resizeTextarea(e.currentTarget);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  const text = setupInput.trim();
+                  if (!text || setupBusy) return;
+                  setSetupInput('');
+                  onSendSetupMessage(text);
+                }
+              }}
               placeholder={setupBusy ? 'Waiting for reply…' : 'Describe your bot or answer above…'}
-              className={`flex-1 bg-transparent outline-none text-[12.5px] ${fg} placeholder:text-white/30`}
-            />
-            <button
-              type="submit"
-              disabled={!setupInput.trim() || setupBusy}
-              className={`w-[26px] h-[26px] rounded-full flex items-center justify-center transition-opacity cursor-pointer disabled:opacity-30 ${
-                isLight ? 'bg-black text-white' : 'bg-white text-black'
+              className={`w-full max-h-[160px] overflow-y-auto bg-transparent outline-none resize-none text-[13px] leading-[1.45] ${fg} ${
+                isLight ? 'placeholder:text-black/35' : 'placeholder:text-white/30'
               }`}
-            >
-              <Send size={12} />
-            </button>
+            />
+
+            <div className="flex items-center justify-between gap-3 pt-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setOpenPopover((p) => (p === 'model' ? null : 'model'))}
+                  className={`flex items-center gap-1.5 text-[11.5px] cursor-pointer transition-colors truncate ${
+                    openPopover === 'model'
+                      ? fg
+                      : isLight
+                        ? 'text-black/55 hover:text-black/90'
+                        : 'text-white/55 hover:text-white/90'
+                  }`}
+                >
+                  <ProviderLogo driver={activeSetupProvider?.driver || setupDriver} isLight={isLight} size={14} />
+                  <span className="truncate max-w-[190px]">{activeSetupModelLabel}</span>
+                  <ChevronDown size={12} className="opacity-55 shrink-0" />
+                </button>
+
+                {setupAccounts.length > 0 && (
+                  <>
+                    <span className={`text-[11.5px] ${muted}`}>·</span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenPopover((p) => (p === 'account' ? null : 'account'))}
+                      className={`flex items-center gap-1 text-[11.5px] cursor-pointer transition-colors truncate ${
+                        openPopover === 'account'
+                          ? fg
+                          : isLight
+                            ? 'text-black/55 hover:text-black/90'
+                            : 'text-white/55 hover:text-white/90'
+                      }`}
+                    >
+                      <span className="truncate max-w-[150px]">{activeSetupAccountLabel}</span>
+                      <ChevronDown size={12} className="opacity-55 shrink-0" />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={!setupInput.trim() || setupBusy}
+                aria-label="Send message"
+                className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer shrink-0 disabled:opacity-25 ${
+                  isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d]'
+                }`}
+              >
+                <ArrowUp size={14} strokeWidth={2.2} />
+              </button>
+            </div>
           </form>
         </div>
       )}
 
       {/* Bottom Steer / Run Composer */}
-      {selectedBot && !creating && (
-        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!promptInput.trim()) return;
-              onTriggerRun(selectedBot.id, promptInput.trim());
-            }}
-            className={`h-[42px] rounded-[14px] px-3.5 flex items-center gap-2.5 border ${hairline} ${
-              isLight ? 'bg-white/85' : 'bg-[#121215]/90'
-            }`}
-          >
-            <input
-              type="text"
-              value={promptInput}
-              onChange={(e) => onPromptInputChange(e.target.value)}
-              placeholder={`Give ${selectedBot.name} a task…`}
-              className={`flex-1 bg-transparent outline-none text-[12.5px] ${fg} placeholder:text-white/30`}
-            />
-            <button
-              type="submit"
-              disabled={!promptInput.trim()}
-              className={`w-[26px] h-[26px] rounded-full flex items-center justify-center transition-opacity cursor-pointer disabled:opacity-30 ${
-                isLight ? 'bg-black text-white' : 'bg-white text-black'
+      {selectedBot && !creating && (() => {
+        const botProvider = providers.find((p) => p.driver === selectedBot.driver);
+        const botModelLabel = selectedBot.model
+          ? botProvider?.models?.find((m) => m.id === selectedBot.model)?.label || selectedBot.model
+          : `${botProvider?.label || selectedBot.driver} · Default`;
+        const botAccountIds =
+          Array.isArray(selectedBot.accountIds) && selectedBot.accountIds.length > 0
+            ? selectedBot.accountIds
+            : selectedBot.account
+              ? [selectedBot.account]
+              : [];
+        const botAccountLabel =
+          botAccountIds.length > 1
+            ? `${botAccountIds.length} accounts`
+            : botAccountIds.length === 1
+              ? botProvider?.accounts?.find((a) => a.id === botAccountIds[0])?.name || botAccountIds[0]
+              : '';
+
+        return (
+          <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const text = promptInput.trim();
+                if (!text) return;
+                onTriggerRun(selectedBot.id, text);
+              }}
+              className={`rounded-[18px] px-4 pt-3 pb-2.5 backdrop-blur-xl border ${
+                isLight
+                  ? 'bg-white/90 border-black/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.08)]'
+                  : 'bg-[#141518]/90 border-white/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.45)]'
               }`}
             >
-              <Send size={12} />
-            </button>
-          </form>
-        </div>
-      )}
+              <textarea
+                ref={runTextareaRef}
+                rows={1}
+                value={promptInput}
+                onChange={(e) => {
+                  onPromptInputChange(e.target.value);
+                  resizeTextarea(e.currentTarget);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    const text = promptInput.trim();
+                    if (!text) return;
+                    onTriggerRun(selectedBot.id, text);
+                  }
+                }}
+                placeholder={`Give ${selectedBot.name} a task…`}
+                className={`w-full max-h-[160px] overflow-y-auto bg-transparent outline-none resize-none text-[13px] leading-[1.45] ${fg} ${
+                  isLight ? 'placeholder:text-black/35' : 'placeholder:text-white/30'
+                }`}
+              />
+              <div className="flex items-center justify-between gap-3 pt-2">
+                <div className={`flex items-center gap-1.5 min-w-0 text-[11.5px] ${muted}`}>
+                  <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={13} />
+                  <span className="truncate max-w-[200px]">{botModelLabel}</span>
+                  {botAccountLabel && (
+                    <>
+                      <span>·</span>
+                      <span className="truncate max-w-[150px]">{botAccountLabel}</span>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  disabled={!promptInput.trim()}
+                  aria-label="Run task"
+                  className={`w-7 h-7 rounded-full flex items-center justify-center transition-opacity cursor-pointer shrink-0 disabled:opacity-25 ${
+                    isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d]'
+                  }`}
+                >
+                  <ArrowUp size={14} strokeWidth={2.2} />
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </main>
   );
 };

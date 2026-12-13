@@ -80,6 +80,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupDriver, setSetupDriver] = useState('antigravity');
   const [setupModel, setSetupModel] = useState('');
+  const [setupAccount, setSetupAccount] = useState('');
   const [setupProposal, setSetupProposal] = useState<ParsedBotSetupProposal | null>(null);
   const [pendingSetupTrigger, setPendingSetupTrigger] = useState<ParsedBotSetupProposal['trigger'] | null>(null);
   const [showSetupInspector, setShowSetupInspector] = useState(false);
@@ -105,18 +106,33 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
       if (Array.isArray(secrets)) setSecretNames(secrets);
       if (Array.isArray(allowedDrv)) setAllowedDrivers(allowedDrv.map((d) => d.toLowerCase()));
       if (Array.isArray(provs)) {
-        const mapped = provs.map((p) => ({
-          driver: p.driver,
-          label: p.label || p.driver,
-          availability: p.availability,
-          models: Array.isArray(p.models) ? p.models : [],
-          accounts: Array.isArray(p.accounts) ? p.accounts : [],
-        }));
+        const mapped = provs.map((p) => {
+          const rawProv = p as { displayName?: string };
+          return {
+            driver: p.driver,
+            label: rawProv.displayName || p.label || p.driver,
+            availability: p.availability,
+            models: Array.isArray(p.models)
+              ? p.models.map((m) => {
+                  const rawModel = m as { displayName?: string };
+                  return {
+                    id: m.id,
+                    label: rawModel.displayName || m.label || m.id,
+                  };
+                })
+              : [],
+            accounts: Array.isArray(p.accounts) ? p.accounts : [],
+          };
+        });
         setProviders(mapped);
         const ready = mapped.filter((p) => !p.availability || p.availability === 'ready');
-        if (ready.length > 0 && !ready.some((p) => p.driver === setupDriver)) {
-          setSetupDriver(ready[0].driver);
-          setSetupModel('');
+        if (ready.length > 0) {
+          setSetupDriver((cur) => {
+            if (ready.some((p) => p.driver === cur)) return cur;
+            setSetupModel('');
+            setSetupAccount('');
+            return ready[0].driver;
+          });
         }
       }
       if (usage?.drivers) setUsageDrivers(usage.drivers);
@@ -221,6 +237,15 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     void refreshRoomMessages(selectedRoomId);
   }, [selectedRoomId, refreshRoomMessages]);
 
+  useEffect(() => {
+    if (!setupAccount) return;
+    const prov = providers.find((p) => p.driver === setupDriver);
+    const hasAccount = (prov?.accounts || []).some((a) => a.id === setupAccount);
+    if (!hasAccount) {
+      setSetupAccount('');
+    }
+  }, [providers, setupDriver, setupAccount]);
+
   const selectedBot = useMemo(
     () => overview.bots.find((b) => b.id === selectedBotId) ?? null,
     [overview.bots, selectedBotId],
@@ -303,7 +328,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         activeSetupId,
         setupDriver,
         setupModel,
-        '',
+        setupAccount,
         defaultProjectPath,
         trimmed,
       );
@@ -316,8 +341,16 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         ]);
         const parsed = parseBotSetupConfig(replyText, defaultProjectPath);
         if (parsed) {
-          setSetupProposal(parsed);
-          setDraft(parsed.bot);
+          const shouldAttachAccount =
+            setupAccount &&
+            (!parsed.bot.accountIds || parsed.bot.accountIds.length === 0) &&
+            !parsed.bot.account &&
+            parsed.bot.driver.toLowerCase() === setupDriver.toLowerCase();
+          const hydratedBot = shouldAttachAccount
+            ? { ...parsed.bot, accountIds: [setupAccount], account: setupAccount }
+            : parsed.bot;
+          setSetupProposal({ ...parsed, bot: hydratedBot });
+          setDraft(hydratedBot);
           setPendingSetupTrigger(parsed.trigger ?? null);
         }
       }
@@ -370,7 +403,20 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
   const handleSaveBot = async (override?: ParsedBotSetupProposal) => {
     const api = botsApi();
     if (!api?.SaveBot) return;
-    const botToSave = override?.bot ?? draft;
+    let botToSave = override?.bot ?? draft;
+    if (
+      creating &&
+      setupAccount &&
+      (!botToSave.accountIds || botToSave.accountIds.length === 0) &&
+      !botToSave.account &&
+      botToSave.driver.toLowerCase() === setupDriver.toLowerCase()
+    ) {
+      botToSave = {
+        ...botToSave,
+        accountIds: [setupAccount],
+        account: setupAccount,
+      };
+    }
     const triggerToSave = override?.trigger ?? pendingSetupTrigger ?? pendingTemplate?.defaultTrigger;
     if (!botToSave.name.trim()) {
       setErrorMsg('Give this bot a name.');
@@ -491,11 +537,13 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           setupBusy={setupBusy}
           setupDriver={setupDriver}
           setupModel={setupModel}
+          setupAccount={setupAccount}
           setupProposal={setupProposal}
           showSetupInspector={showSetupInspector}
           saving={saving}
           onSetupDriverChange={setSetupDriver}
           onSetupModelChange={setSetupModel}
+          onSetupAccountChange={setSetupAccount}
           onSendSetupMessage={(text) => void handleSendSetupMessage(text)}
           onToggleSetupInspector={() => setShowSetupInspector((v) => !v)}
           onCreateFromProposal={(proposal) => void handleSaveBot(proposal)}
