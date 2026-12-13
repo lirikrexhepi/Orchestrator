@@ -292,9 +292,9 @@ func (s *Store) ListRoomMessages(ctx context.Context, roomID string, limit int) 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, room_id, sender_kind, sender_id, sender_name, text, run_id, created_at
 		FROM (
-			SELECT id, room_id, sender_kind, sender_id, sender_name, text, run_id, created_at
-			FROM bot_room_messages WHERE room_id = ? ORDER BY created_at DESC LIMIT ?
-		) ORDER BY created_at ASC`, roomID, limit)
+			SELECT rowid AS _rid, id, room_id, sender_kind, sender_id, sender_name, text, run_id, created_at
+			FROM bot_room_messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?
+		) ORDER BY created_at ASC, _rid ASC`, roomID, limit)
 	if err != nil {
 		return []BotRoomMessage{}, err
 	}
