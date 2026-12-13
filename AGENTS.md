@@ -16,4 +16,8 @@
 - **Restrained, elegant sizing**:
   - Avoid oversized UI elements, huge cards, or bulky grids. Keep sizing compact, refined, and understated.
   - For activity heatmaps: keep commit/activity squares small, dense, and compact with tight gaps (e.g. 8px with 2px gap), showing an extended dense history (>365 days / 53 columns), with clean minimal white/gray indicators (e.g. small subtle text indicating where the year starts).
+- **Minimal UI text — text is a scarce resource**:
+  - Keep UI copy minimal; never overexplain settings, toggles, or features with helper paragraphs or subtitles.
+  - Never add unnecessary eyebrow text or explanatory captions in sections unless explicitly requested.
+  - Let clean labels and controls speak for themselves.
 

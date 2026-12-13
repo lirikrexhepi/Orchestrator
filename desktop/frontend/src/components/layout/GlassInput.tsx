@@ -114,6 +114,7 @@ export interface GlassInputProps {
   activeChatModel?: string;
   activeChatDriver?: string;
   activeChatAccount?: string;
+  placeholder?: string;
 }
 
 export const GlassInput: React.FC<GlassInputProps> = ({
@@ -128,6 +129,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   activeChatModel,
   activeChatDriver,
   activeChatAccount,
+  placeholder = 'Write a task, or have an agent handle something for you',
 }) => {
   const draftKey = activeChatKey || '__home__';
   const [text, setTextState] = useState(() => draftTextByChat.get(draftKey) ?? '');
@@ -586,7 +588,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          placeholder="Write a task, or have an agent handle something for you"
+          placeholder={placeholder}
           rows={1}
           className={`w-full bg-transparent border-0 outline-none resize-none text-[14px] leading-relaxed tracking-tight ${
             isLight

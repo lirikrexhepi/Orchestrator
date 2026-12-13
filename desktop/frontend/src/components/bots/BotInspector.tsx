@@ -809,12 +809,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-3 pt-1">
-              <div>
-                <div className={fg}>Control chats without asking</div>
-                <div className={`text-[10.5px] ${muted}`}>
-                  Only on turns you started; background triggers still check permissions
-                </div>
-              </div>
+              <div className={fg}>Control chats without asking</div>
               <ToggleSwitch
                 checked={draft.controlWithoutAsking !== false}
                 onChange={(v) => onDraftChange((d) => ({ ...d, controlWithoutAsking: v }))}
@@ -1194,12 +1189,8 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 </button>
               </div>
             </div>
-            <div className={`text-[11px] leading-relaxed ${muted}`}>
-              Repo bots and parallel tasks run in isolated git worktrees under <code className="font-mono">bots/{draft.id || '…'}</code> with full edit access inside the worktree. Changes stay on a bot branch until you merge or discard.
-            </div>
-
             <div>
-              <label className={`block mb-1 text-[11px] ${muted}`}>Scope paths (optional globs)</label>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Scope paths</label>
               <input
                 type="text"
                 value={(draft.scopePaths || []).join(', ')}
@@ -1215,13 +1206,6 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 placeholder="desktop/frontend/**, internal/bots/**"
                 className={`w-full h-[28px] px-2.5 rounded-[8px] outline-none font-mono text-[11px] ${inputBg}`}
               />
-            </div>
-
-            <div className={`pt-3 border-t ${hairline} space-y-1.5`}>
-              <div className={fg}>Unified MCP &amp; tool filtering</div>
-              <div className={`text-[11px] leading-relaxed ${muted}`}>
-                Inherits all enabled normal-agent MCP servers plus caller-scoped Orchestrator tools (<code className="font-mono">bot_spawn_tasks</code>, <code className="font-mono">bot_delegate</code>, <code className="font-mono">bot_remember</code>). Browser and vault-secret tools are only advertised when enabled below.
-              </div>
             </div>
 
             <div className={`pt-3 border-t ${hairline} space-y-3`}>

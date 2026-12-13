@@ -310,7 +310,10 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     setErrorMsg(null);
   };
 
-  const handleSendSetupMessage = async (text: string) => {
+  const handleSendSetupMessage = async (
+    text: string,
+    override?: { driver?: string; model?: string; account?: string },
+  ) => {
     const api = botsApi();
     if (!api?.BotSetupChatTurn) {
       setErrorMsg('Setup chat backend is unavailable.');
@@ -319,6 +322,9 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     const trimmed = text.trim();
     if (!trimmed || setupBusy) return;
     const activeSetupId = setupSessionIdRef.current;
+    const useDriver = override?.driver ?? setupDriver;
+    const useModel = override?.model ?? setupModel;
+    const useAccount = override?.account ?? setupAccount;
 
     setErrorMsg(null);
     setSetupMessages((prev) => [
@@ -331,9 +337,9 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     try {
       const res = await api.BotSetupChatTurn(
         activeSetupId,
-        setupDriver,
-        setupModel,
-        setupAccount,
+        useDriver,
+        useModel,
+        useAccount,
         defaultProjectPath,
         trimmed,
       );
@@ -549,7 +555,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           onSetupDriverChange={setSetupDriver}
           onSetupModelChange={setSetupModel}
           onSetupAccountChange={setSetupAccount}
-          onSendSetupMessage={(text) => void handleSendSetupMessage(text)}
+          onSendSetupMessage={(text, override) => void handleSendSetupMessage(text, override)}
           onToggleSetupInspector={() => setShowSetupInspector((v) => !v)}
           onCreateFromProposal={(proposal) => void handleSaveBot(proposal)}
           runs={runs}
