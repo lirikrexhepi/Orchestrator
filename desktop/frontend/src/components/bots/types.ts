@@ -247,7 +247,7 @@ export interface ProviderOption {
   label: string;
   availability?: string;
   models: Array<{ id: string; label?: string }>;
-  accounts?: Array<{ id: string; name: string }>;
+  accounts?: Array<{ id: string; name: string; models?: Array<{ id: string; label?: string }> }>;
 }
 
 export interface UsageDriverSnapshot {

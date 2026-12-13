@@ -52,8 +52,12 @@ function formatShortTime(iso?: string): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function stripBotConfigJson(text: string): string {
-  return text.replace(/```(?:json|bot-config)?\s*\{[\s\S]*?\}\s*```/gi, '').trim();
+function stripBotConfigJson(text: string, streaming = false): string {
+  let out = text.replace(/```(?:json|bot-config)?\s*\{[\s\S]*?\}\s*```/gi, '');
+  if (streaming) {
+    out = out.replace(/```(?:json|bot-config)?\s*(?:\{[\s\S]*)?$/gi, '');
+  }
+  return out.trim();
 }
 
 interface BotStageProps {
@@ -583,27 +587,32 @@ export const BotStage: React.FC<BotStageProps> = ({
                       );
                     })}
 
-                    {setupBusy && (
-                      <div className="flex items-start gap-3">
-                        <div className="pt-0.5 shrink-0">
-                          <BotAvatar icon={draft.icon} seed={draft.name || 'new-bot'} size={20} status="running" />
-                        </div>
-                        <div className={`min-w-0 flex-1 text-[13px] leading-relaxed select-text ${fg}`}>
-                          {setupStreamingText ? (
-                            <MarkdownText content={stripBotConfigJson(setupStreamingText) || setupStreamingText} />
-                          ) : (
-                            <span className={`inline-flex items-center gap-2 text-[12px] ${muted}`}>
-                              <span className="inline-flex items-center gap-1">
-                                <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                                <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:150ms]" />
-                                <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
+                    {setupBusy && (() => {
+                      const streamingDisplay = setupStreamingText
+                        ? stripBotConfigJson(setupStreamingText, true)
+                        : '';
+                      return (
+                        <div className="flex items-start gap-3">
+                          <div className="pt-0.5 shrink-0">
+                            <BotAvatar icon={draft.icon} seed={draft.name || 'new-bot'} size={20} status="running" />
+                          </div>
+                          <div className={`min-w-0 flex-1 text-[13px] leading-relaxed select-text ${fg}`}>
+                            {streamingDisplay ? (
+                              <MarkdownText content={streamingDisplay} />
+                            ) : (
+                              <span className={`inline-flex items-center gap-2 text-[12px] ${muted}`}>
+                                <span className="inline-flex items-center gap-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:150ms]" />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
+                                </span>
+                                <span>{setupStatus || (setupStreamingText ? 'Preparing bot…' : 'Thinking…')}</span>
                               </span>
-                              <span>{setupStatus || 'Thinking…'}</span>
-                            </span>
-                          )}
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {setupProposal && !setupMessages.some((m) => m.role === 'assistant' && parseBotSetupConfig(m.text, draft.cwd)) && (
                       <div className={`text-[11.5px] ${muted}`}>Draft ready: {setupProposal.bot.name}</div>
@@ -746,51 +755,39 @@ export const BotStage: React.FC<BotStageProps> = ({
                             </div>
                           ) : null}
 
-                          {/* Interim updates: shown live while running, folded into "N earlier messages" once settled */}
-                          {hasInterim &&
-                            (turn.isLive ? (
-                              <div className="space-y-1.5">
-                                {turn.earlierSegments.map((seg) => (
-                                  <div key={seg.key} className="flex justify-start">
-                                    <div
-                                      className={`max-w-[82%] px-3.5 py-2 rounded-[16px] rounded-bl-[5px] text-[12.5px] leading-[1.45] select-text ${botBubbleBg}`}
-                                    >
-                                      <MarkdownText content={seg.text} />
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="space-y-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleEarlier(run.id)}
-                                  className={`inline-flex items-center gap-1 text-[11.5px] cursor-pointer transition-colors ${muted} hover:text-white`}
-                                >
-                                  {earlierOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                                  <span>
-                                    {turn.earlierSegments.length} earlier{' '}
-                                    {turn.earlierSegments.length === 1 ? 'message' : 'messages'}
-                                  </span>
-                                </button>
-                                {earlierOpen && (
-                                  <div className="space-y-1.5 pl-2">
-                                    {turn.earlierSegments.map((seg) => (
-                                      <div key={seg.key} className="flex justify-start">
-                                        <div
-                                          className={`max-w-[82%] px-3.5 py-2 rounded-[15px] text-[12px] leading-[1.42] select-text ${botBubbleBg} opacity-80`}
-                                        >
-                                          <MarkdownText content={seg.text} />
-                                        </div>
+                          {/* Interim updates folded behind a compact disclosure so background runs stay quiet */}
+                          {hasInterim && (
+                            <div className="space-y-1.5">
+                              <button
+                                type="button"
+                                onClick={() => toggleEarlier(run.id)}
+                                className={`inline-flex items-center gap-1 text-[11.5px] cursor-pointer transition-colors ${muted} hover:text-white`}
+                              >
+                                {earlierOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                <span>
+                                  {turn.earlierSegments.length} earlier{' '}
+                                  {turn.earlierSegments.length === 1 ? 'message' : 'messages'}
+                                </span>
+                              </button>
+                              {earlierOpen && (
+                                <div className="space-y-1.5 pl-2">
+                                  {turn.earlierSegments.map((seg) => (
+                                    <div key={seg.key} className="flex justify-start">
+                                      <div
+                                        className={`max-w-[82%] px-3.5 py-2 rounded-[15px] text-[12px] leading-[1.42] select-text ${botBubbleBg} opacity-80`}
+                                      >
+                                        <MarkdownText content={seg.text} />
                                       </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
 
-                          {/* Main Bot Reply Bubble */}
-                          {(turn.finalSegment || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota') && (
+                          {/* Main Bot Reply Bubble (shown once settled, or if failed/cancelled) */}
+                          {(!turn.isLive || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota') &&
+                            (turn.finalSegment || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota') && (
                             <div className="flex justify-start">
                               <div className="max-w-[84%] space-y-1">
                                 {turn.finalSegment && (

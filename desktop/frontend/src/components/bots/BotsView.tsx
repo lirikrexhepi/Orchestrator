@@ -129,7 +129,21 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
                   };
                 })
               : [],
-            accounts: Array.isArray(p.accounts) ? p.accounts : [],
+            accounts: Array.isArray(p.accounts)
+              ? p.accounts.map((acc) => {
+                  const rawAcc = acc as { id: string; name: string; models?: Array<{ id: string; label?: string; displayName?: string }> };
+                  return {
+                    id: rawAcc.id,
+                    name: rawAcc.name,
+                    models: Array.isArray(rawAcc.models)
+                      ? rawAcc.models.map((m) => ({
+                          id: m.id,
+                          label: m.displayName || m.label || m.id,
+                        }))
+                      : undefined,
+                  };
+                })
+              : [],
           };
         });
         setProviders(mapped);

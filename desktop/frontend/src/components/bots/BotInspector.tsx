@@ -164,13 +164,30 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     return list.map((p) => ({ value: p.driver, label: p.label }));
   }, [enabledProviders, providers]);
 
-  const modelOptions = useMemo(
-    () => [
-      { value: '', label: 'Default' },
-      ...(activeProvider?.models || []).map((m) => ({ value: m.id, label: m.label || m.id })),
-    ],
-    [activeProvider],
-  );
+  const activeAccounts = activeProvider?.accounts || [];
+  const selectedAccountIds = useMemo(() => {
+    if (Array.isArray(draft.accountIds) && draft.accountIds.length > 0) {
+      return draft.accountIds;
+    }
+    return draft.account ? [draft.account] : [];
+  }, [draft.accountIds, draft.account]);
+
+  const modelOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ value: string; label: string }> = [{ value: '', label: 'Default' }];
+    const addModel = (m: { id: string; label?: string }) => {
+      if (!m.id || seen.has(m.id)) return;
+      seen.add(m.id);
+      list.push({ value: m.id, label: m.label || m.id });
+    };
+    const accountScope = selectedAccountIds.length > 0 ? selectedAccountIds : activeAccounts.map((a) => a.id);
+    for (const accId of accountScope) {
+      const acc = activeAccounts.find((a) => a.id === accId);
+      for (const m of acc?.models || []) addModel(m);
+    }
+    for (const m of activeProvider?.models || []) addModel(m);
+    return list;
+  }, [activeProvider, activeAccounts, selectedAccountIds]);
 
   const fallbackDriverOptions = useMemo(
     () => [
@@ -189,14 +206,6 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     ],
     [fallbackProvider],
   );
-
-  const activeAccounts = activeProvider?.accounts || [];
-  const selectedAccountIds = useMemo(() => {
-    if (Array.isArray(draft.accountIds) && draft.accountIds.length > 0) {
-      return draft.accountIds;
-    }
-    return draft.account ? [draft.account] : [];
-  }, [draft.accountIds, draft.account]);
 
   const toggleAccountId = (accId: string) => {
     onDraftChange((d) => {
@@ -357,14 +366,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
             ))}
           </div>
-          <div className={`text-[10.5px] leading-snug ${muted}`}>
-            {presence.bestWindows && presence.bestWindows.length > 0
-              ? `quietest windows: ${presence.bestWindows
-                  .slice(0, 3)
-                  .map((w) => `${['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][w.weekday]} ${String(w.hour).padStart(2, '0')}:00`)
-                  .join(', ')}`
-              : 'used by each bot’s smart idle & yield while chatting toggles in routines.'}
-          </div>
+          {presence.bestWindows && presence.bestWindows.length > 0 && (
+            <div className={`text-[10.5px] leading-snug ${muted}`}>
+              {`quietest windows: ${presence.bestWindows
+                .slice(0, 3)
+                .map((w) => `${['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][w.weekday]} ${String(w.hour).padStart(2, '0')}:00`)
+                .join(', ')}`}
+            </div>
+          )}
           <div className="flex items-center justify-between text-[10.5px]">
             <span className={muted}>{presence.populatedSlots}/168 hours learned</span>
             <button
@@ -528,7 +537,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 type="password"
                 value={secretValue}
                 onChange={(e) => setSecretValue(e.target.value)}
-                placeholder="Paste secret (DPAPI encrypted)"
+                placeholder="Secret value"
                 className={`w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
               />
               <button
@@ -778,7 +787,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 <CleanDropdown
                   value={draft.approvalMode}
                   options={[
-                    { value: 'review', label: 'Review chat · auto worktrees' },
+                    { value: 'review', label: 'Review' },
                     { value: 'auto', label: 'Autonomous' },
                   ]}
                   onChange={(v) =>
@@ -850,10 +859,11 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 <label className={`block mb-1 text-[11px] ${muted}`}>Max turns</label>
                 <input
                   type="number"
-                  min={3}
-                  max={100}
+                  min={0}
+                  max={500}
+                  placeholder="∞"
                   value={draft.maxTurnsPerRun}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, maxTurnsPerRun: Number(e.target.value) || 25 }))}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, maxTurnsPerRun: Math.max(0, Number(e.target.value) || 0) }))}
                   className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
                 />
               </div>
@@ -928,13 +938,13 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     <CleanDropdown
                       value={routineKind}
                       options={[
-                        { value: 'falacy_board', label: 'Falacy board poller (0 tokens)' },
+                        { value: 'falacy_board', label: 'Falacy board' },
                         { value: 'cron', label: 'Cron schedule' },
-                        { value: 'file_watch', label: 'Folder watch (0 tokens)' },
-                        { value: 'shell_check', label: 'Shell check (0 tokens)' },
-                        { value: 'interval', label: 'Repeating interval' },
-                        { value: 'smart_idle', label: 'Smart idle window' },
-                        { value: 'on_boot', label: 'On PC startup' },
+                        { value: 'file_watch', label: 'Folder watch' },
+                        { value: 'shell_check', label: 'Shell check' },
+                        { value: 'interval', label: 'Interval' },
+                        { value: 'smart_idle', label: 'Smart idle' },
+                        { value: 'on_boot', label: 'On startup' },
                       ]}
                       onChange={(v) => setRoutineKind(v as BotTriggerModel['kind'])}
                       className="w-full"
@@ -1075,10 +1085,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             {/* Policy Switches */}
             <div className={`space-y-3 pt-2 border-t ${hairline}`}>
               <div className="flex items-center justify-between">
-                <div>
-                  <div className={fg}>Smart idle windows</div>
-                  <div className={`text-[10.5px] ${muted}`}>Run when PC is on &amp; agents idle</div>
-                </div>
+                <div className={fg}>Smart idle windows</div>
                 <ToggleSwitch
                   checked={draft.schedule.smartIdle}
                   onChange={(v) => onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, smartIdle: v } }))}
@@ -1086,10 +1093,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 />
               </div>
               <div className="flex items-center justify-between">
-                <div>
-                  <div className={fg}>Resume at quota reset</div>
-                  <div className={`text-[10.5px] ${muted}`}>Auto-continue after limit resets</div>
-                </div>
+                <div className={fg}>Resume at quota reset</div>
                 <ToggleSwitch
                   checked={draft.schedule.onQuotaReset}
                   onChange={(v) => onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, onQuotaReset: v } }))}
@@ -1097,10 +1101,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 />
               </div>
               <div className="flex items-center justify-between">
-                <div>
-                  <div className={fg}>Yield while chatting</div>
-                  <div className={`text-[10.5px] ${muted}`}>Avoid starting during your turns</div>
-                </div>
+                <div className={fg}>Yield while chatting</div>
                 <ToggleSwitch
                   checked={draft.schedule.yieldToInteractive}
                   onChange={(v) =>
@@ -1141,8 +1142,8 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               <CleanDropdown
                 value={draft.kind}
                 options={[
-                  { value: 'repo', label: 'Repo (isolated git worktree)' },
-                  { value: 'workspace', label: 'Workspace (dedicated folder)' },
+                  { value: 'repo', label: 'Repo worktree' },
+                  { value: 'workspace', label: 'Workspace folder' },
                   { value: 'general', label: 'General' },
                 ]}
                 onChange={(v) =>

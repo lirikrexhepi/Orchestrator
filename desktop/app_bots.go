@@ -1248,25 +1248,32 @@ func (a *App) StopBotSetupChat(setupID string) error {
 func (a *App) buildBotSetupPrompt(defaultCwd string, priorHistory []string, userMsg string) string {
 	var provLines []string
 	if a.registry != nil {
-		for _, s := range a.registry.Snapshots() {
+		for _, s := range a.enrichProviderSnapshots(a.registry.Snapshots()) {
 			if s.Availability != domain.AvailabilityReady {
 				continue
 			}
-			var modelIDs []string
-			for _, m := range s.Models {
-				if m.ID != "" {
-					if m.DisplayName != "" && m.DisplayName != m.ID {
-						modelIDs = append(modelIDs, fmt.Sprintf("%s (%s)", m.ID, m.DisplayName))
-					} else {
-						modelIDs = append(modelIDs, m.ID)
+			formatModels := func(models []domain.Model) string {
+				var ids []string
+				for _, m := range models {
+					if m.ID != "" {
+						if m.DisplayName != "" && m.DisplayName != m.ID {
+							ids = append(ids, fmt.Sprintf("%s (%s)", m.ID, m.DisplayName))
+						} else {
+							ids = append(ids, m.ID)
+						}
 					}
 				}
+				return strings.Join(ids, ", ")
 			}
 			var accInfo []string
 			for _, acc := range s.Accounts {
-				accInfo = append(accInfo, fmt.Sprintf("%s (%s)", acc.ID, acc.Name))
+				entry := fmt.Sprintf("%s (%s)", acc.ID, acc.Name)
+				if len(acc.Models) > 0 {
+					entry += " [models: " + formatModels(acc.Models) + "]"
+				}
+				accInfo = append(accInfo, entry)
 			}
-			line := fmt.Sprintf("- %s: models=[%s]", s.Driver, strings.Join(modelIDs, ", "))
+			line := fmt.Sprintf("- %s: models=[%s]", s.Driver, formatModels(s.Models))
 			if len(accInfo) > 0 {
 				line += fmt.Sprintf(" accounts=[%s]", strings.Join(accInfo, ", "))
 			}
