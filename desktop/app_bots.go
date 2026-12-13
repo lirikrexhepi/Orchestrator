@@ -620,17 +620,15 @@ func (r *appBotRunner) RespondQuestion(ctx context.Context, threadID, requestID 
 }
 
 func summarizeReply(text string) string {
-	lines := strings.Split(strings.TrimSpace(text), "\n")
-	for _, line := range lines {
-		clean := strings.TrimSpace(strings.TrimLeft(line, "#-* "))
-		if clean != "" {
-			if len(clean) > 140 {
-				return clean[:140] + "…"
-			}
-			return clean
-		}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return "Completed"
 	}
-	return "Completed"
+	const maxSummaryBytes = 16000
+	if len(trimmed) > maxSummaryBytes {
+		return strings.TrimSpace(trimmed[:maxSummaryBytes]) + "…"
+	}
+	return trimmed
 }
 
 // --- Thin Wails Bindings for Bot Mode, Triggers, Worktrees, Secrets, & Presence ---

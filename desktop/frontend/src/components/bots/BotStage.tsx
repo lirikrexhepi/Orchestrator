@@ -192,13 +192,13 @@ export const BotStage: React.FC<BotStageProps> = ({
   useEffect(() => {
     const api = botsApi();
     if (!api?.GetBotRunTranscript || !selectedBot) return;
-    const recent = runs.slice(0, 4);
+    const recent = runs.slice(0, 12);
     recent.forEach((r) => {
-      if (r.status === 'running' || loadedTranscripts[r.id]) return;
+      if (r.status === 'running' || (loadedTranscripts[r.id] && loadedTranscripts[r.id].length > 0)) return;
       api
         .GetBotRunTranscript?.(r.id)
         .then((evs) => {
-          if (Array.isArray(evs)) {
+          if (Array.isArray(evs) && evs.length > 0) {
             setLoadedTranscripts((prev) => ({ ...prev, [r.id]: evs }));
           }
         })
