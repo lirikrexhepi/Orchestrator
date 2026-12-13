@@ -2,6 +2,6 @@
 
 package process
 
-func attachJob(*Process, bool) {}
+func attachJob(*Process, bool, bool) {}
 
 func closeJob(*Process) bool { return false }

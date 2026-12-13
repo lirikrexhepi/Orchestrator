@@ -45,6 +45,9 @@ func Start(ctx context.Context, spec Spec) (*Process, error) {
 	if env == nil {
 		env = shell.BaseEnvironment()
 	}
+	if spec.LowPriority {
+		env = withLowPriorityEnv(env)
+	}
 	if _, ok := shell.LookPath(spec.Command, env); !ok {
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, spec.Command)
 	}
@@ -74,9 +77,9 @@ func Start(ctx context.Context, spec Spec) (*Process, error) {
 
 	p := &Process{cmd: cmd, stdin: stdin, stdout: stdout, exited: make(chan struct{})}
 	if spec.KillTree {
-		attachJob(p, false)
+		attachJob(p, false, spec.LowPriority)
 	} else if spec.DieWithParent {
-		attachJob(p, true)
+		attachJob(p, true, spec.LowPriority)
 	}
 
 	go p.pumpStderr(stderr, spec.Stderr)
@@ -95,6 +98,34 @@ func Start(ctx context.Context, spec Spec) (*Process, error) {
 }
 
 const stderrTailLimit = 40
+
+// withLowPriorityEnv clones env and caps compiler/test-runner thread pools and Node heap
+// for background bot processes so go test, tsc, vite, cargo, etc. don't lag the PC.
+func withLowPriorityEnv(base map[string]string) map[string]string {
+	out := make(map[string]string, len(base)+6)
+	for k, v := range base {
+		out[k] = v
+	}
+	setIfMissing := func(k, v string) {
+		if strings.TrimSpace(out[k]) == "" {
+			out[k] = v
+		}
+	}
+	setIfMissing("GOMAXPROCS", "2")
+	setIfMissing("UV_THREADPOOL_SIZE", "2")
+	setIfMissing("RAYON_NUM_THREADS", "2")
+	setIfMissing("CARGO_BUILD_JOBS", "2")
+	setIfMissing("OMP_NUM_THREADS", "2")
+	nodeOpts := strings.TrimSpace(out["NODE_OPTIONS"])
+	if !strings.Contains(nodeOpts, "--max-old-space-size") {
+		if nodeOpts == "" {
+			out["NODE_OPTIONS"] = "--max-old-space-size=1536"
+		} else {
+			out["NODE_OPTIONS"] = nodeOpts + " --max-old-space-size=1536"
+		}
+	}
+	return out
+}
 
 func (p *Process) pumpStderr(stderr io.ReadCloser, sink func(string)) {
 	scanner := bufio.NewScanner(stderr)

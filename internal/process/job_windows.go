@@ -12,7 +12,22 @@ type jobObject struct {
 	handle windows.Handle
 }
 
-func attachJob(p *Process, ownProcessOnly bool) {
+const (
+	jobObjectLimitPriorityClass      = 0x00000020
+	jobObjectCpuRateControlInfoClass = 15
+	jobObjectCpuRateControlEnable    = 0x00000001
+	jobObjectCpuRateControlHardCap   = 0x00000004
+	// Cap background bot process trees (including go test, vite/tsc, node, git) to 35% total CPU
+	// so foreground interactive work never lags.
+	lowPriorityCPURateCap = 3500
+)
+
+type jobObjectCPURateControlInfo struct {
+	ControlFlags uint32
+	CpuRate      uint32
+}
+
+func attachJob(p *Process, ownProcessOnly bool, lowPriority bool) {
 	if p.cmd.Process == nil {
 		return
 	}
@@ -26,10 +41,15 @@ func attachJob(p *Process, ownProcessOnly bool) {
 	if ownProcessOnly {
 		flags |= windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
 	}
+	basic := windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{
+		LimitFlags: flags,
+	}
+	if lowPriority {
+		basic.LimitFlags |= jobObjectLimitPriorityClass
+		basic.PriorityClass = windows.BELOW_NORMAL_PRIORITY_CLASS
+	}
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
-		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{
-			LimitFlags: flags,
-		},
+		BasicLimitInformation: basic,
 	}
 	if _, err := windows.SetInformationJobObject(
 		handle,
@@ -39,6 +59,19 @@ func attachJob(p *Process, ownProcessOnly bool) {
 	); err != nil {
 		_ = windows.CloseHandle(handle)
 		return
+	}
+
+	if lowPriority {
+		rate := jobObjectCPURateControlInfo{
+			ControlFlags: jobObjectCpuRateControlEnable | jobObjectCpuRateControlHardCap,
+			CpuRate:      lowPriorityCPURateCap,
+		}
+		_, _ = windows.SetInformationJobObject(
+			handle,
+			jobObjectCpuRateControlInfoClass,
+			uintptr(unsafe.Pointer(&rate)),
+			uint32(unsafe.Sizeof(rate)),
+		)
 	}
 
 	target, err := windows.OpenProcess(
