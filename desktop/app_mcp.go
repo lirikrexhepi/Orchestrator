@@ -870,9 +870,19 @@ func (b *appMCPBackend) GetBotConfig(ctx context.Context, scope mcp.CallerScope)
 		return nil, fmt.Errorf("bot %q not found", scope.BotID)
 	}
 	triggers, _ := b.app.bots.ListTriggers(ctx, scope.BotID)
+	entries, _ := b.app.bots.ListMemory(ctx, scope.BotID)
+	presenceEnabled := false
+	if b.app.presence != nil {
+		if st, err := b.app.presence.Status(ctx); err == nil {
+			presenceEnabled = st.Enabled
+		}
+	}
 	return map[string]any{
-		"bot":      bot,
-		"triggers": triggers,
+		"bot":             bot,
+		"triggers":        triggers,
+		"memoryFile":      b.app.bots.ReadBotMemoryFile(scope.BotID),
+		"memoryEntries":   entries,
+		"presenceEnabled": presenceEnabled,
 	}, nil
 }
 
@@ -950,6 +960,9 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	if v, ok := strVal("icon"); ok {
 		bot.Icon = v
 	}
+	if v, ok := strVal("kind"); ok && (v == "repo" || v == "workspace" || v == "general") {
+		bot.Kind = bots.BotKind(v)
+	}
 	if v, ok := boolVal("enabled"); ok {
 		bot.Enabled = v
 	}
@@ -958,6 +971,12 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	}
 	if v, ok := strVal("model"); ok {
 		bot.Model = v
+	}
+	if v, ok := strVal("fallbackDriver"); ok {
+		bot.FallbackDriver = v
+	}
+	if v, ok := strVal("fallbackModel"); ok {
+		bot.FallbackModel = v
 	}
 	if v, ok := strSlice("accountIds"); ok {
 		bot.AccountIDs = v
@@ -977,14 +996,20 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	if v, ok := strSlice("scopePaths"); ok {
 		bot.ScopePaths = v
 	}
-	if v, ok := intVal("maxTurnsPerRun"); ok && v > 0 {
+	if v, ok := intVal("maxTurnsPerRun"); ok && v >= 0 {
 		bot.MaxTurnsPerRun = v
 	}
 	if v, ok := intVal("maxRunsPerHour"); ok && v > 0 {
 		bot.MaxRunsPerHour = v
 	}
+	if v, ok := intVal("maxConsecutiveFails"); ok && v > 0 {
+		bot.MaxConsecutiveFails = v
+	}
 	if v, ok := intVal("maxParallelTasks"); ok && v > 0 {
 		bot.MaxParallelTasks = bots.ClampMaxParallelTasks(v)
+	}
+	if v, ok := intVal("compactionThreshold"); ok && v > 0 {
+		bot.CompactionThreshold = int64(v)
 	}
 	if v, ok := strVal("systemPrompt"); ok {
 		bot.SystemPrompt = v
@@ -1003,6 +1028,12 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	}
 	if v, ok := boolVal("yieldToInteractive"); ok {
 		bot.Schedule.YieldToInteractive = v
+	}
+	if v, ok := intVal("quotaReservePct"); ok && v >= 0 && v <= 100 {
+		bot.Schedule.QuotaReservePct = v
+	}
+	if v, ok := intVal("useItOrLoseItMins"); ok && v >= 0 {
+		bot.Schedule.UseItOrLoseItMins = v
 	}
 	updated, err := b.app.bots.CreateOrUpdateBot(ctx, bot)
 	if err != nil {
@@ -1074,6 +1105,30 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 				return nil, err
 			}
 		}
+	}
+
+	if cmds, ok := strSlice("removeApprovalRules"); ok {
+		for _, cmd := range cmds {
+			_, _ = b.app.bots.RemoveApprovalRule(ctx, scope.BotID, cmd)
+		}
+	}
+	if memContent, ok := patch["memoryFile"].(string); ok {
+		if err := b.app.bots.WriteBotMemoryFile(scope.BotID, memContent); err != nil {
+			return nil, err
+		}
+	}
+	if keys, ok := strSlice("deleteMemoryKeys"); ok {
+		for _, k := range keys {
+			_ = b.app.bots.DeleteMemory(ctx, scope.BotID, k)
+		}
+	}
+	if v, ok := boolVal("presenceEnabled"); ok && b.app.presence != nil {
+		b.app.presence.SetEnabled(v)
+	}
+	if v, ok := boolVal("resetSession"); ok && v {
+		_ = b.app.bots.ResetBotSession(ctx, scope.BotID)
+	} else if v, ok := boolVal("compactSession"); ok && v {
+		_, _ = b.app.bots.CompactBotSession(ctx, scope.BotID)
 	}
 
 	latestTriggers, _ := b.app.bots.ListTriggers(ctx, scope.BotID)

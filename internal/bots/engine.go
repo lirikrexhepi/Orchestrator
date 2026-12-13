@@ -1960,11 +1960,18 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 			continue
 		}
 
+		// When SmartIdle is enabled and presence tracking reports the user is actively using the PC,
+		// defer scheduled/polling runs until the PC enters a quiet window (idleScore >= 0.65).
+		deferForActiveUser := bot.Schedule.SmartIdle && e.idle != nil && idleScore < 0.65
+
 		// 2. Evaluate explicit per-bot zero-token triggers / routines first.
 		firedTrigger := false
 		if triggers, err := e.store.ListTriggers(ctx, bot.ID); err == nil {
 			for _, trig := range triggers {
 				if !trig.Enabled {
+					continue
+				}
+				if deferForActiveUser && trig.Kind != "on_boot" {
 					continue
 				}
 				evalRes, evalErr := EvaluateTrigger(ctx, trig, bot, now, isBoot, idleScore, e.vault, e.httpClient)
@@ -2010,17 +2017,25 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 			_, _ = e.TriggerRun(ctx, bot.ID, OriginSchedule, "")
 			continue
 		}
-		if bot.Schedule.IntervalMinutes > 0 {
+		if bot.Schedule.IntervalMinutes > 0 && !deferForActiveUser {
 			runs, _ := e.store.ListRuns(ctx, bot.ID, 1)
 			due := len(runs) == 0 || now.Sub(runs[0].CreatedAt) >= time.Duration(bot.Schedule.IntervalMinutes)*time.Minute
 			if due {
-				_, _ = e.TriggerRun(ctx, bot.ID, OriginSchedule, "")
+				origin := OriginSchedule
+				if bot.Schedule.SmartIdle {
+					origin = OriginSmartIdle
+				}
+				_, _ = e.TriggerRun(ctx, bot.ID, origin, "")
 				continue
 			}
 		}
 		if bot.Schedule.SmartIdle && idleScore >= 0.65 {
+			cooldown := 2 * time.Hour
+			if bot.Schedule.IntervalMinutes > 0 {
+				cooldown = time.Duration(bot.Schedule.IntervalMinutes) * time.Minute
+			}
 			runs, _ := e.store.ListRuns(ctx, bot.ID, 1)
-			due := len(runs) == 0 || now.Sub(runs[0].CreatedAt) >= 2*time.Hour
+			due := len(runs) == 0 || now.Sub(runs[0].CreatedAt) >= cooldown
 			if due {
 				_, _ = e.TriggerRun(ctx, bot.ID, OriginSmartIdle, "")
 			}
