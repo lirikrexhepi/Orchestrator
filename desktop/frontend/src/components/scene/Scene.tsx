@@ -1097,7 +1097,7 @@ export const Scene: React.FC<SceneProps> = () => {
             >
               <BotsErrorBoundary isLight={isLight} onExitBots={() => setAppMode('agents')}>
                 <Suspense fallback={null}>
-                  <BotsView isLight={isLight} defaultProjectPath={projects.active?.path} />
+                  <BotsView isLight={isLight} active={appMode === 'bots'} defaultProjectPath={projects.active?.path} />
                 </Suspense>
               </BotsErrorBoundary>
             </div>

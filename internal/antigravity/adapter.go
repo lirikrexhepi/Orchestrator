@@ -273,6 +273,7 @@ func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput)
 		Env:           env,
 		KillTree:      true,
 		DieWithParent: true,
+		LowPriority:   in.LowPriority,
 	})
 	if err != nil {
 		cancel()

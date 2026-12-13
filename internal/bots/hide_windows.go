@@ -7,7 +7,10 @@ import (
 	"syscall"
 )
 
-const createNoWindow = 0x08000000
+const (
+	createNoWindow           = 0x08000000
+	belowNormalPriorityClass = 0x00004000
+)
 
 func hideWindow(cmd *exec.Cmd) {
 	if cmd == nil {
@@ -17,5 +20,5 @@ func hideWindow(cmd *exec.Cmd) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.HideWindow = true
-	cmd.SysProcAttr.CreationFlags |= createNoWindow
+	cmd.SysProcAttr.CreationFlags |= createNoWindow | belowNormalPriorityClass
 }

@@ -30,10 +30,14 @@ import {
 
 export interface BotsViewProps {
   isLight: boolean;
+  active?: boolean;
   defaultProjectPath?: string;
 }
 
-export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath = '' }) => {
+export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defaultProjectPath = '' }) => {
+  const activeRef = React.useRef(active);
+  activeRef.current = active;
+  const dirtyWhileHiddenRef = React.useRef(false);
   const [overview, setOverview] = useState<BotsOverviewModel>({
     globalPaused: false,
     bots: [],
@@ -195,12 +199,20 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
   useEffect(() => {
     void refreshGlobal();
     const offChanged = EventsOn('bots:changed', () => {
+      if (!activeRef.current) {
+        dirtyWhileHiddenRef.current = true;
+        return;
+      }
       void refreshGlobal();
       if (selectedBotId) void refreshSelected(selectedBotId);
       if (selectedRoomId) void refreshRoomMessages(selectedRoomId);
     });
     const offRunEv = EventsOn('bots:run_event', (ev: RunEventModel) => {
       if (!ev?.runId) return;
+      if (!activeRef.current) {
+        dirtyWhileHiddenRef.current = true;
+        return;
+      }
       setLiveEventsByRun((prev) => {
         const list = prev[ev.runId] || [];
         if (ev.delta && list.length > 0 && list[list.length - 1].kind === ev.kind && list[list.length - 1].delta) {
@@ -212,7 +224,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           };
           return { ...prev, [ev.runId]: updated };
         }
-        return { ...prev, [ev.runId]: [...list.slice(-240), ev] };
+        return { ...prev, [ev.runId]: [...list.slice(-160), ev] };
       });
     });
     const offSetupEv = EventsOn('bots:setup_event', (ev: BotSetupEvent) => {
@@ -239,6 +251,33 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
       void botsApi()?.StopBotSetupChat?.(setupSessionIdRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (active && dirtyWhileHiddenRef.current) {
+      dirtyWhileHiddenRef.current = false;
+      refreshAll();
+    }
+  }, [active, refreshAll]);
+
+  // Free live event buffers for settled runs so React state stays lean.
+  useEffect(() => {
+    if (runs.length === 0) return;
+    const activeRunIds = new Set(
+      runs.filter((r) => r.status === 'running' || r.status === 'needs_input').map((r) => r.id),
+    );
+    setLiveEventsByRun((prev) => {
+      let changed = false;
+      const next: Record<string, RunEventModel[]> = {};
+      for (const [id, evs] of Object.entries(prev)) {
+        if (activeRunIds.has(id)) {
+          next[id] = evs;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [runs]);
 
   useEffect(() => {
     void refreshSelected(selectedBotId);

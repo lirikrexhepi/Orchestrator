@@ -7,10 +7,16 @@ import (
 	"syscall"
 )
 
-func configureSysProcAttr(cmd *exec.Cmd) {
+const belowNormalPriorityClass = 0x00004000
+
+func configureSysProcAttr(cmd *exec.Cmd, lowPriority bool) {
+	flags := uint32(syscall.CREATE_NEW_PROCESS_GROUP | 0x08000000)
+	if lowPriority {
+		flags |= belowNormalPriorityClass
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
-		CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | 0x08000000,
+		CreationFlags: flags,
 	}
 }
 

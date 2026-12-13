@@ -16,6 +16,16 @@ func NewStore(db *sql.DB) *Store {
 	return &Store{db: db}
 }
 
+// MigrateLegacyTurnCaps clears the old 25-30 turn cap default on existing bots so
+// real coding runs aren't killed mid-task; Sentinel still catches infinite loops.
+func (s *Store) MigrateLegacyTurnCaps(ctx context.Context) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE bots SET max_turns_per_run = 0 WHERE max_turns_per_run > 0 AND max_turns_per_run <= 30`)
+	return err
+}
+
 func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("bot store unavailable")

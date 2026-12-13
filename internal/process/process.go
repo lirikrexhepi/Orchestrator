@@ -22,6 +22,7 @@ type Spec struct {
 	Stderr        func(line string)
 	KillTree      bool
 	DieWithParent bool
+	LowPriority   bool
 }
 
 type Process struct {
@@ -52,7 +53,7 @@ func Start(ctx context.Context, spec Spec) (*Process, error) {
 	cmd := exec.CommandContext(ctx, resolved.Command, resolved.Args...)
 	cmd.Dir = spec.Cwd
 	cmd.Env = shell.Slice(env)
-	configureSysProcAttr(cmd)
+	configureSysProcAttr(cmd, spec.LowPriority)
 	applyCommandLine(cmd, resolved)
 
 	stdin, err := cmd.StdinPipe()

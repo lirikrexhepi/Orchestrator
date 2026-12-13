@@ -246,12 +246,13 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 	}
 
 	startInput := domain.SessionStartInput{
-		ThreadID:   threadID,
-		Account:    account,
-		Model:      model,
-		Cwd:        req.Cwd,
-		Permission: perm,
-		Resume:     req.ResumeSessionID,
+		ThreadID:    threadID,
+		Account:     account,
+		Model:       model,
+		Cwd:         req.Cwd,
+		Permission:  perm,
+		Resume:      req.ResumeSessionID,
+		LowPriority: true,
 	}
 	sess, err := r.app.manager.Start(ctx, driver, startInput)
 	if err != nil && startInput.Resume != "" {

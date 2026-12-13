@@ -383,6 +383,7 @@ func (e *Engine) Start(tickInterval time.Duration) {
 		return
 	}
 	_ = e.store.RecoverInterruptedRuns(context.Background(), e.now())
+	_ = e.store.MigrateLegacyTurnCaps(context.Background())
 	if tickInterval <= 0 {
 		tickInterval = 30 * time.Second
 	}
@@ -481,8 +482,8 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 	if bot.Driver == "" {
 		bot.Driver = "antigravity"
 	}
-	if bot.MaxTurnsPerRun <= 0 {
-		bot.MaxTurnsPerRun = 120
+	if bot.MaxTurnsPerRun < 0 {
+		bot.MaxTurnsPerRun = 0
 	}
 	if bot.MaxRunsPerHour <= 0 {
 		bot.MaxRunsPerHour = 6
@@ -1004,15 +1005,12 @@ func (e *Engine) appendRunEvent(ev RunEvent) {
 }
 
 func (e *Engine) flushTranscript(botID, runID string) {
-	if e.botsRoot == "" {
-		return
-	}
 	e.mu.Lock()
 	events := append([]RunEvent(nil), e.transcripts[runID]...)
 	delete(e.transcripts, runID)
 	e.mu.Unlock()
 
-	if len(events) == 0 {
+	if e.botsRoot == "" || len(events) == 0 {
 		return
 	}
 	p := e.transcriptPath(botID, runID)
@@ -1355,7 +1353,14 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 	watchdogDone := make(chan struct{})
 	go func() {
 		defer close(watchdogDone)
-		tick := time.NewTicker(250 * time.Millisecond)
+		watchInterval := 2 * time.Second
+		if e.maxRunDuration > 0 && e.maxRunDuration/4 < watchInterval {
+			watchInterval = e.maxRunDuration / 4
+			if watchInterval < 25*time.Millisecond {
+				watchInterval = 25 * time.Millisecond
+			}
+		}
+		tick := time.NewTicker(watchInterval)
 		defer tick.Stop()
 		var activeElapsed time.Duration
 		var parkedElapsed time.Duration

@@ -188,7 +188,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   useEffect(() => {
     const api = botsApi();
     if (!api?.GetBotRunTranscript || !selectedBot) return;
-    const recent = runs.slice(0, 10);
+    const recent = runs.slice(0, 4);
     recent.forEach((r) => {
       if (r.status === 'running' || loadedTranscripts[r.id]) return;
       api
@@ -218,7 +218,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   useEffect(() => {
     const api = botsApi();
     if (!api?.GetBotRunDiff) return;
-    const targetRuns = runs.filter((r) => r.worktreePath && r.status === 'completed').slice(0, 3);
+    const targetRuns = runs.filter((r) => r.worktreePath && r.status === 'completed').slice(0, 1);
     targetRuns.forEach((r) => {
       if (diffsByRun[r.id]) return;
       api

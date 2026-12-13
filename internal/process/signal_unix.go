@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-func configureSysProcAttr(cmd *exec.Cmd) {
+func configureSysProcAttr(cmd *exec.Cmd, _ bool) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 

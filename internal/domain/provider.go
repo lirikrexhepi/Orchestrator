@@ -185,8 +185,9 @@ type SessionStartInput struct {
 	// than works, and without this it explores the repo instead of answering.
 	PlanOnly   bool         `json:"planOnly,omitempty"`
 	Skills     *SkillPolicy `json:"skills,omitempty"`
-	MCP        *MCPConfig   `json:"-"`
-	IsSubagent bool         `json:"isSubagent,omitempty"`
+	MCP         *MCPConfig   `json:"-"`
+	IsSubagent  bool         `json:"isSubagent,omitempty"`
+	LowPriority bool         `json:"lowPriority,omitempty"`
 }
 
 type SkillMode string
