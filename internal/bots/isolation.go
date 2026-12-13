@@ -66,6 +66,7 @@ func CreateWorktree(ctx context.Context, repoDir, botsRoot string, bot Bot, runI
 	worktreePath = filepath.Join(wtRoot, shortRun)
 
 	cmd := exec.CommandContext(ctx, "git", "-C", repoDir, "worktree", "add", "-b", branchName, worktreePath, "HEAD")
+	hideWindow(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", "", fmt.Errorf("git worktree add failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
@@ -78,6 +79,7 @@ func RemoveWorktree(ctx context.Context, repoDir, worktreePath string) error {
 		return nil
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", repoDir, "worktree", "remove", "--force", worktreePath)
+	hideWindow(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree remove failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}

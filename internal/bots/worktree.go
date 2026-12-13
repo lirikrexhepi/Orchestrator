@@ -25,6 +25,13 @@ type WorktreeDiff struct {
 	Patch          string         `json:"patch"`
 }
 
+func gitCmd(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	fullArgs := append([]string{"-C", dir}, args...)
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
+	hideWindow(cmd)
+	return cmd
+}
+
 // InspectWorktreeDiff returns changed files, line counts, and bounded patch text for a repo bot worktree,
 // covering BOTH uncommitted edits AND commits the bot made on its branch relative to repoDir's HEAD.
 func InspectWorktreeDiff(ctx context.Context, repoDir, worktreePath, branchName string) (WorktreeDiff, error) {
@@ -39,14 +46,14 @@ func InspectWorktreeDiff(ctx context.Context, repoDir, worktreePath, branchName 
 
 	baseRef := "HEAD"
 	if strings.TrimSpace(repoDir) != "" {
-		if baseOut, err := exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "HEAD").Output(); err == nil {
+		if baseOut, err := gitCmd(ctx, repoDir, "rev-parse", "HEAD").Output(); err == nil {
 			if sha := strings.TrimSpace(string(baseOut)); sha != "" {
 				baseRef = sha
 			}
 		}
 	}
 
-	statusCmd := exec.CommandContext(ctx, "git", "-C", worktreePath, "status", "--porcelain")
+	statusCmd := gitCmd(ctx, worktreePath, "status", "--porcelain")
 	statusBytes, err := statusCmd.Output()
 	if err != nil {
 		return out, fmt.Errorf("git status: %w", err)
@@ -76,7 +83,7 @@ func InspectWorktreeDiff(ctx context.Context, repoDir, worktreePath, branchName 
 	}
 
 	// Compare both committed branch changes AND uncommitted working tree edits against baseRef.
-	numstatCmd := exec.CommandContext(ctx, "git", "-C", worktreePath, "diff", "--numstat", baseRef)
+	numstatCmd := gitCmd(ctx, worktreePath, "diff", "--numstat", baseRef)
 	if nsBytes, err := numstatCmd.Output(); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(nsBytes)), "\n") {
 			fields := strings.Split(line, "\t")
@@ -105,7 +112,7 @@ func InspectWorktreeDiff(ctx context.Context, repoDir, worktreePath, branchName 
 	}
 	out.HasChanges = len(out.Files) > 0
 
-	patchCmd := exec.CommandContext(ctx, "git", "-C", worktreePath, "diff", baseRef)
+	patchCmd := gitCmd(ctx, worktreePath, "diff", baseRef)
 	if patchBytes, err := patchCmd.Output(); err == nil {
 		if len(patchBytes) > 128*1024 {
 			patchBytes = append(patchBytes[:128*1024], []byte("\n... (diff truncated)")...)
@@ -123,41 +130,41 @@ func MergeWorktree(ctx context.Context, repoDir, worktreePath, branchName, commi
 	}
 
 	// Commit uncommitted changes inside the isolated worktree first.
-	statusOut, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "status", "--porcelain").Output()
+	statusOut, err := gitCmd(ctx, worktreePath, "status", "--porcelain").Output()
 	if err != nil {
 		return fmt.Errorf("git status in worktree: %w", err)
 	}
 	if strings.TrimSpace(string(statusOut)) != "" {
-		if out, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "add", "-A").CombinedOutput(); err != nil {
+		if out, err := gitCmd(ctx, worktreePath, "add", "-A").CombinedOutput(); err != nil {
 			return fmt.Errorf("git add: %s (%w)", strings.TrimSpace(string(out)), err)
 		}
 		if strings.TrimSpace(commitMsg) == "" {
 			commitMsg = "bot: apply changes from " + branchName
 		}
-		if out, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "commit", "-m", commitMsg).CombinedOutput(); err != nil {
+		if out, err := gitCmd(ctx, worktreePath, "commit", "-m", commitMsg).CombinedOutput(); err != nil {
 			return fmt.Errorf("git commit: %s (%w)", strings.TrimSpace(string(out)), err)
 		}
 	}
 
 	// Refuse merge if main repo has conflicting uncommitted work.
-	mainStatus, err := exec.CommandContext(ctx, "git", "-C", repoDir, "status", "--porcelain").Output()
+	mainStatus, err := gitCmd(ctx, repoDir, "status", "--porcelain").Output()
 	if err == nil && strings.TrimSpace(string(mainStatus)) != "" {
 		return fmt.Errorf("main repository has uncommitted changes — commit or stash them before merging %s", branchName)
 	}
 
-	if out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "merge", "--no-ff", branchName, "-m", "Merge "+branchName).CombinedOutput(); err != nil {
-		_ = exec.CommandContext(ctx, "git", "-C", repoDir, "merge", "--abort").Run()
+	if out, err := gitCmd(ctx, repoDir, "merge", "--no-ff", branchName, "-m", "Merge "+branchName).CombinedOutput(); err != nil {
+		_ = gitCmd(ctx, repoDir, "merge", "--abort").Run()
 		return fmt.Errorf("git merge conflict (aborted cleanly): %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 
 	if push {
-		if out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "push").CombinedOutput(); err != nil {
+		if out, err := gitCmd(ctx, repoDir, "push").CombinedOutput(); err != nil {
 			return fmt.Errorf("merged locally, but git push failed: %s (%w)", strings.TrimSpace(string(out)), err)
 		}
 	}
 
 	_ = RemoveWorktree(ctx, repoDir, worktreePath)
-	_ = exec.CommandContext(ctx, "git", "-C", repoDir, "branch", "-d", branchName).Run()
+	_ = gitCmd(ctx, repoDir, "branch", "-d", branchName).Run()
 	return nil
 }
 
@@ -167,7 +174,7 @@ func DiscardWorktree(ctx context.Context, repoDir, worktreePath, branchName stri
 		return err
 	}
 	if strings.TrimSpace(repoDir) != "" && strings.TrimSpace(branchName) != "" {
-		_ = exec.CommandContext(ctx, "git", "-C", repoDir, "branch", "-D", branchName).Run()
+		_ = gitCmd(ctx, repoDir, "branch", "-D", branchName).Run()
 	}
 	return nil
 }

@@ -399,6 +399,7 @@ func runShellCheck(ctx context.Context, command, cwd string) (hash, output strin
 	} else {
 		cmd = exec.CommandContext(runCtx, "sh", "-c", command)
 	}
+	hideWindow(cmd)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}

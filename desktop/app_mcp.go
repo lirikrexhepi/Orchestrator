@@ -855,6 +855,162 @@ func (b *appMCPBackend) RememberBotNote(ctx context.Context, scope mcp.CallerSco
 	return b.app.bots.PutMemory(ctx, scope.BotID, key, string(payload))
 }
 
+func (b *appMCPBackend) GetBotConfig(ctx context.Context, scope mcp.CallerScope) (any, error) {
+	if b.app == nil || b.app.bots == nil {
+		return nil, fmt.Errorf("bots engine unavailable")
+	}
+	if scope.BotID == "" {
+		return nil, fmt.Errorf("only bot sessions can inspect their own config")
+	}
+	bot, found, err := b.app.bots.GetBot(ctx, scope.BotID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("bot %q not found", scope.BotID)
+	}
+	triggers, _ := b.app.bots.ListTriggers(ctx, scope.BotID)
+	return map[string]any{
+		"bot":      bot,
+		"triggers": triggers,
+	}, nil
+}
+
+func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerScope, patch map[string]any) (any, error) {
+	if b.app == nil || b.app.bots == nil {
+		return nil, fmt.Errorf("bots engine unavailable")
+	}
+	if scope.BotID == "" {
+		return nil, fmt.Errorf("only bot sessions can update their own config")
+	}
+	if !scope.HumanRooted {
+		return nil, fmt.Errorf("bot_update_config is only permitted on human-rooted turns")
+	}
+	bot, found, err := b.app.bots.GetBot(ctx, scope.BotID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("bot %q not found", scope.BotID)
+	}
+	strVal := func(k string) (string, bool) {
+		v, ok := patch[k]
+		if !ok {
+			return "", false
+		}
+		s, ok := v.(string)
+		return strings.TrimSpace(s), ok
+	}
+	boolVal := func(k string) (bool, bool) {
+		v, ok := patch[k]
+		if !ok {
+			return false, false
+		}
+		bv, ok := v.(bool)
+		return bv, ok
+	}
+	intVal := func(k string) (int, bool) {
+		v, ok := patch[k]
+		if !ok {
+			return 0, false
+		}
+		switch n := v.(type) {
+		case float64:
+			return int(n), true
+		case int:
+			return n, true
+		default:
+			return 0, false
+		}
+	}
+	strSlice := func(k string) ([]string, bool) {
+		v, ok := patch[k]
+		if !ok {
+			return nil, false
+		}
+		raw, ok := v.([]any)
+		if !ok {
+			return nil, false
+		}
+		out := make([]string, 0, len(raw))
+		for _, item := range raw {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+		return out, true
+	}
+
+	if v, ok := strVal("name"); ok && v != "" {
+		bot.Name = v
+	}
+	if v, ok := strVal("description"); ok {
+		bot.Description = v
+	}
+	if v, ok := strVal("icon"); ok {
+		bot.Icon = v
+	}
+	if v, ok := boolVal("enabled"); ok {
+		bot.Enabled = v
+	}
+	if v, ok := strVal("driver"); ok && v != "" {
+		bot.Driver = v
+	}
+	if v, ok := strVal("model"); ok {
+		bot.Model = v
+	}
+	if v, ok := strSlice("accountIds"); ok {
+		bot.AccountIDs = v
+	}
+	if v, ok := strVal("approvalMode"); ok && (v == "review" || v == "auto") {
+		bot.ApprovalMode = bots.ApprovalMode(v)
+	}
+	if v, ok := boolVal("allowBrowser"); ok {
+		bot.AllowBrowser = v
+	}
+	if v, ok := boolVal("controlWithoutAsking"); ok {
+		bot.ControlWithoutAsking = v
+	}
+	if v, ok := strVal("cwd"); ok {
+		bot.Cwd = v
+	}
+	if v, ok := strSlice("scopePaths"); ok {
+		bot.ScopePaths = v
+	}
+	if v, ok := intVal("maxTurnsPerRun"); ok && v > 0 {
+		bot.MaxTurnsPerRun = v
+	}
+	if v, ok := intVal("maxRunsPerHour"); ok && v > 0 {
+		bot.MaxRunsPerHour = v
+	}
+	if v, ok := intVal("maxParallelTasks"); ok && v > 0 {
+		bot.MaxParallelTasks = bots.ClampMaxParallelTasks(v)
+	}
+	if v, ok := strVal("systemPrompt"); ok {
+		bot.SystemPrompt = v
+	}
+	if v, ok := boolVal("smartIdle"); ok {
+		bot.Schedule.SmartIdle = v
+	}
+	if v, ok := intVal("intervalMinutes"); ok && v >= 0 {
+		bot.Schedule.IntervalMinutes = v
+	}
+	if v, ok := boolVal("onBoot"); ok {
+		bot.Schedule.OnBoot = v
+	}
+	if v, ok := boolVal("onQuotaReset"); ok {
+		bot.Schedule.OnQuotaReset = v
+	}
+	if v, ok := boolVal("yieldToInteractive"); ok {
+		bot.Schedule.YieldToInteractive = v
+	}
+	updated, err := b.app.bots.CreateOrUpdateBot(ctx, bot)
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
 type appMCPProvider struct {
 	app    *App
 	server *mcp.Server

@@ -101,6 +101,7 @@ func (e *Engine) ExecWithBotSecrets(ctx context.Context, botID, command, cwd str
 	} else {
 		cmd = exec.CommandContext(execCtx, "sh", "-c", command)
 	}
+	hideWindow(cmd)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}

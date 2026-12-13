@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os/exec"
 	"os/user"
 	"strings"
 	"sync"
@@ -27,7 +26,7 @@ func resolveGreetingName() string {
 	greetingNameOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if out, err := exec.CommandContext(ctx, "git", "config", "--global", "user.name").Output(); err == nil {
+		if out, err := workspaceCommand(ctx, "git", "config", "--global", "user.name").Output(); err == nil {
 			if name := firstDisplayName(string(out)); name != "" {
 				greetingNameVal = name
 				return

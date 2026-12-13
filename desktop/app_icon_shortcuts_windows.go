@@ -44,7 +44,7 @@ foreach ($p in $targets) {
 [System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) | Out-Null
 `
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psScript, "-ico", icoPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	return cmd.Run()
 }
 

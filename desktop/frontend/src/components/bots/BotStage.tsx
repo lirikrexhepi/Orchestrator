@@ -6,7 +6,7 @@ import {
   ChevronRight,
   GitBranch,
   GitMerge,
-  Play,
+  SlidersHorizontal,
   Square,
   Trash2,
   X,
@@ -42,6 +42,18 @@ export interface SetupChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  at?: string;
+}
+
+function formatShortTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function stripBotConfigJson(text: string): string {
+  return text.replace(/```(?:json|bot-config)?\s*\{[\s\S]*?\}\s*```/gi, '').trim();
 }
 
 interface BotStageProps {
@@ -53,18 +65,21 @@ interface BotStageProps {
   providers: ProviderOption[];
   setupMessages: SetupChatMessage[];
   setupStreamingText: string;
+  setupStatus?: string;
   setupBusy: boolean;
   setupDriver: string;
   setupModel: string;
   setupAccount: string;
   setupProposal: ParsedBotSetupProposal | null;
   showSetupInspector: boolean;
+  showBotInspector?: boolean;
   saving: boolean;
   onSetupDriverChange: (driver: string) => void;
   onSetupModelChange: (model: string) => void;
   onSetupAccountChange: (account: string) => void;
   onSendSetupMessage: (text: string, override?: { driver?: string; model?: string; account?: string }) => void;
   onToggleSetupInspector: () => void;
+  onToggleBotInspector?: () => void;
   onCreateFromProposal: (proposal: ParsedBotSetupProposal) => void;
   runs: BotRunModel[];
   delegations?: BotDelegationModel[];
@@ -120,18 +135,21 @@ export const BotStage: React.FC<BotStageProps> = ({
   providers,
   setupMessages,
   setupStreamingText,
+  setupStatus = '',
   setupBusy,
   setupDriver,
   setupModel,
   setupAccount,
   setupProposal,
-  showSetupInspector,
+  showSetupInspector: _showSetupInspector,
+  showBotInspector = false,
   saving,
   onSetupDriverChange,
   onSetupModelChange,
   onSetupAccountChange,
   onSendSetupMessage,
-  onToggleSetupInspector,
+  onToggleSetupInspector: _onToggleSetupInspector,
+  onToggleBotInspector,
   onCreateFromProposal,
   runs,
   delegations = [],
@@ -416,29 +434,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                 (last, m, idx) => (m.role === 'assistant' ? idx : last),
                 -1,
               );
-              const manualConfigToggle = (
-                <button
-                  type="button"
-                  onClick={onToggleSetupInspector}
-                  className={`text-[12px] cursor-pointer shrink-0 transition-colors ${
-                    showSetupInspector
-                      ? isLight
-                        ? 'text-black font-medium'
-                        : 'text-white font-medium'
-                      : isLight
-                        ? 'text-black/45 hover:text-black/75'
-                        : 'text-white/40 hover:text-white/75'
-                  }`}
-                >
-                  {showSetupInspector ? 'Hide manual config' : 'Manual config'}
-                </button>
-              );
-
               if (isEmptySetup) {
                 return (
                   <div className="space-y-6">
-                    <div className="flex justify-end">{manualConfigToggle}</div>
-                    <div className="py-10 flex flex-col items-center text-center">
+                    <div className="py-14 flex flex-col items-center text-center">
                       <div className="flex items-center justify-center gap-3 mb-5">
                         <BotAvatar icon="ghost" size={22} className="opacity-85" />
                         <BotAvatar icon="blob" size={24} className="opacity-90" />
@@ -486,7 +485,6 @@ export const BotStage: React.FC<BotStageProps> = ({
                         </div>
                       </div>
                     </div>
-                    {manualConfigToggle}
                   </div>
 
                   {/* Conversational Setup Messages */}
@@ -494,14 +492,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                     {visibleMessages.map((msg, idx) => {
                       const parsed =
                         msg.role === 'assistant' ? parseBotSetupConfig(msg.text, draft.cwd) : null;
+                      const displayText = parsed ? stripBotConfigJson(msg.text) : msg.text;
                       const quickOptions =
                         msg.role === 'assistant' && !parsed && idx === lastAssistantIdx && !setupBusy
                           ? extractLetteredOptions(msg.text)
                           : [];
+                      const timeLabel = formatShortTime(msg.at);
                       return (
                         <div key={msg.id} className="space-y-3">
                           {msg.role === 'user' ? (
-                            <div className="flex justify-end">
+                            <div className="flex flex-col items-end gap-1">
                               <div
                                 className={`max-w-[80%] px-3.5 py-2 rounded-[16px] text-[13px] leading-relaxed select-text whitespace-pre-wrap ${
                                   isLight ? 'bg-black/[0.06] text-black/90' : 'bg-white/[0.08] text-white/90'
@@ -509,16 +509,21 @@ export const BotStage: React.FC<BotStageProps> = ({
                               >
                                 {msg.text}
                               </div>
+                              {timeLabel && (
+                                <span className={`text-[10px] px-1 tabular-nums ${muted}`}>{timeLabel}</span>
+                              )}
                             </div>
                           ) : (
                             <div className="flex items-start gap-3">
                               <div className="pt-0.5 shrink-0">
                                 <BotAvatar icon={draft.icon} seed={draft.name || 'new-bot'} size={20} />
                               </div>
-                              <div className="min-w-0 flex-1 space-y-2.5">
-                                <div className={`text-[13px] leading-relaxed select-text ${fg}`}>
-                                  <MarkdownText content={msg.text} />
-                                </div>
+                              <div className="min-w-0 flex-1 space-y-2">
+                                {displayText && (
+                                  <div className={`text-[13px] leading-relaxed select-text ${fg}`}>
+                                    <MarkdownText content={displayText} />
+                                  </div>
+                                )}
                                 {quickOptions.length > 0 && (
                                   <div className="flex flex-wrap gap-1.5 pt-0.5">
                                     {quickOptions.map((opt) => (
@@ -538,87 +543,40 @@ export const BotStage: React.FC<BotStageProps> = ({
                                     ))}
                                   </div>
                                 )}
+                                {timeLabel && (
+                                  <div className={`text-[10px] tabular-nums ${muted}`}>{timeLabel}</div>
+                                )}
                               </div>
                             </div>
                           )}
 
                           {parsed && (
-                            <div className={`ml-8 p-4 rounded-[12px] space-y-3 ${cardBg}`}>
-                              <div className="flex items-center justify-between gap-3">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <BotAvatar icon={parsed.bot.icon} seed={parsed.bot.name} size={22} />
-                                  <div className="min-w-0">
-                                    <div className={`text-[13px] font-medium truncate ${fg}`}>
-                                      {parsed.bot.name}
-                                    </div>
-                                    {parsed.bot.description && (
-                                      <div className={`text-[11.5px] truncate ${muted}`}>
-                                        {parsed.bot.description}
-                                      </div>
-                                    )}
+                            <div className={`ml-8 px-4 py-3 rounded-[12px] flex items-center justify-between gap-3 ${cardBg}`}>
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <BotAvatar icon={parsed.bot.icon} seed={parsed.bot.name} size={22} />
+                                <div className="min-w-0">
+                                  <div className={`text-[13px] font-medium truncate ${fg}`}>
+                                    {parsed.bot.name}
                                   </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={saving}
-                                  onClick={() => onCreateFromProposal(parsed)}
-                                  className={`h-[28px] px-3.5 rounded-[8px] text-[12px] font-medium cursor-pointer shrink-0 transition-opacity disabled:opacity-50 ${
-                                    isLight
-                                      ? 'bg-black text-white'
-                                      : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-                                  }`}
-                                >
-                                  {saving ? 'Creating…' : 'Create bot'}
-                                </button>
-                              </div>
-
-                              <div className={`grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11.5px] pt-1 border-t ${hairline}`}>
-                                <div className="truncate">
-                                  <span className={muted}>Provider: </span>
-                                  <span className={subtle}>
+                                  <div className={`text-[11px] truncate ${muted}`}>
                                     {parsed.bot.driver}
                                     {parsed.bot.model ? ` · ${parsed.bot.model}` : ''}
-                                  </span>
+                                    {parsed.trigger?.label ? ` · ${parsed.trigger.label}` : ''}
+                                  </div>
                                 </div>
-                                <div className="truncate">
-                                  <span className={muted}>Mode: </span>
-                                  <span className={subtle}>
-                                    {parsed.bot.kind} · {parsed.bot.approvalMode}
-                                  </span>
-                                </div>
-                                {parsed.bot.cwd && (
-                                  <div className="col-span-2 truncate font-mono text-[11px]">
-                                    <span className={`${muted} font-sans`}>Workspace: </span>
-                                    <span className={subtle}>{parsed.bot.cwd}</span>
-                                  </div>
-                                )}
-                                {parsed.bot.accountIds && parsed.bot.accountIds.length > 0 && (
-                                  <div className="col-span-2 truncate">
-                                    <span className={muted}>Accounts: </span>
-                                    <span className={subtle}>{parsed.bot.accountIds.join(', ')}</span>
-                                  </div>
-                                )}
-                                {parsed.trigger && (
-                                  <div className="col-span-2 truncate">
-                                    <span className={muted}>Trigger: </span>
-                                    <span className={subtle}>
-                                      {parsed.trigger.label} ({parsed.trigger.kind})
-                                    </span>
-                                  </div>
-                                )}
                               </div>
-
-                              <div className="flex items-center justify-end gap-4 text-[11.5px]">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (!showSetupInspector) onToggleSetupInspector();
-                                  }}
-                                  className={`cursor-pointer ${muted} hover:text-white`}
-                                >
-                                  Tweak in inspector
-                                </button>
-                              </div>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => onCreateFromProposal(parsed)}
+                                className={`h-[28px] px-3.5 rounded-[8px] text-[12px] font-medium cursor-pointer shrink-0 transition-opacity disabled:opacity-50 ${
+                                  isLight
+                                    ? 'bg-black text-white'
+                                    : 'bg-white text-[#0b0b0d] hover:bg-white/90'
+                                }`}
+                              >
+                                {saving ? 'Creating…' : 'Create bot'}
+                              </button>
                             </div>
                           )}
                         </div>
@@ -632,9 +590,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                         </div>
                         <div className={`min-w-0 flex-1 text-[13px] leading-relaxed select-text ${fg}`}>
                           {setupStreamingText ? (
-                            <MarkdownText content={setupStreamingText} />
+                            <MarkdownText content={stripBotConfigJson(setupStreamingText) || setupStreamingText} />
                           ) : (
-                            <span className={muted}>Thinking…</span>
+                            <span className={`inline-flex items-center gap-2 text-[12px] ${muted}`}>
+                              <span className="inline-flex items-center gap-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                                <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:150ms]" />
+                                <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
+                              </span>
+                              <span>{setupStatus || 'Thinking…'}</span>
+                            </span>
                           )}
                         </div>
                       </div>
@@ -653,15 +618,10 @@ export const BotStage: React.FC<BotStageProps> = ({
               <>
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0 flex items-center gap-3">
-                    <BotAvatar icon={selectedBot.icon} seed={selectedBot.id} size={28} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[15px] font-medium truncate ${fg}`}>{selectedBot.name}</span>
-                        <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={13} />
-                      </div>
-                      <div className={`text-[12px] mt-0.5 truncate ${muted}`}>
-                        {selectedBot.description || selectedBot.systemPrompt.slice(0, 100) || 'autonomous bot'}
-                      </div>
+                    <BotAvatar icon={selectedBot.icon} seed={selectedBot.id} size={26} />
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className={`text-[15px] font-medium truncate ${fg}`}>{selectedBot.name}</span>
+                      <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={13} />
                     </div>
                   </div>
                   <div className="flex items-center gap-4 shrink-0">
@@ -705,19 +665,27 @@ export const BotStage: React.FC<BotStageProps> = ({
                         onClick={() => onStopAllRuns(selectedBot.id)}
                         className={`text-[12px] cursor-pointer transition-colors ${muted} hover:text-white`}
                       >
-                        Stop all
+                        Stop
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onTriggerRun(selectedBot.id, '')}
-                      className={`h-[28px] px-3 rounded-[8px] flex items-center gap-1.5 text-[12px] font-medium cursor-pointer shrink-0 transition-colors ${
-                        isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-                      }`}
-                    >
-                      <Play size={12} />
-                      <span>Run now</span>
-                    </button>
+                    {onToggleBotInspector && (
+                      <button
+                        type="button"
+                        onClick={onToggleBotInspector}
+                        title="Settings"
+                        className={`cursor-pointer transition-colors ${
+                          showBotInspector
+                            ? isLight
+                              ? 'text-black'
+                              : 'text-white'
+                            : isLight
+                              ? 'text-black/40 hover:text-black/75'
+                              : 'text-white/40 hover:text-white/80'
+                        }`}
+                      >
+                        <SlidersHorizontal size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -740,15 +708,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                 /* Messaging-Style Bot Thread: bubbles, folded interim updates, plain-English typing, inline Task & Approval cards */
                 <div className="space-y-4">
                   {threadTurns.length === 0 ? (
-                    <div className="py-12 flex flex-col items-center text-center space-y-2.5">
-                      <BotAvatar icon={selectedBot.icon} seed={selectedBot.id} size={44} />
-                      <div className={`text-[14px] font-medium ${fg}`}>{selectedBot.name}</div>
-                      {selectedBot.description && (
-                        <div className={`text-[12.5px] max-w-[380px] ${muted}`}>
-                          {selectedBot.description}
-                        </div>
-                      )}
-                    </div>
+                    <div className="py-16" />
                   ) : (
                     threadTurns.map((turn) => {
                       const { run } = turn;
@@ -772,20 +732,19 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                           {/* Right-aligned User Bubble */}
                           {turn.userPrompt ? (
-                            <div className="flex justify-end">
+                            <div className="flex flex-col items-end gap-1">
                               <div
                                 className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
                               >
                                 {turn.userPrompt}
                               </div>
+                              {formatShortTime(run.createdAt) && (
+                                <span className={`text-[10px] px-1 tabular-nums ${muted}`}>
+                                  {formatShortTime(run.createdAt)}
+                                </span>
+                              )}
                             </div>
-                          ) : (
-                            run.origin !== 'person' && (
-                              <div className={`text-center text-[11px] ${muted}`}>
-                                {run.taskTitle || `Triggered · ${run.origin.replace('_', ' ')}`}
-                              </div>
-                            )
-                          )}
+                          ) : null}
 
                           {/* Interim updates: shown live while running, folded into "N earlier messages" once settled */}
                           {hasInterim &&
@@ -831,16 +790,29 @@ export const BotStage: React.FC<BotStageProps> = ({
                             ))}
 
                           {/* Main Bot Reply Bubble */}
-                          {turn.finalSegment && (
+                          {(turn.finalSegment || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota') && (
                             <div className="flex justify-start">
                               <div className="max-w-[84%] space-y-1">
-                                <div
-                                  className={`px-3.5 py-2.5 rounded-[16px] rounded-bl-[5px] text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
-                                >
-                                  <MarkdownText content={turn.finalSegment.text} />
-                                </div>
-                                <div className={`flex items-center gap-2.5 px-1 text-[11px] ${muted}`}>
-                                  {run.status === 'failed' && <span>Failed</span>}
+                                {turn.finalSegment && (
+                                  <div
+                                    className={`px-3.5 py-2.5 rounded-[16px] rounded-bl-[5px] text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
+                                  >
+                                    <MarkdownText content={turn.finalSegment.text} />
+                                  </div>
+                                )}
+                                {run.status === 'failed' && (
+                                  <div
+                                    className={`px-3 py-2 rounded-[12px] text-[12px] leading-snug select-text ${
+                                      isLight ? 'bg-black/[0.06] text-black/80' : 'bg-white/[0.05] text-white/75'
+                                    }`}
+                                  >
+                                    Failed: {run.errorText || run.summary || 'Run ended unexpectedly'}
+                                  </div>
+                                )}
+                                <div className={`flex items-center gap-2.5 px-1 text-[10.5px] ${muted}`}>
+                                  {formatShortTime(run.finishedAt || run.createdAt) && (
+                                    <span className="tabular-nums">{formatShortTime(run.finishedAt || run.createdAt)}</span>
+                                  )}
                                   {run.status === 'cancelled' && <span>Stopped</span>}
                                   {run.status === 'waiting_quota' && <span>Paused at quota limit</span>}
                                   {turn.toolCount > 0 && (
@@ -849,24 +821,15 @@ export const BotStage: React.FC<BotStageProps> = ({
                                       onClick={() => inspectRun(run.id)}
                                       className="cursor-pointer hover:text-white transition-colors"
                                     >
-                                      {inspectedRunId === run.id ? 'Hide steps' : `${turn.toolCount} ${turn.toolCount === 1 ? 'step' : 'steps'}`}
+                                      {inspectedRunId === run.id ? 'Hide details' : 'Details'}
                                     </button>
-                                  )}
-                                  {turn.ruleAllowedCount > 0 && (
-                                    <span>· {turn.ruleAllowedCount} auto-allowed</span>
-                                  )}
-                                  {run.branchName && (
-                                    <span className="inline-flex items-center gap-1 font-mono">
-                                      <GitBranch size={10} />
-                                      {run.branchName}
-                                    </span>
                                   )}
                                 </div>
                               </div>
                             </div>
                           )}
 
-                          {/* Live Typing Row with plain-English step words (replaces raw tool spam) */}
+                          {/* Live Typing Row with plain-English step words */}
                           {turn.isLive && !botParked.some((p) => p.runId === run.id) && (
                             <div className="flex items-center justify-between gap-3 px-1">
                               <div className={`flex items-center gap-2 text-[12px] ${muted}`}>
@@ -876,27 +839,17 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
                                 </span>
                                 <span className="truncate">
-                                  {turn.liveStep || 'Thinking…'}
-                                  {turn.toolCount > 0 ? ` · ${turn.toolCount} ${turn.toolCount === 1 ? 'step' : 'steps'}` : ''}
+                                  {turn.liveStep ? `${turn.liveStep}…` : 'Thinking…'}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-2.5 shrink-0 text-[11px]">
-                                <button
-                                  type="button"
-                                  onClick={() => inspectRun(run.id)}
-                                  className={`cursor-pointer ${muted} hover:text-white`}
-                                >
-                                  Inspect
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onCancelRun(run.id)}
-                                  className={`cursor-pointer ${muted} hover:text-white`}
-                                  title="Stop run"
-                                >
-                                  <Square size={10} />
-                                </button>
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onCancelRun(run.id)}
+                                className={`cursor-pointer shrink-0 ${muted} hover:text-white`}
+                                title="Stop"
+                              >
+                                <Square size={10} />
+                              </button>
                             </div>
                           )}
 

@@ -37,6 +37,8 @@ type BotBackend interface {
 	ListBotTasks(ctx context.Context, scope CallerScope) (any, error)
 	ExecBotCommandWithSecrets(ctx context.Context, scope CallerScope, command, cwd string) (any, error)
 	RememberBotNote(ctx context.Context, scope CallerScope, key, note string) error
+	GetBotConfig(ctx context.Context, scope CallerScope) (any, error)
+	UpdateBotConfig(ctx context.Context, scope CallerScope, patch map[string]any) (any, error)
 }
 
 var botTools = []Tool{
@@ -105,6 +107,43 @@ var botTools = []Tool{
 			Required: []string{"key", "note"},
 		},
 	},
+	{
+		Name:        "bot_get_config",
+		Description: "Inspect this bot's current configuration (name, description, icon, enabled, driver, model, accountIds, approvalMode, allowBrowser, cwd, scopePaths, maxTurnsPerRun, maxRunsPerHour, maxParallelTasks, schedule, and triggers).",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+		},
+	},
+	{
+		Name:        "bot_update_config",
+		Description: "Update this bot's own configuration when asked by the user in chat (only permitted on human-rooted turns). Pass only the fields to change: name, description, icon, enabled, driver, model, accountIds, approvalMode, allowBrowser, controlWithoutAsking, cwd, scopePaths, maxTurnsPerRun, maxRunsPerHour, maxParallelTasks, systemPrompt, smartIdle, intervalMinutes, onBoot, onQuotaReset, yieldToInteractive.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"name":                 {Type: "string"},
+				"description":          {Type: "string"},
+				"icon":                 {Type: "string"},
+				"enabled":              {Type: "boolean"},
+				"driver":               {Type: "string"},
+				"model":                {Type: "string"},
+				"accountIds":           {Type: "array", Items: &PropertySchema{Type: "string"}},
+				"approvalMode":         {Type: "string"},
+				"allowBrowser":         {Type: "boolean"},
+				"controlWithoutAsking": {Type: "boolean"},
+				"cwd":                  {Type: "string"},
+				"scopePaths":           {Type: "array", Items: &PropertySchema{Type: "string"}},
+				"maxTurnsPerRun":       {Type: "integer"},
+				"maxRunsPerHour":       {Type: "integer"},
+				"maxParallelTasks":     {Type: "integer"},
+				"systemPrompt":         {Type: "string"},
+				"smartIdle":            {Type: "boolean"},
+				"intervalMinutes":      {Type: "integer"},
+				"onBoot":               {Type: "boolean"},
+				"onQuotaReset":         {Type: "boolean"},
+				"yieldToInteractive":   {Type: "boolean"},
+			},
+		},
+	},
 }
 
 var botToolAcceptedKeys = map[string][]string{
@@ -114,6 +153,8 @@ var botToolAcceptedKeys = map[string][]string{
 	"bot_list_tasks":        {},
 	"bot_exec_with_secrets": {"command", "cwd"},
 	"bot_remember":          {"key", "note"},
+	"bot_get_config":        {},
+	"bot_update_config":     {"name", "description", "icon", "enabled", "driver", "model", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxParallelTasks", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive"},
 }
 
 func isBotTool(name string) bool {
@@ -128,9 +169,11 @@ func botToolAllowedForScope(name string, scope CallerScope) bool {
 	switch name {
 	case "bot_delegate", "bot_spawn_tasks":
 		return scope.BotMode != "worker"
+	case "bot_update_config":
+		return scope.BotMode != "worker" && scope.HumanRooted
 	case "bot_exec_with_secrets":
 		return scope.HasAllowedSecrets
-	case "bot_list_peers", "bot_list_tasks", "bot_remember":
+	case "bot_list_peers", "bot_list_tasks", "bot_remember", "bot_get_config":
 		return true
 	default:
 		return false
@@ -265,6 +308,29 @@ func executeBotTool(ctx context.Context, backend Backend, scope CallerScope, nam
 			return toolError(err.Error())
 		}
 		return toolSuccess(map[string]any{"ok": true, "key": args.Key})
+
+	case "bot_get_config":
+		res, err := bb.GetBotConfig(ctx, scope)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
+
+	case "bot_update_config":
+		var patch map[string]any
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &patch); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		if len(patch) == 0 {
+			return toolError("provide at least one config field to update")
+		}
+		res, err := bb.UpdateBotConfig(ctx, scope, patch)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
 
 	default:
 		return toolError(fmt.Sprintf("unknown bot tool %q", name))

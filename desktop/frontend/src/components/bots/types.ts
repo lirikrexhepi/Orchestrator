@@ -263,7 +263,7 @@ export interface BotSetupTurnResult {
 
 export interface BotSetupEvent {
   setupId: string;
-  kind: 'delta' | 'done' | 'error';
+  kind: 'delta' | 'done' | 'error' | 'status';
   text?: string;
 }
 
@@ -399,7 +399,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       mcpServers: [],
       approvalMode: 'review',
       schedule: { ...DEFAULT_SCHEDULE },
-      maxTurnsPerRun: 30,
+      maxTurnsPerRun: 120,
       maxRunsPerHour: 4,
       maxConsecutiveFails: 3,
       consecutiveFails: 0,
@@ -434,7 +434,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       mcpServers: [],
       approvalMode: 'review',
       schedule: { ...DEFAULT_SCHEDULE },
-      maxTurnsPerRun: 30,
+      maxTurnsPerRun: 120,
       maxRunsPerHour: 4,
       maxConsecutiveFails: 3,
       consecutiveFails: 0,
@@ -468,7 +468,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       mcpServers: [],
       approvalMode: 'review',
       schedule: { ...DEFAULT_SCHEDULE },
-      maxTurnsPerRun: 25,
+      maxTurnsPerRun: 120,
       maxRunsPerHour: 6,
       maxConsecutiveFails: 3,
       consecutiveFails: 0,

@@ -482,7 +482,7 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 		bot.Driver = "antigravity"
 	}
 	if bot.MaxTurnsPerRun <= 0 {
-		bot.MaxTurnsPerRun = 25
+		bot.MaxTurnsPerRun = 120
 	}
 	if bot.MaxRunsPerHour <= 0 {
 		bot.MaxRunsPerHour = 6

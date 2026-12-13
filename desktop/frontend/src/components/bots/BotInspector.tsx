@@ -311,18 +311,12 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   const presenceSection = (
     <div className="space-y-2.5 text-[12px]">
       <div className="flex items-center justify-between">
-        <div>
-          <div className={fg}>Local activity learning</div>
-          <div className={`text-[10.5px] ${muted}`}>Opt-in · 100% local · 168-row cap</div>
-        </div>
+        <div className={fg}>Activity learning</div>
         <ToggleSwitch
           checked={presence.enabled}
           onChange={(v) => void botsApi()?.SetPresenceEnabled?.(v).then(() => onRefresh())}
           isLight={isLight}
         />
-      </div>
-      <div className={`text-[11px] leading-relaxed ${muted}`}>
-        Only tracks numeric idle-hour averages while Orchestrator runs (&lt; 20 KB forever). Never records apps, titles, or keystrokes.
       </div>
       {presence.enabled && (
         <div className="pt-1 space-y-2">
@@ -406,9 +400,6 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           <div className={`text-[13.5px] font-medium ${fg}`}>
             {creatingRoom ? 'New Room' : selectedRoom?.name || 'Room'}
           </div>
-          <div className={`text-[11px] mt-0.5 ${muted}`}>
-            Shared multi-bot thread with @mention routing &amp; handoffs
-          </div>
         </div>
         <ScrollArea className="flex-1 min-h-0 px-5 py-4">
           <div className="space-y-4 text-[12px]">
@@ -481,12 +472,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     return (
       <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg} p-5 space-y-6 overflow-y-auto`}>
         <div className="flex items-center justify-between text-[12px]">
-          <div>
-            <div className={fg}>bots runtime</div>
-            <div className={`text-[10.5px] ${muted}`}>
-              {globalPaused ? 'all background runs paused' : 'active & watching triggers'}
-            </div>
-          </div>
+          <div className={fg}>Bots runtime</div>
           <ToggleSwitch
             checked={!globalPaused}
             onChange={() => onToggleGlobalPause()}
@@ -497,12 +483,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
         <div className={`pt-4 border-t ${hairline}`}>{presenceSection}</div>
 
         <div className={`pt-4 border-t ${hairline} space-y-2.5 text-[12px]`}>
-          <div>
-            <div className={fg}>allowed bot clis</div>
-            <div className={`text-[10.5px] mt-0.5 ${muted}`}>
-              restrict which cli providers bots can run or fail over to
-            </div>
-          </div>
+          <div className={fg}>Allowed CLIs</div>
           <div className="space-y-1.5">
             {providers.map((p) => {
               const isAllowed = allowedDrivers.length === 0 || allowedDrivers.includes(p.driver.toLowerCase());
@@ -1210,10 +1191,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
             <div className={`pt-3 border-t ${hairline} space-y-3`}>
               <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className={fg}>Allow Orchestrator Browser</div>
-                  <div className={`text-[10.5px] ${muted}`}>Let this bot open &amp; control the native browser</div>
-                </div>
+                <div className={fg}>Browser access</div>
                 <ToggleSwitch
                   checked={Boolean(draft.allowBrowser)}
                   onChange={(v) => onDraftChange((d) => ({ ...d, allowBrowser: v }))}
@@ -1222,12 +1200,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className={fg}>Allowed vault secrets</div>
-                <div className={`text-[10.5px] leading-snug ${muted}`}>
-                  Injected blindly via env vars or <code className="font-mono">{'{{SECRET:NAME}}'}</code> — raw values are never shown to the model.
-                </div>
+                <div className={fg}>Vault secrets</div>
                 {secretNames.length === 0 ? (
-                  <div className={`text-[11px] ${muted}`}>Add keys in Overview → Bot secret vault first.</div>
+                  <div className={`text-[11px] ${muted}`}>None configured</div>
                 ) : (
                   <div className="space-y-1 pt-0.5">
                     {secretNames.map((name) => {

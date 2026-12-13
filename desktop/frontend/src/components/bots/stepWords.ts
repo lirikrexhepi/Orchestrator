@@ -83,7 +83,18 @@ export function stepWords(ev: RunEventModel): string | null {
   if (name === 'bot_list_peers') return 'Checking peer bots';
   if (name === 'bot_list_tasks') return 'Checking task status';
   if (name === 'bot_remember') return 'Saving to memory';
+  if (name === 'bot_get_config') return 'Checking settings';
+  if (name === 'bot_update_config') return 'Updating settings';
   if (name === 'bot_exec_with_secrets') return commandPhrase(target);
+  if (name === 'call_mcp_tool' || name.startsWith('mcp__')) {
+    const serverMatch = target.match(/^([a-z0-9_-]+)[:/]/i) || rawName.match(/^mcp__([^_]+)__/i);
+    if (serverMatch?.[1]) {
+      const srv = serverMatch[1].replace(/[-_]+/g, ' ');
+      const cap = srv.charAt(0).toUpperCase() + srv.slice(1);
+      return cut(`Checking ${cap}`);
+    }
+    return 'Checking tools';
+  }
   if (name === 'delegate_task') return target ? cut(`Starting task: ${target}`) : 'Starting a subagent task';
   if (name === 'list_threads' || name === 'search_threads') return 'Checking Orchestrator threads';
   if (name === 'read_thread') return 'Reading a thread';

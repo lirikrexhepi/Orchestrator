@@ -109,6 +109,7 @@ export const Scene: React.FC<SceneProps> = () => {
 
   // Panels & Triggers
   const [appMode, setAppMode] = useState<'agents' | 'bots'>('agents');
+  const [botsMounted, setBotsMounted] = useState(false);
   const [hasActiveBots, setHasActiveBots] = useState(false);
   const [quotaBanner, setQuotaBanner] = useState<{
     threadId: string;
@@ -959,6 +960,7 @@ export const Scene: React.FC<SceneProps> = () => {
         onAppModeChange={(nextMode) => {
           setAppMode(nextMode);
           if (nextMode === 'bots') {
+            setBotsMounted(true);
             closeArtifact();
           }
         }}
@@ -1085,22 +1087,23 @@ export const Scene: React.FC<SceneProps> = () => {
 
         {/* View Content */}
         <div className="relative flex-1 w-full h-full overflow-hidden">
+          {(botsMounted || appMode === 'bots') && (
+            <div
+              className={
+                appMode === 'bots'
+                  ? 'absolute inset-0 z-20 flex flex-col overflow-hidden'
+                  : 'hidden'
+              }
+            >
+              <BotsErrorBoundary isLight={isLight} onExitBots={() => setAppMode('agents')}>
+                <Suspense fallback={null}>
+                  <BotsView isLight={isLight} defaultProjectPath={projects.active?.path} />
+                </Suspense>
+              </BotsErrorBoundary>
+            </div>
+          )}
           <AnimatePresence mode="wait" custom={direction} initial={false}>
-            {appMode === 'bots' ? (
-              <motion.div
-                key="bots-mode"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0, transition: { duration: 0.12 } }}
-                className="relative w-full h-full flex flex-col overflow-hidden"
-              >
-                <BotsErrorBoundary isLight={isLight} onExitBots={() => setAppMode('agents')}>
-                  <Suspense fallback={null}>
-                    <BotsView isLight={isLight} defaultProjectPath={projects.active?.path} />
-                  </Suspense>
-                </BotsErrorBoundary>
-              </motion.div>
-            ) : cardMode === 'browser' && (!activeTask || activeView === 'home') ? (
+            {appMode === 'bots' ? null : cardMode === 'browser' && (!activeTask || activeView === 'home') ? (
               /* Standalone Browser View (works with 0 chats or from home) */
               <motion.div
                 key="standalone-browser"

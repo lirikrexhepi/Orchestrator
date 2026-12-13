@@ -79,6 +79,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
   setupSessionIdRef.current = setupSessionId;
   const [setupMessages, setSetupMessages] = useState<SetupChatMessage[]>([]);
   const [setupStreamingText, setSetupStreamingText] = useState('');
+  const [setupStatus, setSetupStatus] = useState('');
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupDriver, setSetupDriver] = useState('antigravity');
   const [setupModel, setSetupModel] = useState('');
@@ -86,6 +87,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
   const [setupProposal, setSetupProposal] = useState<ParsedBotSetupProposal | null>(null);
   const [pendingSetupTrigger, setPendingSetupTrigger] = useState<ParsedBotSetupProposal['trigger'] | null>(null);
   const [showSetupInspector, setShowSetupInspector] = useState(false);
+  const [showBotInspector, setShowBotInspector] = useState(false);
 
   const refreshGlobal = useCallback(async () => {
     const api = botsApi();
@@ -215,9 +217,13 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     });
     const offSetupEv = EventsOn('bots:setup_event', (ev: BotSetupEvent) => {
       if (!ev?.setupId || ev.setupId !== setupSessionIdRef.current) return;
-      if (ev.kind === 'delta') {
+      if (ev.kind === 'status') {
+        setSetupStatus(ev.text || 'Thinking…');
+      } else if (ev.kind === 'delta') {
+        setSetupStatus('');
         setSetupStreamingText(ev.text || '');
       } else if (ev.kind === 'done' || ev.kind === 'error') {
+        setSetupStatus('');
         setSetupStreamingText('');
       }
     });
@@ -329,9 +335,10 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     setErrorMsg(null);
     setSetupMessages((prev) => [
       ...prev,
-      { id: `u-${Date.now()}`, role: 'user', text: trimmed },
+      { id: `u-${Date.now()}`, role: 'user', text: trimmed, at: new Date().toISOString() },
     ]);
     setSetupStreamingText('');
+    setSetupStatus('Thinking…');
     setSetupBusy(true);
 
     try {
@@ -348,7 +355,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
       if (replyText) {
         setSetupMessages((prev) => [
           ...prev,
-          { id: `a-${Date.now()}`, role: 'assistant', text: replyText },
+          { id: `a-${Date.now()}`, role: 'assistant', text: replyText, at: new Date().toISOString() },
         ]);
         const parsed = parseBotSetupConfig(replyText, defaultProjectPath);
         if (parsed) {
@@ -372,6 +379,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     } finally {
       if (setupSessionIdRef.current === activeSetupId) {
         setSetupStreamingText('');
+        setSetupStatus('');
         setSetupBusy(false);
       }
     }
@@ -545,18 +553,21 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           providers={providers}
           setupMessages={setupMessages}
           setupStreamingText={setupStreamingText}
+          setupStatus={setupStatus}
           setupBusy={setupBusy}
           setupDriver={setupDriver}
           setupModel={setupModel}
           setupAccount={setupAccount}
           setupProposal={setupProposal}
           showSetupInspector={showSetupInspector}
+          showBotInspector={showBotInspector}
           saving={saving}
           onSetupDriverChange={setSetupDriver}
           onSetupModelChange={setSetupModel}
           onSetupAccountChange={setSetupAccount}
           onSendSetupMessage={(text, override) => void handleSendSetupMessage(text, override)}
           onToggleSetupInspector={() => setShowSetupInspector((v) => !v)}
+          onToggleBotInspector={() => setShowBotInspector((v) => !v)}
           onCreateFromProposal={(proposal) => void handleSaveBot(proposal)}
           runs={runs}
           delegations={delegations}
@@ -589,7 +600,11 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         />
       )}
 
-      {(!creating || showSetupInspector) && (
+      {((!creating && !selectedBot) ||
+        creatingRoom ||
+        Boolean(selectedRoom) ||
+        (creating && showSetupInspector) ||
+        (Boolean(selectedBot) && !creating && showBotInspector)) && (
       <BotInspector
         isLight={isLight}
         creating={creating}
