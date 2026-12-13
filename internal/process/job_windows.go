@@ -17,9 +17,9 @@ const (
 	jobObjectCpuRateControlInfoClass = 15
 	jobObjectCpuRateControlEnable    = 0x00000001
 	jobObjectCpuRateControlHardCap   = 0x00000004
-	// Cap background bot process trees (including go test, vite/tsc, node, git) to 35% total CPU
-	// so foreground interactive work never lags.
-	lowPriorityCPURateCap = 3500
+	// Cap background bot process trees (including go test, vite/tsc, node, git) to 15% total CPU
+	// at IDLE priority so foreground apps and live interactive agents never lag.
+	lowPriorityCPURateCap = 1500
 )
 
 type jobObjectCPURateControlInfo struct {
@@ -46,7 +46,7 @@ func attachJob(p *Process, ownProcessOnly bool, lowPriority bool) {
 	}
 	if lowPriority {
 		basic.LimitFlags |= jobObjectLimitPriorityClass
-		basic.PriorityClass = windows.BELOW_NORMAL_PRIORITY_CLASS
+		basic.PriorityClass = windows.IDLE_PRIORITY_CLASS
 	}
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
 		BasicLimitInformation: basic,

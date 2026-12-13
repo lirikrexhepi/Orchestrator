@@ -7,12 +7,12 @@ import (
 	"syscall"
 )
 
-const belowNormalPriorityClass = 0x00004000
+const idlePriorityClass = 0x00000040
 
 func configureSysProcAttr(cmd *exec.Cmd, lowPriority bool) {
 	flags := uint32(syscall.CREATE_NEW_PROCESS_GROUP | 0x08000000)
 	if lowPriority {
-		flags |= belowNormalPriorityClass
+		flags |= idlePriorityClass
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,

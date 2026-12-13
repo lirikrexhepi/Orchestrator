@@ -111,17 +111,17 @@ func withLowPriorityEnv(base map[string]string) map[string]string {
 			out[k] = v
 		}
 	}
-	setIfMissing("GOMAXPROCS", "2")
-	setIfMissing("UV_THREADPOOL_SIZE", "2")
-	setIfMissing("RAYON_NUM_THREADS", "2")
-	setIfMissing("CARGO_BUILD_JOBS", "2")
-	setIfMissing("OMP_NUM_THREADS", "2")
+	setIfMissing("GOMAXPROCS", "1")
+	setIfMissing("UV_THREADPOOL_SIZE", "1")
+	setIfMissing("RAYON_NUM_THREADS", "1")
+	setIfMissing("CARGO_BUILD_JOBS", "1")
+	setIfMissing("OMP_NUM_THREADS", "1")
 	nodeOpts := strings.TrimSpace(out["NODE_OPTIONS"])
 	if !strings.Contains(nodeOpts, "--max-old-space-size") {
 		if nodeOpts == "" {
-			out["NODE_OPTIONS"] = "--max-old-space-size=1536"
+			out["NODE_OPTIONS"] = "--max-old-space-size=1024"
 		} else {
-			out["NODE_OPTIONS"] = nodeOpts + " --max-old-space-size=1536"
+			out["NODE_OPTIONS"] = nodeOpts + " --max-old-space-size=1024"
 		}
 	}
 	return out
