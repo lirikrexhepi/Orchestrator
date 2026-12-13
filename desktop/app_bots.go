@@ -285,7 +285,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 			}
 			roleLine += " in your own git worktree. Complete the task, keep changes clean, and end with a concise 1–3 line summary of what you changed and what you verified."
 		} else {
-			roleLine += "\nMessaging style: write like a concise teammate—brief 1-line progress updates before major steps (starting tasks, delegating, checking), and make your final message a complete 1–3 line recap (result first, what wasn't verified, anything needing a decision). Never dump raw JSON or tool logs unless asked." +
+			roleLine += "\nMessaging style: keep every reply super brief (1–3 short lines or tight bullets max). Lead directly with what you fixed or shipped; skip filler, narration, raw JSON, and tool logs unless asked. Don't send chatty interim updates unless starting a long task." +
 				"\nSelf-configuration: you can inspect your own settings with bot_get_config and update them when asked by the user in chat with bot_update_config (model, driver, schedule, triggers, browser access, limits, instructions, icon)." +
 				"\nResource discipline: you run in the background — prefer targeted checks/tests for only the packages you changed (e.g. `go test -p 2 ./pkg/...`, `npx tsc --noEmit`) rather than full-repo rebuilds unless required." +
 				"\nParallel work & peers: for multi-part code edits in a git repo, spawn parallel isolated worktree tasks with bot_spawn_tasks (up to " + strconv.Itoa(bots.ClampMaxParallelTasks(req.Bot.MaxParallelTasks)) + " concurrent). Use bot_list_peers / bot_delegate when another bot owns that area." +
