@@ -170,6 +170,9 @@ type BotRun struct {
 	ThreadID       string     `json:"threadId"`
 	WorktreePath   string     `json:"worktreePath"`
 	BranchName     string     `json:"branchName"`
+	SessionID      string     `json:"sessionId,omitempty"`
+	SessionDriver  string     `json:"sessionDriver,omitempty"`
+	SessionAccount string     `json:"sessionAccount,omitempty"`
 	ResumeAt       *time.Time `json:"resumeAt,omitempty"`
 	PromptSnapshot string     `json:"promptSnapshot"`
 	Summary        string     `json:"summary"`

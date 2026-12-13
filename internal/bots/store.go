@@ -347,16 +347,21 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 		INSERT INTO bot_runs (
 			id, bot_id, parent_run_id, mode, task_title, human_rooted,
 			origin, status, outcome, thread_id, worktree_path, branch_name,
+			session_id, session_driver, session_account,
 			resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 			turn_count, tokens_used, error_text, created_at, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			status = excluded.status,
 			outcome = excluded.outcome,
 			thread_id = excluded.thread_id,
 			worktree_path = excluded.worktree_path,
 			branch_name = excluded.branch_name,
+			session_id = excluded.session_id,
+			session_driver = excluded.session_driver,
+			session_account = excluded.session_account,
 			resume_at = excluded.resume_at,
+			prompt_snapshot = excluded.prompt_snapshot,
 			summary = excluded.summary,
 			needs_input_msg = excluded.needs_input_msg,
 			artifacts_json = excluded.artifacts_json,
@@ -369,6 +374,7 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 		run.ID, run.BotID, run.ParentRunID, string(run.Mode), run.TaskTitle, humanRootedInt,
 		string(run.Origin), string(run.Status), run.Outcome,
 		run.ThreadID, run.WorktreePath, run.BranchName,
+		run.SessionID, run.SessionDriver, run.SessionAccount,
 		nullTime(run.ResumeAt), run.PromptSnapshot, run.Summary, run.NeedsInputMsg, string(artJSON),
 		run.TurnCount, run.TokensUsed, run.ErrorText, run.CreatedAt.UTC(), nullTime(run.StartedAt), nullTime(run.FinishedAt),
 	)
@@ -382,6 +388,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (BotRun, bool, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
 		       origin, status, outcome, thread_id, worktree_path, branch_name,
+		       session_id, session_driver, session_account,
 		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
 		FROM bot_runs WHERE id = ?`, id)
@@ -408,6 +415,7 @@ func (s *Store) ListRuns(ctx context.Context, botID string, limit int) ([]BotRun
 		rows, err = s.db.QueryContext(ctx, `
 			SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
 			       origin, status, outcome, thread_id, worktree_path, branch_name,
+			       session_id, session_driver, session_account,
 			       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 			       turn_count, tokens_used, error_text, created_at, started_at, finished_at
 			FROM bot_runs WHERE bot_id = ? ORDER BY created_at DESC LIMIT ?`, botID, limit)
@@ -415,6 +423,7 @@ func (s *Store) ListRuns(ctx context.Context, botID string, limit int) ([]BotRun
 		rows, err = s.db.QueryContext(ctx, `
 			SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
 			       origin, status, outcome, thread_id, worktree_path, branch_name,
+			       session_id, session_driver, session_account,
 			       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 			       turn_count, tokens_used, error_text, created_at, started_at, finished_at
 			FROM bot_runs ORDER BY created_at DESC LIMIT ?`, limit)
@@ -441,6 +450,7 @@ func (s *Store) ListChildRuns(ctx context.Context, parentRunID string) ([]BotRun
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
 		       origin, status, outcome, thread_id, worktree_path, branch_name,
+		       session_id, session_driver, session_account,
 		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
 		FROM bot_runs WHERE parent_run_id = ? ORDER BY created_at ASC`, parentRunID)
@@ -467,6 +477,7 @@ func (s *Store) NextQueuedRun(ctx context.Context, botID string) (BotRun, bool, 
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
 		       origin, status, outcome, thread_id, worktree_path, branch_name,
+		       session_id, session_driver, session_account,
 		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
 		FROM bot_runs WHERE bot_id = ? AND status = 'queued' AND parent_run_id = '' ORDER BY created_at ASC LIMIT 1`, botID)
@@ -930,6 +941,7 @@ func scanRun(r rowScanner) (BotRun, error) {
 		&run.ID, &run.BotID, &run.ParentRunID, &mode, &run.TaskTitle, &humanInt,
 		&origin, &status, &run.Outcome,
 		&run.ThreadID, &run.WorktreePath, &run.BranchName,
+		&run.SessionID, &run.SessionDriver, &run.SessionAccount,
 		&resumeAt, &run.PromptSnapshot, &run.Summary, &run.NeedsInputMsg, &artJSON,
 		&run.TurnCount, &run.TokensUsed, &run.ErrorText, &run.CreatedAt, &startedAt, &finishedAt,
 	); err != nil {

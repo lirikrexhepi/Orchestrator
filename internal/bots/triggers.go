@@ -270,6 +270,9 @@ func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault,
 		apiKey = strings.TrimSpace(os.Getenv(secretName))
 	}
 	if apiKey == "" {
+		apiKey = resolveFalacyAPIKeyFallback(secretName)
+	}
+	if apiKey == "" {
 		return "", "", fmt.Errorf("missing secret %s for falacy_board trigger", secretName)
 	}
 
@@ -450,4 +453,382 @@ func scanWatchDir(dir string) (hash, listing string, err error) {
 		names = append(names[:25], fmt.Sprintf("... (%d more)", len(names)-25))
 	}
 	return hex.EncodeToString(sum[:16]), strings.Join(names, "\n"), nil
+}
+
+func resolveFalacyAPIKeyFallback(secretName string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		home = strings.TrimSpace(os.Getenv("USERPROFILE"))
+		if home == "" {
+			home = strings.TrimSpace(os.Getenv("HOME"))
+		}
+	}
+	if home == "" {
+		return ""
+	}
+	return resolveFalacyAPIKeyFromHome(home, secretName)
+}
+
+func resolveFalacyAPIKeyFromHome(home, secretName string) string {
+	if strings.TrimSpace(home) == "" {
+		return ""
+	}
+	// 1. Check ~/.falacy/{auth.json, credentials, config.json}
+	for _, name := range []string{"auth.json", "credentials", "config.json"} {
+		data, err := os.ReadFile(filepath.Join(home, ".falacy", name))
+		if err != nil {
+			continue
+		}
+		if key := extractFalacyKeyFromCredFile(data, secretName); key != "" {
+			return key
+		}
+	}
+
+	// 2. Check installed user MCP configs.
+	claudeDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	if claudeDir == "" {
+		claudeDir = filepath.Join(home, ".claude")
+	}
+	jsonConfigs := []struct {
+		path     string
+		openCode bool
+		claude   bool
+	}{
+		{path: filepath.Join(home, ".gemini", "antigravity", "mcp_config.json")},
+		{path: filepath.Join(home, ".claude.json"), claude: true},
+		{path: filepath.Join(claudeDir, "mcp.json")},
+		{path: filepath.Join(home, ".config", "opencode", "opencode.json"), openCode: true},
+	}
+	for _, cfg := range jsonConfigs {
+		data, err := os.ReadFile(cfg.path)
+		if err != nil {
+			continue
+		}
+		if key := extractFalacyKeyFromMCPJSON(data, secretName, cfg.openCode, cfg.claude); key != "" {
+			return key
+		}
+	}
+
+	if data, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml")); err == nil {
+		if key := extractFalacyKeyFromCodexTOML(data, secretName); key != "" {
+			return key
+		}
+	}
+	return ""
+}
+
+func extractFalacyKeyFromCredFile(data []byte, secretName string) string {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" {
+		return ""
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &obj); err == nil && obj != nil {
+		candidates := []string{"apiKey", "api_key", "token", "falacy_api_key", "FALACY_API_KEY"}
+		if secretName != "" {
+			candidates = append([]string{secretName}, candidates...)
+		}
+		for _, cand := range candidates {
+			for k, v := range obj {
+				if strings.EqualFold(k, cand) {
+					if s, ok := v.(string); ok {
+						if tok := cleanFalacyToken(s); tok != "" {
+							return tok
+						}
+					}
+				}
+			}
+		}
+		return ""
+	}
+
+	// Raw token file (e.g. "fal_live_...") or KEY=VALUE lines.
+	if !strings.ContainsAny(trimmed, "\r\n \t") && strings.HasPrefix(trimmed, "fal_") {
+		return cleanFalacyToken(trimmed)
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !strings.Contains(line, "=") && !strings.Contains(line, ":") {
+			if strings.HasPrefix(line, "fal_") {
+				return cleanFalacyToken(line)
+			}
+			continue
+		}
+		sep := "="
+		if !strings.Contains(line, "=") {
+			sep = ":"
+		}
+		k, v, _ := strings.Cut(line, sep)
+		k = strings.TrimSpace(k)
+		if strings.EqualFold(k, secretName) || strings.EqualFold(k, "FALACY_API_KEY") ||
+			strings.EqualFold(k, "api_key") || strings.EqualFold(k, "apiKey") || strings.EqualFold(k, "token") {
+			if tok := cleanFalacyToken(v); tok != "" {
+				return tok
+			}
+		}
+	}
+	return ""
+}
+
+type mcpServerTokenEntry struct {
+	Headers     map[string]string `json:"headers"`
+	Env         map[string]string `json:"env"`
+	Environment map[string]string `json:"environment"`
+	Disabled    bool              `json:"disabled"`
+	Enabled     *bool             `json:"enabled"`
+}
+
+func extractFalacyKeyFromMCPJSON(data []byte, secretName string, isOpenCode, isClaude bool) string {
+	if isOpenCode {
+		var doc struct {
+			MCP map[string]mcpServerTokenEntry `json:"mcp"`
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return ""
+		}
+		return extractFalacyKeyFromServerMap(doc.MCP, secretName)
+	}
+
+	var doc struct {
+		MCPServers map[string]mcpServerTokenEntry `json:"mcpServers"`
+		Projects   map[string]struct {
+			MCPServers map[string]mcpServerTokenEntry `json:"mcpServers"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return ""
+	}
+	if key := extractFalacyKeyFromServerMap(doc.MCPServers, secretName); key != "" {
+		return key
+	}
+	if isClaude {
+		var projPaths []string
+		for p := range doc.Projects {
+			projPaths = append(projPaths, p)
+		}
+		sort.Strings(projPaths)
+		for _, p := range projPaths {
+			if key := extractFalacyKeyFromServerMap(doc.Projects[p].MCPServers, secretName); key != "" {
+				return key
+			}
+		}
+	}
+	return ""
+}
+
+func extractFalacyKeyFromServerMap(servers map[string]mcpServerTokenEntry, secretName string) string {
+	if len(servers) == 0 {
+		return ""
+	}
+	var names []string
+	for name := range servers {
+		low := strings.ToLower(strings.TrimSpace(name))
+		if low == "falacy" {
+			names = append([]string{name}, names...)
+		} else if strings.Contains(low, "falacy") {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		entry := servers[name]
+		if entry.Disabled || (entry.Enabled != nil && !*entry.Enabled) {
+			continue
+		}
+		for hk, hv := range entry.Headers {
+			if strings.EqualFold(strings.TrimSpace(hk), "authorization") {
+				if tok := cleanBearerOrRawToken(hv); tok != "" {
+					return tok
+				}
+			}
+		}
+		for _, envMap := range []map[string]string{entry.Env, entry.Environment} {
+			for ek, ev := range envMap {
+				if (secretName != "" && strings.EqualFold(ek, secretName)) || strings.EqualFold(ek, "FALACY_API_KEY") {
+					if tok := cleanFalacyToken(ev); tok != "" {
+						return tok
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func extractFalacyKeyFromCodexTOML(data []byte, secretName string) string {
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	activeFalacy := false
+	section := "" // "", "root", "headers", "env"
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(stripTOMLLineComment(rawLine))
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			hdr := strings.TrimSpace(line[1 : len(line)-1])
+			activeFalacy, section = parseCodexFalacySection(hdr)
+			continue
+		}
+		if !activeFalacy {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(strings.Trim(k, `"'`))
+		v = strings.TrimSpace(v)
+		switch section {
+		case "headers":
+			if strings.EqualFold(k, "authorization") {
+				if tok := cleanBearerOrRawToken(unquoteTOMLString(v)); tok != "" {
+					return tok
+				}
+			}
+		case "env":
+			if (secretName != "" && strings.EqualFold(k, secretName)) || strings.EqualFold(k, "FALACY_API_KEY") {
+				if tok := cleanFalacyToken(unquoteTOMLString(v)); tok != "" {
+					return tok
+				}
+			}
+		case "root":
+			if strings.EqualFold(k, "http_headers") || strings.EqualFold(k, "headers") {
+				if tok := extractAuthFromInlineTOMLTable(v); tok != "" {
+					return tok
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func parseCodexFalacySection(header string) (bool, string) {
+	parts := splitTOMLPath(header)
+	if len(parts) < 2 || parts[0] != "mcp_servers" {
+		return false, ""
+	}
+	srvName := strings.ToLower(strings.TrimSpace(parts[1]))
+	if srvName != "falacy" && !strings.Contains(srvName, "falacy") {
+		return false, ""
+	}
+	if len(parts) == 2 {
+		return true, "root"
+	}
+	if len(parts) == 3 {
+		switch strings.ToLower(parts[2]) {
+		case "headers", "http_headers":
+			return true, "headers"
+		case "env":
+			return true, "env"
+		}
+	}
+	return false, ""
+}
+
+func splitTOMLPath(header string) []string {
+	var parts []string
+	var cur strings.Builder
+	var quote rune
+	for _, r := range header {
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+			continue
+		}
+		if r == '"' || r == '\'' {
+			quote = r
+			continue
+		}
+		if r == '.' {
+			parts = append(parts, strings.TrimSpace(cur.String()))
+			cur.Reset()
+			continue
+		}
+		cur.WriteRune(r)
+	}
+	if cur.Len() > 0 {
+		parts = append(parts, strings.TrimSpace(cur.String()))
+	}
+	return parts
+}
+
+func stripTOMLLineComment(line string) string {
+	var quote rune
+	escaped := false
+	for i, r := range line {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quote == '"' && r == '\\' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		if r == '"' || r == '\'' {
+			quote = r
+			continue
+		}
+		if r == '#' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func unquoteTOMLString(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
+func extractAuthFromInlineTOMLTable(v string) string {
+	v = strings.TrimSpace(v)
+	if !strings.HasPrefix(v, "{") || !strings.HasSuffix(v, "}") {
+		return ""
+	}
+	inner := v[1 : len(v)-1]
+	for _, pair := range strings.Split(inner, ",") {
+		k, val, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(strings.Trim(k, `"'`))
+		if strings.EqualFold(k, "authorization") {
+			if tok := cleanBearerOrRawToken(unquoteTOMLString(val)); tok != "" {
+				return tok
+			}
+		}
+	}
+	return ""
+}
+
+func cleanBearerOrRawToken(v string) string {
+	s := strings.TrimSpace(v)
+	if len(s) >= 7 && strings.EqualFold(s[:7], "bearer ") {
+		s = strings.TrimSpace(s[7:])
+	}
+	return cleanFalacyToken(s)
+}
+
+func cleanFalacyToken(v string) string {
+	s := strings.TrimSpace(v)
+	s = strings.Trim(s, `"'`)
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasPrefix(s, "$") || strings.Contains(s, "{{") || strings.HasPrefix(s, "<") {
+		return ""
+	}
+	return s
 }

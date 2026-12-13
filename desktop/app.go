@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -119,6 +120,9 @@ type App struct {
 	appUpdater      *appUpdaterState
 	warmingAgModels atomic.Bool
 	forceQuit       atomic.Bool
+	quotaMsgMu      sync.Mutex
+	quotaTurnMsg    map[string]string
+	emitHook        func(name string, data ...interface{})
 }
 
 func NewApp() *App {

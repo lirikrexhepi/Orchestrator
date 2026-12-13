@@ -317,6 +317,15 @@ CREATE INDEX IF NOT EXISTS idx_bot_delegations_to ON bot_delegations(to_bot_id, 
 CREATE INDEX IF NOT EXISTS idx_bot_delegations_parent ON bot_delegations(parent_run_id);
 `,
 	},
+	{
+		version: 9,
+		name:    "bot_runs_session_resume",
+		sql: `
+ALTER TABLE bot_runs ADD COLUMN session_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_runs ADD COLUMN session_driver TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_runs ADD COLUMN session_account TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {

@@ -65,7 +65,13 @@ func CreateWorktree(ctx context.Context, repoDir, botsRoot string, bot Bot, runI
 	branchName = fmt.Sprintf("bot/%s/%s", slugify(bot.Name), shortRun)
 	worktreePath = filepath.Join(wtRoot, shortRun)
 
-	cmd := exec.CommandContext(ctx, "git", "-C", repoDir, "worktree", "add", "-b", branchName, worktreePath, "HEAD")
+	_ = gitCmd(ctx, repoDir, "worktree", "prune").Run()
+	var cmd *exec.Cmd
+	if err := gitCmd(ctx, repoDir, "show-ref", "--verify", "--quiet", "refs/heads/"+branchName).Run(); err == nil {
+		cmd = exec.CommandContext(ctx, "git", "-C", repoDir, "worktree", "add", worktreePath, branchName)
+	} else {
+		cmd = exec.CommandContext(ctx, "git", "-C", repoDir, "worktree", "add", "-b", branchName, worktreePath, "HEAD")
+	}
 	hideWindow(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", "", fmt.Errorf("git worktree add failed: %s (%w)", strings.TrimSpace(string(out)), err)

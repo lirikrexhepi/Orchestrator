@@ -121,7 +121,32 @@ func (a *App) observeQuotaEvent(event domain.RuntimeEvent) {
 		return
 	}
 	switch event.Kind {
+	case domain.EventTurnStarted, domain.EventToolCall, domain.EventSessionStopped:
+		a.clearQuotaTurnMsg(event.ThreadID)
+	case domain.EventAgentMessage:
+		if event.Text != "" {
+			a.appendQuotaTurnMsg(event.ThreadID, event.Text)
+		}
+	case domain.EventTurnCompleted:
+		msg := a.popQuotaTurnMsg(event.ThreadID)
+		banner, isQuota := bots.IsStandaloneQuotaBanner(msg)
+		if !isQuota {
+			return
+		}
+		live := a.botQuotaSnapshot(string(event.Driver), event.Account)
+		resetsAt, ok := bots.ParseQuotaResetTime(time.Now(), banner, live.ResetsAt)
+		if !ok {
+			return
+		}
+		a.emit(quotaLimitChannel, map[string]any{
+			"threadId": event.ThreadID,
+			"driver":   string(event.Driver),
+			"account":  event.Account,
+			"resetsAt": resetsAt.UTC().Format(time.RFC3339),
+			"message":  banner,
+		})
 	case domain.EventTurnFailed:
+		a.clearQuotaTurnMsg(event.ThreadID)
 		if !bots.IsQuotaError(event.Error) {
 			return
 		}
@@ -162,8 +187,31 @@ func (a *App) observeQuotaEvent(event domain.RuntimeEvent) {
 	}
 }
 
+func (a *App) appendQuotaTurnMsg(threadID, text string) {
+	a.quotaMsgMu.Lock()
+	defer a.quotaMsgMu.Unlock()
+	if a.quotaTurnMsg == nil {
+		a.quotaTurnMsg = make(map[string]string)
+	}
+	a.quotaTurnMsg[threadID] += text
+}
+
+func (a *App) clearQuotaTurnMsg(threadID string) {
+	a.quotaMsgMu.Lock()
+	defer a.quotaMsgMu.Unlock()
+	delete(a.quotaTurnMsg, threadID)
+}
+
+func (a *App) popQuotaTurnMsg(threadID string) string {
+	a.quotaMsgMu.Lock()
+	defer a.quotaMsgMu.Unlock()
+	msg := a.quotaTurnMsg[threadID]
+	delete(a.quotaTurnMsg, threadID)
+	return msg
+}
+
 func (a *App) botQuotaSnapshot(driver, account string) bots.QuotaSnapshot {
-	if a.usage == nil {
+	if a == nil || a.usage == nil {
 		return bots.QuotaSnapshot{Known: false}
 	}
 	reqAcc := strings.TrimSpace(account)
@@ -546,6 +594,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 				resetsAt, _ := bots.ParseQuotaResetTime(time.Now(), "rate limit", live.ResetsAt)
 				return bots.RunResult{
 					ThreadID:      threadID,
+					SessionID:     providerSessionID,
 					Artifacts:     artifacts,
 					TurnCount:     turns,
 					TokensUsed:    tokens,
@@ -554,6 +603,20 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 					Summary:       "Paused at provider usage limit",
 				}
 			case domain.EventTurnCompleted:
+				if banner, isQuota := bots.IsStandaloneQuotaBanner(lastSegmentReply.String()); isQuota {
+					live := r.app.botQuotaSnapshot(string(driver), account)
+					resetsAt, _ := bots.ParseQuotaResetTime(time.Now(), banner, live.ResetsAt)
+					return bots.RunResult{
+						ThreadID:      threadID,
+						SessionID:     providerSessionID,
+						Artifacts:     artifacts,
+						TurnCount:     turns,
+						TokensUsed:    tokens,
+						QuotaHit:      true,
+						QuotaResetsAt: resetsAt,
+						Summary:       "Paused at usage limit",
+					}
+				}
 				return bots.RunResult{
 					ThreadID:   threadID,
 					SessionID:  providerSessionID,

@@ -1460,7 +1460,15 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		}
 
 		// Repo bots and spawned worktree workers run in an isolated git worktree so edits never
-		// touch the user's live checkout directly.
+		// touch the user's live checkout directly. Reuse an existing worktree on resume (e.g. quota reset)
+		// if it still exists on disk; otherwise clear it so wantWorktree recreates it cleanly.
+		if strings.TrimSpace(run.WorktreePath) != "" {
+			if info, statErr := os.Stat(run.WorktreePath); statErr == nil && info.IsDir() {
+				workDir = run.WorktreePath
+			} else {
+				run.WorktreePath = ""
+			}
+		}
 		wantWorktree := (bot.Kind == KindRepo || isWorker) && e.botsRoot != "" && run.WorktreePath == ""
 		if wantWorktree {
 			if strings.TrimSpace(bot.Cwd) == "" {
@@ -1535,7 +1543,11 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			})
 			defer e.unregisterThreadContext(threadID)
 			resumeSessID := ""
-			if !isWorker && bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
+			if strings.TrimSpace(run.SessionID) != "" &&
+				strings.EqualFold(strings.TrimSpace(run.SessionDriver), strings.TrimSpace(drv)) &&
+				strings.EqualFold(strings.TrimSpace(run.SessionAccount), strings.TrimSpace(acc)) {
+				resumeSessID = strings.TrimSpace(run.SessionID)
+			} else if !isWorker && bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
 				resumeSessID = bot.SessionID
 			}
 			reqBot := bot
@@ -1665,6 +1677,11 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		case res.QuotaHit:
 			run.Status = StatusWaitingQuota
 			run.Outcome = "quota_hit"
+			if sessID := strings.TrimSpace(res.SessionID); sessID != "" {
+				run.SessionID = sessID
+				run.SessionDriver = usedDriver
+				run.SessionAccount = usedAccount
+			}
 			if !res.QuotaResetsAt.IsZero() {
 				t := res.QuotaResetsAt
 				run.ResumeAt = &t
@@ -1905,9 +1922,7 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 					if bot, bok, _ := e.GetBot(ctx, run.BotID); bok && bot.Enabled {
 						_ = e.store.UpdateQuotaResumeStatus(ctx, item.ID, "resumed")
 						run.ResumeAt = nil
-						if item.Prompt != "" {
-							run.PromptSnapshot = item.Prompt
-						}
+						run.PromptSnapshot = appendQuotaResumePrompt(run.PromptSnapshot, item.Prompt, run.WorktreePath, run.BranchName)
 						drv := item.Driver
 						if drv == "" {
 							drv = bot.Driver
@@ -1917,7 +1932,11 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 						if acc == "" {
 							acc, backups, _, _ = e.selectAccountForDriver(bot, drv, OriginQuotaReset)
 						}
-						e.launchRun(bot, run, drv, acc, backups, bot.Model)
+						mdl := bot.Model
+						if drv != "" && strings.EqualFold(drv, bot.FallbackDriver) && !strings.EqualFold(drv, bot.Driver) {
+							mdl = bot.FallbackModel
+						}
+						e.launchRun(bot, run, drv, acc, backups, mdl)
 					}
 				}
 			}
@@ -2150,4 +2169,41 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 		QuotaQueue:   queue,
 		Rooms:        rooms,
 	}, nil
+}
+
+func appendQuotaResumePrompt(orig, continuePrompt, worktreePath, branchName string) string {
+	const startTag = "<quota_resume>"
+	const endTag = "</quota_resume>"
+	base := strings.TrimSpace(orig)
+	if idx := strings.Index(base, startTag); idx >= 0 {
+		if endIdx := strings.Index(base[idx:], endTag); endIdx >= 0 {
+			before := strings.TrimSpace(base[:idx])
+			after := strings.TrimSpace(base[idx+endIdx+len(endTag):])
+			if before != "" && after != "" {
+				base = before + "\n\n" + after
+			} else if before != "" {
+				base = before
+			} else {
+				base = after
+			}
+		}
+	}
+	note := strings.TrimSpace(continuePrompt)
+	if note == "" {
+		note = "Continue from where you hit the usage limit."
+	}
+	var lines []string
+	lines = append(lines, note)
+	if wt := strings.TrimSpace(worktreePath); wt != "" {
+		wtLine := "Worktree path: " + wt
+		if br := strings.TrimSpace(branchName); br != "" {
+			wtLine += " (branch: " + br + ")"
+		}
+		lines = append(lines, wtLine)
+	}
+	resumeBlock := startTag + "\n" + strings.Join(lines, "\n") + "\n" + endTag
+	if base == "" {
+		return resumeBlock
+	}
+	return base + "\n\n" + resumeBlock
 }
