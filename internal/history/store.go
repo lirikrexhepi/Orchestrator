@@ -1610,3 +1610,367 @@ func scanTranscriptFrom(path string, prev transcriptScan) (transcriptScan, error
 	}
 	return next, nil
 }
+
+// ThreadSearchHit describes a persisted history thread matching a keyword search.
+type ThreadSearchHit struct {
+	WorkspaceID string
+	ThreadID    string
+	Title       string
+	Driver      domain.DriverKind
+	Model       string
+	Cwd         string
+	State       domain.TaskState
+	Permission  domain.PermissionMode
+	UpdatedAt   int64
+	Snippets    []string
+}
+
+// SearchQuery holds normalized lowercase phrase and space-separated terms for search.
+type SearchQuery struct {
+	Phrase string
+	Terms  []string
+}
+
+// NewSearchQuery parses a user search string into normalized terms.
+func NewSearchQuery(raw string) (SearchQuery, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return SearchQuery{}, false
+	}
+	lower := strings.ToLower(trimmed)
+	terms := strings.Fields(lower)
+	if len(terms) == 0 {
+		return SearchQuery{}, false
+	}
+	return SearchQuery{Phrase: lower, Terms: terms}, true
+}
+
+type scoredSnippet struct {
+	score int
+	text  string
+}
+
+// SearchCollector accumulates multi-term matches and ranked snippets for one thread.
+type SearchCollector struct {
+	query        SearchQuery
+	matchedTerms map[string]struct{}
+	candidates   []scoredSnippet
+	seenSnippets map[string]struct{}
+}
+
+// NewCollector starts a per-thread match collector for q.
+func (q SearchQuery) NewCollector() *SearchCollector {
+	return &SearchCollector{
+		query:        q,
+		matchedTerms: make(map[string]struct{}, len(q.Terms)),
+		seenSnippets: make(map[string]struct{}),
+	}
+}
+
+// AddText inspects one labeled text field or message and records matching terms and a snippet.
+func (c *SearchCollector) AddText(role, text string) {
+	if c == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	lower := strings.ToLower(text)
+	termHits := 0
+	firstIdx := -1
+	for _, term := range c.query.Terms {
+		idx := strings.Index(lower, term)
+		if idx >= 0 {
+			c.matchedTerms[term] = struct{}{}
+			termHits++
+			if firstIdx == -1 || idx < firstIdx {
+				firstIdx = idx
+			}
+		}
+	}
+	if termHits == 0 {
+		return
+	}
+	score := termHits
+	if c.query.Phrase != "" {
+		if pIdx := strings.Index(lower, c.query.Phrase); pIdx >= 0 {
+			score += 10
+			firstIdx = pIdx
+		}
+	}
+	snippet := formatSearchSnippet(role, text, firstIdx)
+	if snippet == "" {
+		return
+	}
+	if _, dup := c.seenSnippets[snippet]; dup {
+		return
+	}
+	c.seenSnippets[snippet] = struct{}{}
+	c.candidates = append(c.candidates, scoredSnippet{score: score, text: snippet})
+}
+
+// eventSearchFeeder merges streamed agent deltas and feeds user, assistant, and error messages into SearchCollector.
+type eventSearchFeeder struct {
+	acc             *SearchCollector
+	assistantBuf    strings.Builder
+	assistantItemID string
+}
+
+func (f *eventSearchFeeder) flush() {
+	if f.assistantBuf.Len() > 0 {
+		f.acc.AddText("assistant", f.assistantBuf.String())
+		f.assistantBuf.Reset()
+		f.assistantItemID = ""
+	}
+}
+
+func (f *eventSearchFeeder) feed(ev domain.RuntimeEvent) {
+	switch ev.Kind {
+	case domain.EventUserMessage:
+		f.flush()
+		f.acc.AddText("user", ev.Text)
+	case domain.EventAgentMessage:
+		if ev.Text == "" {
+			return
+		}
+		if ev.ItemID != "" && f.assistantItemID != "" && ev.ItemID != f.assistantItemID {
+			f.flush()
+		}
+		if f.assistantItemID == "" {
+			f.assistantItemID = ev.ItemID
+		}
+		f.assistantBuf.WriteString(ev.Text)
+		if !ev.Delta {
+			f.flush()
+		}
+	case domain.EventTurnFailed, domain.EventDiagnostic:
+		f.flush()
+		msg := ev.Error
+		if msg == "" {
+			msg = ev.Text
+		}
+		f.acc.AddText("error", msg)
+	default:
+		if f.assistantBuf.Len() > 0 {
+			f.flush()
+		}
+	}
+}
+
+// AddEvents feeds collapsed user, assistant, and error events into the collector.
+func (c *SearchCollector) AddEvents(events []domain.RuntimeEvent) {
+	if c == nil || len(events) == 0 {
+		return
+	}
+	feeder := eventSearchFeeder{acc: c}
+	for _, ev := range events {
+		feeder.feed(ev)
+	}
+	feeder.flush()
+}
+
+// Matches reports whether every term in the query appeared somewhere in this thread.
+func (c *SearchCollector) Matches() bool {
+	return c != nil && len(c.query.Terms) > 0 && len(c.matchedTerms) == len(c.query.Terms)
+}
+
+// TopSnippets returns up to max highest-scoring concise excerpts.
+func (c *SearchCollector) TopSnippets(max int) []string {
+	if c == nil || len(c.candidates) == 0 || max <= 0 {
+		return nil
+	}
+	ranked := make([]scoredSnippet, len(c.candidates))
+	copy(ranked, c.candidates)
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return ranked[i].score > ranked[j].score
+	})
+	if len(ranked) > max {
+		ranked = ranked[:max]
+	}
+	out := make([]string, len(ranked))
+	for i, r := range ranked {
+		out[i] = r.text
+	}
+	return out
+}
+
+func formatSearchSnippet(role, text string, byteIdx int) string {
+	collapsed := strings.Join(strings.Fields(text), " ")
+	if collapsed == "" {
+		return ""
+	}
+	runes := []rune(collapsed)
+	const maxRunes = 160
+	if len(runes) <= maxRunes {
+		if role != "" {
+			return "[" + role + "] " + collapsed
+		}
+		return collapsed
+	}
+	// Map approximate byteIdx in original text to rune center in collapsed text.
+	centerRune := 0
+	if byteIdx > 0 {
+		if byteIdx > len(text) {
+			byteIdx = len(text)
+		}
+		prefixCollapsed := strings.Join(strings.Fields(text[:byteIdx]), " ")
+		centerRune = len([]rune(prefixCollapsed))
+	}
+	start := centerRune - 45
+	if start < 0 {
+		start = 0
+	}
+	end := start + maxRunes
+	if end > len(runes) {
+		end = len(runes)
+		start = end - maxRunes
+		if start < 0 {
+			start = 0
+		}
+	}
+	excerpt := string(runes[start:end])
+	if start > 0 {
+		excerpt = "..." + strings.TrimSpace(excerpt)
+	}
+	if end < len(runes) {
+		excerpt = strings.TrimSpace(excerpt) + "..."
+	}
+	if role != "" {
+		return "[" + role + "] " + excerpt
+	}
+	return excerpt
+}
+
+// Search scans persisted workspace metadata and JSONL transcripts for threads matching
+// all space-separated query terms (case-insensitive), optionally filtered by cwd substring.
+func (s *Store) Search(query string, cwdFilter string, limit int) ([]ThreadSearchHit, error) {
+	if s == nil || s.disabled {
+		return nil, nil
+	}
+	q, ok := NewSearchQuery(query)
+	if !ok {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 15
+	}
+	cwdLower := strings.ToLower(strings.TrimSpace(cwdFilter))
+
+	metas, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+
+	var hits []ThreadSearchHit
+	for _, meta := range metas {
+		if len(meta.Tasks) == 0 {
+			continue
+		}
+		_ = s.Flush(meta.Workspace.ID)
+		dir := s.workspaceDir(meta.Workspace.ID)
+		entries, _ := os.ReadDir(dir)
+
+		for _, t := range meta.Tasks {
+			taskCwd := t.Dir(meta.Workspace.Cwd)
+			if cwdLower != "" &&
+				!strings.Contains(strings.ToLower(taskCwd), cwdLower) &&
+				!strings.Contains(strings.ToLower(meta.Workspace.Cwd), cwdLower) {
+				continue
+			}
+
+			acc := q.NewCollector()
+			title := t.Title
+			if title == "" {
+				title = meta.Workspace.Title
+			}
+			acc.AddText("title", title)
+			acc.AddText("cwd", taskCwd)
+			acc.AddText("user", t.Prompt)
+
+			baseSafe := safeName(t.ThreadID)
+			primaryName := baseSafe + transcriptExt
+			contPrefix := baseSafe + "-cont-"
+			for _, ent := range entries {
+				if ent.IsDir() {
+					continue
+				}
+				name := ent.Name()
+				if name == primaryName || (strings.HasPrefix(name, contPrefix) && strings.HasSuffix(name, transcriptExt)) {
+					scanTranscriptForSearch(filepath.Join(dir, name), acc)
+				}
+			}
+
+			if !acc.Matches() {
+				continue
+			}
+			updatedAt := t.UpdatedAt
+			if updatedAt == 0 {
+				updatedAt = meta.Workspace.UpdatedAt
+			}
+			if updatedAt == 0 {
+				updatedAt = t.CreatedAt
+			}
+			perm := t.Permission
+			if perm == "" {
+				perm = domain.PermissionDefault
+			}
+			hits = append(hits, ThreadSearchHit{
+				WorkspaceID: meta.Workspace.ID,
+				ThreadID:    t.ThreadID,
+				Title:       title,
+				Driver:      t.Driver,
+				Model:       t.Model,
+				Cwd:         taskCwd,
+				State:       t.State,
+				Permission:  perm,
+				UpdatedAt:   updatedAt,
+				Snippets:    acc.TopSnippets(3),
+			})
+		}
+	}
+
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].UpdatedAt != hits[j].UpdatedAt {
+			return hits[i].UpdatedAt > hits[j].UpdatedAt
+		}
+		return hits[i].ThreadID < hits[j].ThreadID
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	return hits, nil
+}
+
+var (
+	searchKindUser  = []byte(`"user.message"`)
+	searchKindAgent = []byte(`"agent.message"`)
+	searchKindFail  = []byte(`"turn.failed"`)
+	searchKindDiag  = []byte(`"diagnostic"`)
+)
+
+func scanTranscriptForSearch(path string, acc *SearchCollector) {
+	file, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+
+	feeder := eventSearchFeeder{acc: acc}
+	reader := bufio.NewReaderSize(file, 64*1024)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 && (bytes.Contains(line, searchKindUser) ||
+			bytes.Contains(line, searchKindAgent) ||
+			bytes.Contains(line, searchKindFail) ||
+			bytes.Contains(line, searchKindDiag)) {
+			trimmed := bytes.Trim(line, "\r\n\t \x00")
+			if len(trimmed) > 0 {
+				var ev domain.RuntimeEvent
+				if json.Unmarshal(trimmed, &ev) == nil {
+					feeder.feed(ev)
+				}
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	feeder.flush()
+}

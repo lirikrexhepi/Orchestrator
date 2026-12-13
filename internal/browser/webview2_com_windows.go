@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -41,7 +42,7 @@ const (
 	hwndTop          = uintptr(0)
 	coinitApartment  = 0x2
 	coWaitDefault    = 0x1
-	idleSuspendDelay = 30 * time.Second
+	idleSuspendDelay = 10 * time.Second
 )
 
 var (
@@ -125,25 +126,30 @@ const (
 	slotCtrlPutBoundsMode                      = 35
 
 	// ICoreWebView2
-	slotWVGetSource                         = 4
-	slotWVNavigate                          = 5
-	slotWVAddNavigationStarting             = 7
-	slotWVAddSourceChanged                  = 11
-	slotWVAddHistoryChanged                 = 13
-	slotWVAddNavigationCompleted            = 15
-	slotWVAddScriptToExecuteOnDocCreated    = 27
-	slotWVReload                            = 31
-	slotWVCallDevToolsProtocolMethod        = 36
-	slotWVGetCanGoBack                      = 38
-	slotWVGetCanGoForward                   = 39
-	slotWVGoBack                            = 40
-	slotWVGoForward                         = 41
-	slotWVGetDevToolsProtocolEventReceiver  = 42
-	slotWVStop                              = 43
-	slotWVAddNewWindowRequested             = 44
-	slotWVAddDocumentTitleChanged           = 46
-	slotWVGetDocumentTitle                  = 48
-	slotWVOpenDevToolsWindow                = 51
+	slotWVGetSettings                      = 3
+	slotWVGetSource                        = 4
+	slotWVNavigate                         = 5
+	slotWVAddNavigationStarting            = 7
+	slotWVAddSourceChanged                 = 11
+	slotWVAddHistoryChanged                = 13
+	slotWVAddNavigationCompleted           = 15
+	slotWVAddScriptToExecuteOnDocCreated   = 27
+	slotWVReload                           = 31
+	slotWVCallDevToolsProtocolMethod       = 36
+	slotWVGetCanGoBack                     = 38
+	slotWVGetCanGoForward                  = 39
+	slotWVGoBack                           = 40
+	slotWVGoForward                        = 41
+	slotWVGetDevToolsProtocolEventReceiver = 42
+	slotWVStop                             = 43
+	slotWVAddNewWindowRequested            = 44
+	slotWVAddDocumentTitleChanged          = 46
+	slotWVGetDocumentTitle                 = 48
+	slotWVOpenDevToolsWindow               = 51
+
+	// ICoreWebView2Settings2
+	slotSettings2GetUserAgent = 21
+	slotSettings2PutUserAgent = 22
 
 	// ICoreWebView2_3
 	slotWV3TrySuspend     = 68
@@ -157,8 +163,14 @@ const (
 	slotCDPArgsGetParameterObjectAsJson = 3
 
 	// ICoreWebView2NewWindowRequestedEventArgs
-	slotNewWindowArgsGetURI     = 3
-	slotNewWindowArgsPutHandled = 6
+	slotNewWindowArgsGetURI             = 3
+	slotNewWindowArgsPutHandled         = 6
+	slotNewWindowArgsGetIsUserInitiated = 8
+	slotNewWindowArgsGetWindowFeatures  = 10
+
+	// ICoreWebView2WindowFeatures
+	slotWindowFeaturesGetHasPosition = 3
+	slotWindowFeaturesGetHasSize     = 4
 )
 
 var (
@@ -167,6 +179,12 @@ var (
 		Data2: 0x3B92,
 		Data3: 0x416D,
 		Data4: [8]byte{0xAA, 0x0C, 0x43, 0x7A, 0x9C, 0x72, 0x78, 0x57},
+	}
+	iidICoreWebView2Settings2 = windows.GUID{
+		Data1: 0xEE9A0F68,
+		Data2: 0xF46C,
+		Data3: 0x4E32,
+		Data4: [8]byte{0xAC, 0x23, 0xEF, 0x8C, 0xAC, 0x22, 0x4D, 0x2A},
 	}
 	iidICoreWebView2Controller2 = windows.GUID{
 		Data1: 0xC979903E,
@@ -706,6 +724,7 @@ func (h *webview2Host) OpenTab(ctx context.Context, t *tab, width, height int) (
 			}
 			wt.wvPtr = wvPtr
 			wt.wv3Ptr = comQueryInterface(wvPtr, &iidICoreWebView2_3)
+			ensureCleanWebView2UserAgent(wvPtr)
 
 			// Match dark theme background cleanly and avoid white flash before load.
 			if ctrl2 := comQueryInterface(controllerPtr, &iidICoreWebView2Controller2); ctrl2 != 0 {
@@ -760,7 +779,103 @@ func (h *webview2Host) OpenTab(ctx context.Context, t *tab, width, height int) (
 	return wt, nil
 }
 
-const backgroundThrottleArgs = "--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
+const backgroundThrottleArgs = "--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-blink-features=AutomationControlled"
+
+func cleanWebView2UserAgent(ua string) (string, bool) {
+	cleaned := strings.TrimSpace(ua)
+	if cleaned == "" || !strings.Contains(cleaned, "Chrome/") {
+		return desktopChromeUserAgent, true
+	}
+	orig := cleaned
+	cleaned = strings.ReplaceAll(cleaned, "; wv)", ")")
+	cleaned = strings.ReplaceAll(cleaned, "; wv;", ";")
+	cleaned = strings.ReplaceAll(cleaned, "; wv", "")
+	cleaned = strings.ReplaceAll(cleaned, " WebView", "")
+	if strings.Contains(strings.ToLower(cleaned), "webview") {
+		return desktopChromeUserAgent, true
+	}
+	return cleaned, cleaned != orig
+}
+
+func ensureCleanWebView2UserAgent(wvPtr uintptr) {
+	if wvPtr == 0 {
+		return
+	}
+	var settingsPtr uintptr
+	if int32(comCall(wvPtr, slotWVGetSettings, uintptr(unsafe.Pointer(&settingsPtr)))) != 0 || settingsPtr == 0 {
+		return
+	}
+	defer comRelease(settingsPtr)
+
+	settings2 := comQueryInterface(settingsPtr, &iidICoreWebView2Settings2)
+	if settings2 == 0 {
+		return
+	}
+	defer comRelease(settings2)
+
+	var uaU16 *uint16
+	currentUA := ""
+	if int32(comCall(settings2, slotSettings2GetUserAgent, uintptr(unsafe.Pointer(&uaU16)))) == 0 && uaU16 != nil {
+		currentUA = windows.UTF16PtrToString(uaU16)
+		windows.CoTaskMemFree(unsafe.Pointer(uaU16))
+	}
+	nextUA, changed := cleanWebView2UserAgent(currentUA)
+	if changed {
+		if p, err := windows.UTF16PtrFromString(nextUA); err == nil {
+			_ = comCall(settings2, slotSettings2PutUserAgent, uintptr(unsafe.Pointer(p)))
+		}
+	}
+}
+
+func shouldAllowPopupWindow(targetURL string, isUserInitiated, hasPopupFeatures bool) bool {
+	if isUserInitiated && hasPopupFeatures {
+		return true
+	}
+	trimmed := strings.TrimSpace(targetURL)
+	if trimmed == "" {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	path := strings.ToLower(u.Path)
+	rawQuery := strings.ToLower(u.RawQuery)
+
+	switch {
+	case host == "accounts.google.com",
+		host == "accounts.youtube.com",
+		host == "myaccount.google.com",
+		host == "login.microsoftonline.com",
+		host == "login.live.com",
+		host == "account.microsoft.com",
+		host == "appleid.apple.com",
+		host == "id.twitch.tv",
+		host == "auth0.com",
+		strings.HasSuffix(host, ".auth0.com"),
+		strings.HasSuffix(host, ".okta.com"),
+		strings.HasSuffix(host, ".clerk.accounts.dev"),
+		strings.Contains(host, "clerk."):
+		return true
+	case host == "g.co" && strings.HasPrefix(path, "/sc"):
+		return true
+	case host == "github.com" && (strings.HasPrefix(path, "/login") || strings.HasPrefix(path, "/sessions")):
+		return true
+	case host == "discord.com" && strings.HasPrefix(path, "/oauth2"):
+		return true
+	case host == "slack.com" && strings.HasPrefix(path, "/oauth"):
+		return true
+	}
+
+	combined := path + "?" + rawQuery
+	for _, token := range []string{"oauth", "signin", "sign-in", "sign_in", "authorize", "/auth/", "/saml", "/oidc"} {
+		if strings.Contains(combined, token) {
+			return true
+		}
+	}
+	return false
+}
 
 func clipSiblingWindows(parentHWND uintptr) {
 	if parentHWND == 0 {
@@ -1120,20 +1235,37 @@ func (wt *webview2Tab) attachListeners() {
 		releaseCOMCallback(navDone)
 	}
 
-	// NewWindowRequested -> open links targeting _blank inside the same tab
+	// NewWindowRequested -> allow genuine OAuth/auth and user-initiated popup windows
+	// to open natively (preserving window.opener and cookie jar), while keeping regular
+	// _blank links inside the same tab.
 	newWin := newCOMCallback(false, func(_, args uintptr) {
 		if args == 0 {
 			return
 		}
+		var targetURL string
 		var u16 *uint16
 		if int32(comCall(args, slotNewWindowArgsGetURI, uintptr(unsafe.Pointer(&u16)))) == 0 && u16 != nil {
-			targetURL := windows.UTF16PtrToString(u16)
+			targetURL = windows.UTF16PtrToString(u16)
 			windows.CoTaskMemFree(unsafe.Pointer(u16))
-			comCall(args, slotNewWindowArgsPutHandled, 1)
-			if targetURL != "" && wt.wvPtr != 0 {
-				if p, err := windows.UTF16PtrFromString(targetURL); err == nil {
-					comCall(wt.wvPtr, slotWVNavigate, uintptr(unsafe.Pointer(p)))
-				}
+		}
+		var userInit int32
+		_ = comCall(args, slotNewWindowArgsGetIsUserInitiated, uintptr(unsafe.Pointer(&userInit)))
+		hasPopupFeatures := false
+		var wfPtr uintptr
+		if int32(comCall(args, slotNewWindowArgsGetWindowFeatures, uintptr(unsafe.Pointer(&wfPtr)))) == 0 && wfPtr != 0 {
+			var hasPos, hasSize int32
+			_ = comCall(wfPtr, slotWindowFeaturesGetHasPosition, uintptr(unsafe.Pointer(&hasPos)))
+			_ = comCall(wfPtr, slotWindowFeaturesGetHasSize, uintptr(unsafe.Pointer(&hasSize)))
+			hasPopupFeatures = hasPos != 0 || hasSize != 0
+			comRelease(wfPtr)
+		}
+		if shouldAllowPopupWindow(targetURL, userInit != 0, hasPopupFeatures) {
+			return
+		}
+		comCall(args, slotNewWindowArgsPutHandled, 1)
+		if targetURL != "" && wt.wvPtr != 0 {
+			if p, err := windows.UTF16PtrFromString(targetURL); err == nil {
+				comCall(wt.wvPtr, slotWVNavigate, uintptr(unsafe.Pointer(p)))
 			}
 		}
 	})
@@ -1235,20 +1367,27 @@ func (wt *webview2Tab) ensureResumedOnSTA() {
 	wt.suspended = false
 	wv3 := wt.wv3Ptr
 	wt.mu.Unlock()
-	if wasSuspended && wv3 != 0 {
+	if wv3 == 0 {
+		return
+	}
+	if !wasSuspended {
+		var isSusp int32
+		if int32(comCall(wv3, slotWV3GetIsSuspended, uintptr(unsafe.Pointer(&isSusp)))) == 0 && isSusp != 0 {
+			wasSuspended = true
+		}
+	}
+	if wasSuspended {
 		comCall(wv3, slotWV3Resume)
 	}
 }
 
 func (wt *webview2Tab) scheduleSuspendLocked() {
-	if wt.suspendTimer != nil {
-		wt.suspendTimer.Stop()
-	}
-	if wt.wv3Ptr == 0 || wt.closed {
+	if wt.wv3Ptr == 0 || wt.closed || wt.suspended || wt.suspendTimer != nil {
 		return
 	}
 	wt.suspendTimer = time.AfterFunc(idleSuspendDelay, func() {
 		wt.mu.Lock()
+		wt.suspendTimer = nil
 		shouldSuspend := !wt.visible && !wt.closed && !wt.suspended && wt.wv3Ptr != 0 && !time.Now().Before(wt.keepAliveUntil)
 		wt.mu.Unlock()
 		if !shouldSuspend {
@@ -1256,7 +1395,7 @@ func (wt *webview2Tab) scheduleSuspendLocked() {
 		}
 		_ = wt.host.postSTA(func() {
 			wt.mu.Lock()
-			if wt.visible || wt.closed || wt.wv3Ptr == 0 || time.Now().Before(wt.keepAliveUntil) {
+			if wt.visible || wt.closed || wt.suspended || wt.wv3Ptr == 0 || time.Now().Before(wt.keepAliveUntil) {
 				wt.mu.Unlock()
 				return
 			}
@@ -1266,8 +1405,15 @@ func (wt *webview2Tab) scheduleSuspendLocked() {
 			cb := newCOMCallback(true, func(res uintptr, isSuccess uintptr) {
 				if int32(res) == 0 && isSuccess != 0 {
 					wt.mu.Lock()
-					wt.suspended = true
+					stillHidden := !wt.visible && !wt.closed && !time.Now().Before(wt.keepAliveUntil)
+					if stillHidden {
+						wt.suspended = true
+					}
+					curWV3 := wt.wv3Ptr
 					wt.mu.Unlock()
+					if !stillHidden && curWV3 != 0 {
+						comCall(curWV3, slotWV3Resume)
+					}
 				}
 			})
 			hr := comCall(wv3, slotWV3TrySuspend, uintptr(unsafe.Pointer(cb)))

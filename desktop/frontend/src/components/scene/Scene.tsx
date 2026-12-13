@@ -1,5 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, type Variants } from 'motion/react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useWallpaper } from '../sidebar/useWallpaper';
 import { useProjects } from '../orchestrator/useProjects';
 import { useSpawner } from '../orchestrator/useSpawner';
@@ -134,6 +135,24 @@ export const Scene: React.FC<SceneProps> = () => {
   const git = useGit(true);
   const claudeImport = useClaudeImport();
   const activeTasks = spawner.tasks;
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const [workspaceWidth, setWorkspaceWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.max(0, window.innerWidth - 52) : 1200,
+  );
+
+  useEffect(() => {
+    const el = workspaceRef.current;
+    if (!el) return;
+    const measure = () => setWorkspaceWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // View state: 'home' (blank chat screen) or 'chat' (active fullscreen chat)
   const [activeView, setActiveView] = useState<'home' | 'chat'>('home');
@@ -802,6 +821,113 @@ export const Scene: React.FC<SceneProps> = () => {
     return null;
   }, [activeView, activeCardIndex, activeTasks, isTaskWorking, getTaskDriverAndModel]);
 
+  const isSplitComposer =
+    activeView === 'chat' &&
+    ((cardMode === 'browser' && isBrowserSplit) || (cardMode === 'chat' && Boolean(artifactTarget)));
+  const composerVisualWidth = Math.min(608, Math.max(0, workspaceWidth - 32));
+  const composerSideSpace = isSplitComposer
+    ? 0
+    : Math.floor((workspaceWidth - composerVisualWidth) / 2);
+  // Full 260px session pill + 24px margin + 12px clearance requires >= 296px on each side.
+  // On narrower windows (>= 52px side clearance), switch to compact 32px edge chevrons so they never collide with the composer.
+  const sidePillMode: 'full' | 'compact' | 'hidden' =
+    composerSideSpace >= 296 ? 'full' : composerSideSpace >= 52 ? 'compact' : 'hidden';
+
+  const renderSessionSwitcher = (
+    side: 'left' | 'right',
+    target: typeof leftTarget,
+  ) => {
+    if (!target || sidePillMode === 'hidden') return null;
+    if (sidePillMode === 'compact') {
+      return (
+        <button
+          key={`compact-${side}`}
+          type="button"
+          onClick={target.onClick}
+          title={`${target.title} (${target.subtitle})`}
+          aria-label={`${target.title} (${target.subtitle})`}
+          className={`fixed bottom-[34px] ${
+            side === 'left' ? 'left-[60px]' : 'right-4'
+          } z-30 pointer-events-auto w-[32px] h-[32px] rounded-full flex items-center justify-center backdrop-blur-xl border transition-all duration-150 cursor-pointer active:scale-95 ${
+            isLight
+              ? 'bg-white/82 border-black/[0.08] text-black/60 hover:text-black shadow-[0_6px_20px_rgba(0,0,0,0.08)]'
+              : 'bg-[#121215]/82 border-white/[0.08] text-white/55 hover:text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+          }`}
+        >
+          {side === 'left' ? (
+            <ChevronLeft size={15} strokeWidth={1.8} />
+          ) : (
+            <ChevronRight size={15} strokeWidth={1.8} />
+          )}
+        </button>
+      );
+    }
+
+    return (
+      <button
+        key={`full-${side}`}
+        type="button"
+        onClick={target.onClick}
+        title={target.title}
+        aria-label={target.title}
+        className={`fixed bottom-7 ${
+          side === 'left' ? 'left-[64px]' : 'right-6'
+        } z-30 pointer-events-auto cursor-pointer transition-transform duration-150 active:scale-95 group flex`}
+      >
+        <GlassSquircle
+          radius={18}
+          fill={isLight ? 'rgba(255, 255, 255, 0.72)' : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)'}
+          frost={16}
+          border={{
+            strokeWidth: 1,
+            align: 'inside',
+            gradient: isLight
+              ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.05) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.16) 100%)'
+              : 'linear-gradient(135deg, rgba(255, 255, 255, 0.40) 0%, rgba(255, 255, 255, 0.08) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.06) 75%, rgba(255, 255, 255, 0.28) 100%)',
+          }}
+          style={{
+            boxShadow: isLight
+              ? '0 6px 20px rgba(0, 0, 0, 0.08)'
+              : '0 8px 24px rgba(0, 0, 0, 0.45)',
+          }}
+          className="inline-flex items-center gap-2.5 px-3.5 py-2 min-h-[46px] w-fit max-w-[260px]"
+        >
+          <div className="shrink-0 flex items-center justify-center w-[18px] h-[18px]">
+            {renderChatIcon(target.driver, target.model, isLight, 'w-[15px] h-[15px]')}
+          </div>
+          <div className="flex flex-col min-w-0 text-left">
+            <span
+              className={`truncate text-[12.5px] font-medium leading-tight transition-colors ${
+                isLight ? 'text-black/85 group-hover:text-black' : 'text-white/90 group-hover:text-white'
+              }`}
+            >
+              {target.title}
+            </span>
+            <span
+              className={`flex items-center gap-2 text-[10.5px] leading-tight mt-1 ${
+                isLight ? 'text-black/50' : 'text-white/50'
+              }`}
+            >
+              {side === 'right' && <span>{target.subtitle}</span>}
+              {target.isBusy !== undefined && (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    target.isBusy
+                      ? 'bg-emerald-400 animate-pulse shadow-[0_0_6px_rgba(52,211,153,0.8)]'
+                      : isLight
+                        ? 'bg-black/25'
+                        : 'bg-white/30'
+                  }`}
+                />
+              )}
+              {side === 'left' && <span>{target.subtitle}</span>}
+            </span>
+          </div>
+        </GlassSquircle>
+      </button>
+    );
+  };
+
   return (
     <div
       className={`relative w-screen h-screen overflow-hidden flex select-none ${
@@ -881,7 +1007,7 @@ export const Scene: React.FC<SceneProps> = () => {
       />
 
       {/* Main Workspace Area */}
-      <div className="relative flex-1 h-full overflow-hidden flex flex-col z-10">
+      <div ref={workspaceRef} className="relative flex-1 h-full overflow-hidden flex flex-col z-10">
         {/* Top Window TitleBar with Drag Handle & Traffic Lights (Minimise / Maximise / Close) */}
         <TitleBar>
           {appMode === 'agents' && (
@@ -1086,111 +1212,16 @@ export const Scene: React.FC<SceneProps> = () => {
           </AnimatePresence>
         </div>
 
-        {/* Bottom Left Navigation Indicator */}
-        {appMode === 'agents' && leftTarget && cardMode !== 'browser' && cardMode !== 'terminal' && (
-          <button
-            type="button"
-            onClick={leftTarget.onClick}
-            title={leftTarget.title}
-            aria-label={leftTarget.title}
-            className="fixed bottom-7 left-[64px] z-30 pointer-events-auto cursor-pointer transition-transform duration-150 active:scale-95 group hidden md:flex"
-          >
-            <GlassSquircle
-              radius={18}
-              fill={isLight ? 'rgba(255, 255, 255, 0.72)' : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)'}
-              frost={16}
-              border={{
-                strokeWidth: 1,
-                align: 'inside',
-                gradient: isLight
-                  ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.05) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.16) 100%)'
-                  : 'linear-gradient(135deg, rgba(255, 255, 255, 0.40) 0%, rgba(255, 255, 255, 0.08) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.06) 75%, rgba(255, 255, 255, 0.28) 100%)',
-              }}
-              style={{
-                boxShadow: isLight
-                  ? '0 6px 20px rgba(0, 0, 0, 0.08)'
-                  : '0 8px 24px rgba(0, 0, 0, 0.45)',
-              }}
-              className="inline-flex items-center gap-2.5 px-3.5 py-2 min-h-[46px] w-fit max-w-[260px]"
-            >
-              <div className="shrink-0 flex items-center justify-center w-[18px] h-[18px]">
-                {renderChatIcon(leftTarget.driver, leftTarget.model, isLight, 'w-[15px] h-[15px]')}
-              </div>
-              <div className="flex flex-col min-w-0 text-left">
-                <span className="truncate text-[12.5px] font-medium leading-tight text-white/90 group-hover:text-white transition-colors">
-                  {leftTarget.title}
-                </span>
-                <span className="flex items-center gap-2 text-[10.5px] text-white/50 leading-tight mt-1">
-                  {leftTarget.isBusy !== undefined && (
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        leftTarget.isBusy
-                          ? 'bg-emerald-400 animate-pulse shadow-[0_0_6px_rgba(52,211,153,0.8)]'
-                          : 'bg-white/30'
-                      }`}
-                    />
-                  )}
-                  <span>{leftTarget.subtitle}</span>
-                </span>
-              </div>
-            </GlassSquircle>
-          </button>
-        )}
-
-        {/* Bottom Right Navigation Indicator */}
+        {/* Bottom Left & Right Session Switcher Indicators (responsive to composer width) */}
         {appMode === 'agents' &&
-          rightTarget &&
           cardMode !== 'browser' &&
-          cardMode !== 'terminal' &&
-          !(activeView === 'chat' && cardMode === 'chat' && Boolean(artifactTarget)) && (
-          <button
-            type="button"
-            onClick={rightTarget.onClick}
-            title={rightTarget.title}
-            aria-label={rightTarget.title}
-            className="fixed bottom-7 right-6 z-30 pointer-events-auto cursor-pointer transition-transform duration-150 active:scale-95 group hidden md:flex"
-          >
-            <GlassSquircle
-              radius={18}
-              fill={isLight ? 'rgba(255, 255, 255, 0.72)' : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)'}
-              frost={16}
-              border={{
-                strokeWidth: 1,
-                align: 'inside',
-                gradient: isLight
-                  ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.05) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.16) 100%)'
-                  : 'linear-gradient(135deg, rgba(255, 255, 255, 0.40) 0%, rgba(255, 255, 255, 0.08) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.06) 75%, rgba(255, 255, 255, 0.28) 100%)',
-              }}
-              style={{
-                boxShadow: isLight
-                  ? '0 6px 20px rgba(0, 0, 0, 0.08)'
-                  : '0 8px 24px rgba(0, 0, 0, 0.45)',
-              }}
-              className="inline-flex items-center gap-2.5 px-3.5 py-2 min-h-[46px] w-fit max-w-[260px]"
-            >
-              <div className="shrink-0 flex items-center justify-center w-[18px] h-[18px]">
-                {renderChatIcon(rightTarget.driver, rightTarget.model, isLight, 'w-[15px] h-[15px]')}
-              </div>
-              <div className="flex flex-col min-w-0 text-left">
-                <span className="truncate text-[12.5px] font-medium leading-tight text-white/90 group-hover:text-white transition-colors">
-                  {rightTarget.title}
-                </span>
-                <span className="flex items-center gap-2 text-[10.5px] text-white/50 leading-tight mt-1">
-                  <span>{rightTarget.subtitle}</span>
-                  {rightTarget.isBusy !== undefined && (
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        rightTarget.isBusy
-                          ? 'bg-emerald-400 animate-pulse shadow-[0_0_6px_rgba(52,211,153,0.8)]'
-                          : 'bg-white/30'
-                      }`}
-                    />
-                  )}
-                </span>
-              </div>
-            </GlassSquircle>
-          </button>
-        )}
+          cardMode !== 'terminal' && (
+            <>
+              {renderSessionSwitcher('left', leftTarget)}
+              {!(activeView === 'chat' && cardMode === 'chat' && Boolean(artifactTarget)) &&
+                renderSessionSwitcher('right', rightTarget)}
+            </>
+          )}
 
         {/* Floating Bottom Liquid Glass Input (Home and Chat, or Split Browser left pane) */}
         {appMode === 'agents' && (cardMode !== 'browser' || (activeView === 'chat' && isBrowserSplit)) && cardMode !== 'terminal' && !isSubagentViewOpen && (

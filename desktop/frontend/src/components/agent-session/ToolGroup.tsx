@@ -1,9 +1,79 @@
-import { MaterialIcon } from '../common/icons';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { fileIconForPath } from '../common/fileIcon';
+import { openArtifact } from '../overlay/artifactStore';
 import { Chevron, Collapse, OutputPanel, WorkRow } from './WorkRow';
 import { ROW_DOT_Y, TimelineDot, useInTimeline } from './Timeline';
 import { TextShimmer } from './TextShimmer';
+
+interface ArtifactEndpoint {
+  baseUrl: string;
+  token: string;
+}
+
+let cachedEndpointPromise: Promise<ArtifactEndpoint | null> | null = null;
+function getArtifactEndpoint(): Promise<ArtifactEndpoint | null> {
+  if (!cachedEndpointPromise) {
+    const fn = (
+      window as unknown as {
+        go?: { main?: { App?: { ArtifactServerEndpoint?: () => Promise<ArtifactEndpoint> } } };
+      }
+    )?.go?.main?.App?.ArtifactServerEndpoint;
+    cachedEndpointPromise = fn ? fn().catch(() => null) : Promise.resolve(null);
+  }
+  return cachedEndpointPromise;
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|svg|bmp|avif)$/i;
+const BINARY_IMAGE_DETAILS_RE = /Showing binary file of type image\//i;
+
+const ToolImagePreview: React.FC<{
+  path: string;
+  title: string;
+  fallbackText?: string;
+}> = ({ path, title, fallbackText }) => {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setFailed(false);
+    setSrc(null);
+    getArtifactEndpoint().then((ep) => {
+      if (cancelled) return;
+      if (!ep?.baseUrl || !ep?.token) {
+        setFailed(true);
+        return;
+      }
+      setSrc(
+        `${ep.baseUrl}/media?path=${encodeURIComponent(path)}&token=${encodeURIComponent(ep.token)}`,
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [path]);
+
+  if (failed) {
+    return fallbackText ? <OutputPanel text={fallbackText} /> : null;
+  }
+
+  if (!src) return null;
+
+  return (
+    <img
+      src={src}
+      alt={title}
+      draggable={false}
+      title="Open in Artifact Viewer"
+      onClick={(e) => {
+        e.stopPropagation();
+        openArtifact({ path, title });
+      }}
+      onError={() => setFailed(true)}
+      className="block max-w-[260px] max-h-[180px] rounded-lg object-contain cursor-pointer opacity-90 hover:opacity-100 transition-opacity duration-150"
+    />
+  );
+};
 
 export interface ToolGroupItem {
   id?: string;
@@ -99,6 +169,13 @@ export const ToolItemRow = React.memo(function ToolItemRow({
             ? PRESENT[item.action] ?? item.action
             : item.action;
 
+      const isReadOrAnalyzed =
+        item.type === 'read' || item.action === 'Read' || item.action === 'Analyzed';
+      const isImageFile =
+        isReadOrAnalyzed &&
+        item.status !== 'error' &&
+        (IMAGE_EXT_RE.test(parsed.path) || Boolean(details && BINARY_IMAGE_DETAILS_RE.test(details)));
+
       return (
         <WorkRow
           iconNode={
@@ -114,7 +191,11 @@ export const ToolItemRow = React.memo(function ToolItemRow({
           running={running}
           error={item.status === 'error'}
         >
-          {details ? <OutputPanel text={details} /> : undefined}
+          {isImageFile && !running ? (
+            <ToolImagePreview path={parsed.path} title={parsed.base} fallbackText={details} />
+          ) : details ? (
+            <OutputPanel text={details} />
+          ) : undefined}
         </WorkRow>
       );
     }

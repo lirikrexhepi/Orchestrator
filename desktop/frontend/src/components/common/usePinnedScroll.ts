@@ -50,6 +50,7 @@ export function usePinnedScroll(
   const { near = 48, element } = options;
   const pinned = useRef(true);
   const lastTopRef = useRef(0);
+  const programmaticRef = useRef<{ top: number; until: number } | null>(null);
   const scrollRef = useRef(options.scroll);
   scrollRef.current = options.scroll;
   const snapRef = useRef(options.snap);
@@ -57,10 +58,15 @@ export function usePinnedScroll(
   const unpinRef = useRef(options.onUnpin);
   unpinRef.current = options.onUnpin;
 
+  const markProgrammatic = (top: number) => {
+    programmaticRef.current = { top, until: performance.now() + 80 };
+  };
+
   const followInstant = () => {
     const el = element ?? targetRef.current;
     if (!el || !pinned.current) return;
     const top = maxScrollTop(el);
+    markProgrammatic(top);
     if (snapRef.current) snapRef.current(el, top);
     else el.scrollTop = top;
     lastTopRef.current = el.scrollTop;
@@ -75,31 +81,39 @@ export function usePinnedScroll(
   useEffect(() => {
     const el = element ?? targetRef.current;
     if (!el) return;
+    const distance = () => Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
     const pin = () => {
       pinned.current = true;
       const top = maxScrollTop(el);
+      markProgrammatic(top);
       const fn = snapRef.current ?? scrollRef.current;
       if (fn) fn(el, top);
       else el.scrollTop = top;
       lastTopRef.current = el.scrollTop;
     };
     pinListeners.add(pin);
-    const distance = () => Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
     lastTopRef.current = el.scrollTop;
+    let lastHeight = el.scrollHeight;
+    let lastDist = distance();
     let touchY: number | null = null;
-    let intendsDown = true;
+    let intendsDown = false;
+    let pointerOnScrollbar = false;
     const intent = (down: boolean) => {
       intendsDown = down;
     };
     const release = (cancelGlide: boolean) => {
+      intendsDown = false;
       if (!pinned.current) return;
       pinned.current = false;
       if (cancelGlide) unpinRef.current?.();
     };
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey) return;
-      intent(event.deltaY > 0);
-      if (event.deltaY < 0) release(true);
+      if (event.deltaY < 0) {
+        release(true);
+      } else if (event.deltaY > 0) {
+        intent(true);
+      }
     };
     const onTouchStart = (event: TouchEvent) => {
       touchY = event.touches[0]?.clientY ?? null;
@@ -107,44 +121,83 @@ export function usePinnedScroll(
     const onTouchMove = (event: TouchEvent) => {
       const y = event.touches[0]?.clientY;
       if (y === undefined || touchY === null) return;
-      intent(y < touchY);
       if (y > touchY + 2) {
         release(true);
         touchY = y;
-      } else if (y < touchY) {
+      } else if (y < touchY - 1) {
+        intent(true);
         touchY = y;
       }
     };
     const onKey = (event: KeyboardEvent) => {
-      intent(event.key === 'ArrowDown' || event.key === 'PageDown' || event.key === 'End' || (event.key === ' ' && !event.shiftKey));
       if (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home' || (event.key === ' ' && event.shiftKey)) {
         release(true);
+      } else if (event.key === 'ArrowDown' || event.key === 'PageDown' || event.key === 'End' || (event.key === ' ' && !event.shiftKey)) {
+        intent(true);
       }
     };
-    const onPointerDown = () => {
-      intent(true);
+    const onPointerDown = (event: MouseEvent) => {
+      const rect = el.getBoundingClientRect();
+      pointerOnScrollbar = event.clientX - rect.left >= el.clientWidth;
+      // Never assume downward intent on mousedown (user may be grabbing the scrollbar to drag up).
+      intent(false);
       if (distance() > near) release(true);
+    };
+    const onPointerUp = () => {
+      pointerOnScrollbar = false;
     };
     const onScroll = () => {
       const top = el.scrollTop;
+      const currHeight = el.scrollHeight;
+      const currDist = distance();
       const movedUp = top < lastTopRef.current - 1;
       const movedDown = top > lastTopRef.current + 1;
+      const heightDelta = currHeight - lastHeight;
+      const distDecreased = currDist < lastDist - 1;
+
+      const prog = programmaticRef.current;
+      const isProgMatch = prog !== null && performance.now() < prog.until && Math.abs(top - prog.top) <= 2;
+
       lastTopRef.current = top;
-      if (movedUp && distance() > near) release(true);
-      else if (movedDown && distance() <= near && intendsDown) pinned.current = true;
+      lastHeight = currHeight;
+      lastDist = currDist;
+
+      if (isProgMatch) return;
+
+      if (movedUp && currDist > 2) {
+        release(true);
+        return;
+      }
+
+      if (movedDown) {
+        if (pointerOnScrollbar) {
+          intent(true);
+        }
+        // Ignore prepend / MVCP shifts where scrollHeight grew without reducing distance to the bottom.
+        const isContentShiftOnly = heightDelta > 4 && !distDecreased;
+        if (!isContentShiftOnly && currDist <= near && intendsDown) {
+          pinned.current = true;
+        }
+      }
     };
     const content = el.firstElementChild ?? el;
     const ro = new ResizeObserver(() => {
+      lastHeight = el.scrollHeight;
+      lastDist = distance();
       if (!pinned.current) return;
       const top = maxScrollTop(el);
+      markProgrammatic(top);
       if (snapRef.current) snapRef.current(el, top);
       else el.scrollTop = top;
       lastTopRef.current = el.scrollTop;
+      lastHeight = el.scrollHeight;
+      lastDist = distance();
     });
     el.addEventListener('wheel', onWheel, { passive: true, capture: true });
     el.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
     el.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
     el.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('mouseup', onPointerUp);
     el.addEventListener('keydown', onKey);
     el.addEventListener('scroll', onScroll, { passive: true });
     ro.observe(content);
@@ -154,6 +207,7 @@ export function usePinnedScroll(
       el.removeEventListener('touchstart', onTouchStart, { capture: true });
       el.removeEventListener('touchmove', onTouchMove, { capture: true });
       el.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('mouseup', onPointerUp);
       el.removeEventListener('keydown', onKey);
       el.removeEventListener('scroll', onScroll);
       ro.disconnect();

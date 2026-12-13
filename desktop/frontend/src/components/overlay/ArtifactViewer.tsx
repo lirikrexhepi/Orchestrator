@@ -36,6 +36,14 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function dirname(absPath: string): string {
+  if (!absPath) return '';
+  const idx = Math.max(absPath.lastIndexOf('/'), absPath.lastIndexOf('\\'));
+  if (idx < 0) return '';
+  if (idx === 2 && absPath[1] === ':') return absPath.slice(0, 3);
+  return idx === 0 ? absPath.slice(0, 1) : absPath.slice(0, idx);
+}
+
 export const ArtifactPane: React.FC = () => {
   const { target, closeArtifact } = useArtifactViewerStore();
   const { currentTheme } = useTheme();
@@ -44,13 +52,17 @@ export const ArtifactPane: React.FC = () => {
   const [artifact, setArtifact] = useState<ResolvedArtifact | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [mdMode, setMdMode] = useState<'rendered' | 'raw'>('rendered');
+  const [mediaError, setMediaError] = useState(false);
+  const [svgFallback, setSvgFallback] = useState(false);
+  const [viewMode, setViewMode] = useState<'rendered' | 'raw'>('rendered');
   const [zoom, setZoom] = useState<number>(1);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setZoom(1);
-    setMdMode('rendered');
+    setViewMode('rendered');
+    setMediaError(false);
+    setSvgFallback(false);
     setCopied(false);
     if (!target) {
       setArtifact(null);
@@ -155,15 +167,17 @@ export const ArtifactPane: React.FC = () => {
         <div className="flex items-center gap-2 min-w-0">
           <MaterialIcon
             name={
-              artifact?.kind === 'image'
+              artifact?.kind === 'image' || artifact?.kind === 'svg'
                 ? 'image'
-                : artifact?.kind === 'video'
-                  ? 'movie'
-                  : artifact?.kind === 'audio'
-                    ? 'audio_file'
-                    : artifact?.kind === 'pdf'
-                      ? 'picture_as_pdf'
-                      : 'description'
+                : artifact?.kind === 'html'
+                  ? 'code'
+                  : artifact?.kind === 'video'
+                    ? 'movie'
+                    : artifact?.kind === 'audio'
+                      ? 'audio_file'
+                      : artifact?.kind === 'pdf'
+                        ? 'picture_as_pdf'
+                        : 'description'
             }
             size={15}
             className={muted}
@@ -177,13 +191,13 @@ export const ArtifactPane: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {artifact?.kind === 'markdown' && (
+          {(artifact?.kind === 'markdown' || artifact?.kind === 'html' || artifact?.kind === 'svg') && (
             <div className="flex items-center gap-3 mr-2 text-[12px]">
               <button
                 type="button"
-                onClick={() => setMdMode('rendered')}
+                onClick={() => setViewMode('rendered')}
                 className={`cursor-pointer transition-colors ${
-                  mdMode === 'rendered'
+                  viewMode === 'rendered'
                     ? isLight
                       ? 'text-black font-medium'
                       : 'text-white font-medium'
@@ -192,13 +206,13 @@ export const ArtifactPane: React.FC = () => {
                       : 'text-white/40 hover:text-white/70'
                 }`}
               >
-                Rendered
+                {artifact.kind === 'markdown' ? 'Rendered' : 'Preview'}
               </button>
               <button
                 type="button"
-                onClick={() => setMdMode('raw')}
+                onClick={() => setViewMode('raw')}
                 className={`cursor-pointer transition-colors ${
-                  mdMode === 'raw'
+                  viewMode === 'raw'
                     ? isLight
                       ? 'text-black font-medium'
                       : 'text-white font-medium'
@@ -212,7 +226,7 @@ export const ArtifactPane: React.FC = () => {
             </div>
           )}
 
-          {artifact?.kind === 'image' && (
+          {(artifact?.kind === 'image' || (artifact?.kind === 'svg' && viewMode === 'rendered')) && (
             <div className="flex items-center gap-0.5 mr-1">
               <button
                 type="button"
@@ -278,31 +292,126 @@ export const ArtifactPane: React.FC = () => {
             <span className={`text-[11.5px] font-mono max-w-md ${muted}`}>{error}</span>
           </div>
         ) : !artifact ? null : artifact.kind === 'image' ? (
-          <div className="flex-1 min-h-0 overflow-auto modern-scroll-area flex items-center justify-center p-6">
-            <img
-              src={target.dataUrl || artifact.mediaUrl}
-              alt={artifact.fileName}
-              draggable={false}
-              className="max-w-full max-h-full object-contain rounded-lg transition-transform duration-150 select-none"
-              style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
-            />
-          </div>
+          mediaError || !(target.dataUrl || artifact.mediaUrl) ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
+              <MaterialIcon name="image" size={28} className={muted} />
+              <span className={`text-[13px] font-medium ${fg}`}>Could not display image</span>
+              <span className={`text-[11.5px] font-mono max-w-md truncate ${muted}`}>
+                {artifact.absPath || artifact.fileName}
+              </span>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 overflow-auto modern-scroll-area flex items-center justify-center p-6">
+              <img
+                src={target.dataUrl || artifact.mediaUrl}
+                alt={artifact.fileName}
+                draggable={false}
+                onError={() => setMediaError(true)}
+                className="max-w-full max-h-full object-contain rounded-lg transition-transform duration-150 select-none"
+                style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
+              />
+            </div>
+          )
+        ) : artifact.kind === 'svg' && viewMode === 'rendered' ? (
+          (() => {
+            const svgDataUrl = artifact.content
+              ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(artifact.content)}`
+              : '';
+            const src = !svgFallback && artifact.mediaUrl ? artifact.mediaUrl : svgDataUrl;
+            if (mediaError || !src) {
+              return (
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
+                  <MaterialIcon name="image" size={28} className={muted} />
+                  <span className={`text-[13px] font-medium ${fg}`}>Could not display SVG</span>
+                  <span className={`text-[11.5px] font-mono max-w-md truncate ${muted}`}>
+                    {artifact.absPath || artifact.fileName}
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <div className="flex-1 min-h-0 overflow-auto modern-scroll-area flex items-center justify-center p-6">
+                <img
+                  src={src}
+                  alt={artifact.fileName}
+                  draggable={false}
+                  onError={() => {
+                    if (!svgFallback && svgDataUrl) {
+                      setSvgFallback(true);
+                    } else {
+                      setMediaError(true);
+                    }
+                  }}
+                  className="max-w-full max-h-full object-contain rounded-lg transition-transform duration-150 select-none"
+                  style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
+                />
+              </div>
+            );
+          })()
+        ) : artifact.kind === 'html' && viewMode === 'rendered' ? (
+          <iframe
+            srcDoc={artifact.content || ''}
+            sandbox="allow-scripts"
+            title={artifact.fileName}
+            className="flex-1 w-full h-full border-0 bg-white"
+          />
         ) : artifact.kind === 'video' ? (
-          <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-black/30">
-            <video src={artifact.mediaUrl} controls autoPlay={false} className="max-w-full max-h-full rounded-xl outline-none" />
-          </div>
+          mediaError || !artifact.mediaUrl ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
+              <MaterialIcon name="movie" size={28} className={muted} />
+              <span className={`text-[13px] font-medium ${fg}`}>Could not play video</span>
+              <span className={`text-[11.5px] font-mono max-w-md truncate ${muted}`}>
+                {artifact.absPath || artifact.fileName}
+              </span>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-black/30">
+              <video
+                src={artifact.mediaUrl}
+                controls
+                autoPlay={false}
+                onError={() => setMediaError(true)}
+                className="max-w-full max-h-full rounded-xl outline-none"
+              />
+            </div>
+          )
         ) : artifact.kind === 'audio' ? (
-          <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-8 gap-4">
-            <MaterialIcon name="graphic_eq" size={32} className={muted} />
-            <span className={`text-[13px] font-medium ${fg}`}>{artifact.fileName}</span>
-            <audio src={artifact.mediaUrl} controls className="w-full max-w-md" />
-          </div>
+          mediaError || !artifact.mediaUrl ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
+              <MaterialIcon name="graphic_eq" size={28} className={muted} />
+              <span className={`text-[13px] font-medium ${fg}`}>Could not play audio</span>
+              <span className={`text-[11.5px] font-mono max-w-md truncate ${muted}`}>
+                {artifact.absPath || artifact.fileName}
+              </span>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-8 gap-4">
+              <MaterialIcon name="graphic_eq" size={32} className={muted} />
+              <span className={`text-[13px] font-medium ${fg}`}>{artifact.fileName}</span>
+              <audio src={artifact.mediaUrl} controls onError={() => setMediaError(true)} className="w-full max-w-md" />
+            </div>
+          )
         ) : artifact.kind === 'pdf' ? (
-          <iframe src={artifact.mediaUrl} title={artifact.fileName} className="flex-1 w-full h-full border-0 bg-white" />
-        ) : artifact.kind === 'markdown' && mdMode === 'rendered' ? (
+          mediaError || !artifact.mediaUrl ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
+              <MaterialIcon name="picture_as_pdf" size={28} className={muted} />
+              <span className={`text-[13px] font-medium ${fg}`}>Could not display PDF</span>
+              <span className={`text-[11.5px] font-mono max-w-md truncate ${muted}`}>
+                {artifact.absPath || artifact.fileName}
+              </span>
+            </div>
+          ) : (
+            <iframe
+              src={artifact.mediaUrl}
+              title={artifact.fileName}
+              onError={() => setMediaError(true)}
+              className="flex-1 w-full h-full border-0 bg-white"
+            />
+          )
+        ) : artifact.kind === 'markdown' && viewMode === 'rendered' ? (
           <ScrollArea className="flex-1 min-h-0">
             <div className={`mx-auto max-w-[780px] px-7 py-6 text-[13px] select-text ${fg}`}>
-              <MarkdownText content={artifact.content || ''} />
+              <MarkdownText content={artifact.content || ''} baseDir={dirname(artifact.absPath)} />
             </div>
           </ScrollArea>
         ) : (

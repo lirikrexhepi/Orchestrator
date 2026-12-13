@@ -4,6 +4,9 @@ import (
 	"embed"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"strconv"
+	"strings"
 	"time"
 
 	"composer/internal/devserver"
@@ -20,6 +23,20 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+func applyMemoryTuning() {
+	debug.SetGCPercent(50)
+	if os.Getenv("GOMEMLIMIT") != "" {
+		return
+	}
+	limitBytes := int64(90 << 20)
+	if raw := strings.TrimSpace(os.Getenv("ORCHESTRATOR_MEM_LIMIT_MB")); raw != "" {
+		if mb, err := strconv.ParseInt(raw, 10, 64); err == nil && mb > 0 {
+			limitBytes = mb << 20
+		}
+	}
+	debug.SetMemoryLimit(limitBytes)
+}
+
 func main() {
 	if devserver.IsShim(os.Args[0]) {
 		os.Exit(devserver.RunShim(os.Args[1:]))
@@ -27,6 +44,8 @@ func main() {
 	if mcp.IsBridgeInvocation(os.Args) {
 		os.Exit(mcp.RunBridgeMain())
 	}
+
+	applyMemoryTuning()
 
 	// Clean up any legacy shim executables so agents never encounter or invoke them.
 	binDir := filepath.Join(configRoot(), "bin")

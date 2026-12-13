@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
+import { CleanDropdown } from '../common/CleanDropdown';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { openArtifact } from '../overlay/artifactStore';
 import { BotAvatar, ProviderLogo } from './BotAvatar';
@@ -23,17 +24,41 @@ import {
   BotModel,
   BotRunModel,
   BotsOverviewModel,
+  ParsedBotSetupProposal,
   ParkedInputModel,
+  ProviderOption,
   RunEventModel,
   WorktreeDiffModel,
   botsApi,
+  parseBotSetupConfig,
 } from './types';
+
+export interface SetupChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+}
 
 interface BotStageProps {
   isLight: boolean;
   overview: BotsOverviewModel;
   selectedBot: BotModel | null;
   creating: boolean;
+  draft: BotModel;
+  providers: ProviderOption[];
+  setupMessages: SetupChatMessage[];
+  setupStreamingText: string;
+  setupBusy: boolean;
+  setupDriver: string;
+  setupModel: string;
+  setupProposal: ParsedBotSetupProposal | null;
+  showSetupInspector: boolean;
+  saving: boolean;
+  onSetupDriverChange: (driver: string) => void;
+  onSetupModelChange: (model: string) => void;
+  onSendSetupMessage: (text: string) => void;
+  onToggleSetupInspector: () => void;
+  onCreateFromProposal: (proposal: ParsedBotSetupProposal) => void;
   runs: BotRunModel[];
   parkedInputs: ParkedInputModel[];
   liveEventsByRun: Record<string, RunEventModel[]>;
@@ -57,6 +82,21 @@ export const BotStage: React.FC<BotStageProps> = ({
   overview,
   selectedBot,
   creating,
+  draft,
+  providers,
+  setupMessages,
+  setupStreamingText,
+  setupBusy,
+  setupDriver,
+  setupModel,
+  setupProposal,
+  showSetupInspector,
+  saving,
+  onSetupDriverChange,
+  onSetupModelChange,
+  onSendSetupMessage,
+  onToggleSetupInspector,
+  onCreateFromProposal,
   runs,
   parkedInputs,
   liveEventsByRun,
@@ -78,10 +118,50 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [worktreeActionBusy, setWorktreeActionBusy] = useState<string | null>(null);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [stageTab, setStageTab] = useState<'runs' | 'browser'>('runs');
+  const [setupInput, setSetupInput] = useState('');
+  const setupScrollEndRef = React.useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setStageTab('runs');
   }, [selectedBot?.id]);
+
+  useEffect(() => {
+    if (creating) {
+      setupScrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [creating, setupMessages.length, setupStreamingText]);
+
+  const readyProviders = React.useMemo(() => {
+    const ready = providers.filter((p) => !p.availability || p.availability === 'ready');
+    return ready.length > 0 ? ready : providers;
+  }, [providers]);
+
+  const activeSetupProvider = React.useMemo(
+    () => readyProviders.find((p) => p.driver === setupDriver) ?? readyProviders[0],
+    [readyProviders, setupDriver],
+  );
+
+  const setupProviderOptions = React.useMemo(
+    () =>
+      (readyProviders.length > 0
+        ? readyProviders
+        : [
+            { driver: 'antigravity', label: 'Antigravity', models: [] },
+            { driver: 'claude', label: 'Claude', models: [] },
+            { driver: 'opencode', label: 'OpenCode', models: [] },
+            { driver: 'codex', label: 'Codex', models: [] },
+          ]
+      ).map((p) => ({ value: p.driver, label: p.label })),
+    [readyProviders],
+  );
+
+  const setupModelOptions = React.useMemo(
+    () => [
+      { value: '', label: 'Default model' },
+      ...(activeSetupProvider?.models || []).map((m) => ({ value: m.id, label: m.label || m.id })),
+    ],
+    [activeSetupProvider],
+  );
 
   // Auto-load worktree diff for the latest repo run that still has an isolated worktree.
   useEffect(() => {
@@ -303,10 +383,176 @@ export const BotStage: React.FC<BotStageProps> = ({
               )}
             </>
           ) : creating ? (
-            <div className="py-14 text-center space-y-1.5">
-              <div className={`text-[14px] font-medium ${fg}`}>Configure your new bot</div>
-              <div className={`text-[12px] ${muted}`}>
-                Set its job, provider, workspace isolation, and zero-token routines in the right inspector.
+            <div className="space-y-6">
+              {/* Conversational Setup Header */}
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <BotAvatar icon={draft.icon} seed={draft.name || 'new-bot'} size={28} />
+                  <div className="min-w-0">
+                    <div className={`text-[15px] font-medium truncate ${fg}`}>
+                      {draft.name || 'New bot'}
+                    </div>
+                    <div className={`text-[11.5px] truncate ${muted}`}>
+                      Setup assistant — describe what you need and answer one question at a time
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleSetupInspector}
+                  className={`text-[12px] cursor-pointer shrink-0 transition-colors ${
+                    showSetupInspector
+                      ? isLight
+                        ? 'text-black font-medium'
+                        : 'text-white font-medium'
+                      : isLight
+                        ? 'text-black/45 hover:text-black/75'
+                        : 'text-white/40 hover:text-white/75'
+                  }`}
+                >
+                  {showSetupInspector ? 'Hide manual config' : 'Manual config'}
+                </button>
+              </div>
+
+              {/* Conversational Setup Messages */}
+              <div className="space-y-4">
+                {setupMessages.map((msg) => {
+                  const parsed =
+                    msg.role === 'assistant' ? parseBotSetupConfig(msg.text, draft.cwd) : null;
+                  return (
+                    <div key={msg.id} className="space-y-3">
+                      {msg.role === 'user' ? (
+                        <div className="flex justify-end">
+                          <div
+                            className={`max-w-[82%] px-3.5 py-2 rounded-[12px] text-[12.5px] leading-relaxed select-text ${
+                              isLight ? 'bg-black/[0.06] text-black/90' : 'bg-white/[0.07] text-white/90'
+                            }`}
+                          >
+                            {msg.text}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className={`text-[13px] leading-relaxed select-text ${fg}`}>
+                          <MarkdownText content={msg.text} />
+                        </div>
+                      )}
+
+                      {parsed && (
+                        <div className={`p-4 rounded-[12px] space-y-3 ${cardBg}`}>
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <BotAvatar icon={parsed.bot.icon} seed={parsed.bot.name} size={22} />
+                              <div className="min-w-0">
+                                <div className={`text-[13px] font-medium truncate ${fg}`}>
+                                  {parsed.bot.name}
+                                </div>
+                                {parsed.bot.description && (
+                                  <div className={`text-[11.5px] truncate ${muted}`}>
+                                    {parsed.bot.description}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => onCreateFromProposal(parsed)}
+                              className={`h-[28px] px-3.5 rounded-[8px] text-[12px] font-medium cursor-pointer shrink-0 transition-opacity disabled:opacity-50 ${
+                                isLight
+                                  ? 'bg-black text-white'
+                                  : 'bg-white text-[#0b0b0d] hover:bg-white/90'
+                              }`}
+                            >
+                              {saving ? 'Creating…' : 'Create bot'}
+                            </button>
+                          </div>
+
+                          <div className={`grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11.5px] pt-1 border-t ${hairline}`}>
+                            <div className="truncate">
+                              <span className={muted}>Provider: </span>
+                              <span className={subtle}>
+                                {parsed.bot.driver}
+                                {parsed.bot.model ? ` · ${parsed.bot.model}` : ''}
+                              </span>
+                            </div>
+                            <div className="truncate">
+                              <span className={muted}>Mode: </span>
+                              <span className={subtle}>
+                                {parsed.bot.kind} · {parsed.bot.approvalMode}
+                              </span>
+                            </div>
+                            {parsed.bot.cwd && (
+                              <div className="col-span-2 truncate font-mono text-[11px]">
+                                <span className={`${muted} font-sans`}>Workspace: </span>
+                                <span className={subtle}>{parsed.bot.cwd}</span>
+                              </div>
+                            )}
+                            {parsed.bot.accountIds && parsed.bot.accountIds.length > 0 && (
+                              <div className="col-span-2 truncate">
+                                <span className={muted}>Accounts: </span>
+                                <span className={subtle}>{parsed.bot.accountIds.join(', ')}</span>
+                              </div>
+                            )}
+                            {parsed.trigger && (
+                              <div className="col-span-2 truncate">
+                                <span className={muted}>Trigger: </span>
+                                <span className={subtle}>
+                                  {parsed.trigger.label} ({parsed.trigger.kind})
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-end gap-4 text-[11.5px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!showSetupInspector) onToggleSetupInspector();
+                              }}
+                              className={`cursor-pointer ${muted} hover:text-white`}
+                            >
+                              Tweak in inspector
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {setupBusy && (
+                  <div className={`text-[13px] leading-relaxed select-text ${fg}`}>
+                    {setupStreamingText ? (
+                      <MarkdownText content={setupStreamingText} />
+                    ) : (
+                      <span className={muted}>Thinking…</span>
+                    )}
+                  </div>
+                )}
+
+                {setupMessages.length <= 1 && !setupBusy && (
+                  <div className="flex flex-wrap gap-3 pt-1 text-[12px]">
+                    {[
+                      'Watch my Falacy board and fix issues in a worktree',
+                      'Run a daily code review on this repo',
+                      'Build an autonomous content pipeline',
+                    ].map((starter) => (
+                      <button
+                        key={starter}
+                        type="button"
+                        onClick={() => onSendSetupMessage(starter)}
+                        className={`cursor-pointer text-left transition-colors ${muted} hover:text-white`}
+                      >
+                        → {starter}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {setupProposal && !setupMessages.some((m) => m.role === 'assistant' && parseBotSetupConfig(m.text, draft.cwd)) && (
+                  <div className={`text-[11.5px] ${muted}`}>Draft ready: {setupProposal.bot.name}</div>
+                )}
+                <div ref={setupScrollEndRef} />
               </div>
             </div>
           ) : (
@@ -588,6 +834,62 @@ export const BotStage: React.FC<BotStageProps> = ({
           )}
         </div>
       </ScrollArea>
+
+      {/* Bottom Setup Chat Composer */}
+      {creating && (
+        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CleanDropdown
+                value={setupDriver}
+                options={setupProviderOptions}
+                onChange={(v) => {
+                  onSetupDriverChange(v);
+                  onSetupModelChange('');
+                }}
+                className="w-[126px]"
+              />
+              <CleanDropdown
+                value={setupModel}
+                options={setupModelOptions}
+                onChange={onSetupModelChange}
+                className="w-[180px]"
+              />
+            </div>
+            <span className={`text-[11px] ${muted}`}>setup interviewer</span>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const text = setupInput.trim();
+              if (!text || setupBusy) return;
+              setSetupInput('');
+              onSendSetupMessage(text);
+            }}
+            className={`h-[42px] rounded-[14px] px-3.5 flex items-center gap-2.5 border ${hairline} ${
+              isLight ? 'bg-white/85' : 'bg-[#121215]/90'
+            }`}
+          >
+            <input
+              type="text"
+              value={setupInput}
+              onChange={(e) => setSetupInput(e.target.value)}
+              disabled={setupBusy}
+              placeholder={setupBusy ? 'Waiting for reply…' : 'Describe your bot or answer above…'}
+              className={`flex-1 bg-transparent outline-none text-[12.5px] ${fg} placeholder:text-white/30`}
+            />
+            <button
+              type="submit"
+              disabled={!setupInput.trim() || setupBusy}
+              className={`w-[26px] h-[26px] rounded-full flex items-center justify-center transition-opacity cursor-pointer disabled:opacity-30 ${
+                isLight ? 'bg-black text-white' : 'bg-white text-black'
+              }`}
+            >
+              <Send size={12} />
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Bottom Steer / Run Composer */}
       {selectedBot && !creating && (

@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { AppUpdateState } from '../sidebar/useAppUpdate';
 
 export interface NavRailUpdateButtonProps {
@@ -14,8 +15,10 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
 }) => {
   const [isHovered, setIsHovered] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
+  const [cardPos, setCardPos] = useState<{ left: number; bottom: number } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const hoverLeaveTimerRef = useRef<number | null>(null);
 
   const status = appUpdate?.status;
   const isAvailable = Boolean(status?.available);
@@ -67,6 +70,63 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
     }
   }, [isInstalling]);
 
+  const clearHoverTimer = useCallback(() => {
+    if (hoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(hoverLeaveTimerRef.current);
+      hoverLeaveTimerRef.current = null;
+    }
+  }, []);
+
+  const handleMouseEnter = useCallback(() => {
+    clearHoverTimer();
+    setIsHovered(true);
+  }, [clearHoverTimer]);
+
+  const handleMouseLeave = useCallback(() => {
+    clearHoverTimer();
+    hoverLeaveTimerRef.current = window.setTimeout(() => {
+      setIsHovered(false);
+      hoverLeaveTimerRef.current = null;
+    }, 150);
+  }, [clearHoverTimer]);
+
+  useEffect(() => clearHoverTimer, [clearHoverTimer]);
+
+  const showCard = (isAvailable || isInstalling || Boolean(error)) && (isPinned || isHovered);
+  const cardWidth = releaseBullets.length > 0 ? 258 : 224;
+
+  const updateCardPosition = useCallback(() => {
+    const btn = buttonRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const EDGE = 12;
+    const left = Math.max(EDGE, Math.min(rect.right + 10, window.innerWidth - cardWidth - EDGE));
+    const rawBottom = window.innerHeight - rect.bottom;
+    const cardHeight = cardRef.current?.offsetHeight ?? 0;
+    const maxBottom =
+      cardHeight > 0
+        ? Math.max(EDGE, window.innerHeight - cardHeight - EDGE)
+        : window.innerHeight - EDGE;
+    const bottom = Math.max(EDGE, Math.min(rawBottom, maxBottom));
+    setCardPos({ left, bottom });
+  }, [cardWidth]);
+
+  useLayoutEffect(() => {
+    if (!showCard) {
+      setCardPos(null);
+      return;
+    }
+    updateCardPosition();
+    const raf = window.requestAnimationFrame(updateCardPosition);
+    window.addEventListener('resize', updateCardPosition);
+    window.addEventListener('scroll', updateCardPosition, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateCardPosition);
+      window.removeEventListener('scroll', updateCardPosition, true);
+    };
+  }, [showCard, updateCardPosition]);
+
   if (!isAvailable && !isInstalling && !error) {
     return null;
   }
@@ -99,8 +159,6 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
     }
   };
 
-  const showCard = isPinned || isHovered;
-
   // Circular ring constants for 20x20 SVG (r = 8)
   const radius = 8;
   const circumference = 2 * Math.PI * radius;
@@ -109,8 +167,8 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
   return (
     <div
       className="relative flex items-center justify-center"
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
     >
       {/* 28x28 Nav Rail Action Button */}
       <button
@@ -178,22 +236,31 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
         )}
       </button>
 
-      {/* Modern Floating Update Progress Card */}
-      {showCard && (
-        <div
-          ref={cardRef}
-          role="dialog"
-          aria-label="Application Update"
-          className={`absolute left-[38px] bottom-0 z-50 ${
-            releaseBullets.length > 0 ? 'w-[258px]' : 'w-[224px]'
-          } rounded-xl p-3 shadow-2xl backdrop-blur-xl border select-none transition-all duration-150 ${
-            isLight
-              ? 'bg-white/95 border-black/10 text-black shadow-black/15'
-              : 'bg-[#18181b]/95 border-white/10 text-white shadow-black/60'
-          }`}
-        >
-          {/* Card Header */}
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
+      {/* Modern Floating Update Progress Card (portaled above overflow-clipped NavRail) */}
+      {showCard &&
+        cardPos &&
+        createPortal(
+          <div
+            ref={cardRef}
+            role="dialog"
+            aria-label="Application Update"
+            onMouseEnter={handleMouseEnter}
+            onMouseLeave={handleMouseLeave}
+            style={{ left: cardPos.left, bottom: cardPos.bottom }}
+            className={`fixed z-[95] max-h-[calc(100vh-24px)] overflow-y-auto ${
+              releaseBullets.length > 0 ? 'w-[258px]' : 'w-[224px]'
+            } rounded-xl p-3 shadow-2xl backdrop-blur-xl border select-none transition-all duration-150 ${
+              isLight
+                ? 'bg-white/95 border-black/10 text-black shadow-black/15'
+                : 'bg-[#18181b]/95 border-white/10 text-white shadow-black/60'
+            }`}
+          >
+            {/* Card Header */}
+            <div
+              className={`flex items-center justify-between gap-2 pb-2 border-b ${
+                isLight ? 'border-black/[0.06]' : 'border-white/[0.06]'
+              }`}
+            >
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-[#0A84FF] flex items-center justify-center shrink-0">
                 <svg
@@ -331,7 +398,8 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

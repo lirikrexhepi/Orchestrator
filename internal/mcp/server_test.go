@@ -76,8 +76,8 @@ func (m *mockBackend) RequestSecret(ctx context.Context, callerID string, req Se
 
 func TestTokenBudgetsAndSchemas(t *testing.T) {
 	tools := AllTools()
-	if len(tools) != 24 {
-		t.Fatalf("expected 24 tools, got %d", len(tools))
+	if len(tools) != 25 {
+		t.Fatalf("expected 25 tools, got %d", len(tools))
 	}
 
 	for _, tool := range tools {
@@ -106,8 +106,8 @@ func TestTokenBudgetsAndSchemas(t *testing.T) {
 	}
 	t.Logf("tools/list exact serialized byte count: %d bytes", len(listBytes))
 
-	if len(listBytes) >= 9200 {
-		t.Errorf("tools/list exceeds 9,200 bytes budget: got %d bytes", len(listBytes))
+	if len(listBytes) >= 9700 {
+		t.Errorf("tools/list exceeds 9,700 bytes budget: got %d bytes", len(listBytes))
 	}
 }
 
@@ -655,5 +655,176 @@ func TestRequestSecretTool(t *testing.T) {
 	}
 	if res.Value != "sk-test-secret-123" || res.Cancelled {
 		t.Fatalf("unexpected secret result: %+v", res)
+	}
+}
+
+type mockSearchBackend struct {
+	mockBackend
+	searchFunc func(query, cwd string, limit int) ([]ThreadSearchMatch, error)
+}
+
+func (m *mockSearchBackend) SearchThreads(ctx context.Context, query string, cwd string, limit int) ([]ThreadSearchMatch, error) {
+	if m.searchFunc != nil {
+		return m.searchFunc(query, cwd, limit)
+	}
+	return nil, nil
+}
+
+func TestSearchThreadsAndListThreadsQuery(t *testing.T) {
+	// 1. Backend implementing SearchBackend
+	var gotQuery, gotCwd string
+	var gotLimit int
+	searchBackend := &mockSearchBackend{
+		mockBackend: mockBackend{
+			threads: map[string]ThreadSummary{
+				"th-1": {
+					ThreadID:   "th-1",
+					Title:      "Refactor MCP search",
+					Driver:     "claude",
+					Cwd:        "/repos/orchestrator",
+					Status:     "idle",
+					Permission: domain.PermissionAcceptEdits,
+				},
+			},
+		},
+		searchFunc: func(query, cwd string, limit int) ([]ThreadSearchMatch, error) {
+			gotQuery = query
+			gotCwd = cwd
+			gotLimit = limit
+			return []ThreadSearchMatch{
+				{
+					ThreadID:  "th-1",
+					Title:     "Refactor MCP search",
+					Driver:    "claude",
+					Cwd:       "/repos/orchestrator",
+					Status:    "idle",
+					UpdatedAt: 1700000000000,
+					Snippets:  []string{"[assistant] Added keyword search to MCP server"},
+				},
+			}, nil
+		},
+	}
+
+	srv := NewServer(searchBackend)
+	endpoint, err := srv.Start(context.Background())
+	if err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer srv.Close(context.Background())
+
+	cred, _ := srv.Registry().Issue(endpoint, CallerScope{ThreadID: "th-caller", Permission: domain.PermissionDefault})
+	client := &http.Client{}
+
+	callTool := func(name string, args map[string]any) CallToolResult {
+		t.Helper()
+		argsBytes, _ := json.Marshal(args)
+		payload := map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      name,
+				"arguments": json.RawMessage(argsBytes),
+			},
+		}
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+cred.Token)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("tool call %s failed: %v", name, err)
+		}
+		defer resp.Body.Close()
+		var r struct {
+			Result CallToolResult `json:"result"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+			t.Fatalf("decode %s: %v", name, err)
+		}
+		return r.Result
+	}
+
+	// Empty query -> tool error
+	errRes := callTool("search_threads", map[string]any{"query": "   "})
+	if !errRes.IsError || !strings.Contains(errRes.Content[0].Text, "query is required") {
+		t.Fatalf("expected query required error, got %+v", errRes)
+	}
+
+	// Valid search_threads call
+	searchRes := callTool("search_threads", map[string]any{
+		"query": "keyword search",
+		"cwd":   "orchestrator",
+		"limit": 10,
+	})
+	if searchRes.IsError {
+		t.Fatalf("unexpected search_threads error: %+v", searchRes.Content)
+	}
+	if gotQuery != "keyword search" || gotCwd != "orchestrator" || gotLimit != 10 {
+		t.Fatalf("unexpected SearchThreads args: query=%q cwd=%q limit=%d", gotQuery, gotCwd, gotLimit)
+	}
+	var matches []ThreadSearchMatch
+	if err := json.Unmarshal([]byte(searchRes.Content[0].Text), &matches); err != nil {
+		t.Fatalf("unmarshal search_threads: %v", err)
+	}
+	if len(matches) != 1 || matches[0].ThreadID != "th-1" || len(matches[0].Snippets) != 1 {
+		t.Fatalf("unexpected search_threads matches: %+v", matches)
+	}
+
+	// list_threads with query delegates to SearchBackend and preserves Permission
+	listRes := callTool("list_threads", map[string]any{"query": "MCP", "limit": 5})
+	if listRes.IsError {
+		t.Fatalf("unexpected list_threads error: %+v", listRes.Content)
+	}
+	if gotQuery != "MCP" || gotLimit != 5 {
+		t.Fatalf("unexpected list_threads SearchThreads args: query=%q limit=%d", gotQuery, gotLimit)
+	}
+	var summaries []ThreadSummary
+	if err := json.Unmarshal([]byte(listRes.Content[0].Text), &summaries); err != nil {
+		t.Fatalf("unmarshal list_threads: %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].ThreadID != "th-1" || summaries[0].Permission != domain.PermissionAcceptEdits {
+		t.Fatalf("unexpected list_threads summaries: %+v", summaries)
+	}
+
+	// 2. Fallback when Backend does not implement SearchBackend
+	fallbackBackend := &mockBackend{
+		threads: map[string]ThreadSummary{
+			"th-a": {ThreadID: "th-a", Title: "Fix auth bug", Cwd: "/repos/api", Driver: "claude", Status: "idle"},
+			"th-b": {ThreadID: "th-b", Title: "Build UI", Cwd: "/repos/web", Driver: "codex", Status: "idle"},
+		},
+	}
+	fbSrv := NewServer(fallbackBackend)
+	fbEndpoint, err := fbSrv.Start(context.Background())
+	if err != nil {
+		t.Fatalf("start fallback server: %v", err)
+	}
+	defer fbSrv.Close(context.Background())
+	fbCred, _ := fbSrv.Registry().Issue(fbEndpoint, CallerScope{ThreadID: "th-fb", Permission: domain.PermissionDefault})
+
+	fbPayload := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_threads","arguments":{"query":"auth api"}}}`
+	fbReq, _ := http.NewRequest(http.MethodPost, fbEndpoint, strings.NewReader(fbPayload))
+	fbReq.Header.Set("Content-Type", "application/json")
+	fbReq.Header.Set("Authorization", "Bearer "+fbCred.Token)
+	fbResp, err := client.Do(fbReq)
+	if err != nil {
+		t.Fatalf("fallback list_threads failed: %v", err)
+	}
+	defer fbResp.Body.Close()
+	var fbDecoded struct {
+		Result CallToolResult `json:"result"`
+	}
+	if err := json.NewDecoder(fbResp.Body).Decode(&fbDecoded); err != nil {
+		t.Fatalf("decode fallback: %v", err)
+	}
+	if fbDecoded.Result.IsError {
+		t.Fatalf("fallback list_threads error: %+v", fbDecoded.Result.Content)
+	}
+	var fbList []ThreadSummary
+	if err := json.Unmarshal([]byte(fbDecoded.Result.Content[0].Text), &fbList); err != nil {
+		t.Fatalf("unmarshal fallback list: %v", err)
+	}
+	if len(fbList) != 1 || fbList[0].ThreadID != "th-a" {
+		t.Fatalf("expected only th-a from fallback query, got %+v", fbList)
 	}
 }

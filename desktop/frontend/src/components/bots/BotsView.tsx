@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { BotRoster } from './BotRoster';
-import { BotStage } from './BotStage';
+import { BotStage, SetupChatMessage } from './BotStage';
 import { BotRoomStage } from './BotRoomStage';
 import { BotInspector } from './BotInspector';
 import {
@@ -11,9 +11,11 @@ import {
   BotRoomMessageModel,
   BotRoomModel,
   BotRunModel,
+  BotSetupEvent,
   BotTemplate,
   BotTriggerModel,
   BotsOverviewModel,
+  ParsedBotSetupProposal,
   ParkedInputModel,
   PresenceSlotModel,
   PresenceStatusModel,
@@ -22,6 +24,7 @@ import {
   UsageDriverSnapshot,
   botsApi,
   normalizeBotsOverview,
+  parseBotSetupConfig,
 } from './types';
 
 export interface BotsViewProps {
@@ -69,6 +72,18 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [setupSessionId, setSetupSessionId] = useState(() => `setup-${Date.now()}`);
+  const setupSessionIdRef = React.useRef(setupSessionId);
+  setupSessionIdRef.current = setupSessionId;
+  const [setupMessages, setSetupMessages] = useState<SetupChatMessage[]>([]);
+  const [setupStreamingText, setSetupStreamingText] = useState('');
+  const [setupBusy, setSetupBusy] = useState(false);
+  const [setupDriver, setSetupDriver] = useState('antigravity');
+  const [setupModel, setSetupModel] = useState('');
+  const [setupProposal, setSetupProposal] = useState<ParsedBotSetupProposal | null>(null);
+  const [pendingSetupTrigger, setPendingSetupTrigger] = useState<ParsedBotSetupProposal['trigger'] | null>(null);
+  const [showSetupInspector, setShowSetupInspector] = useState(false);
+
   const refreshGlobal = useCallback(async () => {
     const api = botsApi();
     if (!api) return;
@@ -90,14 +105,19 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
       if (Array.isArray(secrets)) setSecretNames(secrets);
       if (Array.isArray(allowedDrv)) setAllowedDrivers(allowedDrv.map((d) => d.toLowerCase()));
       if (Array.isArray(provs)) {
-        setProviders(
-          provs.map((p) => ({
-            driver: p.driver,
-            label: p.label || p.driver,
-            models: Array.isArray(p.models) ? p.models : [],
-            accounts: Array.isArray(p.accounts) ? p.accounts : [],
-          })),
-        );
+        const mapped = provs.map((p) => ({
+          driver: p.driver,
+          label: p.label || p.driver,
+          availability: p.availability,
+          models: Array.isArray(p.models) ? p.models : [],
+          accounts: Array.isArray(p.accounts) ? p.accounts : [],
+        }));
+        setProviders(mapped);
+        const ready = mapped.filter((p) => !p.availability || p.availability === 'ready');
+        if (ready.length > 0 && !ready.some((p) => p.driver === setupDriver)) {
+          setSetupDriver(ready[0].driver);
+          setSetupModel('');
+        }
       }
       if (usage?.drivers) setUsageDrivers(usage.drivers);
     } catch {
@@ -172,11 +192,26 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         return { ...prev, [ev.runId]: [...list.slice(-240), ev] };
       });
     });
+    const offSetupEv = EventsOn('bots:setup_event', (ev: BotSetupEvent) => {
+      if (!ev?.setupId || ev.setupId !== setupSessionIdRef.current) return;
+      if (ev.kind === 'delta') {
+        setSetupStreamingText(ev.text || '');
+      } else if (ev.kind === 'done' || ev.kind === 'error') {
+        setSetupStreamingText('');
+      }
+    });
     return () => {
       if (typeof offChanged === 'function') offChanged();
       if (typeof offRunEv === 'function') offRunEv();
+      if (typeof offSetupEv === 'function') offSetupEv();
     };
   }, [refreshGlobal, refreshSelected, refreshRoomMessages, selectedBotId, selectedRoomId]);
+
+  useEffect(() => {
+    return () => {
+      void botsApi()?.StopBotSetupChat?.(setupSessionIdRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     void refreshSelected(selectedBotId);
@@ -216,7 +251,26 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     );
   }, [overview.digest, search]);
 
+  const stopActiveSetupSession = useCallback(() => {
+    void botsApi()?.StopBotSetupChat?.(setupSessionIdRef.current);
+  }, []);
+
   const handleCreateBot = () => {
+    stopActiveSetupSession();
+    const nextSetupId = `setup-${Date.now()}`;
+    setSetupSessionId(nextSetupId);
+    setSetupMessages([
+      {
+        id: 'setup-greeting',
+        role: 'assistant',
+        text: "What should this bot do? Describe its goal in a sentence or two, and I'll ask a few quick questions one by one to set it up.",
+      },
+    ]);
+    setSetupStreamingText('');
+    setSetupBusy(false);
+    setSetupProposal(null);
+    setPendingSetupTrigger(null);
+    setShowSetupInspector(false);
     setCreating(true);
     setCreatingRoom(false);
     setSelectedRoomId(null);
@@ -224,6 +278,59 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     setSelectedBotId(null);
     setDraft(BOT_TEMPLATES[2].build(defaultProjectPath));
     setErrorMsg(null);
+  };
+
+  const handleSendSetupMessage = async (text: string) => {
+    const api = botsApi();
+    if (!api?.BotSetupChatTurn) {
+      setErrorMsg('Setup chat backend is unavailable.');
+      return;
+    }
+    const trimmed = text.trim();
+    if (!trimmed || setupBusy) return;
+    const activeSetupId = setupSessionIdRef.current;
+
+    setErrorMsg(null);
+    setSetupMessages((prev) => [
+      ...prev,
+      { id: `u-${Date.now()}`, role: 'user', text: trimmed },
+    ]);
+    setSetupStreamingText('');
+    setSetupBusy(true);
+
+    try {
+      const res = await api.BotSetupChatTurn(
+        activeSetupId,
+        setupDriver,
+        setupModel,
+        '',
+        defaultProjectPath,
+        trimmed,
+      );
+      if (setupSessionIdRef.current !== activeSetupId) return;
+      const replyText = (res?.reply || '').trim();
+      if (replyText) {
+        setSetupMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, role: 'assistant', text: replyText },
+        ]);
+        const parsed = parseBotSetupConfig(replyText, defaultProjectPath);
+        if (parsed) {
+          setSetupProposal(parsed);
+          setDraft(parsed.bot);
+          setPendingSetupTrigger(parsed.trigger ?? null);
+        }
+      }
+    } catch (err) {
+      if (setupSessionIdRef.current === activeSetupId) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (setupSessionIdRef.current === activeSetupId) {
+        setSetupStreamingText('');
+        setSetupBusy(false);
+      }
+    }
   };
 
   const handleToggleAllowedDriver = (driver: string) => {
@@ -260,26 +367,32 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     }
   };
 
-  const handleSaveBot = async () => {
+  const handleSaveBot = async (override?: ParsedBotSetupProposal) => {
     const api = botsApi();
     if (!api?.SaveBot) return;
-    if (!draft.name.trim()) {
+    const botToSave = override?.bot ?? draft;
+    const triggerToSave = override?.trigger ?? pendingSetupTrigger ?? pendingTemplate?.defaultTrigger;
+    if (!botToSave.name.trim()) {
       setErrorMsg('Give this bot a name.');
       return;
     }
     setSaving(true);
     setErrorMsg(null);
     try {
-      const saved = await api.SaveBot(draft);
-      if (creating && pendingTemplate?.defaultTrigger && api.SaveBotTrigger) {
+      const saved = await api.SaveBot(botToSave);
+      if (creating && triggerToSave && api.SaveBotTrigger) {
         await api.SaveBotTrigger({
-          ...pendingTemplate.defaultTrigger,
+          ...triggerToSave,
           id: '',
           botId: saved.id,
           lastStateHash: '',
         });
       }
+      stopActiveSetupSession();
       setCreating(false);
+      setShowSetupInspector(false);
+      setSetupProposal(null);
+      setPendingSetupTrigger(null);
       setPendingTemplate(null);
       setSelectedBotId(saved.id);
       await refreshGlobal();
@@ -319,6 +432,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         search={search}
         onSearchChange={setSearch}
         onSelectOverview={() => {
+          stopActiveSetupSession();
           setCreating(false);
           setCreatingRoom(false);
           setPendingTemplate(null);
@@ -326,6 +440,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           setSelectedRoomId(null);
         }}
         onSelectBot={(id) => {
+          stopActiveSetupSession();
           setCreating(false);
           setCreatingRoom(false);
           setPendingTemplate(null);
@@ -333,6 +448,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           setSelectedBotId(id);
         }}
         onSelectRoom={(id) => {
+          stopActiveSetupSession();
           setCreating(false);
           setCreatingRoom(false);
           setPendingTemplate(null);
@@ -340,6 +456,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           setSelectedRoomId(id);
         }}
         onCreateRoom={() => {
+          stopActiveSetupSession();
           setCreating(false);
           setSelectedBotId(null);
           setSelectedRoomId(null);
@@ -367,6 +484,21 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           overview={overview}
           selectedBot={selectedBot}
           creating={creating}
+          draft={draft}
+          providers={providers}
+          setupMessages={setupMessages}
+          setupStreamingText={setupStreamingText}
+          setupBusy={setupBusy}
+          setupDriver={setupDriver}
+          setupModel={setupModel}
+          setupProposal={setupProposal}
+          showSetupInspector={showSetupInspector}
+          saving={saving}
+          onSetupDriverChange={setSetupDriver}
+          onSetupModelChange={setSetupModel}
+          onSendSetupMessage={(text) => void handleSendSetupMessage(text)}
+          onToggleSetupInspector={() => setShowSetupInspector((v) => !v)}
+          onCreateFromProposal={(proposal) => void handleSaveBot(proposal)}
           runs={runs}
           parkedInputs={parkedInputs}
           liveEventsByRun={liveEventsByRun}
@@ -375,6 +507,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           onDismissError={() => setErrorMsg(null)}
           onPromptInputChange={setPromptInput}
           onSelectBot={(id) => {
+            stopActiveSetupSession();
             setCreating(false);
             setSelectedBotId(id);
           }}
@@ -391,6 +524,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         />
       )}
 
+      {(!creating || showSetupInspector) && (
       <BotInspector
         isLight={isLight}
         creating={creating}
@@ -436,6 +570,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         }
         onRefresh={refreshAll}
       />
+      )}
     </div>
   );
 };

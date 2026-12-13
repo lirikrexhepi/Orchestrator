@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LegendList, type LegendListRef } from '@legendapp/list/react';
 import { AgentStreamBlock } from './types';
 import { UserChatBubble } from './UserChatBubble';
@@ -526,6 +526,62 @@ const AgentSessionFeedImpl: React.FC<AgentSessionFeedProps> = ({
     return () => onScrollElement(null);
   }, [onScrollElement]);
 
+  const lastStartReachedRef = useRef(0);
+  useEffect(() => {
+    lastStartReachedRef.current = 0;
+  }, [handlerProps.threadId]);
+
+  const handleStartReached = useCallback(() => {
+    if (!hasEarlier || loadingEarlier || !onLoadEarlier) return;
+    const now = Date.now();
+    if (now - lastStartReachedRef.current < 500) return;
+    lastStartReachedRef.current = now;
+    onLoadEarlier();
+  }, [hasEarlier, loadingEarlier, onLoadEarlier]);
+
+  const prevBlocksMetaRef = useRef<{ firstId?: string; len: number }>({
+    firstId: blocks[0]?.id,
+    len: blocks.length,
+  });
+  const preCommitScrollRef = useRef<{ scrollTop: number; scrollHeight: number; isPrepend: boolean } | null>(null);
+
+  if (virtual) {
+    const prevMeta = prevBlocksMetaRef.current;
+    const currFirstId = blocks[0]?.id;
+    const isPrepend =
+      Boolean(prevMeta.firstId) &&
+      blocks.length > prevMeta.len &&
+      currFirstId !== prevMeta.firstId &&
+      blocks.some((b) => b.id === prevMeta.firstId);
+    const el = listRef.current?.getScrollableNode();
+    if (isPrepend && el) {
+      preCommitScrollRef.current = {
+        scrollTop: el.scrollTop,
+        scrollHeight: el.scrollHeight,
+        isPrepend: true,
+      };
+    } else {
+      preCommitScrollRef.current = null;
+    }
+  }
+
+  useLayoutEffect(() => {
+    prevBlocksMetaRef.current = {
+      firstId: blocks[0]?.id,
+      len: blocks.length,
+    };
+    const snap = preCommitScrollRef.current;
+    preCommitScrollRef.current = null;
+    if (!snap?.isPrepend) return;
+    const el = listRef.current?.getScrollableNode();
+    if (!el) return;
+    const delta = el.scrollHeight - snap.scrollHeight;
+    // Fallback only if LegendList MVCP has not already adjusted scrollTop for the prepend.
+    if (delta > 1 && snap.scrollTop > 0 && Math.abs(el.scrollTop - snap.scrollTop) <= 1) {
+      el.scrollTop = snap.scrollTop + delta;
+    }
+  }, [blocks]);
+
   const itemClassName = virtual?.itemClassName;
   const extraData = useMemo(
     () => ({ segments, lastTextId, drawLines, isActive, driver, modelId, itemClassName }),
@@ -549,8 +605,8 @@ const AgentSessionFeedImpl: React.FC<AgentSessionFeedProps> = ({
           drawDistance={1200}
           recycleItems={false}
           initialScrollAtEnd
-          maintainVisibleContentPosition={false}
-          onStartReached={hasEarlier && onLoadEarlier ? () => onLoadEarlier() : undefined}
+          maintainVisibleContentPosition={{ data: true, size: true }}
+          onStartReached={hasEarlier && !loadingEarlier && onLoadEarlier ? handleStartReached : undefined}
           onStartReachedThreshold={0.1}
           ListHeaderComponent={
             loadingEarlier ? (

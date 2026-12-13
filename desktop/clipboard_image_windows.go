@@ -6,10 +6,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
+	"os/exec"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 
@@ -156,9 +159,10 @@ func encodeCF_DIB(img image.Image) []byte {
 }
 
 func openInFileExplorer(path string) error {
-	// /select,<path> highlights the file in Windows Explorer.
-	cmd := execCommandHidden("explorer.exe", `/select,`+path)
+	cleanPath := filepath.Clean(path)
+	cmd := exec.Command("explorer.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine: fmt.Sprintf(`explorer.exe /select,"%s"`, cleanPath),
+	}
 	return cmd.Start()
 }
-
-var _ = syscall.Errno(0)

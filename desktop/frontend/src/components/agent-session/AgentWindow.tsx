@@ -539,6 +539,23 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
       (block.type === 'tool_group' && block.items?.some((i) => i.status === 'running')),
   );
 
+  // Sync Lenis if LegendList MVCP or prepend compensation shifts scrollTop while a smooth glide is active.
+  useEffect(() => {
+    if (!feedScrollEl) return;
+    const syncLenisOnExternalShift = () => {
+      const lenis = smoothScroll.lenis.current;
+      if (!lenis || !lenis.isSmooth) return;
+      if (Math.abs(feedScrollEl.scrollTop - lenis.scroll) > 4) {
+        lenis.dimensions.resize();
+        smoothScroll.stopGlide();
+      }
+    };
+    feedScrollEl.addEventListener('scroll', syncLenisOnExternalShift, { passive: true });
+    return () => {
+      feedScrollEl.removeEventListener('scroll', syncLenisOnExternalShift);
+    };
+  }, [feedScrollEl, smoothScroll.lenis, smoothScroll.stopGlide]);
+
   usePinnedScroll(feedScrollRef, [streamBlocks, isWorking], {
     scroll: (el, top) => {
       const lenis = smoothScroll.lenis.current;
@@ -551,7 +568,12 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
     snap: (el, top) => {
       const lenis = smoothScroll.lenis.current;
       if (lenis) {
+        lenis.dimensions.resize();
         lenis.scrollTo(top, { immediate: true });
+        if (Math.abs(el.scrollTop - top) > 1) {
+          el.scrollTop = top;
+          lenis.resize();
+        }
       } else {
         el.scrollTop = top;
       }

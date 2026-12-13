@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { MaterialIcon } from '../common/icons';
+import { Check, Eye, EyeOff, KeyRound, X } from 'lucide-react';
 
 export interface SecretRequestCardProps {
   requestId: string;
@@ -50,21 +50,18 @@ export const SecretRequestCard: React.FC<SecretRequestCardProps> = ({
   if (effectiveStatus !== 'pending') {
     const label =
       effectiveStatus === 'submitted'
-        ? 'Secret provided securely'
+        ? 'Provided'
         : effectiveStatus === 'cancelled'
           ? 'Cancelled'
           : 'Expired';
-    const icon = effectiveStatus === 'submitted' ? 'lock' : 'close';
+    const Icon = effectiveStatus === 'submitted' ? Check : X;
     return (
-      <div className="my-2 px-3.5 py-2.5 rounded-[12px] bg-[#141414]/85 border border-white/10 flex items-center justify-between gap-3 text-[12px] text-white/60">
-        <div className="flex items-center gap-2 min-w-0">
-          <MaterialIcon name={icon} className="text-[15px] text-white/45 shrink-0" />
-          <span className="text-white/85 font-medium truncate">{name}</span>
-          {envVar && (
-            <span className="font-mono text-[10.5px] text-white/40 truncate">{envVar}</span>
-          )}
-        </div>
-        <span className="text-[11px] text-white/45 shrink-0">{label}</span>
+      <div className="my-1.5 py-1 flex items-center gap-2 text-[12px] text-white/45 select-none">
+        <Icon size={13} strokeWidth={2} className="text-white/45 shrink-0" />
+        <span className="text-white/75 font-medium truncate" title={envVar || undefined}>
+          {name}
+        </span>
+        <span className="text-[11px] text-white/35 shrink-0">· {label}</span>
       </div>
     );
   }
@@ -114,29 +111,19 @@ export const SecretRequestCard: React.FC<SecretRequestCardProps> = ({
   return (
     <form
       onSubmit={handleSubmit}
-      className="my-2.5 p-3.5 rounded-[14px] bg-[#141414]/92 border border-white/12 shadow-[0_12px_32px_rgba(0,0,0,0.45)] flex flex-col gap-2.5 select-none"
+      className="my-2 px-3 py-2.5 rounded-[12px] bg-[#141518]/80 flex flex-col gap-2 select-none"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-6 h-6 rounded-[7px] bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0">
-            <MaterialIcon name="key" className="text-[14px] text-white/75" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[12.5px] font-medium text-white truncate">{name}</span>
-              {envVar && (
-                <code className="font-mono text-[10.5px] text-white/45">{envVar}</code>
-              )}
-            </div>
-            {description && (
-              <p className="text-[11.5px] text-white/50 mt-0.5 leading-snug select-text">
-                {description}
-              </p>
-            )}
-          </div>
-        </div>
-        <span className="text-[10.5px] text-white/35 shrink-0">Hidden from chat history</span>
+      <div className="flex items-center gap-2 min-w-0">
+        <KeyRound size={13} strokeWidth={1.75} className="text-white/45 shrink-0" />
+        <span className="text-[12.5px] font-medium text-white/90 truncate" title={envVar || undefined}>
+          {name}
+        </span>
       </div>
+      {description && (
+        <p className="text-[11.5px] text-white/45 truncate leading-snug select-text">
+          {description}
+        </p>
+      )}
 
       <div className="flex items-center gap-2">
         <div className="relative flex-1 flex items-center">
@@ -144,19 +131,20 @@ export const SecretRequestCard: React.FC<SecretRequestCardProps> = ({
             type={revealed ? 'text' : 'password'}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            placeholder={placeholder || 'Enter secret value...'}
+            placeholder={placeholder || 'Enter value...'}
             autoComplete="off"
             spellCheck={false}
             disabled={busy}
-            className="w-full h-8 pl-3 pr-8 rounded-[9px] bg-black/45 border border-white/12 text-[12px] text-white placeholder:text-white/30 font-mono focus:outline-none focus:border-white/30 transition-colors"
+            className="w-full h-8 pl-2.5 pr-8 rounded-[8px] bg-black/35 text-[12px] text-white/90 placeholder:text-white/30 font-mono focus:outline-none focus:ring-1 focus:ring-white/20 transition-shadow"
           />
           <button
             type="button"
             onClick={() => setRevealed((v) => !v)}
             title={revealed ? 'Hide value' : 'Show value'}
+            aria-label={revealed ? 'Hide value' : 'Show value'}
             className="absolute right-2 text-white/40 hover:text-white/80 cursor-pointer flex items-center"
           >
-            <MaterialIcon name={revealed ? 'visibility_off' : 'visibility'} className="text-[15px]" />
+            {revealed ? <EyeOff size={14} strokeWidth={1.75} /> : <Eye size={14} strokeWidth={1.75} />}
           </button>
         </div>
 
@@ -164,7 +152,7 @@ export const SecretRequestCard: React.FC<SecretRequestCardProps> = ({
           type="button"
           onClick={handleCancel}
           disabled={busy}
-          className="h-8 px-2.5 rounded-[9px] bg-white/[0.04] hover:bg-white/[0.09] text-white/60 hover:text-white text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-40"
+          className="h-8 px-2 text-white/45 hover:text-white/80 text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-40"
         >
           Cancel
         </button>
@@ -172,14 +160,14 @@ export const SecretRequestCard: React.FC<SecretRequestCardProps> = ({
         <button
           type="submit"
           disabled={busy || !value}
-          className="h-8 px-3 rounded-[9px] bg-white/90 hover:bg-white text-[#0B0B0D] text-[11.5px] font-medium transition-all active:scale-95 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          className="h-8 px-3 rounded-[8px] bg-white/90 hover:bg-white text-[#0B0B0D] text-[11.5px] font-medium transition-all active:scale-95 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
         >
-          {busy ? 'Sending...' : 'Provide Secret'}
+          {busy ? 'Sending...' : 'Submit'}
         </button>
       </div>
 
       {error && (
-        <div className="text-[11px] text-white/70">{error}</div>
+        <div className="text-[11px] text-white/60">{error}</div>
       )}
     </form>
   );

@@ -73,6 +73,7 @@ type Bot struct {
 	Cwd                 string         `json:"cwd"`
 	Driver              string         `json:"driver"`
 	Account             string         `json:"account"`
+	AccountIDs          []string       `json:"accountIds,omitempty"`
 	Model               string         `json:"model"`
 	FallbackDriver      string         `json:"fallbackDriver"`
 	FallbackModel       string         `json:"fallbackModel"`

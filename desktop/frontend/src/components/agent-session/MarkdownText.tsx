@@ -1,7 +1,7 @@
 import { MaterialIcon } from '../common/icons';
 import { ArtifactContextMenu, ArtifactContextState } from '../common/ArtifactContextMenu';
 import { openArtifact } from '../overlay/artifactStore';
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown, { Components, defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
@@ -18,6 +18,79 @@ function getArtifactEndpoint(): Promise<ArtifactEndpoint | null> {
     cachedEndpointPromise = fn ? fn().catch(() => null) : Promise.resolve(null);
   }
   return cachedEndpointPromise;
+}
+
+const MarkdownBaseDirContext = React.createContext<string | undefined>(undefined);
+
+function isDrivePath(p: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(p);
+}
+
+function joinNormalizedPath(baseDir: string, relPath: string): string {
+  const useBackslash = baseDir.includes('\\') || /^[a-zA-Z]:/.test(baseDir);
+  const sep = useBackslash ? '\\' : '/';
+  const cleanRel = relPath.replace(/\\/g, '/');
+
+  let prefix = '';
+  let baseRest = baseDir.replace(/\\/g, '/');
+  if (baseRest.startsWith('//')) {
+    const uncMatch = baseRest.match(/^(\/\/[^/]+\/[^/]+)(?:\/(.*))?$/);
+    if (uncMatch) {
+      prefix = uncMatch[1].replace(/\//g, '\\');
+      baseRest = uncMatch[2] || '';
+    }
+  } else if (/^[a-zA-Z]:/.test(baseRest)) {
+    prefix = baseRest.slice(0, 2);
+    baseRest = baseRest.slice(2).replace(/^\/+/, '');
+  } else if (baseRest.startsWith('/')) {
+    prefix = '/';
+    baseRest = baseRest.slice(1);
+  }
+
+  const stack = baseRest.split('/').filter((s) => s.length > 0 && s !== '.');
+  for (const seg of cleanRel.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (stack.length > 0) stack.pop();
+    } else {
+      stack.push(seg);
+    }
+  }
+
+  const body = stack.join(sep);
+  if (!prefix) return body;
+  if (prefix === '/') return '/' + body;
+  return prefix + sep + body;
+}
+
+function resolveLocalArtifactPath(raw: string, baseDir?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (/^file:/i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      let p = decodeURIComponent(u.pathname);
+      if (u.host && u.host.toLowerCase() !== 'localhost') {
+        p = `\\\\${u.host}${p.replace(/\//g, '\\')}`;
+      } else if (/^\/[a-zA-Z]:[\\/]/.test(p)) {
+        p = p.slice(1);
+      }
+      return p;
+    } catch {
+      const stripped = trimmed.replace(/^file:\/{0,3}/i, '');
+      return /^\/[a-zA-Z]:[\\/]/.test(stripped) ? stripped.slice(1) : stripped;
+    }
+  }
+  if (/^\/[a-zA-Z]:[\\/]/.test(trimmed)) {
+    return trimmed.slice(1);
+  }
+  if (isDrivePath(trimmed) || trimmed.startsWith('\\\\') || trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  if (baseDir) {
+    return joinNormalizedPath(baseDir, trimmed);
+  }
+  return trimmed;
 }
 
 function isLocalArtifactTarget(raw: string): boolean {
@@ -52,6 +125,7 @@ function artifactUrlTransform(url: string, key?: string): string {
 export interface MarkdownTextProps {
   content: string;
   className?: string;
+  baseDir?: string;
 }
 
 /**
@@ -112,39 +186,50 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
 };
 
 const MarkdownImage: React.FC<{ src?: string; alt?: string }> = ({ src, alt }) => {
+  const baseDir = useContext(MarkdownBaseDirContext);
+  const isLocalFile = Boolean(src && isLocalArtifactTarget(src));
+  const resolvedPath = useMemo(
+    () => (src && isLocalFile ? resolveLocalArtifactPath(src, baseDir) : src || ''),
+    [src, isLocalFile, baseDir]
+  );
+
   const [failed, setFailed] = useState(false);
-  const [resolvedSrc, setResolvedSrc] = useState<string>(src || '');
+  const [mediaSrc, setMediaSrc] = useState<string | null>(() => (isLocalFile ? null : src || ''));
   const [menu, setMenu] = useState<ArtifactContextState | null>(null);
 
-  const isLocalFile = Boolean(src && isLocalArtifactTarget(src));
-  const fileName = src ? (src.split(/[/\\]/).pop() || alt || 'image') : (alt || 'image');
+  const fileName = resolvedPath ? resolvedPath.split(/[/\\]/).pop() || alt || 'image' : alt || 'image';
 
   useEffect(() => {
     setFailed(false);
     if (!src) {
-      setResolvedSrc('');
+      setMediaSrc('');
       return;
     }
-    if (!isLocalArtifactTarget(src)) {
-      setResolvedSrc(src);
+    if (!isLocalFile) {
+      setMediaSrc(src);
       return;
     }
+    setMediaSrc(null);
     let cancelled = false;
     getArtifactEndpoint().then((ep) => {
-      if (cancelled || !ep?.baseUrl || !ep?.token) return;
-      const url = `${ep.baseUrl}/media?path=${encodeURIComponent(src)}&token=${encodeURIComponent(ep.token)}`;
-      setResolvedSrc(url);
+      if (cancelled) return;
+      if (!ep?.baseUrl || !ep?.token) {
+        setFailed(true);
+        return;
+      }
+      const url = `${ep.baseUrl}/media?path=${encodeURIComponent(resolvedPath)}&token=${encodeURIComponent(ep.token)}`;
+      setMediaSrc(url);
     });
     return () => {
       cancelled = true;
     };
-  }, [src]);
+  }, [src, isLocalFile, resolvedPath]);
 
   if (!src) return null;
 
   const openViewer = () => {
     if (isLocalFile) {
-      openArtifact({ path: src, title: fileName });
+      openArtifact({ path: resolvedPath, title: fileName });
     } else {
       openArtifact({ dataUrl: src, title: fileName });
     }
@@ -156,7 +241,7 @@ const MarkdownImage: React.FC<{ src?: string; alt?: string }> = ({ src, alt }) =
     setMenu({
       x: e.clientX,
       y: e.clientY,
-      path: isLocalFile ? src : undefined,
+      path: isLocalFile ? resolvedPath : undefined,
       dataUrl: !isLocalFile ? src : undefined,
       title: fileName,
       isImage: true,
@@ -171,7 +256,7 @@ const MarkdownImage: React.FC<{ src?: string; alt?: string }> = ({ src, alt }) =
           className="my-2.5 inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-neutral-300"
         >
           <MaterialIcon name="image" className="text-base text-white/50" />
-          <span className="truncate max-w-[280px]" title={src}>{fileName}</span>
+          <span className="truncate max-w-[280px]" title={resolvedPath || src}>{fileName}</span>
           {isLocalFile && (
             <button
               type="button"
@@ -191,6 +276,15 @@ const MarkdownImage: React.FC<{ src?: string; alt?: string }> = ({ src, alt }) =
     );
   }
 
+  if (isLocalFile && !mediaSrc) {
+    return (
+      <div className="my-2.5 inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs text-white/45">
+        <MaterialIcon name="image" className="text-base text-white/35" />
+        <span className="truncate max-w-[240px]">{fileName}</span>
+      </div>
+    );
+  }
+
   return (
     <>
       <div
@@ -198,12 +292,10 @@ const MarkdownImage: React.FC<{ src?: string; alt?: string }> = ({ src, alt }) =
         className="my-2.5 relative inline-block group/img"
       >
         <img
-          src={resolvedSrc || src}
+          src={mediaSrc || undefined}
           alt={alt || 'Image'}
           loading="lazy"
-          onError={() => {
-            if (!isLocalFile || resolvedSrc !== src) setFailed(true);
-          }}
+          onError={() => setFailed(true)}
           className="rounded-xl max-h-[460px] max-w-full object-contain border border-white/10 bg-black/25 shadow-md cursor-pointer hover:opacity-95 transition-opacity"
           onClick={(e) => {
             e.preventDefault();
@@ -217,13 +309,9 @@ const MarkdownImage: React.FC<{ src?: string; alt?: string }> = ({ src, alt }) =
   );
 };
 
-const COMPONENTS: Components = {
-  p: ({ children }) => <p className="my-1.5 leading-[1.65] opacity-90">{children}</p>,
-
-  strong: ({ children }) => <strong className="font-semibold text-current opacity-100">{children}</strong>,
-  em: ({ children }) => <em className="italic text-current opacity-95">{children}</em>,
-
-  a: ({ children, href }) => (
+const MarkdownLink: React.FC<{ children?: React.ReactNode; href?: string }> = ({ children, href }) => {
+  const baseDir = useContext(MarkdownBaseDirContext);
+  return (
     <a
       href={href}
       target="_blank"
@@ -233,7 +321,7 @@ const COMPONENTS: Components = {
         e.stopPropagation();
         if (!href) return;
         if (isLocalArtifactTarget(href)) {
-          openArtifact({ path: href });
+          openArtifact({ path: resolveLocalArtifactPath(href, baseDir) });
           return;
         }
         if (/^(https?:|mailto:)/i.test(href)) void BrowserOpenURL(href);
@@ -242,7 +330,16 @@ const COMPONENTS: Components = {
     >
       {children}
     </a>
-  ),
+  );
+};
+
+const COMPONENTS: Components = {
+  p: ({ children }) => <p className="my-1.5 leading-[1.65] opacity-90">{children}</p>,
+
+  strong: ({ children }) => <strong className="font-semibold text-current opacity-100">{children}</strong>,
+  em: ({ children }) => <em className="italic text-current opacity-95">{children}</em>,
+
+  a: ({ children, href }) => <MarkdownLink href={href}>{children}</MarkdownLink>,
 
   img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} />,
 
@@ -311,7 +408,8 @@ function isStandaloneStart(line: string): boolean {
   return /^(?: {0,3}#{1,6}(?:\s|$)| {0,3}(?:`{3,}|~{3,})| {0,3}(?:[-*_][ \t]*){3,}$)/.test(line);
 }
 
-function splitMarkdownBlocks(content: string): string[] {
+function splitMarkdownBlocks(rawContent: string): string[] {
+  const content = rawContent ? rawContent.replace(/\r\n?/g, '\n') : '';
   if (!content) return [''];
   const blocks: string[] = [];
   let start = 0;
@@ -324,10 +422,18 @@ function splitMarkdownBlocks(content: string): string[] {
     const line = content.slice(lineStart, i);
     const end = i < content.length ? i + 1 : i;
     if (fence) {
-      if (isFenceClose(line, fence)) fence = '';
+      if (isFenceClose(line, fence)) {
+        fence = '';
+        blocks.push(content.slice(start, end));
+        start = end;
+      }
     } else {
       const opening = line.match(FENCE);
       if (opening) {
+        if (lineStart > start) {
+          blocks.push(content.slice(start, lineStart));
+          start = lineStart;
+        }
         fence = opening[2];
       } else if (line === '' && previousLine !== '') {
         const nextLineEnd = content.indexOf('\n', end);
@@ -349,7 +455,133 @@ function splitMarkdownBlocks(content: string): string[] {
   return blocks;
 }
 
+const CAROUSEL_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*carousel[ \t]*$/i;
+const SLIDE_SEPARATOR = /^[ \t]*<!--\s*slide\s*-->[ \t]*$/i;
+
+function parseCarouselBlock(block: string): string[] | null {
+  const lines = block.replace(/\r\n?/g, '\n').split('\n');
+  let first = 0;
+  while (first < lines.length && lines[first].trim() === '') first++;
+  let last = lines.length - 1;
+  while (last >= first && lines[last].trim() === '') last--;
+  if (first > last) return null;
+
+  const openMatch = lines[first].match(CAROUSEL_OPEN);
+  if (!openMatch) return null;
+
+  const outerFence = openMatch[1];
+  const hasClosing = last > first && isFenceClose(lines[last], outerFence);
+  const innerLines = lines.slice(first + 1, hasClosing ? last : last + 1);
+
+  const slides: string[] = [];
+  let current: string[] = [];
+  let innerFence = '';
+
+  for (const line of innerLines) {
+    if (innerFence) {
+      current.push(line);
+      if (isFenceClose(line, innerFence)) innerFence = '';
+      continue;
+    }
+    const innerOpen = line.match(FENCE);
+    if (innerOpen) {
+      innerFence = innerOpen[2];
+      current.push(line);
+      continue;
+    }
+    if (SLIDE_SEPARATOR.test(line)) {
+      slides.push(current.join('\n').trim());
+      current = [];
+      continue;
+    }
+    current.push(line);
+  }
+  slides.push(current.join('\n').trim());
+
+  const nonEmpty = slides.filter((s) => s.length > 0);
+  return nonEmpty.length > 0 ? nonEmpty : [''];
+}
+
+const MarkdownCarousel: React.FC<{ slides: string[] }> = ({ slides }) => {
+  const [index, setIndex] = useState(0);
+  const safeIndex = Math.min(index, Math.max(0, slides.length - 1));
+  const activeSlide = slides[safeIndex] ?? '';
+  const slideBlocks = useMemo(() => splitMarkdownBlocks(activeSlide), [activeSlide]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (slides.length <= 1) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setIndex((i) => Math.max(0, i - 1));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setIndex((i) => Math.min(slides.length - 1, i + 1));
+    }
+  };
+
+  return (
+    <div
+      tabIndex={slides.length > 1 ? 0 : undefined}
+      onKeyDown={handleKeyDown}
+      className="my-3 rounded-[12px] border border-white/[0.08] bg-black/20 overflow-hidden outline-none focus-visible:border-white/25"
+    >
+      <div className="px-4 py-3">
+        {slideBlocks.map((b, i) => (
+          <MarkdownBlock key={`${safeIndex}-${i}`} content={b} />
+        ))}
+      </div>
+
+      {slides.length > 1 && (
+        <div className="px-3 py-2 border-t border-white/[0.06] flex items-center justify-between gap-3">
+          <span className="text-[11px] tabular-nums text-white/45 select-none">
+            {safeIndex + 1} / {slides.length}
+          </span>
+
+          <div className="flex items-center gap-1.5">
+            {slides.map((_, i) => (
+              <button
+                key={i}
+                type="button"
+                aria-label={`Go to slide ${i + 1}`}
+                onClick={() => setIndex(i)}
+                className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                  i === safeIndex ? 'w-3.5 bg-white/85' : 'w-1.5 bg-white/25 hover:bg-white/50'
+                }`}
+              />
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Previous slide"
+              disabled={safeIndex === 0}
+              onClick={() => setIndex((i) => Math.max(0, i - 1))}
+              className="p-1 text-white/55 hover:text-white disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <MaterialIcon name="chevron_left" size={15} />
+            </button>
+            <button
+              type="button"
+              aria-label="Next slide"
+              disabled={safeIndex >= slides.length - 1}
+              onClick={() => setIndex((i) => Math.min(slides.length - 1, i + 1))}
+              className="p-1 text-white/55 hover:text-white disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <MaterialIcon name="chevron_right" size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const MarkdownBlock = React.memo(function MarkdownBlock({ content }: { content: string }) {
+  const carouselSlides = useMemo(() => parseCarouselBlock(content), [content]);
+  if (carouselSlides) {
+    return <MarkdownCarousel slides={carouselSlides} />;
+  }
   return (
     <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS} urlTransform={artifactUrlTransform}>
       {content}
@@ -357,12 +589,14 @@ const MarkdownBlock = React.memo(function MarkdownBlock({ content }: { content: 
   );
 });
 
-const MarkdownTextImpl: React.FC<MarkdownTextProps> = ({ content, className = '' }) => {
+const MarkdownTextImpl: React.FC<MarkdownTextProps> = ({ content, className = '', baseDir }) => {
   const blocks = React.useMemo(() => splitMarkdownBlocks(content), [content]);
   return (
-    <div className={`markdown-body ${className}`}>
-      {blocks.map((block, index) => <MarkdownBlock key={index} content={block} />)}
-    </div>
+    <MarkdownBaseDirContext.Provider value={baseDir}>
+      <div className={`markdown-body ${className}`}>
+        {blocks.map((block, index) => <MarkdownBlock key={index} content={block} />)}
+      </div>
+    </MarkdownBaseDirContext.Provider>
   );
 };
 

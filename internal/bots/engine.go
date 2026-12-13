@@ -27,6 +27,7 @@ type RunRequest struct {
 	ResumeThread    string
 	ResumeSessionID string
 	Driver          string // allows fallback provider override
+	Account         string // resolved single account for this run attempt
 	Model           string
 	MaxTurns        int
 	OnEvent         func(RunEvent)
@@ -104,6 +105,7 @@ type Engine struct {
 	parked         map[string]ParkedInput        // runID -> parked approval/question
 	transcripts    map[string][]RunEvent         // runID -> in-memory live events while running
 	allowedDrivers map[string]bool               // empty = all installed CLIs allowed
+	accountCursor  map[string]int                // botID -> next rotation offset for multi-account
 	schedCancel    context.CancelFunc
 }
 
@@ -135,6 +137,85 @@ func NewEngine(opts EngineOptions) *Engine {
 		threadBot:         make(map[string]string),
 		parked:            make(map[string]ParkedInput),
 		transcripts:       make(map[string][]RunEvent),
+		accountCursor:     make(map[string]int),
+	}
+}
+
+// NormalizeBotAccounts merges single account and accountIds into a deduplicated ordered slice.
+func NormalizeBotAccounts(account string, accountIDs []string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	for _, id := range accountIDs {
+		add(id)
+	}
+	if len(out) == 0 {
+		raw := strings.TrimSpace(account)
+		if raw != "" {
+			if strings.HasPrefix(raw, "[") {
+				var parsed []string
+				if json.Unmarshal([]byte(raw), &parsed) == nil {
+					for _, id := range parsed {
+						add(id)
+					}
+				}
+			} else if strings.Contains(raw, ",") {
+				for _, part := range strings.Split(raw, ",") {
+					add(part)
+				}
+			} else {
+				add(raw)
+			}
+		}
+	}
+	return out
+}
+
+func encodeAccountStorage(ids []string) string {
+	switch len(ids) {
+	case 0:
+		return ""
+	case 1:
+		return ids[0]
+	default:
+		b, err := json.Marshal(ids)
+		if err != nil {
+			return ids[0]
+		}
+		return string(b)
+	}
+}
+
+// ResolveSingleAccount returns the primary single account ID from a stored Account field.
+func ResolveSingleAccount(account string) string {
+	ids := NormalizeBotAccounts(account, nil)
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[0]
+}
+
+// HydrateBotAccounts expands encoded storage into AccountIDs and keeps Account as the primary ID.
+func HydrateBotAccounts(b *Bot) {
+	if b == nil {
+		return
+	}
+	ids := NormalizeBotAccounts(b.Account, b.AccountIDs)
+	b.AccountIDs = ids
+	if len(ids) > 0 {
+		b.Account = ids[0]
+	} else {
+		b.Account = ""
 	}
 }
 
@@ -258,6 +339,7 @@ func (e *Engine) BotForThread(threadID string) (Bot, bool) {
 	if err != nil || !found {
 		return Bot{}, false
 	}
+	HydrateBotAccounts(&bot)
 	return bot, true
 }
 
@@ -398,24 +480,41 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 		bot.Schedule.UseItOrLoseItMins = 90
 	}
 
+	accountIDs := NormalizeBotAccounts(bot.Account, bot.AccountIDs)
+	toSave := bot
+	toSave.Account = encodeAccountStorage(accountIDs)
+	toSave.AccountIDs = accountIDs
+
 	if e.botsRoot != "" {
 		if _, _, _, err := EnsureBotHome(e.botsRoot, bot.ID); err != nil {
 			return Bot{}, err
 		}
 	}
-	if err := e.store.SaveBot(ctx, bot); err != nil {
+	if err := e.store.SaveBot(ctx, toSave); err != nil {
 		return Bot{}, err
 	}
+	HydrateBotAccounts(&toSave)
 	e.notify()
-	return bot, nil
+	return toSave, nil
 }
 
 func (e *Engine) ListBots(ctx context.Context) ([]Bot, error) {
-	return e.store.ListBots(ctx)
+	list, err := e.store.ListBots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		HydrateBotAccounts(&list[i])
+	}
+	return list, nil
 }
 
 func (e *Engine) GetBot(ctx context.Context, id string) (Bot, bool, error) {
-	return e.store.GetBot(ctx, id)
+	bot, ok, err := e.store.GetBot(ctx, id)
+	if ok {
+		HydrateBotAccounts(&bot)
+	}
+	return bot, ok, err
 }
 
 func (e *Engine) DeleteBot(ctx context.Context, id string) error {
@@ -455,12 +554,15 @@ func (e *Engine) SetBotEnabled(ctx context.Context, id string, enabled bool) (Bo
 	if !ok {
 		return Bot{}, fmt.Errorf("bot not found: %s", id)
 	}
+	HydrateBotAccounts(&bot)
 	bot.Enabled = enabled
 	if enabled {
 		bot.ConsecutiveFails = 0
 	}
 	bot.UpdatedAt = e.now()
-	if err := e.store.SaveBot(ctx, bot); err != nil {
+	toSave := bot
+	toSave.Account = encodeAccountStorage(bot.AccountIDs)
+	if err := e.store.SaveBot(ctx, toSave); err != nil {
 		return Bot{}, err
 	}
 	e.notify()
@@ -953,7 +1055,94 @@ func (e *Engine) quotaAllowsStart(driver, account string, sched SchedulePolicy) 
 	return true, snap.ResetsAt
 }
 
-func (e *Engine) selectDriverForStart(bot Bot, origin RunOrigin) (driver, model string, quotaOK bool, resetsAt time.Time) {
+func (e *Engine) nextAccountOffset(botID string, n int) int {
+	if n <= 1 {
+		return 0
+	}
+	e.mu.Lock()
+	if e.accountCursor == nil {
+		e.accountCursor = make(map[string]int)
+	}
+	idx := e.accountCursor[botID] % n
+	e.accountCursor[botID] = (idx + 1) % n
+	e.mu.Unlock()
+	return idx
+}
+
+func (e *Engine) saveBotPreservingAccounts(ctx context.Context, bot Bot) error {
+	ids := NormalizeBotAccounts(bot.Account, bot.AccountIDs)
+	toSave := bot
+	toSave.Account = encodeAccountStorage(ids)
+	toSave.AccountIDs = ids
+	return e.store.SaveBot(ctx, toSave)
+}
+
+func (e *Engine) accountNotHardExhausted(driver, account string) bool {
+	if e.quota == nil {
+		return true
+	}
+	snap := e.quota(driver, account)
+	if !snap.Known {
+		return true
+	}
+	return snap.RemainingPct > 1
+}
+
+// selectAccountForDriver picks a non-exhausted account (rotating across bot.AccountIDs if multiple are selected)
+// and returns the remaining fallback accounts for mid-run failover.
+func (e *Engine) selectAccountForDriver(bot Bot, driver string, origin RunOrigin) (primary string, backups []string, quotaOK bool, resetsAt time.Time) {
+	accounts := NormalizeBotAccounts(bot.Account, bot.AccountIDs)
+	if len(accounts) == 0 {
+		if origin == OriginPerson {
+			return "", nil, true, time.Time{}
+		}
+		ok, rAt := e.quotaAllowsStart(driver, "", bot.Schedule)
+		return "", nil, ok, rAt
+	}
+	if len(accounts) == 1 {
+		if origin == OriginPerson {
+			return accounts[0], nil, true, time.Time{}
+		}
+		ok, rAt := e.quotaAllowsStart(driver, accounts[0], bot.Schedule)
+		return accounts[0], nil, ok, rAt
+	}
+
+	offset := e.nextAccountOffset(bot.ID, len(accounts))
+	rotated := make([]string, 0, len(accounts))
+	for i := 0; i < len(accounts); i++ {
+		rotated = append(rotated, accounts[(offset+i)%len(accounts)])
+	}
+
+	var earliestReset time.Time
+	for idx, acc := range rotated {
+		var ok bool
+		var rAt time.Time
+		if origin == OriginPerson {
+			ok = e.accountNotHardExhausted(driver, acc)
+		} else {
+			ok, rAt = e.quotaAllowsStart(driver, acc, bot.Schedule)
+		}
+		if ok {
+			var rest []string
+			for j, cand := range rotated {
+				if j != idx {
+					rest = append(rest, cand)
+				}
+			}
+			return acc, rest, true, rAt
+		}
+		if !rAt.IsZero() && (earliestReset.IsZero() || rAt.Before(earliestReset)) {
+			earliestReset = rAt
+		}
+	}
+
+	if origin == OriginPerson {
+		return rotated[0], rotated[1:], true, time.Time{}
+	}
+	return rotated[0], nil, false, earliestReset
+}
+
+func (e *Engine) selectDriverForStart(bot Bot, origin RunOrigin) (driver, account string, backupAccounts []string, model string, quotaOK bool, resetsAt time.Time) {
 	primaryAllowed := e.IsDriverAllowed(bot.Driver)
 	fallbackAllowed := bot.FallbackDriver != "" &&
 		!strings.EqualFold(bot.FallbackDriver, bot.Driver) &&
@@ -961,39 +1150,40 @@ func (e *Engine) selectDriverForStart(bot Bot, origin RunOrigin) (driver, model 
 
 	if origin == OriginPerson {
 		if primaryAllowed {
-			return bot.Driver, bot.Model, true, time.Time{}
+			acc, backups, _, _ := e.selectAccountForDriver(bot, bot.Driver, origin)
+			return bot.Driver, acc, backups, bot.Model, true, time.Time{}
 		}
 		if fallbackAllowed {
-			return bot.FallbackDriver, bot.FallbackModel, true, time.Time{}
+			return bot.FallbackDriver, "", nil, bot.FallbackModel, true, time.Time{}
 		}
-		return "", "", true, time.Time{}
+		return "", "", nil, "", true, time.Time{}
 	}
 	if primaryAllowed {
-		if ok, rAt := e.quotaAllowsStart(bot.Driver, bot.Account, bot.Schedule); ok {
-			return bot.Driver, bot.Model, true, rAt
+		if acc, backups, ok, rAt := e.selectAccountForDriver(bot, bot.Driver, origin); ok {
+			return bot.Driver, acc, backups, bot.Model, true, rAt
 		} else {
 			if fallbackAllowed {
 				if fOK, fAt := e.quotaAllowsStart(bot.FallbackDriver, "", bot.Schedule); fOK {
-					return bot.FallbackDriver, bot.FallbackModel, true, fAt
+					return bot.FallbackDriver, "", nil, bot.FallbackModel, true, fAt
 				}
 			}
-			return bot.Driver, bot.Model, false, rAt
+			return bot.Driver, acc, nil, bot.Model, false, rAt
 		}
 	}
 	if fallbackAllowed {
 		if fOK, fAt := e.quotaAllowsStart(bot.FallbackDriver, "", bot.Schedule); fOK {
-			return bot.FallbackDriver, bot.FallbackModel, true, fAt
+			return bot.FallbackDriver, "", nil, bot.FallbackModel, true, fAt
 		} else {
-			return bot.FallbackDriver, bot.FallbackModel, false, fAt
+			return bot.FallbackDriver, "", nil, bot.FallbackModel, false, fAt
 		}
 	}
-	return "", "", true, time.Time{}
+	return "", "", nil, "", true, time.Time{}
 }
 
 // TriggerRun enqueues and asynchronously executes a bot run while enforcing rate limits,
 // quota floors, fallback failover, and workspace/worktree isolation.
 func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin, promptOverride string) (BotRun, error) {
-	bot, ok, err := e.store.GetBot(ctx, botID)
+	bot, ok, err := e.GetBot(ctx, botID)
 	if err != nil {
 		return BotRun{}, err
 	}
@@ -1051,7 +1241,7 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 		e.mu.Unlock()
 	}
 
-	driver, model, okQuota, resetsAt := e.selectDriverForStart(bot, origin)
+	driver, chosenAccount, backupAccounts, model, okQuota, resetsAt := e.selectDriverForStart(bot, origin)
 	if driver == "" {
 		releaseClaim()
 		return BotRun{}, fmt.Errorf("provider %q is disabled in Allowed Bot CLIs", bot.Driver)
@@ -1070,8 +1260,8 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 			_, _ = e.QueueQuotaResume(ctx, QuotaResumeItem{
 				TargetKind: "bot_run",
 				TargetID:   run.ID,
-				Driver:     bot.Driver,
-				Account:    bot.Account,
+				Driver:     driver,
+				Account:    chosenAccount,
 				ResumeAt:   resetsAt,
 				Prompt:     prompt,
 			})
@@ -1085,7 +1275,7 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 		return BotRun{}, err
 	}
 
-	e.launchRun(bot, run, driver, model)
+	e.launchRun(bot, run, driver, chosenAccount, backupAccounts, model)
 	return run, nil
 }
 
@@ -1094,7 +1284,7 @@ func (e *Engine) drainQueuedRun(botID string) {
 		return
 	}
 	ctx := context.Background()
-	bot, ok, err := e.store.GetBot(ctx, botID)
+	bot, ok, err := e.GetBot(ctx, botID)
 	if err != nil || !ok || !bot.Enabled {
 		return
 	}
@@ -1110,7 +1300,7 @@ func (e *Engine) drainQueuedRun(botID string) {
 	e.botActive[botID] = nextRun.ID
 	e.mu.Unlock()
 
-	driver, model, okQuota, resetsAt := e.selectDriverForStart(bot, nextRun.Origin)
+	driver, chosenAccount, backupAccounts, model, okQuota, resetsAt := e.selectDriverForStart(bot, nextRun.Origin)
 	if !okQuota {
 		e.mu.Lock()
 		if e.botActive[botID] == nextRun.ID {
@@ -1126,10 +1316,10 @@ func (e *Engine) drainQueuedRun(botID string) {
 		e.notify()
 		return
 	}
-	e.launchRun(bot, nextRun, driver, model)
+	e.launchRun(bot, nextRun, driver, chosenAccount, backupAccounts, model)
 }
 
-func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
+func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAccounts []string, model string) {
 	// Park-aware execution deadline: active execution is capped at e.maxRunDuration,
 	// while parked user approvals/questions pause the execution timer (up to 24h).
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -1266,7 +1456,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 			return
 		}
 
-		execOnce := func(drv, mdl string) RunResult {
+		execOnce := func(drv, acc, mdl string) RunResult {
 			threadID := "bot-" + run.ID
 			e.registerThreadBot(threadID, bot.ID)
 			defer e.unregisterThreadBot(threadID)
@@ -1274,14 +1464,17 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 			if bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
 				resumeSessID = bot.SessionID
 			}
+			reqBot := bot
+			reqBot.Account = acc
 			return e.runner.ExecuteBotRun(runCtx, RunRequest{
-				Bot:             bot,
+				Bot:             reqBot,
 				RunID:           run.ID,
 				Cwd:             workDir,
 				MemoryPath:      memPath,
 				Prompt:          run.PromptSnapshot,
 				ResumeSessionID: resumeSessID,
 				Driver:          drv,
+				Account:         acc,
 				Model:           mdl,
 				MaxTurns:        bot.MaxTurnsPerRun,
 				OnEvent: func(ev RunEvent) {
@@ -1329,9 +1522,34 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 		}
 
 		usedDriver := driver
-		res := execOnce(driver, model)
+		usedAccount := account
+		res := execOnce(driver, usedAccount, model)
 
-		// Automatic fallback provider failover if primary hit quota during execution.
+		// Rotate through any remaining selected accounts if the primary account hit quota mid-run.
+		if res.QuotaHit && len(backupAccounts) > 0 {
+			for _, nextAcc := range backupAccounts {
+				if run.Origin != OriginPerson {
+					if ok, _ := e.quotaAllowsStart(usedDriver, nextAcc, bot.Schedule); !ok {
+						continue
+					}
+				} else if !e.accountNotHardExhausted(usedDriver, nextAcc) {
+					continue
+				}
+				e.appendRunEvent(RunEvent{
+					RunID: run.ID,
+					BotID: bot.ID,
+					Kind:  "status",
+					Text:  fmt.Sprintf("Quota hit on %s (%s) — rotating to next selected account", usedDriver, usedAccount),
+				})
+				usedAccount = nextAcc
+				res = execOnce(usedDriver, usedAccount, model)
+				if !res.QuotaHit {
+					break
+				}
+			}
+		}
+
+		// Automatic fallback provider failover if all selected accounts hit quota during execution.
 		if res.QuotaHit && bot.FallbackDriver != "" && !strings.EqualFold(driver, bot.FallbackDriver) && e.IsDriverAllowed(bot.FallbackDriver) {
 			e.appendRunEvent(RunEvent{
 				RunID: run.ID,
@@ -1340,7 +1558,8 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 				Text:  fmt.Sprintf("Quota hit on %s — failing over to %s", driver, bot.FallbackDriver),
 			})
 			usedDriver = bot.FallbackDriver
-			res = execOnce(bot.FallbackDriver, bot.FallbackModel)
+			usedAccount = ""
+			res = execOnce(bot.FallbackDriver, "", bot.FallbackModel)
 		}
 
 		// Persist native provider session ID & trigger auto-compaction if token threshold exceeded.
@@ -1374,8 +1593,8 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 				_, _ = e.QueueQuotaResume(context.Background(), QuotaResumeItem{
 					TargetKind: "bot_run",
 					TargetID:   run.ID,
-					Driver:     bot.Driver,
-					Account:    bot.Account,
+					Driver:     usedDriver,
+					Account:    usedAccount,
 					ResumeAt:   res.QuotaResetsAt,
 					Prompt:     "Continue from where you hit the usage limit.",
 				})
@@ -1401,7 +1620,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 					bot.Enabled = false
 				}
 				bot.UpdatedAt = finished
-				_ = e.store.SaveBot(context.Background(), bot)
+				_ = e.saveBotPreservingAccounts(context.Background(), bot)
 			}
 			run.FinishedAt = &finished
 		default:
@@ -1411,7 +1630,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, model string) {
 			if bot.ConsecutiveFails > 0 {
 				bot.ConsecutiveFails = 0
 				bot.UpdatedAt = finished
-				_ = e.store.SaveBot(context.Background(), bot)
+				_ = e.saveBotPreservingAccounts(context.Background(), bot)
 			}
 		}
 
@@ -1484,7 +1703,7 @@ func (e *Engine) ResolveNeedsInput(ctx context.Context, runID string, approve bo
 		e.notify()
 		return run, nil
 	}
-	bot, ok, err := e.store.GetBot(ctx, run.BotID)
+	bot, ok, err := e.GetBot(ctx, run.BotID)
 	if err != nil || !ok {
 		return BotRun{}, fmt.Errorf("bot not found for run %s", runID)
 	}
@@ -1495,7 +1714,8 @@ func (e *Engine) ResolveNeedsInput(ctx context.Context, runID string, approve bo
 	run.NeedsInputMsg = ""
 	run.PromptSnapshot = followUp
 	_ = e.store.SaveRun(ctx, run)
-	e.launchRun(bot, run, bot.Driver, bot.Model)
+	acc, backups, _, _ := e.selectAccountForDriver(bot, bot.Driver, OriginPerson)
+	e.launchRun(bot, run, bot.Driver, acc, backups, bot.Model)
 	return run, nil
 }
 
@@ -1535,13 +1755,22 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 					continue
 				}
 				if run, ok, _ := e.store.GetRun(ctx, item.TargetID); ok {
-					if bot, bok, _ := e.store.GetBot(ctx, run.BotID); bok && bot.Enabled {
+					if bot, bok, _ := e.GetBot(ctx, run.BotID); bok && bot.Enabled {
 						_ = e.store.UpdateQuotaResumeStatus(ctx, item.ID, "resumed")
 						run.ResumeAt = nil
 						if item.Prompt != "" {
 							run.PromptSnapshot = item.Prompt
 						}
-						e.launchRun(bot, run, bot.Driver, bot.Model)
+						drv := item.Driver
+						if drv == "" {
+							drv = bot.Driver
+						}
+						acc := item.Account
+						var backups []string
+						if acc == "" {
+							acc, backups, _, _ = e.selectAccountForDriver(bot, drv, OriginQuotaReset)
+						}
+						e.launchRun(bot, run, drv, acc, backups, bot.Model)
 					}
 				}
 			}
@@ -1559,7 +1788,7 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 		}
 	}
 
-	botsList, err := e.store.ListBots(ctx)
+	botsList, err := e.ListBots(ctx)
 	if err != nil {
 		return
 	}
@@ -1688,7 +1917,7 @@ func (e *Engine) CheckInvariants(ctx context.Context) []string {
 
 // Overview builds the compact snapshot powering Bot Mode's 3-column UI.
 func (e *Engine) Overview(ctx context.Context) (Overview, error) {
-	botsList, err := e.store.ListBots(ctx)
+	botsList, err := e.ListBots(ctx)
 	if err != nil {
 		return Overview{}, err
 	}

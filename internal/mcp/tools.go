@@ -26,6 +26,17 @@ type ThreadSummary struct {
 	IsSubagent bool                  `json:"isSubagent,omitempty"`
 }
 
+type ThreadSearchMatch struct {
+	ThreadID  string   `json:"threadId"`
+	Title     string   `json:"title"`
+	Driver    string   `json:"driver"`
+	Model     string   `json:"model,omitempty"`
+	Cwd       string   `json:"cwd,omitempty"`
+	Status    string   `json:"status"`
+	UpdatedAt int64    `json:"updatedAt,omitempty"`
+	Snippets  []string `json:"snippets,omitempty"`
+}
+
 type DelegateRequest struct {
 	CallerThreadID string
 	Title          string
@@ -70,6 +81,11 @@ type Backend interface {
 	ReadThread(ctx context.Context, threadID string, view string, limit int, maxChars int) (ThreadReadResult, error)
 	SendToThread(ctx context.Context, callerThreadID, targetThreadID, message string) error
 	StopThread(ctx context.Context, callerThreadID, targetThreadID string, interruptOnly bool) error
+}
+
+// SearchBackend is an optional extension of Backend for keyword and content search across threads.
+type SearchBackend interface {
+	SearchThreads(ctx context.Context, query string, cwd string, limit int) ([]ThreadSearchMatch, error)
 }
 
 // ScopedProviderBackend is an optional extension of Backend that resolves provider
@@ -172,7 +188,21 @@ var allTools = []Tool{
 			Type: "object",
 			Properties: map[string]PropertySchema{
 				"limit": {Type: "integer"},
+				"query": {Type: "string", Description: "Optional keyword or phrase to filter threads by title, workspace path, or message content"},
 			},
+		},
+	},
+	{
+		Name:        "search_threads",
+		Description: "Search active and historical threads by keyword or phrase across titles, paths, and messages.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"query": {Type: "string", Description: "Keyword or space-separated terms to search"},
+				"limit": {Type: "integer", Description: "Max results (default 15, max 50)"},
+				"cwd":   {Type: "string", Description: "Optional workspace path filter"},
+			},
+			Required: []string{"query"},
 		},
 	},
 	{
@@ -256,7 +286,8 @@ func IsKnownTool(name string) bool {
 var toolAcceptedKeys = map[string][]string{
 	"orchestrator_capabilities": {},
 	"delegate_task":             {"cwd", "driver", "model", "permissionMode", "task", "title", "useWorktree"},
-	"list_threads":              {"limit"},
+	"list_threads":              {"limit", "query"},
+	"search_threads":            {"cwd", "limit", "query"},
 	"read_thread":               {"limit", "maxChars", "threadId", "view"},
 	"send_to_thread":            {"message", "threadId"},
 	"stop_thread":               {"interruptOnly", "threadId"},
@@ -431,16 +462,46 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 
 	case "list_threads":
 		var args struct {
-			Limit int `json:"limit"`
+			Limit int    `json:"limit"`
+			Query string `json:"query"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
-			_ = json.Unmarshal(rawArgs, &args)
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
 		}
-		limit := args.Limit
-		if limit <= 0 {
-			limit = 15
-		} else if limit > 50 {
-			limit = 50
+		limit := clampThreadLimit(args.Limit)
+		query := strings.TrimSpace(args.Query)
+		if query != "" {
+			if sb, ok := backend.(SearchBackend); ok {
+				matches, err := sb.SearchThreads(ctx, query, "", limit)
+				if err != nil {
+					return toolError(err.Error())
+				}
+				threads := make([]ThreadSummary, 0, len(matches))
+				for _, m := range matches {
+					perm := domain.PermissionDefault
+					if existing, found, gErr := backend.GetThread(ctx, m.ThreadID); gErr == nil && found && existing.Permission != "" {
+						perm = existing.Permission
+					}
+					threads = append(threads, ThreadSummary{
+						ThreadID:   m.ThreadID,
+						Title:      m.Title,
+						Driver:     m.Driver,
+						Model:      m.Model,
+						Cwd:        m.Cwd,
+						Status:     m.Status,
+						Permission: perm,
+					})
+				}
+				return toolSuccess(threads)
+			}
+			all, err := backend.ListThreads(ctx, 50)
+			if err != nil {
+				return toolError(err.Error())
+			}
+			filtered := filterThreadSummaries(all, query, "", limit)
+			return toolSuccess(filtered)
 		}
 		threads, err := backend.ListThreads(ctx, limit)
 		if err != nil {
@@ -450,6 +511,55 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			threads = []ThreadSummary{}
 		}
 		return toolSuccess(threads)
+
+	case "search_threads":
+		var args struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+			Cwd   string `json:"cwd"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		query := strings.TrimSpace(args.Query)
+		if query == "" {
+			return toolError("query is required")
+		}
+		limit := clampThreadLimit(args.Limit)
+		if sb, ok := backend.(SearchBackend); ok {
+			matches, err := sb.SearchThreads(ctx, query, strings.TrimSpace(args.Cwd), limit)
+			if err != nil {
+				return toolError(err.Error())
+			}
+			if matches == nil {
+				matches = []ThreadSearchMatch{}
+			}
+			return toolSuccess(matches)
+		}
+		all, err := backend.ListThreads(ctx, 50)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		filtered := filterThreadSummaries(all, query, strings.TrimSpace(args.Cwd), limit)
+		matches := make([]ThreadSearchMatch, 0, len(filtered))
+		for _, t := range filtered {
+			var snippets []string
+			if strings.TrimSpace(t.Title) != "" {
+				snippets = append(snippets, "[title] "+t.Title)
+			}
+			matches = append(matches, ThreadSearchMatch{
+				ThreadID: t.ThreadID,
+				Title:    t.Title,
+				Driver:   t.Driver,
+				Model:    t.Model,
+				Cwd:      t.Cwd,
+				Status:   t.Status,
+				Snippets: snippets,
+			})
+		}
+		return toolSuccess(matches)
 
 	case "read_thread":
 		var args struct {
@@ -594,4 +704,43 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 		}
 		return toolError(fmt.Sprintf("unknown tool %q", name))
 	}
+}
+
+func clampThreadLimit(limit int) int {
+	if limit <= 0 {
+		return 15
+	}
+	if limit > 50 {
+		return 50
+	}
+	return limit
+}
+
+func filterThreadSummaries(threads []ThreadSummary, query string, cwd string, limit int) []ThreadSummary {
+	terms := strings.Fields(strings.ToLower(query))
+	cwdLower := strings.ToLower(strings.TrimSpace(cwd))
+	out := make([]ThreadSummary, 0, len(threads))
+	for _, t := range threads {
+		if cwdLower != "" && !strings.Contains(strings.ToLower(t.Cwd), cwdLower) {
+			continue
+		}
+		if len(terms) > 0 {
+			haystack := strings.ToLower(t.Title + "\n" + t.Cwd + "\n" + t.Driver + "\n" + t.Model + "\n" + t.ThreadID)
+			matched := true
+			for _, term := range terms {
+				if !strings.Contains(haystack, term) {
+					matched = false
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		out = append(out, t)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
 }

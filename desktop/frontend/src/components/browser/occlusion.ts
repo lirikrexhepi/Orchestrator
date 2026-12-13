@@ -21,10 +21,13 @@ export interface ClipRect {
 export const EMPTY_OCCLUSION: OcclusionResult = { full: false, holes: [] };
 
 const UNDERLAY_SELECTOR = '[data-browser-underlay]';
-const GRID_STEP = 48;
+const OVERLAY_ROLE_SELECTOR =
+  '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[role="tooltip"],[data-overlay],[data-radix-popper-content-wrapper]';
+const OVERLAY_CLASS_RE = /\b(?:fixed|absolute|sticky|z-(?:[1-9]\d*|\[[^\]]+\]))\b/;
 const FULL_COVER_RATIO = 0.6;
 const MAX_SHADOW_PAD = 32;
 const MIN_HOLE = 4;
+const MAX_PORTAL_DESCENDANTS = 32;
 const REPLACED_TAGS = new Set(['IMG', 'CANVAS', 'VIDEO', 'IFRAME', 'INPUT', 'TEXTAREA', 'SELECT', 'OBJECT', 'EMBED']);
 
 function colorAlpha(color: string): number {
@@ -87,14 +90,16 @@ interface Painter {
 
 type PaintCache = Map<Element, Painter | null>;
 
+function isElementVisible(el: Element): boolean {
+  return typeof el.checkVisibility === 'function'
+    ? el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    : true;
+}
+
 function painterFor(el: Element, cache: PaintCache): Painter | null {
   if (cache.has(el)) return cache.get(el) ?? null;
   let result: Painter | null = null;
-  const visible =
-    typeof el.checkVisibility === 'function'
-      ? el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
-      : true;
-  if (visible) {
+  if (isElementVisible(el)) {
     const style = getComputedStyle(el);
     const box = el.getBoundingClientRect();
     const radius = parseFloat(style.borderTopLeftRadius) || 0;
@@ -118,46 +123,89 @@ function painterFor(el: Element, cache: PaintCache): Painter | null {
   return result;
 }
 
-function overlapArea(r: DOMRect, clip: ClipRect): number {
-  const w = Math.min(clip.right, r.right) - Math.max(clip.left, r.left);
-  const h = Math.min(clip.bottom, r.bottom) - Math.max(clip.top, r.top);
-  return w > 0 && h > 0 ? w * h : 0;
-}
-
-function coveringPainter(target: Element, x: number, y: number, clip: ClipRect, cache: PaintCache): Painter | null {
-  let best: Painter | null = null;
-  let bestArea = 0;
-  for (const hit of document.elementsFromPoint(x, y)) {
-    if (hit === target || hit.contains(target)) break;
-    if (target.contains(hit) || hit.closest(UNDERLAY_SELECTOR)) continue;
-    const painter = painterFor(hit, cache);
-    if (!painter) continue;
-    const area = overlapArea(painter.rect, clip);
-    if (area > bestArea) {
-      best = painter;
-      bestArea = area;
+function maybeOverlayElement(el: Element): boolean {
+  if (el.id === 'root' || el.id === 'app') return false;
+  if (el.parentElement === document.body) return true;
+  if (el.matches(OVERLAY_ROLE_SELECTOR)) return true;
+  if (el instanceof HTMLElement) {
+    const pos = el.style.position;
+    if (pos === 'fixed' || pos === 'absolute' || pos === 'sticky' || el.style.zIndex !== '') {
+      return true;
     }
   }
-  return best;
+  return typeof el.className === 'string' && OVERLAY_CLASS_RE.test(el.className);
 }
 
 class OverlayTracker {
   private tracked = new Set<Element>();
   private pending: Element[] = [];
   private observer: MutationObserver | null = null;
+  private listeners = new Set<() => void>();
 
   start() {
     if (this.observer || typeof MutationObserver === 'undefined' || !document.body) return;
-    for (const child of Array.from(document.body.children)) this.pending.push(child);
+    for (const child of Array.from(document.body.children)) {
+      if (maybeOverlayElement(child)) this.pending.push(child);
+    }
+    for (const el of Array.from(document.body.querySelectorAll(OVERLAY_ROLE_SELECTOR))) {
+      this.pending.push(el);
+    }
+
     this.observer = new MutationObserver((records) => {
+      let changed = false;
       for (const record of records) {
         for (const node of Array.from(record.addedNodes)) {
-          if (node instanceof Element) this.pending.push(node);
+          if (!(node instanceof Element)) continue;
+          if (maybeOverlayElement(node)) {
+            this.pending.push(node);
+            changed = true;
+          } else if (node.childElementCount > 0) {
+            const matches = node.querySelectorAll(OVERLAY_ROLE_SELECTOR);
+            if (matches.length > 0) {
+              for (let i = 0; i < matches.length && i < 16; i++) {
+                this.pending.push(matches[i]);
+              }
+              changed = true;
+            }
+          }
+        }
+        if (record.removedNodes.length > 0) {
+          for (const node of Array.from(record.removedNodes)) {
+            if (!(node instanceof Element)) continue;
+            if (
+              this.tracked.delete(node) ||
+              record.target === document.body ||
+              maybeOverlayElement(node)
+            ) {
+              changed = true;
+            }
+          }
         }
       }
-      if (this.pending.length > 800) this.pending.splice(0, this.pending.length - 800);
+      if (!changed && this.tracked.size > 0) {
+        for (const el of this.tracked) {
+          if (!el.isConnected) {
+            this.tracked.delete(el);
+            changed = true;
+          }
+        }
+      }
+      if (this.pending.length > 400) {
+        this.pending.splice(0, this.pending.length - 400);
+      }
+      if (changed) {
+        for (const fn of this.listeners) fn();
+      }
     });
     this.observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  subscribe(cb: () => void): () => void {
+    this.start();
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
   }
 
   candidates(): Element[] {
@@ -167,9 +215,6 @@ class OverlayTracker {
       for (const node of batch) {
         if (!node.isConnected) continue;
         this.consider(node);
-        const inner = node.querySelectorAll('*');
-        const limit = Math.min(inner.length, 120);
-        for (let i = 0; i < limit; i++) this.consider(inner[i]);
       }
     }
     const out: Element[] = [];
@@ -181,8 +226,19 @@ class OverlayTracker {
   }
 
   private consider(el: Element) {
-    const position = getComputedStyle(el).position;
-    if (position === 'fixed' || position === 'absolute' || position === 'sticky') this.tracked.add(el);
+    if (el.closest(UNDERLAY_SELECTOR) || !maybeOverlayElement(el)) return;
+    const style = getComputedStyle(el);
+    const position = style.position;
+    const zIndex = style.zIndex !== 'auto' ? parseInt(style.zIndex, 10) : 0;
+    if (
+      position === 'fixed' ||
+      position === 'absolute' ||
+      position === 'sticky' ||
+      (Number.isFinite(zIndex) && zIndex > 0) ||
+      el.matches(OVERLAY_ROLE_SELECTOR)
+    ) {
+      this.tracked.add(el);
+    }
   }
 }
 
@@ -196,55 +252,97 @@ function overlayTracker(): OverlayTracker {
   return tracker;
 }
 
-function samplePoints(clip: ClipRect): Array<[number, number]> {
-  const w = clip.right - clip.left;
-  const h = clip.bottom - clip.top;
-  const cols = Math.max(2, Math.round(w / GRID_STEP));
-  const rows = Math.max(2, Math.round(h / GRID_STEP));
-  const points: Array<[number, number]> = [];
-  for (let row = 0; row <= rows; row++) {
-    for (let col = 0; col <= cols; col++) {
-      points.push([
-        Math.min(clip.right - 1, Math.max(clip.left + 1, clip.left + (w * col) / cols)),
-        Math.min(clip.bottom - 1, Math.max(clip.top + 1, clip.top + (h * row) / rows)),
-      ]);
-    }
-  }
-  return points;
+export function subscribeOverlayMutations(cb: () => void): () => void {
+  return overlayTracker().subscribe(cb);
 }
 
-function candidatePoints(target: Element, clip: ClipRect): Array<[number, number]> {
-  const points: Array<[number, number]> = [];
-  for (const el of overlayTracker().candidates()) {
-    if (el === target || el.contains(target) || target.contains(el)) continue;
-    const r = el.getBoundingClientRect();
-    const left = Math.max(clip.left, r.left);
-    const top = Math.max(clip.top, r.top);
-    const right = Math.min(clip.right, r.right);
-    const bottom = Math.min(clip.bottom, r.bottom);
-    if (right - left < 2 || bottom - top < 2) continue;
-    for (const [fx, fy] of [
-      [0.5, 0.5],
-      [0.2, 0.2],
-      [0.8, 0.2],
-      [0.2, 0.8],
-      [0.8, 0.8],
-    ]) {
-      points.push([left + (right - left) * fx, top + (bottom - top) * fy]);
+const PROBE_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0.5, 0.5],
+  [0.25, 0.25],
+  [0.75, 0.75],
+];
+
+function overlapClip(r: DOMRect, clip: ClipRect): ClipRect | null {
+  const left = Math.max(clip.left, r.left);
+  const top = Math.max(clip.top, r.top);
+  const right = Math.min(clip.right, r.right);
+  const bottom = Math.min(clip.bottom, r.bottom);
+  if (right - left < MIN_HOLE || bottom - top < MIN_HOLE) return null;
+  return { left, top, right, bottom };
+}
+
+function isCandidateAboveTarget(target: Element, candidate: Element, overlap: ClipRect): boolean {
+  const w = overlap.right - overlap.left;
+  const h = overlap.bottom - overlap.top;
+  for (const [fx, fy] of PROBE_OFFSETS) {
+    const x = Math.min(overlap.right - 1, Math.max(overlap.left + 1, overlap.left + w * fx));
+    const y = Math.min(overlap.bottom - 1, Math.max(overlap.top + 1, overlap.top + h * fy));
+    for (const hit of document.elementsFromPoint(x, y)) {
+      if (hit === target || hit.contains(target)) break;
+      if (hit === candidate || candidate.contains(hit)) return true;
     }
   }
-  return points;
+  return false;
+}
+
+function collectCandidatePainters(
+  target: Element,
+  root: Element,
+  clip: ClipRect,
+  cache: PaintCache,
+  painters: Set<Painter>,
+) {
+  if (root === target || root.contains(target) || target.contains(root)) return;
+  if (root.closest(UNDERLAY_SELECTOR)) return;
+  if (!isElementVisible(root)) return;
+
+  const rootPainter = painterFor(root, cache);
+  if (rootPainter) {
+    const overlap = overlapClip(rootPainter.rect, clip);
+    if (overlap && isCandidateAboveTarget(target, root, overlap)) {
+      painters.add(rootPainter);
+    }
+    return;
+  }
+
+  // Transparent floating wrapper/portal (e.g. inset:0 portal root): inspect bounded children.
+  const queue: Element[] = Array.from(root.children);
+  let visited = 0;
+  while (queue.length > 0 && visited < MAX_PORTAL_DESCENDANTS) {
+    const el = queue.shift()!;
+    visited++;
+    if (el === target || el.contains(target) || target.contains(el)) continue;
+    if (el.hasAttribute('data-browser-underlay')) continue;
+    if (!isElementVisible(el)) continue;
+
+    const p = painterFor(el, cache);
+    if (p) {
+      const overlap = overlapClip(p.rect, clip);
+      if (overlap && isCandidateAboveTarget(target, el, overlap)) {
+        painters.add(p);
+      }
+      continue;
+    }
+
+    for (const child of Array.from(el.children)) {
+      if (queue.length + visited >= MAX_PORTAL_DESCENDANTS) break;
+      queue.push(child);
+    }
+  }
 }
 
 export function scanOcclusion(target: HTMLElement, clip: ClipRect): OcclusionResult {
   const w = clip.right - clip.left;
   const h = clip.bottom - clip.top;
   if (w < 8 || h < 8) return EMPTY_OCCLUSION;
+
+  const candidates = overlayTracker().candidates();
+  if (candidates.length === 0) return EMPTY_OCCLUSION;
+
   const cache: PaintCache = new Map();
   const painters = new Set<Painter>();
-  for (const [x, y] of [...samplePoints(clip), ...candidatePoints(target, clip)]) {
-    const painter = coveringPainter(target, x, y, clip, cache);
-    if (painter) painters.add(painter);
+  for (const candidate of candidates) {
+    collectCandidatePainters(target, candidate, clip, cache, painters);
   }
   if (painters.size === 0) return EMPTY_OCCLUSION;
 

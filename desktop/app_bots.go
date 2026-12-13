@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"composer/internal/bots"
@@ -164,13 +166,17 @@ func (a *App) botQuotaSnapshot(driver, account string) bots.QuotaSnapshot {
 	if a.usage == nil {
 		return bots.QuotaSnapshot{Known: false}
 	}
+	reqAcc := strings.TrimSpace(account)
 	report := a.usage.Report()
 	for _, p := range report.Drivers {
 		if !strings.EqualFold(string(p.Driver), driver) {
 			continue
 		}
-		if account != "" && p.Account != "" && !strings.EqualFold(p.Account, account) {
-			continue
+		if reqAcc != "" {
+			pAcc := domain.NormalizeAccount(p.Account)
+			if !strings.EqualFold(pAcc, domain.NormalizeAccount(reqAcc)) {
+				continue
+			}
 		}
 		for _, lim := range p.Limits {
 			if lim.UsedPercent == nil {
@@ -230,9 +236,14 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 		}
 	}
 
+	account := strings.TrimSpace(req.Account)
+	if account == "" {
+		account = bots.ResolveSingleAccount(req.Bot.Account)
+	}
+
 	startInput := domain.SessionStartInput{
 		ThreadID:   threadID,
-		Account:    req.Bot.Account,
+		Account:    account,
 		Model:      model,
 		Cwd:        req.Cwd,
 		Permission: perm,
@@ -462,7 +473,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 					req.OnClearInput(reqID)
 				}
 			case domain.EventRateLimit:
-				live := r.app.botQuotaSnapshot(string(driver), req.Bot.Account)
+				live := r.app.botQuotaSnapshot(string(driver), account)
 				resetsAt, _ := bots.ParseQuotaResetTime(time.Now(), "rate limit", live.ResetsAt)
 				return bots.RunResult{
 					ThreadID:      threadID,
@@ -483,7 +494,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 					TokensUsed: tokens,
 				}
 			case domain.EventTurnFailed:
-				live := r.app.botQuotaSnapshot(string(driver), req.Bot.Account)
+				live := r.app.botQuotaSnapshot(string(driver), account)
 				if resetsAt, isQuota := bots.ParseQuotaResetTime(time.Now(), ev.Error, live.ResetsAt); isQuota {
 					return bots.RunResult{
 						ThreadID:      threadID,
@@ -861,4 +872,264 @@ func (a *App) GetBotsMCPEndpoint() botsmcp.EndpointInfo {
 		return botsmcp.EndpointInfo{}
 	}
 	return a.botsMCP.Endpoint()
+}
+
+// --- Conversational Bot Setup Chat ---
+
+const botSetupEventChannel = "bots:setup_event"
+
+type BotSetupTurnResult struct {
+	SetupID string `json:"setupId"`
+	Reply   string `json:"reply"`
+}
+
+type botSetupSessionState struct {
+	driver  domain.DriverKind
+	model   string
+	account string
+	history []string
+}
+
+var (
+	botSetupMu       sync.Mutex
+	botSetupSessions = make(map[string]*botSetupSessionState)
+)
+
+func (a *App) BotSetupChatTurn(setupID, driver, model, account, cwd, userMessage string) (BotSetupTurnResult, error) {
+	if a == nil || a.manager == nil {
+		return BotSetupTurnResult{}, fmt.Errorf("session manager unavailable")
+	}
+	msg := strings.TrimSpace(userMessage)
+	if msg == "" {
+		return BotSetupTurnResult{}, fmt.Errorf("message is required")
+	}
+	setupID = strings.TrimSpace(setupID)
+	if setupID == "" {
+		setupID = fmt.Sprintf("setup-%d", time.Now().UnixMilli())
+	}
+	threadID := "bot-setup-" + setupID
+
+	drv := domain.DriverKind(strings.ToLower(strings.TrimSpace(driver)))
+	if drv == "" && a.registry != nil {
+		for _, snap := range a.registry.Snapshots() {
+			if snap.Availability == domain.AvailabilityReady {
+				drv = snap.Driver
+				break
+			}
+		}
+	}
+	if drv == "" {
+		drv = domain.DriverAntigravity
+	}
+	acc := bots.ResolveSingleAccount(account)
+
+	workDir := strings.TrimSpace(cwd)
+	if workDir == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			workDir = home
+		} else if wd, err := os.Getwd(); err == nil {
+			workDir = wd
+		}
+	}
+
+	botSetupMu.Lock()
+	state, exists := botSetupSessions[setupID]
+	if !exists {
+		state = &botSetupSessionState{}
+		botSetupSessions[setupID] = state
+	}
+	needStart := !a.manager.HasSession(threadID) ||
+		state.driver != drv ||
+		state.model != strings.TrimSpace(model) ||
+		state.account != acc
+	priorHistory := append([]string(nil), state.history...)
+	botSetupMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	turnText := msg
+	if needStart {
+		if a.manager.HasSession(threadID) {
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = a.manager.Stop(stopCtx, threadID)
+			stopCancel()
+		}
+		_, err := a.manager.Start(ctx, drv, domain.SessionStartInput{
+			ThreadID:   threadID,
+			Account:    acc,
+			Model:      strings.TrimSpace(model),
+			Cwd:        workDir,
+			Permission: domain.PermissionPlan,
+		})
+		if err != nil {
+			return BotSetupTurnResult{}, err
+		}
+		botSetupMu.Lock()
+		state.driver = drv
+		state.model = strings.TrimSpace(model)
+		state.account = acc
+		botSetupMu.Unlock()
+
+		turnText = a.buildBotSetupPrompt(workDir, priorHistory, msg)
+	}
+
+	events, unsub := a.manager.Bus().Subscribe()
+	defer unsub()
+
+	turnID := fmt.Sprintf("setup-turn-%d", time.Now().UnixMilli())
+	if err := a.manager.Send(ctx, domain.SendTurnInput{
+		ThreadID: threadID,
+		TurnID:   turnID,
+		Text:     turnText,
+	}); err != nil {
+		return BotSetupTurnResult{}, err
+	}
+
+	var itemOrder []string
+	itemTexts := make(map[string]string)
+	fullReply := func() string {
+		var out strings.Builder
+		for _, id := range itemOrder {
+			out.WriteString(itemTexts[id])
+		}
+		return strings.TrimSpace(out.String())
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			errMsg := ctx.Err().Error()
+			a.emit(botSetupEventChannel, map[string]any{"setupId": setupID, "kind": "error", "text": errMsg})
+			return BotSetupTurnResult{SetupID: setupID, Reply: fullReply()}, ctx.Err()
+		case ev, ok := <-events:
+			if !ok {
+				return BotSetupTurnResult{SetupID: setupID, Reply: fullReply()}, nil
+			}
+			if ev.ThreadID != threadID {
+				continue
+			}
+			switch ev.Kind {
+			case domain.EventAgentMessage:
+				if ev.Text != "" {
+					itemID := ev.ItemID
+					if itemID == "" {
+						itemID = turnID + "-msg"
+					}
+					if _, exists := itemTexts[itemID]; !exists {
+						itemOrder = append(itemOrder, itemID)
+					}
+					if ev.Delta {
+						itemTexts[itemID] += ev.Text
+					} else {
+						itemTexts[itemID] = ev.Text
+					}
+					a.emit(botSetupEventChannel, map[string]any{
+						"setupId": setupID,
+						"kind":    "delta",
+						"text":    fullReply(),
+					})
+				}
+			case domain.EventTurnCompleted:
+				finalText := fullReply()
+				botSetupMu.Lock()
+				state.history = append(state.history, "User: "+msg, "Assistant: "+finalText)
+				botSetupMu.Unlock()
+				a.emit(botSetupEventChannel, map[string]any{
+					"setupId": setupID,
+					"kind":    "done",
+					"text":    finalText,
+				})
+				return BotSetupTurnResult{SetupID: setupID, Reply: finalText}, nil
+			case domain.EventTurnFailed:
+				errText := strings.TrimSpace(ev.Error)
+				if errText == "" {
+					errText = "Setup turn failed"
+				}
+				a.emit(botSetupEventChannel, map[string]any{
+					"setupId": setupID,
+					"kind":    "error",
+					"text":    errText,
+				})
+				return BotSetupTurnResult{}, fmt.Errorf("%s", errText)
+			}
+		}
+	}
+}
+
+func (a *App) StopBotSetupChat(setupID string) error {
+	setupID = strings.TrimSpace(setupID)
+	if setupID == "" {
+		return nil
+	}
+	botSetupMu.Lock()
+	delete(botSetupSessions, setupID)
+	botSetupMu.Unlock()
+
+	if a != nil && a.manager != nil {
+		threadID := "bot-setup-" + setupID
+		if a.manager.HasSession(threadID) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			return a.manager.Stop(ctx, threadID)
+		}
+	}
+	return nil
+}
+
+func (a *App) buildBotSetupPrompt(defaultCwd string, priorHistory []string, userMsg string) string {
+	var provLines []string
+	if a.registry != nil {
+		for _, s := range a.registry.Snapshots() {
+			if s.Availability != domain.AvailabilityReady {
+				continue
+			}
+			var modelIDs []string
+			for _, m := range s.Models {
+				if m.ID != "" {
+					modelIDs = append(modelIDs, m.ID)
+				}
+				if len(modelIDs) >= 8 {
+					break
+				}
+			}
+			var accInfo []string
+			for _, acc := range s.Accounts {
+				accInfo = append(accInfo, fmt.Sprintf("%s (%s)", acc.ID, acc.Name))
+			}
+			line := fmt.Sprintf("- %s: models=[%s]", s.Driver, strings.Join(modelIDs, ", "))
+			if len(accInfo) > 0 {
+				line += fmt.Sprintf(" accounts=[%s]", strings.Join(accInfo, ", "))
+			}
+			provLines = append(provLines, line)
+		}
+	}
+	var secretNames []string
+	if a.bots != nil && a.bots.Vault() != nil {
+		secretNames = a.bots.Vault().ListNames()
+	}
+
+	var sb strings.Builder
+	sb.WriteString("You are the Orchestrator Bot Setup Assistant. Help the user create and configure an autonomous Bot through a natural conversation.\n")
+	sb.WriteString("Rules:\n")
+	sb.WriteString("1. Ask ONLY ONE concise question at a time (1-3 sentences max). Do not list multiple questions in one message.\n")
+	sb.WriteString("2. Gather what you need across brief turns: (a) what the bot should do & its name, (b) workspace/repo folder, isolation kind (`repo` for git worktree, `workspace` for dedicated folder, or `general`), and trigger/schedule (`smart_idle`, `interval`, `cron`, `falacy_board`, `file_watch`, `shell_check`, or manual), (c) provider, model, account(s) if multiple exist, and approvalMode (`review` vs `auto`).\n")
+	sb.WriteString("3. If the user already specified details in their message, skip redundant questions.\n")
+	sb.WriteString("4. Do NOT run shell commands or edit files. You are only designing the bot config.\n")
+	sb.WriteString("5. As soon as you have enough information (usually 2-4 turns), output a brief summary and a single fenced ```json block with the final bot config:\n")
+	sb.WriteString("```json\n{\n  \"name\": \"...\",\n  \"description\": \"...\",\n  \"systemPrompt\": \"...\",\n  \"kind\": \"repo\",\n  \"cwd\": \"...\",\n  \"driver\": \"antigravity\",\n  \"model\": \"\",\n  \"accountIds\": [],\n  \"approvalMode\": \"review\",\n  \"allowBrowser\": false,\n  \"schedule\": { \"smartIdle\": true, \"onBoot\": false, \"onQuotaReset\": true, \"intervalMinutes\": 0, \"yieldToInteractive\": true },\n  \"trigger\": { \"kind\": \"smart_idle\", \"label\": \"...\", \"config\": {} }\n}\n```\n")
+	sb.WriteString("(Omit `trigger` if manual-only; for `cron` put `{\"cron\":\"0 9 * * *\"}` in `trigger.config`; for `interval` put `{\"intervalMinutes\":30}`; for `falacy_board` put `{\"boardName\":\"falacy\",\"intervalMinutes\":15,\"secretKey\":\"FALACY_API_KEY\"}`.)\n\n")
+	sb.WriteString("Environment context:\n")
+	sb.WriteString("- Default workspace path: " + defaultCwd + "\n")
+	if len(provLines) > 0 {
+		sb.WriteString("- Ready CLI providers:\n" + strings.Join(provLines, "\n") + "\n")
+	}
+	if len(secretNames) > 0 {
+		sb.WriteString("- Vault secret names: " + strings.Join(secretNames, ", ") + "\n")
+	}
+	if len(priorHistory) > 0 {
+		sb.WriteString("\nConversation so far:\n" + strings.Join(priorHistory, "\n") + "\n")
+	}
+	sb.WriteString("\nUser: " + userMsg)
+	return sb.String()
 }

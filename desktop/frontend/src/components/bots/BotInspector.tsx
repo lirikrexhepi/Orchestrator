@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Folder, KeyRound, Plus, Trash2, X } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
+import { CleanDropdown } from '../common/CleanDropdown';
 import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
 import {
   BotMemoryEntryModel,
@@ -145,6 +146,84 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     () => providers.find((p) => p.driver === draft.fallbackDriver),
     [providers, draft.fallbackDriver],
   );
+
+  const providerOptions = useMemo(() => {
+    const list =
+      enabledProviders.length > 0
+        ? enabledProviders
+        : providers.length > 0
+          ? providers
+          : [
+              { driver: 'antigravity', label: 'Antigravity', models: [] },
+              { driver: 'claude', label: 'Claude', models: [] },
+              { driver: 'opencode', label: 'OpenCode', models: [] },
+              { driver: 'codex', label: 'Codex', models: [] },
+            ];
+    return list.map((p) => ({ value: p.driver, label: p.label }));
+  }, [enabledProviders, providers]);
+
+  const modelOptions = useMemo(
+    () => [
+      { value: '', label: 'Default' },
+      ...(activeProvider?.models || []).map((m) => ({ value: m.id, label: m.label || m.id })),
+    ],
+    [activeProvider],
+  );
+
+  const fallbackDriverOptions = useMemo(
+    () => [
+      { value: '', label: 'Wait for reset' },
+      ...providers
+        .filter((p) => p.driver !== draft.driver)
+        .map((p) => ({ value: p.driver, label: p.label })),
+    ],
+    [providers, draft.driver],
+  );
+
+  const fallbackModelOptions = useMemo(
+    () => [
+      { value: '', label: 'Default' },
+      ...(fallbackProvider?.models || []).map((m) => ({ value: m.id, label: m.label || m.id })),
+    ],
+    [fallbackProvider],
+  );
+
+  const activeAccounts = activeProvider?.accounts || [];
+  const selectedAccountIds = useMemo(() => {
+    if (Array.isArray(draft.accountIds) && draft.accountIds.length > 0) {
+      return draft.accountIds;
+    }
+    return draft.account ? [draft.account] : [];
+  }, [draft.accountIds, draft.account]);
+
+  const toggleAccountId = (accId: string) => {
+    onDraftChange((d) => {
+      const current =
+        Array.isArray(d.accountIds) && d.accountIds.length > 0
+          ? d.accountIds
+          : d.account
+            ? [d.account]
+            : [];
+      const next = current.includes(accId)
+        ? current.filter((id) => id !== accId)
+        : [...current, accId];
+      return {
+        ...d,
+        accountIds: next,
+        account: next[0] || '',
+      };
+    });
+  };
+
+  const toggleAllAccounts = () => {
+    const allIds = activeAccounts.map((a) => a.id);
+    const allSelected = allIds.length > 0 && allIds.every((id) => selectedAccountIds.includes(id));
+    onDraftChange((d) => ({
+      ...d,
+      accountIds: allSelected ? [] : allIds,
+      account: allSelected ? '' : allIds[0] || '',
+    }));
+  };
 
   const liveQuota = useMemo(() => {
     const match = usageDrivers.find(
@@ -597,61 +676,82 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Provider</label>
-                <select
+                <CleanDropdown
                   value={draft.driver}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, driver: e.target.value, model: '' }))}
-                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
-                >
-                  {(enabledProviders.length > 0
-                    ? enabledProviders
-                    : providers.length > 0
-                      ? providers
-                      : [
-                          { driver: 'antigravity', label: 'Antigravity', models: [] },
-                          { driver: 'claude', label: 'Claude', models: [] },
-                          { driver: 'opencode', label: 'OpenCode', models: [] },
-                          { driver: 'codex', label: 'Codex', models: [] },
-                        ]
-                  ).map((p) => (
-                    <option key={p.driver} value={p.driver} className="bg-[#121215]">
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
+                  options={providerOptions}
+                  onChange={(v) =>
+                    onDraftChange((d) => ({
+                      ...d,
+                      driver: v,
+                      model: '',
+                      account: '',
+                      accountIds: [],
+                    }))
+                  }
+                  className="w-full"
+                />
               </div>
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Model</label>
-                <select
+                <CleanDropdown
                   value={draft.model}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, model: e.target.value }))}
-                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
-                >
-                  <option value="" className="bg-[#121215]">Default</option>
-                  {(activeProvider?.models || []).map((m) => (
-                    <option key={m.id} value={m.id} className="bg-[#121215]">
-                      {m.label || m.id}
-                    </option>
-                  ))}
-                </select>
+                  options={modelOptions}
+                  onChange={(v) => onDraftChange((d) => ({ ...d, model: v }))}
+                  className="w-full"
+                />
               </div>
             </div>
 
-            {/* Multi-account selector when provider has >1 configured account */}
-            {activeProvider && activeProvider.accounts && activeProvider.accounts.length > 1 && (
-              <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Account</label>
-                <select
-                  value={draft.account}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, account: e.target.value }))}
-                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
-                >
-                  <option value="" className="bg-[#121215]">Default account</option>
-                  {activeProvider.accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id} className="bg-[#121215]">
-                      {acc.name}
-                    </option>
-                  ))}
-                </select>
+            {/* Single / Multi-account selector when provider has multiple accounts (or Antigravity accounts) */}
+            {(activeAccounts.length > 1 || (draft.driver === 'antigravity' && activeAccounts.length > 0)) && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className={`text-[11px] ${muted}`}>
+                    Accounts
+                    {selectedAccountIds.length > 1
+                      ? ` · rotating ${selectedAccountIds.length}`
+                      : selectedAccountIds.length === 0
+                        ? ' · default'
+                        : ''}
+                  </span>
+                  {activeAccounts.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={toggleAllAccounts}
+                      className={`text-[11px] cursor-pointer transition-colors ${
+                        activeAccounts.every((a) => selectedAccountIds.includes(a.id))
+                          ? isLight
+                            ? 'text-black font-medium'
+                            : 'text-white font-medium'
+                          : isLight
+                            ? 'text-black/45 hover:text-black/75'
+                            : 'text-white/40 hover:text-white/75'
+                      }`}
+                    >
+                      All accounts
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-0.5">
+                  {activeAccounts.map((acc) => {
+                    const checked = selectedAccountIds.includes(acc.id);
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => toggleAccountId(acc.id)}
+                        className="w-full flex items-center justify-between py-1 text-left cursor-pointer"
+                      >
+                        <span className={`truncate ${checked ? `${fg} font-medium` : muted}`}>
+                          {acc.name || acc.id}
+                        </span>
+                        <span className={`text-[11px] shrink-0 ml-2 ${checked ? fg : muted}`}>
+                          {checked ? 'Selected' : 'Off'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -659,51 +759,40 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Quota fallback</label>
-                <select
+                <CleanDropdown
                   value={draft.fallbackDriver}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, fallbackDriver: e.target.value, fallbackModel: '' }))}
-                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
-                >
-                  <option value="" className="bg-[#121215]">Wait for reset</option>
-                  {providers
-                    .filter((p) => p.driver !== draft.driver)
-                    .map((p) => (
-                      <option key={p.driver} value={p.driver} className="bg-[#121215]">
-                        {p.label}
-                      </option>
-                    ))}
-                </select>
+                  options={fallbackDriverOptions}
+                  onChange={(v) =>
+                    onDraftChange((d) => ({ ...d, fallbackDriver: v, fallbackModel: '' }))
+                  }
+                  className="w-full"
+                />
               </div>
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Approval</label>
-                <select
+                <CleanDropdown
                   value={draft.approvalMode}
-                  onChange={(e) =>
-                    onDraftChange((d) => ({ ...d, approvalMode: e.target.value as 'review' | 'auto' }))
+                  options={[
+                    { value: 'review', label: 'Review first' },
+                    { value: 'auto', label: 'Autonomous' },
+                  ]}
+                  onChange={(v) =>
+                    onDraftChange((d) => ({ ...d, approvalMode: v as 'review' | 'auto' }))
                   }
-                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
-                >
-                  <option value="review" className="bg-[#121215]">Review first</option>
-                  <option value="auto" className="bg-[#121215]">Autonomous</option>
-                </select>
+                  className="w-full"
+                />
               </div>
             </div>
 
             {fallbackProvider && fallbackProvider.models.length > 0 && (
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Fallback model</label>
-                <select
+                <CleanDropdown
                   value={draft.fallbackModel}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, fallbackModel: e.target.value }))}
-                  className={`w-full h-[30px] px-2 rounded-[8px] outline-none ${inputBg}`}
-                >
-                  <option value="" className="bg-[#121215]">Default</option>
-                  {fallbackProvider.models.map((m) => (
-                    <option key={m.id} value={m.id} className="bg-[#121215]">
-                      {m.label || m.id}
-                    </option>
-                  ))}
-                </select>
+                  options={fallbackModelOptions}
+                  onChange={(v) => onDraftChange((d) => ({ ...d, fallbackModel: v }))}
+                  className="w-full"
+                />
               </div>
             )}
 
@@ -772,19 +861,20 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
                 {addingRoutine && (
                   <div className={`p-3 rounded-[10px] space-y-2 ${isLight ? 'bg-black/[0.04]' : 'bg-white/[0.04]'}`}>
-                    <select
+                    <CleanDropdown
                       value={routineKind}
-                      onChange={(e) => setRoutineKind(e.target.value as BotTriggerModel['kind'])}
-                      className={`w-full h-[28px] px-2 rounded-[7px] outline-none ${inputBg}`}
-                    >
-                      <option value="falacy_board" className="bg-[#121215]">Falacy board poller (0 tokens)</option>
-                      <option value="cron" className="bg-[#121215]">Cron schedule</option>
-                      <option value="file_watch" className="bg-[#121215]">Folder watch (0 tokens)</option>
-                      <option value="shell_check" className="bg-[#121215]">Shell check (0 tokens)</option>
-                      <option value="interval" className="bg-[#121215]">Repeating interval</option>
-                      <option value="smart_idle" className="bg-[#121215]">Smart idle window</option>
-                      <option value="on_boot" className="bg-[#121215]">On PC startup</option>
-                    </select>
+                      options={[
+                        { value: 'falacy_board', label: 'Falacy board poller (0 tokens)' },
+                        { value: 'cron', label: 'Cron schedule' },
+                        { value: 'file_watch', label: 'Folder watch (0 tokens)' },
+                        { value: 'shell_check', label: 'Shell check (0 tokens)' },
+                        { value: 'interval', label: 'Repeating interval' },
+                        { value: 'smart_idle', label: 'Smart idle window' },
+                        { value: 'on_boot', label: 'On PC startup' },
+                      ]}
+                      onChange={(v) => setRoutineKind(v as BotTriggerModel['kind'])}
+                      className="w-full"
+                    />
 
                     <input
                       type="text"
@@ -984,17 +1074,18 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           <div className="space-y-3.5 text-[12px]">
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Isolation mode</label>
-              <select
+              <CleanDropdown
                 value={draft.kind}
-                onChange={(e) =>
-                  onDraftChange((d) => ({ ...d, kind: e.target.value as 'repo' | 'workspace' | 'general' }))
+                options={[
+                  { value: 'repo', label: 'Repo (isolated git worktree)' },
+                  { value: 'workspace', label: 'Workspace (dedicated folder)' },
+                  { value: 'general', label: 'General' },
+                ]}
+                onChange={(v) =>
+                  onDraftChange((d) => ({ ...d, kind: v as 'repo' | 'workspace' | 'general' }))
                 }
-                className={`w-full h-[30px] px-2.5 rounded-[8px] outline-none ${inputBg}`}
-              >
-                <option value="repo" className="bg-[#121215]">Repo (isolated git worktree)</option>
-                <option value="workspace" className="bg-[#121215]">Workspace (dedicated folder)</option>
-                <option value="general" className="bg-[#121215]">General</option>
-              </select>
+                className="w-full"
+              />
             </div>
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Target folder</label>

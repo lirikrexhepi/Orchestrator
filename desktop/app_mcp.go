@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"composer/internal/domain"
+	"composer/internal/history"
 	"composer/internal/mcp"
 	"composer/internal/session"
 )
@@ -91,6 +92,50 @@ func (b *appMCPBackend) resolveAccountForScope(callerThreadID string, driver dom
 	return domain.DefaultAccountID
 }
 
+func (b *appMCPBackend) resolveTaskSummary(t domain.Task) (mcp.ThreadSummary, int64) {
+	status := string(t.State)
+	if b.app != nil && b.app.manager != nil {
+		if b.app.manager.TurnInProgress(t.ThreadID) {
+			status = "running"
+		} else if b.app.manager.HasSession(t.ThreadID) {
+			status = "idle"
+		}
+	}
+	perm := t.Permission
+	if perm == "" {
+		perm = domain.PermissionDefault
+	}
+	driver := string(t.Driver)
+	model := t.Model
+	cwd := t.Cwd
+	if b.app != nil && b.app.manager != nil {
+		if live, ok := b.app.manager.ThreadSession(t.ThreadID); ok {
+			if live.Driver != "" {
+				driver = string(live.Driver)
+			}
+			if live.Model != "" {
+				model = live.Model
+			}
+			if live.Cwd != "" {
+				cwd = live.Cwd
+			}
+		}
+	}
+	updatedAt := t.UpdatedAt
+	if updatedAt == 0 {
+		updatedAt = t.CreatedAt
+	}
+	return mcp.ThreadSummary{
+		ThreadID:   t.ThreadID,
+		Title:      t.Title,
+		Driver:     driver,
+		Model:      model,
+		Cwd:        cwd,
+		Status:     status,
+		Permission: perm,
+	}, updatedAt
+}
+
 func (b *appMCPBackend) ListThreads(ctx context.Context, limit int) ([]mcp.ThreadSummary, error) {
 	if b.app == nil || b.app.workspaces == nil {
 		return []mcp.ThreadSummary{}, nil
@@ -112,43 +157,104 @@ func (b *appMCPBackend) ListThreads(ctx context.Context, limit int) ([]mcp.Threa
 	}
 	out := make([]mcp.ThreadSummary, 0, len(tasks))
 	for _, t := range tasks {
-		status := string(t.State)
-		if b.app.manager != nil {
-			if b.app.manager.TurnInProgress(t.ThreadID) {
-				status = "running"
-			} else if b.app.manager.HasSession(t.ThreadID) {
-				status = "idle"
+		summary, _ := b.resolveTaskSummary(t)
+		out = append(out, summary)
+	}
+	return out, nil
+}
+
+func (b *appMCPBackend) SearchThreads(ctx context.Context, query string, cwd string, limit int) ([]mcp.ThreadSearchMatch, error) {
+	if b.app == nil {
+		return []mcp.ThreadSearchMatch{}, nil
+	}
+	q, ok := history.NewSearchQuery(query)
+	if !ok {
+		return []mcp.ThreadSearchMatch{}, nil
+	}
+	if limit <= 0 {
+		limit = 15
+	}
+	cwdLower := strings.ToLower(strings.TrimSpace(cwd))
+	merged := make(map[string]mcp.ThreadSearchMatch)
+
+	if b.app.historyStore != nil {
+		if hits, err := b.app.historyStore.Search(query, cwd, limit*2); err == nil {
+			for _, h := range hits {
+				merged[h.ThreadID] = mcp.ThreadSearchMatch{
+					ThreadID:  h.ThreadID,
+					Title:     h.Title,
+					Driver:    string(h.Driver),
+					Model:     h.Model,
+					Cwd:       h.Cwd,
+					Status:    string(h.State),
+					UpdatedAt: h.UpdatedAt,
+					Snippets:  h.Snippets,
+				}
 			}
 		}
-		perm := t.Permission
-		if perm == "" {
-			perm = domain.PermissionDefault
-		}
-		driver := string(t.Driver)
-		model := t.Model
-		cwd := t.Cwd
-		if b.app.manager != nil {
-			if live, ok := b.app.manager.ThreadSession(t.ThreadID); ok {
-				if live.Driver != "" {
-					driver = string(live.Driver)
+	}
+
+	if b.app.workspaces != nil {
+		for _, t := range b.app.workspaces.AllTasks() {
+			summary, updatedAt := b.resolveTaskSummary(t)
+			if cwdLower != "" && !strings.Contains(strings.ToLower(summary.Cwd), cwdLower) {
+				delete(merged, t.ThreadID)
+				continue
+			}
+
+			var liveEvents []domain.RuntimeEvent
+			if b.app.manager != nil {
+				liveEvents = b.app.manager.History(t.ThreadID)
+			}
+
+			acc := q.NewCollector()
+			acc.AddText("title", summary.Title)
+			acc.AddText("cwd", summary.Cwd)
+			acc.AddText("user", t.Prompt)
+			acc.AddEvents(liveEvents)
+
+			if acc.Matches() {
+				snippets := acc.TopSnippets(3)
+				if existing, hasDisk := merged[t.ThreadID]; hasDisk && len(snippets) == 0 {
+					snippets = existing.Snippets
 				}
-				if live.Model != "" {
-					model = live.Model
+				merged[t.ThreadID] = mcp.ThreadSearchMatch{
+					ThreadID:  t.ThreadID,
+					Title:     summary.Title,
+					Driver:    summary.Driver,
+					Model:     summary.Model,
+					Cwd:       summary.Cwd,
+					Status:    summary.Status,
+					UpdatedAt: updatedAt,
+					Snippets:  snippets,
 				}
-				if live.Cwd != "" {
-					cwd = live.Cwd
+			} else if existing, hasDisk := merged[t.ThreadID]; hasDisk {
+				// Persisted transcript matched on disk; enrich with live status/model/cwd.
+				existing.Title = summary.Title
+				existing.Driver = summary.Driver
+				existing.Model = summary.Model
+				existing.Cwd = summary.Cwd
+				existing.Status = summary.Status
+				if updatedAt > existing.UpdatedAt {
+					existing.UpdatedAt = updatedAt
 				}
+				merged[t.ThreadID] = existing
 			}
 		}
-		out = append(out, mcp.ThreadSummary{
-			ThreadID:   t.ThreadID,
-			Title:      t.Title,
-			Driver:     driver,
-			Model:      model,
-			Cwd:        cwd,
-			Status:     status,
-			Permission: perm,
-		})
+	}
+
+	out := make([]mcp.ThreadSearchMatch, 0, len(merged))
+	for _, m := range merged {
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt > out[j].UpdatedAt
+		}
+		return out[i].ThreadID < out[j].ThreadID
+	})
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }
@@ -158,46 +264,11 @@ func (b *appMCPBackend) GetThread(ctx context.Context, threadID string) (mcp.Thr
 		return mcp.ThreadSummary{}, false, nil
 	}
 	task, ok := b.app.workspaces.TaskByThread(threadID)
-	if !ok {
+	if !ok || task == nil {
 		return mcp.ThreadSummary{}, false, nil
 	}
-	status := string(task.State)
-	if b.app.manager != nil {
-		if b.app.manager.TurnInProgress(task.ThreadID) {
-			status = "running"
-		} else if b.app.manager.HasSession(task.ThreadID) {
-			status = "idle"
-		}
-	}
-	perm := task.Permission
-	if perm == "" {
-		perm = domain.PermissionDefault
-	}
-	driver := string(task.Driver)
-	model := task.Model
-	cwd := task.Cwd
-	if b.app.manager != nil {
-		if live, ok := b.app.manager.ThreadSession(task.ThreadID); ok {
-			if live.Driver != "" {
-				driver = string(live.Driver)
-			}
-			if live.Model != "" {
-				model = live.Model
-			}
-			if live.Cwd != "" {
-				cwd = live.Cwd
-			}
-		}
-	}
-	return mcp.ThreadSummary{
-		ThreadID:   task.ThreadID,
-		Title:      task.Title,
-		Driver:     driver,
-		Model:      model,
-		Cwd:        cwd,
-		Status:     status,
-		Permission: perm,
-	}, true, nil
+	summary, _ := b.resolveTaskSummary(*task)
+	return summary, true, nil
 }
 
 func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateRequest) (mcp.DelegateResult, error) {

@@ -18,6 +18,7 @@ export interface BotModel {
   cwd: string;
   driver: string;
   account: string;
+  accountIds?: string[];
   model: string;
   fallbackDriver: string;
   fallbackModel: string;
@@ -194,6 +195,7 @@ export interface PresenceStatusModel {
 export interface ProviderOption {
   driver: string;
   label: string;
+  availability?: string;
   models: Array<{ id: string; label?: string }>;
   accounts?: Array<{ id: string; name: string }>;
 }
@@ -202,6 +204,17 @@ export interface UsageDriverSnapshot {
   driver: string;
   account?: string;
   limits?: Array<{ window: string; usedPercent?: number; resetsAt?: number }>;
+}
+
+export interface BotSetupTurnResult {
+  setupId: string;
+  reply: string;
+}
+
+export interface BotSetupEvent {
+  setupId: string;
+  kind: 'delta' | 'done' | 'error';
+  text?: string;
 }
 
 export interface BotsBindings {
@@ -245,8 +258,11 @@ export interface BotsBindings {
   SetPresenceEnabled?: (enabled: boolean) => Promise<PresenceStatusModel>;
   WipePresenceData?: () => Promise<PresenceStatusModel>;
   OpenDirectoryDialog?: () => Promise<string>;
+  ListAccounts?: (driver: string) => Promise<Array<{ id: string; name: string; isDefault?: boolean }>>;
   ListProviders?: (force: boolean) => Promise<Array<{ driver: string; label?: string; availability?: string; models?: Array<{ id: string; label?: string }>; accounts?: Array<{ id: string; name: string }> }>>;
   UsageReport?: () => Promise<{ drivers?: UsageDriverSnapshot[] }>;
+  BotSetupChatTurn?: (setupId: string, driver: string, model: string, account: string, cwd: string, userMessage: string) => Promise<BotSetupTurnResult>;
+  StopBotSetupChat?: (setupId: string) => Promise<void>;
 }
 
 export function botsApi(): BotsBindings | undefined {
@@ -259,6 +275,12 @@ export function normalizeBotsOverview(raw: Partial<BotsOverviewModel> | null | u
     bots: Array.isArray(raw?.bots)
       ? raw.bots.map((b) => ({
           ...b,
+          accountIds:
+            Array.isArray(b.accountIds) && b.accountIds.length > 0
+              ? b.accountIds
+              : b.account
+                ? [b.account]
+                : [],
           mcpServers: Array.isArray(b.mcpServers) ? b.mcpServers : [],
           allowedSecrets: Array.isArray(b.allowedSecrets) ? b.allowedSecrets : [],
           allowBrowser: Boolean(b.allowBrowser),
@@ -311,6 +333,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       cwd,
       driver: 'antigravity',
       account: '',
+      accountIds: [],
       model: '',
       fallbackDriver: '',
       fallbackModel: '',
@@ -345,6 +368,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       cwd: '',
       driver: 'antigravity',
       account: '',
+      accountIds: [],
       model: '',
       fallbackDriver: '',
       fallbackModel: '',
@@ -378,6 +402,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       cwd,
       driver: 'antigravity',
       account: '',
+      accountIds: [],
       model: '',
       fallbackDriver: '',
       fallbackModel: '',
@@ -392,3 +417,119 @@ export const BOT_TEMPLATES: BotTemplate[] = [
     }),
   },
 ];
+
+export interface ParsedBotSetupProposal {
+  bot: BotModel;
+  trigger?: Omit<BotTriggerModel, 'id' | 'botId' | 'lastStateHash'>;
+}
+
+export function parseBotSetupConfig(text: string, defaultCwd: string): ParsedBotSetupProposal | null {
+  if (!text) return null;
+  const blocks: string[] = [];
+  const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null;
+  while ((match = fencedRegex.exec(text)) !== null) {
+    if (match[1]) blocks.push(match[1].trim());
+  }
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    try {
+      const raw = JSON.parse(blocks[i]) as Record<string, unknown>;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+      const systemPrompt =
+        typeof raw.systemPrompt === 'string'
+          ? raw.systemPrompt.trim()
+          : typeof raw.instructions === 'string'
+            ? raw.instructions.trim()
+            : '';
+      if (!name && !systemPrompt) continue;
+
+      const cwd = typeof raw.cwd === 'string' ? raw.cwd.trim() : defaultCwd;
+      const rawKind = typeof raw.kind === 'string' ? raw.kind.trim().toLowerCase() : '';
+      const kind: BotModel['kind'] =
+        rawKind === 'repo' || rawKind === 'workspace' || rawKind === 'general'
+          ? rawKind
+          : cwd
+            ? 'repo'
+            : 'general';
+      const driverRaw =
+        typeof raw.driver === 'string'
+          ? raw.driver
+          : typeof raw.provider === 'string'
+            ? raw.provider
+            : 'antigravity';
+      const driver = driverRaw.trim().toLowerCase() || 'antigravity';
+      const model = typeof raw.model === 'string' ? raw.model.trim() : '';
+
+      let accountIds: string[] = [];
+      if (Array.isArray(raw.accountIds)) {
+        accountIds = raw.accountIds
+          .filter((a): a is string => typeof a === 'string' && a.trim() !== '')
+          .map((a) => a.trim());
+      } else if (typeof raw.account === 'string' && raw.account.trim() !== '') {
+        accountIds = [raw.account.trim()];
+      }
+
+      const approvalMode: BotModel['approvalMode'] =
+        raw.approvalMode === 'auto' ? 'auto' : 'review';
+
+      const schedRaw =
+        raw.schedule && typeof raw.schedule === 'object' && !Array.isArray(raw.schedule)
+          ? (raw.schedule as Partial<BotSchedulePolicy>)
+          : {};
+
+      const base = BOT_TEMPLATES[2].build(defaultCwd);
+      const bot: BotModel = {
+        ...base,
+        name: name || 'New Bot',
+        description: typeof raw.description === 'string' ? raw.description.trim() : '',
+        systemPrompt,
+        kind,
+        cwd,
+        driver,
+        account: accountIds[0] || '',
+        accountIds,
+        model,
+        approvalMode,
+        allowBrowser: Boolean(raw.allowBrowser),
+        schedule: {
+          ...DEFAULT_SCHEDULE,
+          ...schedRaw,
+        },
+        enabled: raw.enabled !== false,
+      };
+
+      let trigger: Omit<BotTriggerModel, 'id' | 'botId' | 'lastStateHash'> | undefined;
+      if (raw.trigger && typeof raw.trigger === 'object' && !Array.isArray(raw.trigger)) {
+        const tRaw = raw.trigger as Record<string, unknown>;
+        const tKind = typeof tRaw.kind === 'string' ? tRaw.kind.trim() : '';
+        if (
+          tKind === 'cron' ||
+          tKind === 'interval' ||
+          tKind === 'on_boot' ||
+          tKind === 'quota_reset' ||
+          tKind === 'falacy_board' ||
+          tKind === 'shell_check' ||
+          tKind === 'file_watch' ||
+          tKind === 'smart_idle'
+        ) {
+          const cfgObj =
+            tRaw.config && typeof tRaw.config === 'object' && !Array.isArray(tRaw.config)
+              ? tRaw.config
+              : {};
+          trigger = {
+            kind: tKind,
+            label: typeof tRaw.label === 'string' && tRaw.label.trim() ? tRaw.label.trim() : tKind,
+            configJson: typeof tRaw.configJson === 'string' ? tRaw.configJson : JSON.stringify(cfgObj),
+            enabled: tRaw.enabled !== false,
+          };
+        }
+      }
+
+      return { bot, trigger };
+    } catch {
+      // ignore non-JSON fenced blocks
+    }
+  }
+  return null;
+}

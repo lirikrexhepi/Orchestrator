@@ -796,12 +796,27 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 			}
 		}
 
+		t.mu.RLock()
+		hasActiveViewer := len(t.subscribers) > 0 && !t.paused
+		t.mu.RUnlock()
+		if !hasActiveViewer {
+			t.mu.Lock()
+			t.lastFrame = nil
+			t.mu.Unlock()
+			return
+		}
+
 		jpegBytes, err := base64.StdEncoding.DecodeString(ev.Data)
 		if err != nil {
 			return
 		}
 
 		t.mu.Lock()
+		if len(t.subscribers) == 0 || t.paused {
+			t.lastFrame = nil
+			t.mu.Unlock()
+			return
+		}
 		t.lastFrame = jpegBytes
 		subscribers := make([]chan tabEvent, 0, len(t.subscribers))
 		for ch := range t.subscribers {
@@ -867,25 +882,23 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 	case "Page.frameStoppedLoading":
 		t.mu.Lock()
 		t.loading = false
-		hasFrame := len(t.lastFrame) > 0
-		paused := t.paused
+		needFallback := len(t.lastFrame) == 0 && !t.paused && len(t.subscribers) > 0
 		t.mu.Unlock()
 		m.refreshNavHistory(t)
 		m.broadcastState(t)
 		go m.refreshTabFavicon(t)
-		if !hasFrame && !paused {
+		if needFallback {
 			go m.pushFallbackFrame(t)
 		}
 
 	case "Page.loadEventFired":
 		t.mu.RLock()
-		hasFrame := len(t.lastFrame) > 0
-		paused := t.paused
+		needFallback := len(t.lastFrame) == 0 && !t.paused && len(t.subscribers) > 0
 		t.mu.RUnlock()
 		m.refreshNavHistory(t)
 		m.broadcastState(t)
 		go m.refreshTabFavicon(t)
-		if !hasFrame && !paused {
+		if needFallback {
 			go m.pushFallbackFrame(t)
 		}
 
@@ -1029,6 +1042,12 @@ func (m *Manager) broadcastState(t *tab) {
 }
 
 func (m *Manager) pushFallbackFrame(t *tab) {
+	t.mu.RLock()
+	active := len(t.subscribers) > 0 && !t.paused
+	t.mu.RUnlock()
+	if !active {
+		return
+	}
 	m.mu.Lock()
 	cdp := m.cdp
 	m.mu.Unlock()
@@ -1051,6 +1070,11 @@ func (m *Manager) pushFallbackFrame(t *tab) {
 		return
 	}
 	t.mu.Lock()
+	if len(t.subscribers) == 0 || t.paused {
+		t.lastFrame = nil
+		t.mu.Unlock()
+		return
+	}
 	t.lastFrame = jpegBytes
 	subscribers := make([]chan tabEvent, 0, len(t.subscribers))
 	for ch := range t.subscribers {
@@ -1336,6 +1360,9 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) error {
 
 	t.mu.Lock()
 	t.paused = paused
+	if paused {
+		t.lastFrame = nil
+	}
 	subCount := len(t.subscribers)
 	params := screencastParams(t.width, t.height, t.dpr)
 	sessID := t.sessionID
@@ -1642,6 +1669,7 @@ func (m *Manager) Close(id string) error {
 		close(ch)
 	}
 	t.subscribers = nil
+	t.lastFrame = nil
 	t.mu.Unlock()
 
 	if remaining == 0 {
@@ -1712,6 +1740,7 @@ func (m *Manager) CloseAll() {
 			close(ch)
 		}
 		t.subscribers = nil
+		t.lastFrame = nil
 		t.mu.Unlock()
 	}
 
@@ -1774,6 +1803,9 @@ func (m *Manager) Subscribe(id string) (SessionInfo, []byte, chan tabEvent, func
 		t.mu.Lock()
 		delete(t.subscribers, eventCh)
 		remaining := len(t.subscribers)
+		if remaining == 0 {
+			t.lastFrame = nil
+		}
 		t.mu.Unlock()
 
 		// Stop screencast if no subscribers left

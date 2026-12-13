@@ -4,7 +4,10 @@ import { browser } from '../../../wailsjs/go/models';
 import { CircleAlert, RefreshCw } from '../common/icons';
 import { syncUserMarks, type CdpBrowserAction, type CdpBrowserSurfaceProps } from './CdpBrowserSurface';
 import { useNativeBrowserSuppressed } from './nativeOverlay';
-import { EMPTY_OCCLUSION, scanOcclusion, type OcclusionResult } from './occlusion';
+import { EMPTY_OCCLUSION, scanOcclusion, subscribeOverlayMutations, type OcclusionResult } from './occlusion';
+
+const OCCLUSION_SCAN_INTERVAL_MS = 150;
+const FALLBACK_SYNC_INTERVAL_MS = 500;
 
 interface NativeBrowserBindings {
   BrowserSetBounds?: (id: string, x: number, y: number, w: number, h: number, visible: boolean) => Promise<void>;
@@ -130,6 +133,7 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   const lastSentRef = useRef<string>('');
   const clipAncestorsRef = useRef<{ list: HTMLElement[]; at: number }>({ list: [], at: 0 });
   const occlusionRef = useRef<{ value: OcclusionResult; at: number }>({ value: EMPTY_OCCLUSION, at: 0 });
+  const trailingOcclusionTimerRef = useRef<number | null>(null);
   const coverStateRef = useRef<'clear' | 'covered'>('clear');
   const stillTimerRef = useRef<number | null>(null);
   const [stillDataUrl, setStillDataUrl] = useState<string | null>(null);
@@ -176,11 +180,27 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
         ? el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
         : el.offsetParent !== null);
 
-    const occlusionInterval = occlusionRef.current.value.holes.length > 0 ? 32 : 120;
-    if (!shown) {
+    const skipOcclusion = !shown || paused || overlaySuppressed || wantsSnapshotOverlay || Boolean(errorMessage);
+    if (skipOcclusion) {
+      if (trailingOcclusionTimerRef.current !== null) {
+        window.clearTimeout(trailingOcclusionTimerRef.current);
+        trailingOcclusionTimerRef.current = null;
+      }
       occlusionRef.current = { value: EMPTY_OCCLUSION, at: 0 };
-    } else if (now - occlusionRef.current.at > occlusionInterval) {
-      occlusionRef.current = { value: scanOcclusion(el, { left, top, right, bottom }), at: now };
+    } else {
+      const elapsed = now - occlusionRef.current.at;
+      if (elapsed >= OCCLUSION_SCAN_INTERVAL_MS) {
+        if (trailingOcclusionTimerRef.current !== null) {
+          window.clearTimeout(trailingOcclusionTimerRef.current);
+          trailingOcclusionTimerRef.current = null;
+        }
+        occlusionRef.current = { value: scanOcclusion(el, { left, top, right, bottom }), at: now };
+      } else if (trailingOcclusionTimerRef.current === null) {
+        trailingOcclusionTimerRef.current = window.setTimeout(() => {
+          trailingOcclusionTimerRef.current = null;
+          syncBoundsRef.current();
+        }, OCCLUSION_SCAN_INTERVAL_MS - elapsed);
+      }
     }
     const occlusion = occlusionRef.current.value;
 
@@ -277,19 +297,57 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
 
   useEffect(() => {
     if (!sessionId) return;
-    let frame = 0;
-    const tick = () => {
-      syncBoundsRef.current();
-      frame = window.requestAnimationFrame(tick);
-    };
-    frame = window.requestAnimationFrame(tick);
     return () => {
-      window.cancelAnimationFrame(frame);
+      if (trailingOcclusionTimerRef.current !== null) {
+        window.clearTimeout(trailingOcclusionTimerRef.current);
+        trailingOcclusionTimerRef.current = null;
+      }
       if (stillTimerRef.current !== null) window.clearTimeout(stillTimerRef.current);
       coverStateRef.current = 'clear';
       hideNative(sessionId);
     };
   }, [sessionId, hideNative]);
+
+  useEffect(() => {
+    if (!sessionId || paused || overlaySuppressed || wantsSnapshotOverlay || errorMessage) return;
+
+    let syncFrame = 0;
+    const scheduleSync = () => {
+      if (syncFrame !== 0) return;
+      syncFrame = window.requestAnimationFrame(() => {
+        syncFrame = 0;
+        syncBoundsRef.current();
+      });
+    };
+
+    const el = containerRef.current;
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && el) {
+      ro = new ResizeObserver(scheduleSync);
+      ro.observe(el);
+      if (el.parentElement) ro.observe(el.parentElement);
+    }
+
+    window.addEventListener('resize', scheduleSync, { passive: true });
+    window.addEventListener('scroll', scheduleSync, { passive: true, capture: true });
+    document.addEventListener('visibilitychange', scheduleSync);
+    const unsubOverlays = subscribeOverlayMutations(scheduleSync);
+    const fallbackTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncBoundsRef.current();
+      }
+    }, FALLBACK_SYNC_INTERVAL_MS);
+
+    return () => {
+      if (syncFrame !== 0) window.cancelAnimationFrame(syncFrame);
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('scroll', scheduleSync, { capture: true });
+      document.removeEventListener('visibilitychange', scheduleSync);
+      unsubOverlays();
+      window.clearInterval(fallbackTimer);
+    };
+  }, [sessionId, paused, overlaySuppressed, wantsSnapshotOverlay, errorMessage]);
 
   const retry = useCallback(() => {
     setErrorMessage(null);

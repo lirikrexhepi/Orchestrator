@@ -136,7 +136,7 @@ func (s *artifactMediaServer) handleMedia(w http.ResponseWriter, r *http.Request
 	}
 	defer f.Close()
 
-	if ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(absPath))); ct != "" {
+	if ct := artifactMimeType(filepath.Ext(absPath)); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -156,6 +156,10 @@ func (a *App) ArtifactServerEndpoint() ArtifactEndpointInfo {
 
 var lineAnchorSuffix = regexp.MustCompile(`(?:#L\d+(?:-L?\d+)?|:\d+(?::\d+)?)$`)
 
+func isLeadingSlashDrivePath(p string) bool {
+	return len(p) >= 3 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':'
+}
+
 func stripFileURIAndAnchor(raw string) string {
 	s := strings.TrimSpace(raw)
 	if strings.HasPrefix(strings.ToLower(s), "file://") {
@@ -163,11 +167,13 @@ func stripFileURIAndAnchor(raw string) string {
 			p := u.Path
 			if u.Host != "" && u.Host != "localhost" {
 				p = `\\` + u.Host + p
-			} else if len(p) >= 3 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':' {
+			} else if isLeadingSlashDrivePath(p) {
 				p = p[1:]
 			}
 			s = filepath.FromSlash(p)
 		}
+	} else if isLeadingSlashDrivePath(s) {
+		s = filepath.FromSlash(s[1:])
 	}
 	s = lineAnchorSuffix.ReplaceAllString(s, "")
 	return strings.TrimSpace(s)
@@ -201,8 +207,15 @@ func (a *App) allowedArtifactRoots(projectCwd string) []string {
 	}
 	add(os.TempDir())
 	add(configRoot())
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		add(filepath.Join(cfgDir, "composer"))
+	}
+	if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
+		add(filepath.Join(cacheDir, "composer"))
+	}
 
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		add(filepath.Join(home, "AppData", "Roaming", "composer"))
 		add(filepath.Join(home, ".claude"))
 		add(filepath.Join(home, ".gemini"))
 		add(filepath.Join(home, ".codex"))
@@ -284,13 +297,39 @@ func (a *App) resolveSafeArtifactPath(rawPath, projectCwd string) (string, os.Fi
 	return abs, info, nil
 }
 
+func artifactMimeType(ext string) string {
+	ext = strings.ToLower(ext)
+	if ct := mime.TypeByExtension(ext); ct != "" {
+		return ct
+	}
+	switch ext {
+	case ".svg":
+		return "image/svg+xml"
+	case ".md", ".markdown", ".mdx":
+		return "text/markdown; charset=utf-8"
+	case ".html", ".htm":
+		return "text/html; charset=utf-8"
+	case ".webp":
+		return "image/webp"
+	case ".avif":
+		return "image/avif"
+	case ".json":
+		return "application/json"
+	}
+	return ""
+}
+
 func classifyArtifact(ext string) (kind, language, mimeType string) {
 	ext = strings.ToLower(ext)
-	mimeType = mime.TypeByExtension(ext)
+	mimeType = artifactMimeType(ext)
 	switch ext {
 	case ".md", ".markdown", ".mdx":
 		return "markdown", "markdown", "text/markdown"
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif":
+	case ".svg":
+		return "svg", "xml", mimeType
+	case ".html", ".htm":
+		return "html", "html", mimeType
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif":
 		return "image", "", mimeType
 	case ".mp4", ".webm", ".mov", ".mkv", ".avi":
 		return "video", "", mimeType
@@ -299,7 +338,7 @@ func classifyArtifact(ext string) (kind, language, mimeType string) {
 	case ".pdf":
 		return "pdf", "", "application/pdf"
 	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".py", ".rs", ".java", ".c", ".cpp", ".h", ".hpp",
-		".cs", ".rb", ".php", ".sh", ".ps1", ".bat", ".sql", ".css", ".scss", ".html", ".json", ".yaml", ".yml", ".toml", ".xml":
+		".cs", ".rb", ".php", ".sh", ".ps1", ".bat", ".sql", ".css", ".scss", ".json", ".yaml", ".yml", ".toml", ".xml":
 		return "code", strings.TrimPrefix(ext, "."), mimeType
 	default:
 		return "text", "", mimeType
@@ -330,7 +369,7 @@ func (a *App) ResolveArtifact(rawPath, projectCwd string) (ArtifactInfo, error) 
 		MediaURL: mediaURL,
 	}
 
-	if kind == "markdown" || kind == "code" || kind == "text" {
+	if kind == "markdown" || kind == "code" || kind == "text" || kind == "html" || kind == "svg" {
 		if f, err := os.Open(abs); err == nil {
 			data, _ := io.ReadAll(io.LimitReader(f, maxArtifactTextBytes))
 			_ = f.Close()

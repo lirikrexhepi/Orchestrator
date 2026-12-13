@@ -154,16 +154,24 @@ export const NavRail: React.FC<NavRailProps> = ({
           />
         </span>
 
-        {/* Bots slot (always colored pixel mascot) */}
+        {/* Bots slot (multi-bot group cluster) */}
         <span
           className={`relative z-10 w-[30px] h-[30px] flex items-center justify-center transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
             isBots ? 'scale-100 opacity-100' : 'scale-[0.86] opacity-75'
           }`}
         >
-          <BotAvatar icon="cat" size={17} />
+          <span className="relative w-[20px] h-[18px] shrink-0" aria-hidden="true">
+            <BotAvatar icon="ghost" size={9} className="absolute top-0 left-0 opacity-90" />
+            <BotAvatar icon="blob" size={9} className="absolute top-0 right-0 opacity-90" />
+            <BotAvatar
+              icon="cat"
+              size={11}
+              className="absolute bottom-0 left-1/2 -translate-x-1/2 drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]"
+            />
+          </span>
           {hasActiveBots && (
             <span
-              className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
+              className={`absolute top-1 right-1 z-10 w-1.5 h-1.5 rounded-full ${
                 isLight ? 'bg-black/80' : 'bg-white/85 animate-pulse'
               }`}
             />
@@ -177,8 +185,8 @@ export const NavRail: React.FC<NavRailProps> = ({
 
   if (appMode === 'bots') {
     return onAppModeChange ? (
-      <div className="fixed left-3 bottom-3 z-40 select-none">
-        {renderModeToggle('horizontal')}
+      <div className="fixed left-[11px] bottom-3 z-40 select-none">
+        {modeSwitcher}
       </div>
     ) : null;
   }
