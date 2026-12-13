@@ -1131,9 +1131,7 @@ export const BotStage: React.FC<BotStageProps> = ({
             isBusy={anyActiveRun}
             onInterrupt={anyActiveRun && onStopAllRuns ? () => onStopAllRuns(selectedBot.id) : undefined}
             activeChatKey={`bot:${selectedBot.id}`}
-            activeChatDriver={selectedBot.driver}
-            activeChatModel={selectedBot.model}
-            activeChatAccount={selectedBot.account}
+            hideModelPicker
             placeholder={`Message ${selectedBot.name}…`}
             onSubmit={(prompt) => {
               const text = prompt.trim();

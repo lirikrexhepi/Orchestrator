@@ -115,6 +115,7 @@ export interface GlassInputProps {
   activeChatDriver?: string;
   activeChatAccount?: string;
   placeholder?: string;
+  hideModelPicker?: boolean;
 }
 
 export const GlassInput: React.FC<GlassInputProps> = ({
@@ -130,6 +131,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   activeChatDriver,
   activeChatAccount,
   placeholder = 'Write a task, or have an agent handle something for you',
+  hideModelPicker = false,
 }) => {
   const draftKey = activeChatKey || '__home__';
   const [text, setTextState] = useState(() => draftTextByChat.get(draftKey) ?? '');
@@ -265,6 +267,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   // Sync selected model to current chat ONLY when switching to a DIFFERENT chat tab.
   // Passive tab sync never calls selectAccount(); Scene.tsx focusSession drives shownAccount.
   useEffect(() => {
+    if (hideModelPicker) return;
     if (!activeChatKey || activeChatKey === '__home__') {
       lastSyncedChatKey = activeChatKey ?? null;
       return;
@@ -401,7 +404,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       onDrop={handleDrop}
     >
       {/* Model Picker & Effort Picker Popups */}
-      {isModelPickerOpen && (
+      {!hideModelPicker && isModelPickerOpen && (
         <div
           ref={modelPickerRef}
           className="absolute bottom-[calc(100%+10px)] left-0 z-50 flex items-end gap-2.5 animate-scale-in"
@@ -602,6 +605,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         <div className="flex items-center justify-between pt-0.5">
           {/* Left: Model Pill & + Button */}
           <div className="flex items-center gap-1.5">
+            {!hideModelPicker && (
             <button
               type="button"
               onClick={() => {
@@ -636,6 +640,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               )}
               <ChevronDown size={11} className="opacity-60 shrink-0 ml-0.5" />
             </button>
+            )}
 
             {/* + Button to open new chat */}
             {onNewChat && (
