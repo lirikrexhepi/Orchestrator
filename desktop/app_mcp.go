@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"composer/internal/bots"
 	"composer/internal/domain"
 	"composer/internal/history"
 	"composer/internal/mcp"
@@ -708,15 +709,31 @@ func truncateSnippet(s string, maxLen int) string {
 }
 
 func (b *appMCPBackend) SendToThread(ctx context.Context, callerThreadID, targetThreadID, message string) error {
+	text := message
+	if b.app != nil && b.app.bots != nil {
+		if tc, ok := b.app.bots.ThreadContextFor(callerThreadID); ok && tc.BotName != "" {
+			text = fmt.Sprintf("[From %s]\n%s", tc.BotName, message)
+		}
+	}
 	turnID := fmt.Sprintf("%s-turn-%d", targetThreadID, time.Now().UnixMilli())
 	return b.app.SendTurn(domain.SendTurnInput{
 		ThreadID: targetThreadID,
 		TurnID:   turnID,
-		Text:     message,
+		Text:     text,
 	})
 }
 
 func (b *appMCPBackend) StopThread(ctx context.Context, callerThreadID, targetThreadID string, interruptOnly bool) error {
+	if b.app != nil && b.app.bots != nil && b.app.manager != nil {
+		if tc, ok := b.app.bots.ThreadContextFor(callerThreadID); ok && tc.BotName != "" {
+			b.app.manager.Bus().Publish(domain.RuntimeEvent{
+				Kind:     domain.EventNotice,
+				ThreadID: targetThreadID,
+				Text:     fmt.Sprintf("Stopped by %s", tc.BotName),
+				At:       time.Now().UnixMilli(),
+			})
+		}
+	}
 	if interruptOnly {
 		return b.app.InterruptTurn(targetThreadID)
 	}
@@ -730,7 +747,116 @@ func (b *appMCPBackend) RequestSecret(ctx context.Context, callerThreadID string
 	return b.app.secrets.Request(ctx, callerThreadID, req)
 }
 
+// --- BotBackend implementation for unified caller-scoped /mcp bot tools ---
+
+func (b *appMCPBackend) ListBotPeers(ctx context.Context, scope mcp.CallerScope) ([]mcp.BotPeerInfo, error) {
+	if b.app == nil || b.app.bots == nil {
+		return []mcp.BotPeerInfo{}, nil
+	}
+	ov, err := b.app.bots.Overview(ctx)
+	if err != nil {
+		return nil, err
+	}
+	statusByID := make(map[string]string, len(ov.Digest))
+	for _, row := range ov.Digest {
+		statusByID[row.BotID] = row.Status
+	}
+	peers := make([]mcp.BotPeerInfo, 0, len(ov.Bots))
+	for _, bot := range ov.Bots {
+		st := statusByID[bot.ID]
+		if st == "" {
+			if bot.Enabled {
+				st = "idle"
+			} else {
+				st = "paused"
+			}
+		}
+		peers = append(peers, mcp.BotPeerInfo{
+			BotID:       bot.ID,
+			Name:        bot.Name,
+			Description: bot.Description,
+			Kind:        string(bot.Kind),
+			Cwd:         bot.Cwd,
+			ScopePaths:  bot.ScopePaths,
+			Status:      st,
+			You:         bot.ID == scope.BotID,
+		})
+	}
+	return peers, nil
+}
+
+func (b *appMCPBackend) DelegateToBot(ctx context.Context, scope mcp.CallerScope, targetBotID, brief string) (any, error) {
+	if b.app == nil || b.app.bots == nil {
+		return nil, fmt.Errorf("bots engine unavailable")
+	}
+	return b.app.bots.DelegateToBot(ctx, scope.ThreadID, targetBotID, brief)
+}
+
+func (b *appMCPBackend) SpawnBotTasks(ctx context.Context, scope mcp.CallerScope, tasks []mcp.BotWorkerTaskSpec) (any, error) {
+	if b.app == nil || b.app.bots == nil {
+		return nil, fmt.Errorf("bots engine unavailable")
+	}
+	specs := make([]bots.WorkerTaskSpec, 0, len(tasks))
+	for _, t := range tasks {
+		specs = append(specs, bots.WorkerTaskSpec{
+			Title:  t.Title,
+			Prompt: t.Prompt,
+			Cwd:    t.Cwd,
+			Driver: t.Driver,
+			Model:  t.Model,
+		})
+	}
+	runs, err := b.app.bots.SpawnWorkerTasks(ctx, scope.ThreadID, specs)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"status": "started",
+		"count":  len(runs),
+		"tasks":  runs,
+		"note":   "Tasks are running in parallel isolated git worktrees. Tell the user concisely what you started and end your turn.",
+	}, nil
+}
+
+func (b *appMCPBackend) ListBotTasks(ctx context.Context, scope mcp.CallerScope) (any, error) {
+	if b.app == nil || b.app.bots == nil {
+		return map[string]any{"runs": []bots.BotRun{}, "delegations": []bots.BotDelegation{}}, nil
+	}
+	runs, _ := b.app.bots.ListRuns(ctx, scope.BotID, 20)
+	dels, _ := b.app.bots.ListDelegations(ctx, scope.BotID, 20)
+	return map[string]any{
+		"runs":        runs,
+		"delegations": dels,
+	}, nil
+}
+
+func (b *appMCPBackend) ExecBotCommandWithSecrets(ctx context.Context, scope mcp.CallerScope, command, cwd string) (any, error) {
+	if b.app == nil || b.app.bots == nil {
+		return nil, fmt.Errorf("bots engine unavailable")
+	}
+	if scope.BotID == "" {
+		return nil, fmt.Errorf("only bot sessions can execute with bot vault secrets")
+	}
+	out, exitCode, err := b.app.bots.ExecWithBotSecrets(ctx, scope.BotID, command, cwd)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"output": out, "exitCode": exitCode}, nil
+}
+
+func (b *appMCPBackend) RememberBotNote(ctx context.Context, scope mcp.CallerScope, key, note string) error {
+	if b.app == nil || b.app.bots == nil {
+		return fmt.Errorf("bots engine unavailable")
+	}
+	if scope.BotID == "" {
+		return fmt.Errorf("only bot sessions can write bot memory")
+	}
+	payload, _ := json.Marshal(map[string]any{"note": note, "at": time.Now().UTC().Format(time.RFC3339)})
+	return b.app.bots.PutMemory(ctx, scope.BotID, key, string(payload))
+}
+
 type appMCPProvider struct {
+	app    *App
 	server *mcp.Server
 }
 
@@ -738,13 +864,27 @@ func (p *appMCPProvider) Issue(threadID string, driver domain.DriverKind, cwd st
 	if p.server == nil || p.server.Registry() == nil {
 		return nil, fmt.Errorf("mcp server is not running")
 	}
-	cred, err := p.server.Registry().Issue(p.server.Endpoint(), mcp.CallerScope{
+	scope := mcp.CallerScope{
 		ThreadID:   threadID,
 		Driver:     driver,
 		Cwd:        cwd,
 		Permission: perm,
 		IsSubagent: isSubagent,
-	})
+	}
+	if p.app != nil && p.app.bots != nil {
+		if tc, ok := p.app.bots.ThreadContextFor(threadID); ok {
+			scope.IsBot = true
+			scope.BotID = tc.BotID
+			scope.BotName = tc.BotName
+			scope.BotRunID = tc.RunID
+			scope.BotMode = string(tc.Mode)
+			scope.HumanRooted = tc.HumanRooted
+			scope.ControlWithoutAsking = tc.ControlWithoutAsking
+			scope.AllowBrowser = tc.AllowBrowser
+			scope.HasAllowedSecrets = tc.HasAllowedSecrets
+		}
+	}
+	cred, err := p.server.Registry().Issue(p.server.Endpoint(), scope)
 	if err != nil {
 		return nil, err
 	}

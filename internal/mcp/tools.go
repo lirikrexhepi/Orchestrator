@@ -259,11 +259,33 @@ var allTools = []Tool{
 	},
 }
 
-// AllTools returns a slice of registered tools.
+// AllTools returns a slice of registered normal-agent tools.
 func AllTools() []Tool {
 	out := make([]Tool, 0, len(allTools)+len(browserTools))
 	out = append(out, allTools...)
 	out = append(out, browserTools...)
+	return out
+}
+
+// ToolsForScope narrows the advertised MCP catalog to what this caller is allowed to invoke:
+// - Normal agents see standard + browser tools (zero bot-tool bloat).
+// - Bots see standard tools (workers cannot delegate further), browser tools ONLY if AllowBrowser is enabled,
+//   and bot orchestration tools scoped to their role and secret permissions.
+func ToolsForScope(scope CallerScope) []Tool {
+	if !scope.IsBot {
+		return AllTools()
+	}
+	out := make([]Tool, 0, len(allTools)+len(browserTools)+len(botTools))
+	for _, t := range allTools {
+		if scope.BotMode == "worker" && t.Name == "delegate_task" {
+			continue
+		}
+		out = append(out, t)
+	}
+	if scope.AllowBrowser {
+		out = append(out, browserTools...)
+	}
+	out = append(out, botToolsForScope(scope)...)
 	return out
 }
 
@@ -279,7 +301,7 @@ func IsKnownTool(name string) bool {
 			return true
 		}
 	}
-	return false
+	return isBotTool(name)
 }
 
 // ToolAcceptedKeys maps each tool to its allowed top-level argument keys.
@@ -307,6 +329,9 @@ func ValidateToolArguments(name string, rawArgs json.RawMessage) error {
 	accepted, ok := toolAcceptedKeys[name]
 	if !ok {
 		accepted, ok = browserToolAcceptedKeys[name]
+	}
+	if !ok {
+		accepted, ok = botToolAcceptedKeys[name]
 	}
 	if !ok {
 		return fmt.Errorf("unknown tool %q", name)
@@ -440,7 +465,11 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			cwd = scope.Cwd
 		}
 
-		childPerm, err := ResolveChildPermission(scope.Permission, domain.PermissionMode(args.PermissionMode))
+		if scope.IsBot && scope.BotMode == "worker" {
+			return toolError("worker tasks cannot spawn further subagents")
+		}
+
+		childPerm, err := ResolveChildPermissionForScope(scope, domain.PermissionMode(args.PermissionMode), args.UseWorktree)
 		if err != nil {
 			return toolError(err.Error())
 		}
@@ -634,7 +663,7 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			return toolError(fmt.Sprintf("thread %q not found", args.ThreadID))
 		}
 
-		if err := CheckTargetPermission(scope.Permission, target.Permission); err != nil {
+		if err := CheckTargetPermissionForScope(scope, target.Permission); err != nil {
 			return toolError(err.Error())
 		}
 
@@ -668,7 +697,7 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			return toolError(fmt.Sprintf("thread %q not found", args.ThreadID))
 		}
 
-		if err := CheckTargetPermission(scope.Permission, target.Permission); err != nil {
+		if err := CheckTargetPermissionForScope(scope, target.Permission); err != nil {
 			return toolError(err.Error())
 		}
 
@@ -700,7 +729,13 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 
 	default:
 		if isBrowserTool(name) {
+			if scope.IsBot && !scope.AllowBrowser {
+				return toolError("browser access is disabled for this bot — enable Allow Browser in Bot Inspector")
+			}
 			return executeBrowserTool(ctx, backend, scope, name, rawArgs)
+		}
+		if isBotTool(name) {
+			return executeBotTool(ctx, backend, scope, name, rawArgs)
 		}
 		return toolError(fmt.Sprintf("unknown tool %q", name))
 	}

@@ -312,7 +312,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeJSONRPC(w, http.StatusOK, jsonrpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Result:  map[string]any{"tools": AllTools()},
+			Result:  map[string]any{"tools": ToolsForScope(scope)},
 		})
 
 	case "tools/call":

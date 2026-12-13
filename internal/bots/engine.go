@@ -21,6 +21,11 @@ const defaultMaxRunDuration = 30 * time.Minute
 type RunRequest struct {
 	Bot             Bot
 	RunID           string
+	ParentRunID     string
+	Mode            RunMode
+	TaskTitle       string
+	HumanRooted     bool
+	IsWorktree      bool
 	Cwd             string
 	MemoryPath      string
 	Prompt          string
@@ -98,15 +103,19 @@ type Engine struct {
 	sentinel     *Sentinel
 	globalPaused atomic.Bool
 
-	mu             sync.Mutex
-	activeRuns     map[string]context.CancelFunc // runID -> cancel
-	botActive      map[string]string             // botID -> runID
-	threadBot      map[string]string             // threadID ("bot-<runID>") -> botID
-	parked         map[string]ParkedInput        // runID -> parked approval/question
-	transcripts    map[string][]RunEvent         // runID -> in-memory live events while running
-	allowedDrivers map[string]bool               // empty = all installed CLIs allowed
-	accountCursor  map[string]int                // botID -> next rotation offset for multi-account
-	schedCancel    context.CancelFunc
+	mu              sync.Mutex
+	activeRuns      map[string]context.CancelFunc // runID -> cancel
+	botActive       map[string]string             // botID -> active primary runID
+	activeWorkers   map[string]int                // botID -> running parallel worker count
+	runBot          map[string]string             // active runID -> botID
+	threadBot       map[string]string             // threadID ("bot-<runID>") -> botID
+	threadCtx       map[string]ThreadContext      // threadID -> full live provenance & role
+	parked          map[string]ParkedInput        // runID -> parked approval/question
+	pendingRuleCmds map[string]pendingRuleCmd     // runID+"\x00"+requestID -> verified command
+	transcripts     map[string][]RunEvent         // runID -> in-memory live events while running
+	allowedDrivers  map[string]bool               // empty = all installed CLIs allowed
+	accountCursor   map[string]int                // botID -> next rotation offset for multi-account
+	schedCancel     context.CancelFunc
 }
 
 func NewEngine(opts EngineOptions) *Engine {
@@ -134,8 +143,12 @@ func NewEngine(opts EngineOptions) *Engine {
 		sentinel:          NewSentinel(3),
 		activeRuns:        make(map[string]context.CancelFunc),
 		botActive:         make(map[string]string),
+		activeWorkers:     make(map[string]int),
+		runBot:            make(map[string]string),
 		threadBot:         make(map[string]string),
+		threadCtx:         make(map[string]ThreadContext),
 		parked:            make(map[string]ParkedInput),
+		pendingRuleCmds:   make(map[string]pendingRuleCmd),
 		transcripts:       make(map[string][]RunEvent),
 		accountCursor:     make(map[string]int),
 	}
@@ -429,6 +442,10 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 	if bot.ID == "" {
 		bot.ID = newID("bot")
 		bot.CreatedAt = now
+		// New bots default to human-rooted cross-chat control enabled unless explicitly configured.
+		if !bot.ControlWithoutAsking && bot.MaxParallelTasks == 0 {
+			bot.ControlWithoutAsking = true
+		}
 	} else if existing, ok, _ := e.store.GetBot(ctx, bot.ID); ok {
 		bot.CreatedAt = existing.CreatedAt
 		// Preserve persistent session continuity unless driver changed or explicitly cleared.
@@ -472,6 +489,10 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 	}
 	if bot.MaxConsecutiveFails <= 0 {
 		bot.MaxConsecutiveFails = 3
+	}
+	bot.MaxParallelTasks = ClampMaxParallelTasks(bot.MaxParallelTasks)
+	if bot.ScopePaths == nil {
+		bot.ScopePaths = []string{}
 	}
 	if bot.Schedule.QuotaReservePct <= 0 {
 		bot.Schedule.QuotaReservePct = 25
@@ -1208,6 +1229,8 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 	run := BotRun{
 		ID:             newID("run"),
 		BotID:          bot.ID,
+		Mode:           ModeDirect,
+		HumanRooted:    origin == OriginPerson,
 		Origin:         origin,
 		Status:         StatusQueued,
 		PromptSnapshot: prompt,
@@ -1320,6 +1343,10 @@ func (e *Engine) drainQueuedRun(botID string) {
 }
 
 func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAccounts []string, model string) {
+	e.launchRunWithChain(bot, run, driver, account, backupAccounts, model, 0, []string{bot.ID})
+}
+
+func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string, backupAccounts []string, model string, depth int, chain []string) {
 	// Park-aware execution deadline: active execution is capped at e.maxRunDuration,
 	// while parked user approvals/questions pause the execution timer (up to 24h).
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -1364,10 +1391,19 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAc
 		driver = bot.Driver
 		model = bot.Model
 	}
+	if run.Mode == "" {
+		run.Mode = ModeDirect
+	}
+	isWorker := run.Mode == ModeWorker
 
 	e.mu.Lock()
 	e.activeRuns[run.ID] = cancel
-	e.botActive[bot.ID] = run.ID
+	e.runBot[run.ID] = bot.ID
+	if isWorker {
+		e.activeWorkers[bot.ID]++
+	} else {
+		e.botActive[bot.ID] = run.ID
+	}
 	e.mu.Unlock()
 
 	go func() {
@@ -1376,15 +1412,26 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAc
 			<-watchdogDone
 			e.sentinel.ClearRun(run.ID)
 			e.flushTranscript(bot.ID, run.ID)
+			e.clearPendingRuleCommandsForRun(run.ID)
 			e.mu.Lock()
 			delete(e.activeRuns, run.ID)
+			delete(e.runBot, run.ID)
 			delete(e.parked, run.ID)
-			if e.botActive[bot.ID] == run.ID {
+			if isWorker {
+				if e.activeWorkers[bot.ID] > 1 {
+					e.activeWorkers[bot.ID]--
+				} else {
+					delete(e.activeWorkers, bot.ID)
+				}
+			} else if e.botActive[bot.ID] == run.ID {
 				delete(e.botActive, bot.ID)
 			}
 			e.mu.Unlock()
+			e.settleRunRelations(context.Background(), run.ID)
 			e.notify()
-			e.drainQueuedRun(bot.ID)
+			if !isWorker {
+				e.drainQueuedRun(bot.ID)
+			}
 		}()
 
 		var runMu sync.Mutex
@@ -1406,36 +1453,44 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAc
 			}
 		}
 
-		// Repo bots MUST run in an isolated git worktree — never silently fall back to mutating the user's live tree.
-		if bot.Kind == KindRepo && e.botsRoot != "" && run.WorktreePath == "" {
+		// Repo bots and spawned worktree workers run in an isolated git worktree so edits never
+		// touch the user's live checkout directly.
+		wantWorktree := (bot.Kind == KindRepo || isWorker) && e.botsRoot != "" && run.WorktreePath == ""
+		if wantWorktree {
 			if strings.TrimSpace(bot.Cwd) == "" {
-				finished := e.now()
-				runMu.Lock()
-				run.Status = StatusFailed
-				run.Outcome = "error"
-				run.ErrorText = "repo bot requires a repository path (cwd)"
-				run.FinishedAt = &finished
-				_ = e.store.SaveRun(context.Background(), run)
-				runMu.Unlock()
-				return
+				if bot.Kind == KindRepo {
+					finished := e.now()
+					runMu.Lock()
+					run.Status = StatusFailed
+					run.Outcome = "error"
+					run.ErrorText = "repo bot requires a repository path (cwd)"
+					run.FinishedAt = &finished
+					_ = e.store.SaveRun(context.Background(), run)
+					runMu.Unlock()
+					return
+				}
+			} else {
+				wt, branch, err := CreateWorktree(runCtx, bot.Cwd, e.botsRoot, bot, run.ID)
+				if err != nil {
+					if bot.Kind == KindRepo {
+						finished := e.now()
+						runMu.Lock()
+						run.Status = StatusFailed
+						run.Outcome = "error"
+						run.ErrorText = fmt.Sprintf("isolated worktree creation failed (refusing to edit live repo): %v", err)
+						run.FinishedAt = &finished
+						_ = e.store.SaveRun(context.Background(), run)
+						runMu.Unlock()
+						return
+					}
+				} else {
+					runMu.Lock()
+					run.WorktreePath = wt
+					run.BranchName = branch
+					runMu.Unlock()
+					workDir = wt
+				}
 			}
-			wt, branch, err := CreateWorktree(runCtx, bot.Cwd, e.botsRoot, bot, run.ID)
-			if err != nil {
-				finished := e.now()
-				runMu.Lock()
-				run.Status = StatusFailed
-				run.Outcome = "error"
-				run.ErrorText = fmt.Sprintf("isolated worktree creation failed (refusing to edit live repo): %v", err)
-				run.FinishedAt = &finished
-				_ = e.store.SaveRun(context.Background(), run)
-				runMu.Unlock()
-				return
-			}
-			runMu.Lock()
-			run.WorktreePath = wt
-			run.BranchName = branch
-			runMu.Unlock()
-			workDir = wt
 		}
 
 		runMu.Lock()
@@ -1458,10 +1513,23 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAc
 
 		execOnce := func(drv, acc, mdl string) RunResult {
 			threadID := "bot-" + run.ID
-			e.registerThreadBot(threadID, bot.ID)
-			defer e.unregisterThreadBot(threadID)
+			e.registerThreadContext(threadID, ThreadContext{
+				BotID:                bot.ID,
+				BotName:              bot.Name,
+				RunID:                run.ID,
+				ParentRunID:          run.ParentRunID,
+				Mode:                 run.Mode,
+				HumanRooted:          run.HumanRooted,
+				ControlWithoutAsking: bot.ControlWithoutAsking,
+				AllowBrowser:         bot.AllowBrowser,
+				HasAllowedSecrets:    len(bot.AllowedSecrets) > 0,
+				IsWorktree:           run.WorktreePath != "",
+				Depth:                depth,
+				Chain:                append([]string(nil), chain...),
+			})
+			defer e.unregisterThreadContext(threadID)
 			resumeSessID := ""
-			if bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
+			if !isWorker && bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
 				resumeSessID = bot.SessionID
 			}
 			reqBot := bot
@@ -1469,6 +1537,11 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAc
 			return e.runner.ExecuteBotRun(runCtx, RunRequest{
 				Bot:             reqBot,
 				RunID:           run.ID,
+				ParentRunID:     run.ParentRunID,
+				Mode:            run.Mode,
+				TaskTitle:       run.TaskTitle,
+				HumanRooted:     run.HumanRooted,
+				IsWorktree:      run.WorktreePath != "",
 				Cwd:             workDir,
 				MemoryPath:      memPath,
 				Prompt:          run.PromptSnapshot,
@@ -1488,6 +1561,9 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAc
 					if p.At == 0 {
 						p.At = e.now().UnixMilli()
 					}
+					if p.RuleEligible && p.Command != "" {
+						e.RegisterPendingRuleCommand(run.ID, p.RequestID, bot.ID, p.Command)
+					}
 					isParked.Store(true)
 					e.mu.Lock()
 					e.parked[run.ID] = p
@@ -1502,6 +1578,7 @@ func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAc
 				},
 				OnClearInput: func(reqID string) {
 					isParked.Store(false)
+					e.ClearPendingRuleCommand(run.ID, reqID)
 					e.mu.Lock()
 					if cur, ok := e.parked[run.ID]; ok && (reqID == "" || cur.RequestID == reqID) {
 						delete(e.parked, run.ID)

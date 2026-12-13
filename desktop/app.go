@@ -299,7 +299,7 @@ func (a *App) startCore(ctx context.Context) {
 		logger.Errorf("App", "Failed to start loopback MCP server: %v", err)
 	} else {
 		logger.Infof("App", "Loopback MCP server bound to %s", endpoint)
-		a.manager.SetMCPProvider(&appMCPProvider{server: a.mcpServer})
+		a.manager.SetMCPProvider(&appMCPProvider{app: a, server: a.mcpServer})
 	}
 	traceStartup("mcp server started")
 	a.terminalServer = terminal.NewServer(a.terminals)

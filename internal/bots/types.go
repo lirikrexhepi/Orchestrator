@@ -63,37 +63,85 @@ func DefaultSchedulePolicy() SchedulePolicy {
 	}
 }
 
+type RunMode string
+
+const (
+	ModeDirect      RunMode = "direct"
+	ModeCoordinator RunMode = "coordinator"
+	ModeWorker      RunMode = "worker"
+)
+
+type ApprovalRule struct {
+	BotID     string    `json:"botId"`
+	Kind      string    `json:"kind"` // "command"
+	Command   string    `json:"command"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type DelegationState string
+
+const (
+	DelegationSent      DelegationState = "sent"
+	DelegationRunning   DelegationState = "running"
+	DelegationWaiting   DelegationState = "waiting"
+	DelegationCompleted DelegationState = "completed"
+	DelegationFailed    DelegationState = "failed"
+	DelegationCancelled DelegationState = "cancelled"
+)
+
+type BotDelegation struct {
+	ID            string          `json:"id"`
+	ParentRunID   string          `json:"parentRunId,omitempty"`
+	FromBotID     string          `json:"fromBotId"`
+	FromBotName   string          `json:"fromBotName,omitempty"`
+	ToBotID       string          `json:"toBotId"`
+	ToBotName     string          `json:"toBotName,omitempty"`
+	ChildRunID    string          `json:"childRunId,omitempty"`
+	Brief         string          `json:"brief"`
+	Depth         int             `json:"depth"`
+	Chain         []string        `json:"chain,omitempty"`
+	HumanRooted   bool            `json:"humanRooted"`
+	State         DelegationState `json:"state"`
+	ResultSummary string          `json:"resultSummary,omitempty"`
+	CreatedAt     time.Time       `json:"createdAt"`
+	SettledAt     *time.Time      `json:"settledAt,omitempty"`
+}
+
 type Bot struct {
-	ID                  string         `json:"id"`
-	Name                string         `json:"name"`
-	Description         string         `json:"description"`
-	Icon                string         `json:"icon"`
-	SystemPrompt        string         `json:"systemPrompt"`
-	Kind                BotKind        `json:"kind"`
-	Cwd                 string         `json:"cwd"`
-	Driver              string         `json:"driver"`
-	Account             string         `json:"account"`
-	AccountIDs          []string       `json:"accountIds,omitempty"`
-	Model               string         `json:"model"`
-	FallbackDriver      string         `json:"fallbackDriver"`
-	FallbackModel       string         `json:"fallbackModel"`
-	SessionID           string         `json:"sessionId"`
-	SessionDriver       string         `json:"sessionDriver"`
-	SessionTokens       int64          `json:"sessionTokens"`
-	CompactionThreshold int64          `json:"compactionThreshold"`
-	CompactionSummary   string         `json:"compactionSummary"`
-	AllowBrowser        bool           `json:"allowBrowser"`
-	AllowedSecrets      []string       `json:"allowedSecrets"`
-	MCPServers          []string       `json:"mcpServers"`
-	ApprovalMode        ApprovalMode   `json:"approvalMode"`
-	Schedule            SchedulePolicy `json:"schedule"`
-	MaxTurnsPerRun      int            `json:"maxTurnsPerRun"`
-	MaxRunsPerHour      int            `json:"maxRunsPerHour"`
-	MaxConsecutiveFails int            `json:"maxConsecutiveFails"`
-	ConsecutiveFails    int            `json:"consecutiveFails"`
-	Enabled             bool           `json:"enabled"`
-	CreatedAt           time.Time      `json:"createdAt"`
-	UpdatedAt           time.Time      `json:"updatedAt"`
+	ID                   string         `json:"id"`
+	Name                 string         `json:"name"`
+	Description          string         `json:"description"`
+	Icon                 string         `json:"icon"`
+	SystemPrompt         string         `json:"systemPrompt"`
+	Kind                 BotKind        `json:"kind"`
+	Cwd                  string         `json:"cwd"`
+	Driver               string         `json:"driver"`
+	Account              string         `json:"account"`
+	AccountIDs           []string       `json:"accountIds,omitempty"`
+	Model                string         `json:"model"`
+	FallbackDriver       string         `json:"fallbackDriver"`
+	FallbackModel        string         `json:"fallbackModel"`
+	SessionID            string         `json:"sessionId"`
+	SessionDriver        string         `json:"sessionDriver"`
+	SessionTokens        int64          `json:"sessionTokens"`
+	CompactionThreshold  int64          `json:"compactionThreshold"`
+	CompactionSummary    string         `json:"compactionSummary"`
+	AllowBrowser         bool           `json:"allowBrowser"`
+	AllowedSecrets       []string       `json:"allowedSecrets"`
+	MCPServers           []string       `json:"mcpServers"`
+	ApprovalMode         ApprovalMode   `json:"approvalMode"`
+	ControlWithoutAsking bool           `json:"controlWithoutAsking"`
+	MaxParallelTasks     int            `json:"maxParallelTasks"`
+	ScopePaths           []string       `json:"scopePaths"`
+	ApprovalRules        []ApprovalRule `json:"approvalRules,omitempty"`
+	Schedule             SchedulePolicy `json:"schedule"`
+	MaxTurnsPerRun       int            `json:"maxTurnsPerRun"`
+	MaxRunsPerHour       int            `json:"maxRunsPerHour"`
+	MaxConsecutiveFails  int            `json:"maxConsecutiveFails"`
+	ConsecutiveFails     int            `json:"consecutiveFails"`
+	Enabled              bool           `json:"enabled"`
+	CreatedAt            time.Time      `json:"createdAt"`
+	UpdatedAt            time.Time      `json:"updatedAt"`
 }
 
 type BotTrigger struct {
@@ -112,6 +160,10 @@ type BotTrigger struct {
 type BotRun struct {
 	ID             string     `json:"id"`
 	BotID          string     `json:"botId"`
+	ParentRunID    string     `json:"parentRunId,omitempty"`
+	Mode           RunMode    `json:"mode,omitempty"`
+	TaskTitle      string     `json:"taskTitle,omitempty"`
+	HumanRooted    bool       `json:"humanRooted,omitempty"`
 	Origin         RunOrigin  `json:"origin"`
 	Status         RunStatus  `json:"status"`
 	Outcome        string     `json:"outcome"`
@@ -200,27 +252,33 @@ type Overview struct {
 
 // ParkedInput represents a live approval or question request waiting on the owner.
 type ParkedInput struct {
-	RunID     string   `json:"runId"`
-	BotID     string   `json:"botId"`
-	ThreadID  string   `json:"threadId"`
-	RequestID string   `json:"requestId"`
-	Kind      string   `json:"kind"` // "approval" | "question"
-	Title     string   `json:"title"`
-	Detail    string   `json:"detail,omitempty"`
-	Options   []string `json:"options,omitempty"`
-	At        int64    `json:"at"`
+	RunID        string   `json:"runId"`
+	BotID        string   `json:"botId"`
+	ThreadID     string   `json:"threadId"`
+	RequestID    string   `json:"requestId"`
+	Kind         string   `json:"kind"` // "approval" | "question"
+	Title        string   `json:"title"`
+	Detail       string   `json:"detail,omitempty"`
+	ToolName     string   `json:"toolName,omitempty"`
+	Command      string   `json:"command,omitempty"`
+	RuleEligible bool     `json:"ruleEligible,omitempty"`
+	Options      []string `json:"options,omitempty"`
+	At           int64    `json:"at"`
 }
 
 // RunEvent is one live streamed or persisted transcript item for a bot run.
 type RunEvent struct {
-	RunID      string `json:"runId"`
-	BotID      string `json:"botId"`
-	Kind       string `json:"kind"` // "message" | "thought" | "tool_call" | "tool_result" | "needs_input" | "status" | "error"
-	Text       string `json:"text,omitempty"`
-	ToolName   string `json:"toolName,omitempty"`
-	ToolTarget string `json:"toolTarget,omitempty"`
-	ToolStatus string `json:"toolStatus,omitempty"`
-	Delta      bool   `json:"delta,omitempty"`
-	At         int64  `json:"at"`
+	RunID        string `json:"runId"`
+	BotID        string `json:"botId"`
+	Kind         string `json:"kind"` // "message" | "thought" | "tool_call" | "tool_result" | "needs_input" | "rule_allowed" | "task_spawned" | "delegation" | "rollup" | "status" | "error"
+	Text         string `json:"text,omitempty"`
+	ToolName     string `json:"toolName,omitempty"`
+	ToolTarget   string `json:"toolTarget,omitempty"`
+	ToolStatus   string `json:"toolStatus,omitempty"`
+	Segment      int    `json:"segment,omitempty"`
+	DelegationID string `json:"delegationId,omitempty"`
+	ChildRunID   string `json:"childRunId,omitempty"`
+	Delta        bool   `json:"delta,omitempty"`
+	At           int64  `json:"at"`
 }
 

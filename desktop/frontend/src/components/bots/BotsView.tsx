@@ -6,6 +6,7 @@ import { BotRoomStage } from './BotRoomStage';
 import { BotInspector } from './BotInspector';
 import {
   BOT_TEMPLATES,
+  BotDelegationModel,
   BotMemoryEntryModel,
   BotModel,
   BotRoomMessageModel,
@@ -59,6 +60,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
   const [roomDraft, setRoomDraft] = useState<BotRoomModel>({ id: '', name: '', description: '', memberBotIds: [] });
   const [roomMessages, setRoomMessages] = useState<BotRoomMessageModel[]>([]);
   const [runs, setRuns] = useState<BotRunModel[]>([]);
+  const [delegations, setDelegations] = useState<BotDelegationModel[]>([]);
   const [triggers, setTriggers] = useState<BotTriggerModel[]>([]);
   const [memoryFile, setMemoryFile] = useState('');
   const [memoryEntries, setMemoryEntries] = useState<BotMemoryEntryModel[]>([]);
@@ -145,18 +147,21 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
     const api = botsApi();
     if (!api || !botId) {
       setRuns([]);
+      setDelegations([]);
       setTriggers([]);
       setMemoryFile('');
       setMemoryEntries([]);
       return;
     }
     try {
-      const [r, trigs, mem] = await Promise.all([
-        api.ListBotRuns?.(botId, 30),
+      const [r, dels, trigs, mem] = await Promise.all([
+        api.ListBotRuns?.(botId, 40),
+        api.ListBotDelegations?.(botId, 30),
         api.ListBotTriggers?.(botId),
         api.GetBotMemory?.(botId),
       ]);
       setRuns(Array.isArray(r) ? r : []);
+      setDelegations(Array.isArray(dels) ? dels : []);
       setTriggers(Array.isArray(trigs) ? trigs : []);
       setMemoryFile(mem?.memoryFile || '');
       setMemoryEntries(Array.isArray(mem?.entries) ? mem.entries : []);
@@ -548,6 +553,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           onToggleSetupInspector={() => setShowSetupInspector((v) => !v)}
           onCreateFromProposal={(proposal) => void handleSaveBot(proposal)}
           runs={runs}
+          delegations={delegations}
           parkedInputs={parkedInputs}
           liveEventsByRun={liveEventsByRun}
           promptInput={promptInput}
@@ -561,9 +567,14 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
           }}
           onTriggerRun={(id, prompt) => void handleTriggerRun(id, prompt)}
           onCancelRun={(runId) => void botsApi()?.CancelBotRun?.(runId).then(refreshAll)}
+          onStopAllRuns={(botId) => void botsApi()?.StopAllBotRuns?.(botId).then(refreshAll)}
           onResolveParked={(runId, requestId, decision, answers) =>
             void botsApi()?.RespondBotParkedInput?.(runId, requestId, decision, answers).then(refreshAll)
           }
+          onAlwaysAllowRule={async (runId, requestId) => {
+            await botsApi()?.AddBotApprovalRule?.(runId, requestId);
+            refreshAll();
+          }}
           onResolveOfflineNeedsInput={(runId, approve) =>
             void botsApi()?.ResolveBotNeedsInput?.(runId, approve, '').then(refreshAll)
           }
@@ -608,6 +619,10 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, defaultProjectPath 
         presenceSlots={presenceSlots}
         saving={saving}
         onSaveBot={() => void handleSaveBot()}
+        onRemoveApprovalRule={async (botId, command) => {
+          await botsApi()?.RemoveBotApprovalRule?.(botId, command);
+          refreshAll();
+        }}
         onDeleteBot={(id) =>
           void botsApi()
             ?.DeleteBot?.(id)

@@ -26,8 +26,15 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	if bot.AllowedSecrets == nil {
 		bot.AllowedSecrets = []string{}
 	}
+	if bot.ScopePaths == nil {
+		bot.ScopePaths = []string{}
+	}
+	if bot.MaxParallelTasks <= 0 {
+		bot.MaxParallelTasks = DefaultMaxParallelTasks
+	}
 	mcpJSON, _ := json.Marshal(bot.MCPServers)
 	secretsJSON, _ := json.Marshal(bot.AllowedSecrets)
+	scopePathsJSON, _ := json.Marshal(bot.ScopePaths)
 	schedJSON, _ := json.Marshal(bot.Schedule)
 	enabledInt := 0
 	if bot.Enabled {
@@ -37,16 +44,21 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	if bot.AllowBrowser {
 		allowBrowserInt = 1
 	}
+	controlNoAskInt := 0
+	if bot.ControlWithoutAsking {
+		controlNoAskInt = 1
+	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO bots (
 			id, name, description, icon, system_prompt, kind, cwd,
 			driver, account, model, fallback_driver, fallback_model,
 			session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
 			allow_browser, allowed_secrets_json,
-			mcp_servers_json, approval_mode, schedule_policy_json,
+			mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
+			schedule_policy_json,
 			max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 			consecutive_fails, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -68,6 +80,9 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 			allowed_secrets_json = excluded.allowed_secrets_json,
 			mcp_servers_json = excluded.mcp_servers_json,
 			approval_mode = excluded.approval_mode,
+			control_without_asking = excluded.control_without_asking,
+			max_parallel_tasks = excluded.max_parallel_tasks,
+			scope_paths_json = excluded.scope_paths_json,
 			schedule_policy_json = excluded.schedule_policy_json,
 			max_turns_per_run = excluded.max_turns_per_run,
 			max_runs_per_hour = excluded.max_runs_per_hour,
@@ -80,7 +95,8 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 		bot.Driver, bot.Account, bot.Model, bot.FallbackDriver, bot.FallbackModel,
 		bot.SessionID, bot.SessionDriver, bot.SessionTokens, bot.CompactionThreshold, bot.CompactionSummary,
 		allowBrowserInt, string(secretsJSON),
-		string(mcpJSON), string(bot.ApprovalMode), string(schedJSON),
+		string(mcpJSON), string(bot.ApprovalMode), controlNoAskInt, ClampMaxParallelTasks(bot.MaxParallelTasks), string(scopePathsJSON),
+		string(schedJSON),
 		bot.MaxTurnsPerRun, bot.MaxRunsPerHour, bot.MaxConsecutiveFails,
 		bot.ConsecutiveFails, enabledInt, bot.CreatedAt.UTC(), bot.UpdatedAt.UTC(),
 	)
@@ -96,7 +112,8 @@ func (s *Store) GetBot(ctx context.Context, id string) (Bot, bool, error) {
 		       driver, account, model, fallback_driver, fallback_model,
 		       session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
 		       allow_browser, allowed_secrets_json,
-		       mcp_servers_json, approval_mode, schedule_policy_json,
+		       mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
+		       schedule_policy_json,
 		       max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 		       consecutive_fails, enabled, created_at, updated_at
 		FROM bots WHERE id = ?`, id)
@@ -106,6 +123,9 @@ func (s *Store) GetBot(ctx context.Context, id string) (Bot, bool, error) {
 	}
 	if err != nil {
 		return Bot{}, false, err
+	}
+	if rules, rErr := s.ListApprovalRules(ctx, bot.ID); rErr == nil {
+		bot.ApprovalRules = rules
 	}
 	return bot, true, nil
 }
@@ -119,7 +139,8 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 		       driver, account, model, fallback_driver, fallback_model,
 		       session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
 		       allow_browser, allowed_secrets_json,
-		       mcp_servers_json, approval_mode, schedule_policy_json,
+		       mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
+		       schedule_policy_json,
 		       max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 		       consecutive_fails, enabled, created_at, updated_at
 		FROM bots ORDER BY created_at ASC`)
@@ -135,7 +156,15 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 		}
 		out = append(out, b)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return []Bot{}, err
+	}
+	for i := range out {
+		if rules, rErr := s.ListApprovalRules(ctx, out[i].ID); rErr == nil {
+			out[i].ApprovalRules = rules
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) UpdateBotSession(ctx context.Context, botID, sessionID, driver string, now time.Time) error {
@@ -296,13 +325,21 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 	if run.Artifacts == nil {
 		run.Artifacts = []string{}
 	}
+	if run.Mode == "" {
+		run.Mode = ModeDirect
+	}
+	humanRootedInt := 0
+	if run.HumanRooted {
+		humanRootedInt = 1
+	}
 	artJSON, _ := json.Marshal(run.Artifacts)
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO bot_runs (
-			id, bot_id, origin, status, outcome, thread_id, worktree_path, branch_name,
+			id, bot_id, parent_run_id, mode, task_title, human_rooted,
+			origin, status, outcome, thread_id, worktree_path, branch_name,
 			resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 			turn_count, tokens_used, error_text, created_at, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			status = excluded.status,
 			outcome = excluded.outcome,
@@ -319,7 +356,8 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 			started_at = excluded.started_at,
 			finished_at = excluded.finished_at
 	`,
-		run.ID, run.BotID, string(run.Origin), string(run.Status), run.Outcome,
+		run.ID, run.BotID, run.ParentRunID, string(run.Mode), run.TaskTitle, humanRootedInt,
+		string(run.Origin), string(run.Status), run.Outcome,
 		run.ThreadID, run.WorktreePath, run.BranchName,
 		nullTime(run.ResumeAt), run.PromptSnapshot, run.Summary, run.NeedsInputMsg, string(artJSON),
 		run.TurnCount, run.TokensUsed, run.ErrorText, run.CreatedAt.UTC(), nullTime(run.StartedAt), nullTime(run.FinishedAt),
@@ -332,7 +370,8 @@ func (s *Store) GetRun(ctx context.Context, id string) (BotRun, bool, error) {
 		return BotRun{}, false, nil
 	}
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, bot_id, origin, status, outcome, thread_id, worktree_path, branch_name,
+		SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
+		       origin, status, outcome, thread_id, worktree_path, branch_name,
 		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
 		FROM bot_runs WHERE id = ?`, id)
@@ -357,17 +396,44 @@ func (s *Store) ListRuns(ctx context.Context, botID string, limit int) ([]BotRun
 	var err error
 	if botID != "" {
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT id, bot_id, origin, status, outcome, thread_id, worktree_path, branch_name,
+			SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
+			       origin, status, outcome, thread_id, worktree_path, branch_name,
 			       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 			       turn_count, tokens_used, error_text, created_at, started_at, finished_at
 			FROM bot_runs WHERE bot_id = ? ORDER BY created_at DESC LIMIT ?`, botID, limit)
 	} else {
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT id, bot_id, origin, status, outcome, thread_id, worktree_path, branch_name,
+			SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
+			       origin, status, outcome, thread_id, worktree_path, branch_name,
 			       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 			       turn_count, tokens_used, error_text, created_at, started_at, finished_at
 			FROM bot_runs ORDER BY created_at DESC LIMIT ?`, limit)
 	}
+	if err != nil {
+		return []BotRun{}, err
+	}
+	defer rows.Close()
+	out := make([]BotRun, 0)
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return []BotRun{}, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListChildRuns(ctx context.Context, parentRunID string) ([]BotRun, error) {
+	if s == nil || s.db == nil || parentRunID == "" {
+		return []BotRun{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
+		       origin, status, outcome, thread_id, worktree_path, branch_name,
+		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
+		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
+		FROM bot_runs WHERE parent_run_id = ? ORDER BY created_at ASC`, parentRunID)
 	if err != nil {
 		return []BotRun{}, err
 	}
@@ -389,10 +455,11 @@ func (s *Store) NextQueuedRun(ctx context.Context, botID string) (BotRun, bool, 
 		return BotRun{}, false, nil
 	}
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, bot_id, origin, status, outcome, thread_id, worktree_path, branch_name,
+		SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
+		       origin, status, outcome, thread_id, worktree_path, branch_name,
 		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
-		FROM bot_runs WHERE bot_id = ? AND status = 'queued' ORDER BY created_at ASC LIMIT 1`, botID)
+		FROM bot_runs WHERE bot_id = ? AND status = 'queued' AND parent_run_id = '' ORDER BY created_at ASC LIMIT 1`, botID)
 	run, err := scanRun(row)
 	if err == sql.ErrNoRows {
 		return BotRun{}, false, nil
@@ -611,20 +678,205 @@ func (s *Store) UpdateQuotaResumeStatus(ctx context.Context, id, status string) 
 	return err
 }
 
+// --- Per-Bot Exact-Command Approval Rules ---
+
+func (s *Store) AddApprovalRule(ctx context.Context, rule ApprovalRule) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("bot store unavailable")
+	}
+	kind := rule.Kind
+	if kind == "" {
+		kind = "command"
+	}
+	cmd := NormalizeRuleCommand(rule.Command)
+	if cmd == "" || len(cmd) > MaxRuleCommandLength {
+		return fmt.Errorf("invalid approval rule command")
+	}
+	created := rule.CreatedAt
+	if created.IsZero() {
+		created = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO bot_approval_rules (bot_id, kind, command, created_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(bot_id, kind, command) DO NOTHING`,
+		rule.BotID, kind, cmd, created.UTC(),
+	)
+	return err
+}
+
+func (s *Store) RemoveApprovalRule(ctx context.Context, botID, command string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM bot_approval_rules WHERE bot_id = ? AND kind = 'command' AND command = ?`,
+		botID, NormalizeRuleCommand(command),
+	)
+	return err
+}
+
+func (s *Store) HasApprovalRule(ctx context.Context, botID, command string) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, nil
+	}
+	cmd := NormalizeRuleCommand(command)
+	if cmd == "" {
+		return false, nil
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(1) FROM bot_approval_rules WHERE bot_id = ? AND kind = 'command' AND command = ?`,
+		botID, cmd,
+	).Scan(&count)
+	return count > 0, err
+}
+
+func (s *Store) ListApprovalRules(ctx context.Context, botID string) ([]ApprovalRule, error) {
+	if s == nil || s.db == nil {
+		return []ApprovalRule{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT bot_id, kind, command, created_at
+		FROM bot_approval_rules WHERE bot_id = ? ORDER BY created_at ASC`, botID)
+	if err != nil {
+		return []ApprovalRule{}, err
+	}
+	defer rows.Close()
+	out := make([]ApprovalRule, 0)
+	for rows.Next() {
+		var r ApprovalRule
+		if err := rows.Scan(&r.BotID, &r.Kind, &r.Command, &r.CreatedAt); err != nil {
+			return []ApprovalRule{}, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// --- Bot Delegations ---
+
+func (s *Store) SaveDelegation(ctx context.Context, d BotDelegation) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("bot store unavailable")
+	}
+	if d.Chain == nil {
+		d.Chain = []string{}
+	}
+	chainJSON, _ := json.Marshal(d.Chain)
+	humanInt := 0
+	if d.HumanRooted {
+		humanInt = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO bot_delegations (
+			id, parent_run_id, from_bot_id, to_bot_id, child_run_id, brief,
+			depth, chain_json, human_rooted, state, result_summary, created_at, settled_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			child_run_id = excluded.child_run_id,
+			state = excluded.state,
+			result_summary = excluded.result_summary,
+			settled_at = excluded.settled_at`,
+		d.ID, d.ParentRunID, d.FromBotID, d.ToBotID, d.ChildRunID, d.Brief,
+		d.Depth, string(chainJSON), humanInt, string(d.State), d.ResultSummary,
+		d.CreatedAt.UTC(), nullTime(d.SettledAt),
+	)
+	return err
+}
+
+func (s *Store) GetDelegationByChildRun(ctx context.Context, childRunID string) (BotDelegation, bool, error) {
+	if s == nil || s.db == nil || childRunID == "" {
+		return BotDelegation{}, false, nil
+	}
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, parent_run_id, from_bot_id, to_bot_id, child_run_id, brief,
+		       depth, chain_json, human_rooted, state, result_summary, created_at, settled_at
+		FROM bot_delegations WHERE child_run_id = ? LIMIT 1`, childRunID)
+	d, err := scanDelegation(row)
+	if err == sql.ErrNoRows {
+		return BotDelegation{}, false, nil
+	}
+	if err != nil {
+		return BotDelegation{}, false, err
+	}
+	return d, true, nil
+}
+
+func (s *Store) ListDelegationsForBot(ctx context.Context, botID string, limit int) ([]BotDelegation, error) {
+	if s == nil || s.db == nil {
+		return []BotDelegation{}, nil
+	}
+	if limit <= 0 {
+		limit = 30
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, parent_run_id, from_bot_id, to_bot_id, child_run_id, brief,
+		       depth, chain_json, human_rooted, state, result_summary, created_at, settled_at
+		FROM bot_delegations
+		WHERE from_bot_id = ? OR to_bot_id = ?
+		ORDER BY created_at DESC LIMIT ?`, botID, botID, limit)
+	if err != nil {
+		return []BotDelegation{}, err
+	}
+	defer rows.Close()
+	out := make([]BotDelegation, 0)
+	for rows.Next() {
+		d, err := scanDelegation(rows)
+		if err != nil {
+			return []BotDelegation{}, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CountDelegationsByParentRun(ctx context.Context, parentRunID string) (int, error) {
+	if s == nil || s.db == nil || parentRunID == "" {
+		return 0, nil
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM bot_delegations WHERE parent_run_id = ?`, parentRunID).Scan(&count)
+	return count, err
+}
+
+func scanDelegation(r rowScanner) (BotDelegation, error) {
+	var d BotDelegation
+	var chainJSON, state string
+	var humanInt int
+	var settledAt sql.NullTime
+	if err := r.Scan(
+		&d.ID, &d.ParentRunID, &d.FromBotID, &d.ToBotID, &d.ChildRunID, &d.Brief,
+		&d.Depth, &chainJSON, &humanInt, &state, &d.ResultSummary, &d.CreatedAt, &settledAt,
+	); err != nil {
+		return BotDelegation{}, err
+	}
+	d.HumanRooted = humanInt != 0
+	d.State = DelegationState(state)
+	d.Chain = make([]string, 0)
+	_ = json.Unmarshal([]byte(chainJSON), &d.Chain)
+	if settledAt.Valid {
+		t := settledAt.Time
+		d.SettledAt = &t
+	}
+	return d, nil
+}
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
 func scanBot(r rowScanner) (Bot, error) {
 	var b Bot
-	var kind, approval, secretsJSON, mcpJSON, schedJSON string
-	var enabled, allowBrowser int
+	var kind, approval, secretsJSON, mcpJSON, scopePathsJSON, schedJSON string
+	var enabled, allowBrowser, controlNoAsk int
 	if err := r.Scan(
 		&b.ID, &b.Name, &b.Description, &b.Icon, &b.SystemPrompt, &kind, &b.Cwd,
 		&b.Driver, &b.Account, &b.Model, &b.FallbackDriver, &b.FallbackModel,
 		&b.SessionID, &b.SessionDriver, &b.SessionTokens, &b.CompactionThreshold, &b.CompactionSummary,
 		&allowBrowser, &secretsJSON,
-		&mcpJSON, &approval, &schedJSON,
+		&mcpJSON, &approval, &controlNoAsk, &b.MaxParallelTasks, &scopePathsJSON,
+		&schedJSON,
 		&b.MaxTurnsPerRun, &b.MaxRunsPerHour, &b.MaxConsecutiveFails,
 		&b.ConsecutiveFails, &enabled, &b.CreatedAt, &b.UpdatedAt,
 	); err != nil {
@@ -634,6 +886,8 @@ func scanBot(r rowScanner) (Bot, error) {
 	b.ApprovalMode = ApprovalMode(approval)
 	b.Enabled = enabled != 0
 	b.AllowBrowser = allowBrowser != 0
+	b.ControlWithoutAsking = controlNoAsk != 0
+	b.MaxParallelTasks = ClampMaxParallelTasks(b.MaxParallelTasks)
 	if b.CompactionThreshold <= 0 {
 		b.CompactionThreshold = 120000
 	}
@@ -648,22 +902,34 @@ func scanBot(r rowScanner) (Bot, error) {
 	if b.MCPServers == nil {
 		b.MCPServers = make([]string, 0)
 	}
+	b.ScopePaths = make([]string, 0)
+	_ = json.Unmarshal([]byte(scopePathsJSON), &b.ScopePaths)
+	if b.ScopePaths == nil {
+		b.ScopePaths = make([]string, 0)
+	}
 	_ = json.Unmarshal([]byte(schedJSON), &b.Schedule)
 	return b, nil
 }
 
 func scanRun(r rowScanner) (BotRun, error) {
 	var run BotRun
-	var origin, status, artJSON string
+	var mode, origin, status, artJSON string
+	var humanInt int
 	var resumeAt, startedAt, finishedAt sql.NullTime
 	if err := r.Scan(
-		&run.ID, &run.BotID, &origin, &status, &run.Outcome,
+		&run.ID, &run.BotID, &run.ParentRunID, &mode, &run.TaskTitle, &humanInt,
+		&origin, &status, &run.Outcome,
 		&run.ThreadID, &run.WorktreePath, &run.BranchName,
 		&resumeAt, &run.PromptSnapshot, &run.Summary, &run.NeedsInputMsg, &artJSON,
 		&run.TurnCount, &run.TokensUsed, &run.ErrorText, &run.CreatedAt, &startedAt, &finishedAt,
 	); err != nil {
 		return BotRun{}, err
 	}
+	run.Mode = RunMode(mode)
+	if run.Mode == "" {
+		run.Mode = ModeDirect
+	}
+	run.HumanRooted = humanInt != 0
 	run.Origin = RunOrigin(origin)
 	run.Status = RunStatus(status)
 	if resumeAt.Valid {

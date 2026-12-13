@@ -70,6 +70,7 @@ interface BotInspectorProps {
   presenceSlots: PresenceSlotModel[];
   saving: boolean;
   onSaveBot: () => void;
+  onRemoveApprovalRule?: (botId: string, command: string) => Promise<void> | void;
   onDeleteBot: (id: string) => void;
   onRefresh: () => void;
 }
@@ -101,6 +102,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   presenceSlots,
   saving,
   onSaveBot,
+  onRemoveApprovalRule,
   onDeleteBot,
   onRefresh,
 }) => {
@@ -795,7 +797,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 <CleanDropdown
                   value={draft.approvalMode}
                   options={[
-                    { value: 'review', label: 'Review first' },
+                    { value: 'review', label: 'Review chat · auto worktrees' },
                     { value: 'auto', label: 'Autonomous' },
                   ]}
                   onChange={(v) =>
@@ -804,6 +806,20 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   className="w-full"
                 />
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div>
+                <div className={fg}>Control chats without asking</div>
+                <div className={`text-[10.5px] ${muted}`}>
+                  Only on turns you started; background triggers still check permissions
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={draft.controlWithoutAsking !== false}
+                onChange={(v) => onDraftChange((d) => ({ ...d, controlWithoutAsking: v }))}
+                isLight={isLight}
+              />
             </div>
 
             {fallbackProvider && fallbackProvider.models.length > 0 && (
@@ -836,10 +852,26 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
             )}
 
-            {/* Sentinel Limits */}
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            {/* Sentinel & Parallel Limits */}
+            <div className="grid grid-cols-3 gap-2 pt-1">
               <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Max turns / run</label>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Parallel tasks</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={draft.maxParallelTasks ?? 4}
+                  onChange={(e) =>
+                    onDraftChange((d) => ({
+                      ...d,
+                      maxParallelTasks: Math.min(12, Math.max(1, Number(e.target.value) || 4)),
+                    }))
+                  }
+                  className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
+                />
+              </div>
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Max turns</label>
                 <input
                   type="number"
                   min={3}
@@ -850,7 +882,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 />
               </div>
               <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Max runs / hour</label>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Runs / hr</label>
                 <input
                   type="number"
                   min={1}
@@ -861,6 +893,40 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 />
               </div>
             </div>
+
+            {/* Saved Per-Bot Exact-Command Approval Rules */}
+            {selectedBot && !creating && (selectedBot.approvalRules?.length || 0) > 0 && (
+              <div className={`pt-3 border-t ${hairline} space-y-1.5`}>
+                <div className={`text-[11px] ${muted}`}>
+                  Saved command rules ({selectedBot.approvalRules?.length})
+                </div>
+                <div className="space-y-1">
+                  {selectedBot.approvalRules!.map((rule) => (
+                    <div
+                      key={rule.command}
+                      className="flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <span
+                        title={rule.command}
+                        className={`font-mono truncate ${subtle}`}
+                      >
+                        {rule.command}
+                      </span>
+                      {onRemoveApprovalRule && (
+                        <button
+                          type="button"
+                          onClick={() => void onRemoveApprovalRule(selectedBot.id, rule.command)}
+                          title="Remove rule"
+                          className={`shrink-0 cursor-pointer ${muted} hover:text-white`}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1129,7 +1195,33 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
             </div>
             <div className={`text-[11px] leading-relaxed ${muted}`}>
-              Repo bots run in an isolated git worktree under <code className="font-mono">bots/{draft.id || '…'}</code>. Changes stay on a bot branch until you merge or discard.
+              Repo bots and parallel tasks run in isolated git worktrees under <code className="font-mono">bots/{draft.id || '…'}</code> with full edit access inside the worktree. Changes stay on a bot branch until you merge or discard.
+            </div>
+
+            <div>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Scope paths (optional globs)</label>
+              <input
+                type="text"
+                value={(draft.scopePaths || []).join(', ')}
+                onChange={(e) =>
+                  onDraftChange((d) => ({
+                    ...d,
+                    scopePaths: e.target.value
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  }))
+                }
+                placeholder="desktop/frontend/**, internal/bots/**"
+                className={`w-full h-[28px] px-2.5 rounded-[8px] outline-none font-mono text-[11px] ${inputBg}`}
+              />
+            </div>
+
+            <div className={`pt-3 border-t ${hairline} space-y-1.5`}>
+              <div className={fg}>Unified MCP &amp; tool filtering</div>
+              <div className={`text-[11px] leading-relaxed ${muted}`}>
+                Inherits all enabled normal-agent MCP servers plus caller-scoped Orchestrator tools (<code className="font-mono">bot_spawn_tasks</code>, <code className="font-mono">bot_delegate</code>, <code className="font-mono">bot_remember</code>). Browser and vault-secret tools are only advertised when enabled below.
+              </div>
             </div>
 
             <div className={`pt-3 border-t ${hairline} space-y-3`}>

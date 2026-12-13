@@ -8,6 +8,31 @@ export interface BotSchedulePolicy {
   yieldToInteractive: boolean;
 }
 
+export interface BotApprovalRuleModel {
+  botId: string;
+  kind: 'command';
+  command: string;
+  createdAt: string;
+}
+
+export interface BotDelegationModel {
+  id: string;
+  parentRunId?: string;
+  fromBotId: string;
+  fromBotName?: string;
+  toBotId: string;
+  toBotName?: string;
+  childRunId?: string;
+  brief: string;
+  depth: number;
+  chain?: string[];
+  humanRooted: boolean;
+  state: 'sent' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
+  resultSummary?: string;
+  createdAt: string;
+  settledAt?: string;
+}
+
 export interface BotModel {
   id: string;
   name: string;
@@ -31,6 +56,10 @@ export interface BotModel {
   allowedSecrets?: string[];
   mcpServers: string[];
   approvalMode: 'review' | 'auto';
+  controlWithoutAsking?: boolean;
+  maxParallelTasks?: number;
+  scopePaths?: string[];
+  approvalRules?: BotApprovalRuleModel[];
   schedule: BotSchedulePolicy;
   maxTurnsPerRun: number;
   maxRunsPerHour: number;
@@ -55,6 +84,10 @@ export interface BotTriggerModel {
 export interface BotRunModel {
   id: string;
   botId: string;
+  parentRunId?: string;
+  mode?: 'direct' | 'coordinator' | 'worker';
+  taskTitle?: string;
+  humanRooted?: boolean;
   origin: string;
   status: string;
   outcome: string;
@@ -94,6 +127,9 @@ export interface ParkedInputModel {
   kind: 'approval' | 'question';
   title: string;
   detail?: string;
+  toolName?: string;
+  command?: string;
+  ruleEligible?: boolean;
   options?: string[];
   at: number;
 }
@@ -101,11 +137,25 @@ export interface ParkedInputModel {
 export interface RunEventModel {
   runId: string;
   botId: string;
-  kind: 'message' | 'thought' | 'tool_call' | 'tool_result' | 'needs_input' | 'status' | 'error';
+  kind:
+    | 'message'
+    | 'thought'
+    | 'tool_call'
+    | 'tool_result'
+    | 'needs_input'
+    | 'rule_allowed'
+    | 'task_spawned'
+    | 'delegation'
+    | 'rollup'
+    | 'status'
+    | 'error';
   text?: string;
   toolName?: string;
   toolTarget?: string;
   toolStatus?: string;
+  segment?: number;
+  delegationId?: string;
+  childRunId?: string;
   delta?: boolean;
   at: number;
 }
@@ -237,6 +287,11 @@ export interface BotsBindings {
   ResolveBotNeedsInput?: (runId: string, approve: boolean, note: string) => Promise<BotRunModel>;
   ListBotParkedInputs?: () => Promise<ParkedInputModel[]>;
   RespondBotParkedInput?: (runId: string, requestId: string, decision: string, answers: string[]) => Promise<void>;
+  AddBotApprovalRule?: (runId: string, requestId: string) => Promise<BotModel>;
+  RemoveBotApprovalRule?: (botId: string, command: string) => Promise<BotModel>;
+  ListBotApprovalRules?: (botId: string) => Promise<BotApprovalRuleModel[]>;
+  ListBotDelegations?: (botId: string, limit: number) => Promise<BotDelegationModel[]>;
+  StopAllBotRuns?: (botId: string) => Promise<number>;
   ListBotRuns?: (botId: string, limit: number) => Promise<BotRunModel[]>;
   GetBotRunTranscript?: (runId: string) => Promise<RunEventModel[]>;
   GetBotRunDiff?: (runId: string) => Promise<WorktreeDiffModel>;
@@ -283,6 +338,10 @@ export function normalizeBotsOverview(raw: Partial<BotsOverviewModel> | null | u
                 : [],
           mcpServers: Array.isArray(b.mcpServers) ? b.mcpServers : [],
           allowedSecrets: Array.isArray(b.allowedSecrets) ? b.allowedSecrets : [],
+          scopePaths: Array.isArray(b.scopePaths) ? b.scopePaths : [],
+          approvalRules: Array.isArray(b.approvalRules) ? b.approvalRules : [],
+          controlWithoutAsking: b.controlWithoutAsking !== false,
+          maxParallelTasks: typeof b.maxParallelTasks === 'number' && b.maxParallelTasks > 0 ? b.maxParallelTasks : 4,
           allowBrowser: Boolean(b.allowBrowser),
           sessionTokens: typeof b.sessionTokens === 'number' ? b.sessionTokens : 0,
           compactionThreshold: typeof b.compactionThreshold === 'number' && b.compactionThreshold > 0 ? b.compactionThreshold : 120000,

@@ -273,6 +273,50 @@ CREATE TABLE IF NOT EXISTS bot_room_messages (
 CREATE INDEX IF NOT EXISTS idx_bot_room_messages_room ON bot_room_messages(room_id, created_at ASC);
 `,
 	},
+	{
+		version: 8,
+		name:    "orchestrator_bots_mates_upgrade",
+		sql: `
+ALTER TABLE bots ADD COLUMN control_without_asking INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE bots ADD COLUMN max_parallel_tasks INTEGER NOT NULL DEFAULT 4;
+ALTER TABLE bots ADD COLUMN scope_paths_json TEXT NOT NULL DEFAULT '[]';
+
+ALTER TABLE bot_runs ADD COLUMN parent_run_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_runs ADD COLUMN human_rooted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bot_runs ADD COLUMN task_title TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'direct';
+
+CREATE INDEX IF NOT EXISTS idx_bot_runs_parent ON bot_runs(parent_run_id);
+
+CREATE TABLE IF NOT EXISTS bot_approval_rules (
+    bot_id     TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL DEFAULT 'command' CHECK(kind IN ('command')),
+    command    TEXT NOT NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (bot_id, kind, command)
+);
+
+CREATE TABLE IF NOT EXISTS bot_delegations (
+    id             TEXT PRIMARY KEY,
+    parent_run_id  TEXT NOT NULL DEFAULT '',
+    from_bot_id    TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    to_bot_id      TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    child_run_id   TEXT NOT NULL DEFAULT '',
+    brief          TEXT NOT NULL DEFAULT '',
+    depth          INTEGER NOT NULL DEFAULT 1,
+    chain_json     TEXT NOT NULL DEFAULT '[]',
+    human_rooted   INTEGER NOT NULL DEFAULT 0,
+    state          TEXT NOT NULL DEFAULT 'sent',
+    result_summary TEXT NOT NULL DEFAULT '',
+    created_at     DATETIME NOT NULL,
+    settled_at     DATETIME
+);
+
+CREATE INDEX IF NOT EXISTS idx_bot_delegations_from ON bot_delegations(from_bot_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bot_delegations_to ON bot_delegations(to_bot_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bot_delegations_parent ON bot_delegations(parent_run_id);
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {

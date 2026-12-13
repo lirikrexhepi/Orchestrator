@@ -16,11 +16,16 @@ import { ScrollArea } from '../common/ScrollArea';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { openArtifact } from '../overlay/artifactStore';
 import { BotAvatar, ProviderLogo } from './BotAvatar';
+import { BotApprovalCard } from './BotApprovalCard';
+import { BotTaskPane } from './BotTaskPane';
+import { buildBotThreadTurns, formatSeparatorTime } from './botThreadLogic';
+import { latestLiveStep } from './stepWords';
 
 const AgentBrowserView = React.lazy(() =>
   import('../agent-session/AgentBrowserView').then((m) => ({ default: m.AgentBrowserView })),
 );
 import {
+  BotDelegationModel,
   BotModel,
   BotRunModel,
   BotsOverviewModel,
@@ -62,6 +67,7 @@ interface BotStageProps {
   onToggleSetupInspector: () => void;
   onCreateFromProposal: (proposal: ParsedBotSetupProposal) => void;
   runs: BotRunModel[];
+  delegations?: BotDelegationModel[];
   parkedInputs: ParkedInputModel[];
   liveEventsByRun: Record<string, RunEventModel[]>;
   promptInput: string;
@@ -71,7 +77,9 @@ interface BotStageProps {
   onSelectBot: (botId: string) => void;
   onTriggerRun: (botId: string, prompt: string) => void;
   onCancelRun: (runId: string) => void;
+  onStopAllRuns?: (botId: string) => void;
   onResolveParked: (runId: string, requestId: string, decision: string, answers: string[]) => void;
+  onAlwaysAllowRule?: (runId: string, requestId: string) => Promise<void> | void;
   onResolveOfflineNeedsInput: (runId: string, approve: boolean) => void;
   onCancelQuotaResume: (id: string) => void;
   onRefresh: () => void;
@@ -126,6 +134,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   onToggleSetupInspector,
   onCreateFromProposal,
   runs,
+  delegations = [],
   parkedInputs,
   liveEventsByRun,
   promptInput,
@@ -135,12 +144,15 @@ export const BotStage: React.FC<BotStageProps> = ({
   onSelectBot,
   onTriggerRun,
   onCancelRun,
+  onStopAllRuns,
   onResolveParked,
+  onAlwaysAllowRule,
   onResolveOfflineNeedsInput,
   onCancelQuotaResume,
   onRefresh,
 }) => {
-  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [inspectedRunId, setInspectedRunId] = useState<string | null>(null);
+  const [openEarlierByRun, setOpenEarlierByRun] = useState<Record<string, boolean>>({});
   const [loadedTranscripts, setLoadedTranscripts] = useState<Record<string, RunEventModel[]>>({});
   const [diffsByRun, setDiffsByRun] = useState<Record<string, WorktreeDiffModel>>({});
   const [worktreeActionBusy, setWorktreeActionBusy] = useState<string | null>(null);
@@ -149,6 +161,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [setupInput, setSetupInput] = useState('');
   const [openPopover, setOpenPopover] = useState<'model' | 'account' | null>(null);
   const setupScrollEndRef = useRef<HTMLDivElement>(null);
+  const threadScrollEndRef = useRef<HTMLDivElement>(null);
   const setupTextareaRef = useRef<HTMLTextAreaElement>(null);
   const runTextareaRef = useRef<HTMLTextAreaElement>(null);
   const popoverContainerRef = useRef<HTMLDivElement>(null);
@@ -192,7 +205,32 @@ export const BotStage: React.FC<BotStageProps> = ({
   useEffect(() => {
     setStageTab('runs');
     setOpenPopover(null);
+    setInspectedRunId(null);
   }, [selectedBot?.id, creating]);
+
+  // Preload recent settled run transcripts so messaging bubbles & folded interim updates render cleanly.
+  useEffect(() => {
+    const api = botsApi();
+    if (!api?.GetBotRunTranscript || !selectedBot) return;
+    const recent = runs.slice(0, 10);
+    recent.forEach((r) => {
+      if (r.status === 'running' || loadedTranscripts[r.id]) return;
+      api
+        .GetBotRunTranscript?.(r.id)
+        .then((evs) => {
+          if (Array.isArray(evs)) {
+            setLoadedTranscripts((prev) => ({ ...prev, [r.id]: evs }));
+          }
+        })
+        .catch(() => {});
+    });
+  }, [runs, selectedBot, loadedTranscripts]);
+
+  useEffect(() => {
+    if (selectedBot && !creating && stageTab === 'runs') {
+      threadScrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [selectedBot?.id, creating, stageTab, runs.length, parkedInputs.length]);
 
   useEffect(() => {
     if (creating) {
@@ -254,12 +292,8 @@ export const BotStage: React.FC<BotStageProps> = ({
     });
   }, [runs, diffsByRun]);
 
-  const toggleExpandRun = (runId: string) => {
-    if (expandedRunId === runId) {
-      setExpandedRunId(null);
-      return;
-    }
-    setExpandedRunId(runId);
+  const inspectRun = (runId: string) => {
+    setInspectedRunId((cur) => (cur === runId ? null : runId));
     if (!loadedTranscripts[runId]) {
       botsApi()
         ?.GetBotRunTranscript?.(runId)
@@ -270,6 +304,10 @@ export const BotStage: React.FC<BotStageProps> = ({
         })
         .catch(() => {});
     }
+  };
+
+  const toggleEarlier = (runId: string) => {
+    setOpenEarlierByRun((prev) => ({ ...prev, [runId]: !prev[runId] }));
   };
 
   const handleMerge = async (run: BotRunModel, push: boolean) => {
@@ -322,7 +360,22 @@ export const BotStage: React.FC<BotStageProps> = ({
     ? parkedInputs.filter((p) => p.botId === selectedBot.id)
     : parkedInputs;
 
+  const threadTurns = React.useMemo(() => {
+    if (!selectedBot) return [];
+    return buildBotThreadTurns({
+      runs,
+      delegations,
+      liveEventsByRun,
+      loadedTranscripts,
+      botSystemPrompt: selectedBot.systemPrompt || '',
+    });
+  }, [selectedBot, runs, delegations, liveEventsByRun, loadedTranscripts]);
+
+  const anyActiveRun = runs.some((r) => r.status === 'running' || r.status === 'needs_input');
+  const inspectedRun = inspectedRunId ? runs.find((r) => r.id === inspectedRunId) ?? null : null;
+
   return (
+    <div className="flex-1 min-w-0 h-full flex overflow-hidden">
     <main className="flex-1 min-w-0 h-full flex flex-col relative">
       <ScrollArea className="flex-1 min-h-0">
         <div className="max-w-[720px] mx-auto px-7 py-6 space-y-6">
@@ -342,43 +395,21 @@ export const BotStage: React.FC<BotStageProps> = ({
             </div>
           )}
 
-          {/* DuskBot-style Inline Parked Approval / Question Cards */}
-          {botParked.map((p) => (
-            <div key={p.requestId} className={`p-4 rounded-[14px] space-y-3 ${cardBg}`}>
-              <div>
-                <div className={`text-[13px] font-medium ${fg}`}>{p.title}</div>
-                {p.detail && <div className={`text-[12px] mt-1 font-mono break-all ${muted}`}>{p.detail}</div>}
-              </div>
-              <div className="space-y-1.5">
-                {(p.options && p.options.length > 0 ? p.options : ['Approve', 'Deny']).map((opt, idx) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => {
-                      if (p.kind === 'question') {
-                        onResolveParked(p.runId, p.requestId, 'allow', [opt]);
-                      } else {
-                        const decision = idx === 0 ? 'allow' : 'deny';
-                        onResolveParked(p.runId, p.requestId, decision, []);
-                      }
-                    }}
-                    className={`w-full px-3 py-2 rounded-[9px] flex items-center gap-2.5 text-left text-[12.5px] transition-colors cursor-pointer ${
-                      isLight ? 'hover:bg-black/[0.06]' : 'hover:bg-white/[0.07]'
-                    }`}
-                  >
-                    <span
-                      className={`w-[20px] h-[20px] rounded-[6px] flex items-center justify-center text-[11px] font-medium shrink-0 ${
-                        isLight ? 'bg-black/[0.08] text-black/75' : 'bg-white/[0.09] text-white/80'
-                      }`}
-                    >
-                      {OPTION_LETTERS[idx] || idx + 1}
-                    </span>
-                    <span className={fg}>{opt}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
+          {/* Overview-level Parked Approvals (when no bot selected; selected-bot approvals sit inline at thread end) */}
+          {!selectedBot &&
+            botParked.map((p) => {
+              const owner = overview.bots.find((b) => b.id === p.botId);
+              return (
+                <BotApprovalCard
+                  key={p.requestId}
+                  isLight={isLight}
+                  botName={owner?.name || 'Bot'}
+                  input={p}
+                  onRespond={onResolveParked}
+                  onAlwaysAllowRule={onAlwaysAllowRule}
+                />
+              );
+            })}
 
           {!selectedBot && !creating ? (
             <>
@@ -754,6 +785,15 @@ export const BotStage: React.FC<BotStageProps> = ({
                         </button>
                       </div>
                     )}
+                    {anyActiveRun && onStopAllRuns && (
+                      <button
+                        type="button"
+                        onClick={() => onStopAllRuns(selectedBot.id)}
+                        className={`text-[12px] cursor-pointer transition-colors ${muted} hover:text-white`}
+                      >
+                        Stop all
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onTriggerRun(selectedBot.id, '')}
@@ -783,98 +823,286 @@ export const BotStage: React.FC<BotStageProps> = ({
                     </Suspense>
                   </div>
                 ) : (
-                /* Run Timeline with Live Streaming & Worktree Diff/Merge */
-                <div className="space-y-3">
-                  {runs.length === 0 ? (
-                    <div className={`py-8 text-[12.5px] ${muted}`}>
-                      No runs yet. Click <span className={fg}>Run now</span> or send an instruction below.
+                /* Messaging-Style Bot Thread: bubbles, folded interim updates, plain-English typing, inline Task & Approval cards */
+                <div className="space-y-4">
+                  {threadTurns.length === 0 ? (
+                    <div className="py-12 flex flex-col items-center text-center space-y-2.5">
+                      <BotAvatar icon={selectedBot.icon} seed={selectedBot.id} size={44} />
+                      <div className={`text-[14px] font-medium ${fg}`}>{selectedBot.name}</div>
+                      <div className={`text-[12.5px] max-w-[380px] ${muted}`}>
+                        {selectedBot.description || `Message ${selectedBot.name} below or click Run now.`}
+                      </div>
                     </div>
                   ) : (
-                    runs.map((run) => {
-                      const isLive = run.status === 'running';
-                      const liveEvs = liveEventsByRun[run.id] || loadedTranscripts[run.id] || [];
-                      const isOpen = isLive || expandedRunId === run.id;
+                    threadTurns.map((turn) => {
+                      const { run } = turn;
                       const diff = diffsByRun[run.id];
-                      const liveReply = liveEvs
-                        .filter((e) => e.kind === 'message')
-                        .map((e) => e.text || '')
-                        .join('');
-                      const toolSteps = liveEvs.filter((e) => e.kind === 'tool_call' || e.kind === 'tool_result');
+                      const earlierOpen = Boolean(openEarlierByRun[run.id]);
+                      const hasInterim = turn.earlierSegments.length > 0;
+                      const userBubbleBg = isLight
+                        ? 'bg-black text-white'
+                        : 'bg-white/[0.11] text-white/95';
+                      const botBubbleBg = isLight
+                        ? 'bg-black/[0.045] text-black/90'
+                        : 'bg-white/[0.04] text-white/90';
 
                       return (
-                        <div key={run.id} className={`p-3.5 rounded-[12px] space-y-2.5 ${cardBg}`}>
-                          <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                            <button
-                              type="button"
-                              onClick={() => toggleExpandRun(run.id)}
-                              className={`flex items-center gap-1.5 font-medium cursor-pointer ${fg}`}
-                            >
-                              {isOpen ? <ChevronDown size={13} className={muted} /> : <ChevronRight size={13} className={muted} />}
-                              <span>
-                                {run.status === 'running'
-                                  ? 'Running…'
-                                  : run.status === 'waiting_quota'
-                                    ? 'Waiting quota reset'
-                                    : run.status === 'needs_input'
-                                      ? 'Waiting for you'
-                                      : run.outcome === 'merged'
-                                        ? 'Merged'
-                                        : run.status}
-                              </span>
-                              <span className={`font-normal ${muted}`}>· {run.origin}</span>
-                            </button>
-
-                            <div className="flex items-center gap-2.5 shrink-0">
-                              {run.branchName && (
-                                <span className={`inline-flex items-center gap-1 font-mono text-[10.5px] ${muted}`}>
-                                  <GitBranch size={11} />
-                                  {run.branchName}
-                                </span>
-                              )}
-                              <span className={`tabular-nums ${muted}`}>
-                                {new Date(run.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                              </span>
-                              {isLive && (
-                                <button
-                                  type="button"
-                                  onClick={() => onCancelRun(run.id)}
-                                  className="cursor-pointer text-white/50 hover:text-white"
-                                  title="Stop run"
-                                >
-                                  <Square size={11} />
-                                </button>
-                              )}
+                        <div key={run.id} className="space-y-2.5">
+                          {turn.showDateSeparator && (
+                            <div className={`text-center text-[11px] py-1 ${muted}`}>
+                              {formatSeparatorTime(run.createdAt)}
                             </div>
-                          </div>
+                          )}
 
-                          {/* Summary or Live Streamed Output */}
-                          {isOpen && liveReply ? (
-                            <div className={`text-[12.5px] select-text ${fg}`}>
-                              <MarkdownText content={liveReply} />
+                          {/* Right-aligned User Bubble */}
+                          {turn.userPrompt ? (
+                            <div className="flex justify-end">
+                              <div
+                                className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                              >
+                                {turn.userPrompt}
+                              </div>
                             </div>
                           ) : (
-                            (run.summary || run.errorText) && (
-                              <div className={`text-[12.5px] leading-relaxed ${subtle}`}>
-                                {run.summary || run.errorText}
+                            run.origin !== 'person' && (
+                              <div className={`text-center text-[11px] ${muted}`}>
+                                {run.taskTitle || `Triggered · ${run.origin.replace('_', ' ')}`}
                               </div>
                             )
                           )}
 
-                          {/* Streamed Tool Activity */}
-                          {isOpen && toolSteps.length > 0 && (
-                            <div className={`pt-1.5 border-t ${hairline} space-y-1 text-[11px] font-mono ${muted}`}>
-                              {toolSteps.slice(-8).map((st, idx) => (
-                                <div key={idx} className="truncate">
-                                  {st.kind === 'tool_call' ? '→' : '✓'} {st.toolName}
-                                  {st.toolTarget ? ` · ${st.toolTarget}` : ''}
+                          {/* Interim updates: shown live while running, folded into "N earlier messages" once settled */}
+                          {hasInterim &&
+                            (turn.isLive ? (
+                              <div className="space-y-1.5">
+                                {turn.earlierSegments.map((seg) => (
+                                  <div key={seg.key} className="flex justify-start">
+                                    <div
+                                      className={`max-w-[82%] px-3.5 py-2 rounded-[16px] rounded-bl-[5px] text-[12.5px] leading-[1.45] select-text ${botBubbleBg}`}
+                                    >
+                                      <MarkdownText content={seg.text} />
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleEarlier(run.id)}
+                                  className={`inline-flex items-center gap-1 text-[11.5px] cursor-pointer transition-colors ${muted} hover:text-white`}
+                                >
+                                  {earlierOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                  <span>
+                                    {turn.earlierSegments.length} earlier{' '}
+                                    {turn.earlierSegments.length === 1 ? 'message' : 'messages'}
+                                  </span>
+                                </button>
+                                {earlierOpen && (
+                                  <div className="space-y-1.5 pl-2">
+                                    {turn.earlierSegments.map((seg) => (
+                                      <div key={seg.key} className="flex justify-start">
+                                        <div
+                                          className={`max-w-[82%] px-3.5 py-2 rounded-[15px] text-[12px] leading-[1.42] select-text ${botBubbleBg} opacity-80`}
+                                        >
+                                          <MarkdownText content={seg.text} />
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+
+                          {/* Main Bot Reply Bubble */}
+                          {turn.finalSegment && (
+                            <div className="flex justify-start">
+                              <div className="max-w-[84%] space-y-1">
+                                <div
+                                  className={`px-3.5 py-2.5 rounded-[16px] rounded-bl-[5px] text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
+                                >
+                                  <MarkdownText content={turn.finalSegment.text} />
+                                </div>
+                                <div className={`flex items-center gap-2.5 px-1 text-[11px] ${muted}`}>
+                                  {run.status === 'failed' && <span>Failed</span>}
+                                  {run.status === 'cancelled' && <span>Stopped</span>}
+                                  {run.status === 'waiting_quota' && <span>Paused at quota limit</span>}
+                                  {turn.toolCount > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => inspectRun(run.id)}
+                                      className="cursor-pointer hover:text-white transition-colors"
+                                    >
+                                      {inspectedRunId === run.id ? 'Hide steps' : `${turn.toolCount} ${turn.toolCount === 1 ? 'step' : 'steps'}`}
+                                    </button>
+                                  )}
+                                  {turn.ruleAllowedCount > 0 && (
+                                    <span>· {turn.ruleAllowedCount} auto-allowed</span>
+                                  )}
+                                  {run.branchName && (
+                                    <span className="inline-flex items-center gap-1 font-mono">
+                                      <GitBranch size={10} />
+                                      {run.branchName}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Live Typing Row with plain-English step words (replaces raw tool spam) */}
+                          {turn.isLive && !botParked.some((p) => p.runId === run.id) && (
+                            <div className="flex items-center justify-between gap-3 px-1">
+                              <div className={`flex items-center gap-2 text-[12px] ${muted}`}>
+                                <span className="inline-flex items-center gap-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:150ms]" />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
+                                </span>
+                                <span className="truncate">
+                                  {turn.liveStep || 'Thinking…'}
+                                  {turn.toolCount > 0 ? ` · ${turn.toolCount} ${turn.toolCount === 1 ? 'step' : 'steps'}` : ''}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2.5 shrink-0 text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() => inspectRun(run.id)}
+                                  className={`cursor-pointer ${muted} hover:text-white`}
+                                >
+                                  Inspect
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onCancelRun(run.id)}
+                                  className={`cursor-pointer ${muted} hover:text-white`}
+                                  title="Stop run"
+                                >
+                                  <Square size={10} />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Inline Parallel Worktree Task Cards */}
+                          {turn.childTasks.length > 0 && (
+                            <div className="space-y-1.5 max-w-[86%]">
+                              {turn.childTasks.map((task) => {
+                                const taskEvs = liveEventsByRun[task.id] || loadedTranscripts[task.id] || [];
+                                const taskLive = task.status === 'running' || task.status === 'needs_input';
+                                const { step: taskStep, toolCount: taskSteps } = latestLiveStep(taskEvs);
+                                const taskDiff = diffsByRun[task.id];
+                                const active = inspectedRunId === task.id;
+                                return (
+                                  <div
+                                    key={task.id}
+                                    className={`px-3 py-2.5 rounded-[11px] space-y-1.5 transition-colors ${
+                                      active
+                                        ? isLight
+                                          ? 'bg-black/[0.08]'
+                                          : 'bg-white/[0.08]'
+                                        : cardBg
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => inspectRun(task.id)}
+                                        className="min-w-0 flex items-center gap-2 text-left cursor-pointer"
+                                      >
+                                        <span className={`text-[12.5px] font-medium truncate ${fg}`}>
+                                          {task.taskTitle || 'Worker task'}
+                                        </span>
+                                        <span className={`text-[11px] shrink-0 ${muted}`}>
+                                          {task.status === 'running'
+                                            ? 'Running'
+                                            : task.status === 'needs_input'
+                                              ? 'Waiting'
+                                              : task.status === 'completed'
+                                                ? 'Done'
+                                                : task.status}
+                                        </span>
+                                      </button>
+                                      <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                                        {taskLive && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onCancelRun(task.id)}
+                                            className={`cursor-pointer ${muted} hover:text-white`}
+                                          >
+                                            Stop
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => inspectRun(task.id)}
+                                          className={`inline-flex items-center gap-0.5 cursor-pointer ${subtle} hover:text-white`}
+                                        >
+                                          <span>Open</span>
+                                          <ArrowRight size={11} />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div className={`text-[11.5px] truncate ${muted}`}>
+                                      {taskLive
+                                        ? `${taskStep || 'Working in isolated worktree…'}${taskSteps > 0 ? ` · ${taskSteps} steps` : ''}`
+                                        : task.summary || task.errorText || 'Finished'}
+                                    </div>
+
+                                    {(task.branchName || (taskDiff && taskDiff.hasChanges)) && (
+                                      <div className={`flex items-center justify-between gap-2 text-[10.5px] font-mono ${muted}`}>
+                                        <span className="inline-flex items-center gap-1 truncate">
+                                          <GitBranch size={10} />
+                                          {task.branchName}
+                                        </span>
+                                        {taskDiff && taskDiff.hasChanges && (
+                                          <span className="shrink-0 tabular-nums">
+                                            {taskDiff.files?.length || 0} files (+{taskDiff.totalAdditions} -{taskDiff.totalDeletions})
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Quiet Inline Peer Delegation Lines */}
+                          {turn.delegations.length > 0 && (
+                            <div className="space-y-1">
+                              {turn.delegations.map((del) => (
+                                <div key={del.id} className={`flex items-center justify-between gap-2 text-[11.5px] px-1 ${muted}`}>
+                                  <span className="truncate">
+                                    → Asked <span className={fg}>{del.toBotName || del.toBotId}</span>: {del.brief}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectBot(del.toBotId)}
+                                    className="shrink-0 cursor-pointer hover:text-white"
+                                  >
+                                    {del.state} · Open
+                                  </button>
                                 </div>
                               ))}
                             </div>
                           )}
 
+                          {/* Rollup summary once all spawned tasks settle */}
+                          {turn.rollupText && (
+                            <div className="flex justify-start">
+                              <div
+                                className={`max-w-[84%] px-3.5 py-2 rounded-[14px] text-[12px] leading-relaxed select-text ${botBubbleBg}`}
+                              >
+                                <MarkdownText content={turn.rollupText} />
+                              </div>
+                            </div>
+                          )}
+
                           {/* Isolated Git Worktree Diff & 1-Click Merge/Discard */}
                           {diff && diff.hasChanges && run.worktreePath && (
-                            <div className={`pt-2.5 border-t ${hairline} space-y-2`}>
+                            <div className={`p-3 rounded-[11px] max-w-[86%] space-y-2 ${cardBg}`}>
                               <div className="flex items-center justify-between text-[11.5px]">
                                 <span className={fg}>
                                   {diff.files?.length || 0} files changed (+{diff.totalAdditions} / -{diff.totalDeletions})
@@ -885,7 +1113,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                     disabled={worktreeActionBusy === run.id}
                                     onClick={() => void handleMerge(run, false)}
                                     className={`h-[24px] px-2.5 rounded-[7px] text-[11px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
-                                      isLight ? 'bg-black text-white' : 'bg-white text-black'
+                                      isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d]'
                                     }`}
                                   >
                                     <GitMerge size={11} />
@@ -935,7 +1163,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                           {/* Clickable Artifacts */}
                           {run.artifacts && run.artifacts.length > 0 && (
-                            <div className="flex flex-wrap gap-2.5 pt-1">
+                            <div className="flex flex-wrap gap-2.5 px-1">
                               {run.artifacts.map((art) => (
                                 <button
                                   key={art}
@@ -956,7 +1184,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 type="button"
                                 onClick={() => onResolveOfflineNeedsInput(run.id, true)}
                                 className={`h-[26px] px-3 rounded-[7px] text-[11.5px] font-medium flex items-center gap-1 cursor-pointer ${
-                                  isLight ? 'bg-black text-white' : 'bg-white text-black'
+                                  isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d]'
                                 }`}
                               >
                                 <Check size={12} />
@@ -975,6 +1203,22 @@ export const BotStage: React.FC<BotStageProps> = ({
                       );
                     })
                   )}
+
+                  {/* Inline Pending Approvals / Questions at the end of the bot's chat */}
+                  {botParked
+                    .filter((p) => p.runId !== inspectedRunId)
+                    .map((p) => (
+                      <div key={p.requestId} className="max-w-[88%]">
+                        <BotApprovalCard
+                          isLight={isLight}
+                          botName={selectedBot.name}
+                          input={p}
+                          onRespond={onResolveParked}
+                          onAlwaysAllowRule={onAlwaysAllowRule}
+                        />
+                      </div>
+                    ))}
+                  <div ref={threadScrollEndRef} />
                 </div>
                 )}
               </>
@@ -1313,5 +1557,24 @@ export const BotStage: React.FC<BotStageProps> = ({
         );
       })()}
     </main>
+
+    {selectedBot && !creating && inspectedRun && (
+      <BotTaskPane
+        isLight={isLight}
+        bot={selectedBot}
+        run={inspectedRun}
+        events={liveEventsByRun[inspectedRun.id] || loadedTranscripts[inspectedRun.id] || []}
+        parkedInputs={parkedInputs}
+        diff={diffsByRun[inspectedRun.id]}
+        worktreeBusy={worktreeActionBusy === inspectedRun.id}
+        onClose={() => setInspectedRunId(null)}
+        onCancelRun={onCancelRun}
+        onMerge={(r, push) => void handleMerge(r, push)}
+        onDiscard={(r) => void handleDiscard(r)}
+        onRespondParked={onResolveParked}
+        onAlwaysAllowRule={onAlwaysAllowRule}
+      />
+    )}
+    </div>
   );
 };

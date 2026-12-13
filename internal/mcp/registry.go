@@ -14,12 +14,21 @@ import (
 
 // CallerScope captures the security identity and ambient context of an MCP client caller.
 type CallerScope struct {
-	ThreadID   string
-	Driver     domain.DriverKind
-	Cwd        string
-	Permission domain.PermissionMode
-	IsSubagent bool
-	IssuedAt   time.Time
+	ThreadID             string
+	Driver               domain.DriverKind
+	Cwd                  string
+	Permission           domain.PermissionMode
+	IsSubagent           bool
+	IsBot                bool
+	BotID                string
+	BotName              string
+	BotRunID             string
+	BotMode              string // "direct", "coordinator", "worker"
+	HumanRooted          bool
+	ControlWithoutAsking bool
+	AllowBrowser         bool
+	HasAllowedSecrets    bool
+	IssuedAt             time.Time
 }
 
 // IssuedCredential represents an issued loopback credential for an MCP client.
@@ -278,4 +287,30 @@ func CheckTargetPermission(caller, target domain.PermissionMode) error {
 		return fmt.Errorf("permission denied: caller permission %q (rank %d) is lower than target permission %q (rank %d)", caller, cRank, target, tRank)
 	}
 	return nil
+}
+
+// ResolveChildPermissionForScope applies standard no-escalation rules for normal threads while
+// allowing a bot coordinator running in review/default mode to spawn isolated git-worktree tasks
+// with bypassPermissions (never on the shared local checkout).
+func ResolveChildPermissionForScope(scope CallerScope, requested domain.PermissionMode, useWorktree bool) (domain.PermissionMode, error) {
+	if scope.IsBot && scope.BotMode != "worker" && useWorktree {
+		if requested == "" || requested == "inherit" {
+			return domain.PermissionBypass, nil
+		}
+		if _, err := PermissionRank(requested); err != nil {
+			return "", fmt.Errorf("invalid requested permission mode %q: %w", requested, err)
+		}
+		return requested, nil
+	}
+	return ResolveChildPermission(scope.Permission, requested)
+}
+
+// CheckTargetPermissionForScope allows a human-rooted bot with ControlWithoutAsking enabled to
+// message or interrupt other threads on the user's behalf; background/automated runs still obey
+// strict permission rank checks.
+func CheckTargetPermissionForScope(scope CallerScope, target domain.PermissionMode) error {
+	if scope.IsBot && scope.HumanRooted && scope.ControlWithoutAsking && scope.BotMode != "worker" {
+		return nil
+	}
+	return CheckTargetPermission(scope.Permission, target)
 }
