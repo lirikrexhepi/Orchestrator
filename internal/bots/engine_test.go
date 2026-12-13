@@ -249,6 +249,179 @@ func TestWorktree_CreateDiffAndMerge(t *testing.T) {
 	}
 }
 
+func TestWorktree_InspectIgnoresNewerRepoCommits(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo := t.TempDir()
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s (%v)", args, string(out), err)
+		}
+	}
+	runGit(repo, "init")
+	runGit(repo, "config", "user.email", "bot@test.local")
+	runGit(repo, "config", "user.name", "Test Bot")
+	_ = os.WriteFile(filepath.Join(repo, "hello.txt"), []byte("v1\n"), 0o644)
+	runGit(repo, "add", ".")
+	runGit(repo, "commit", "-m", "initial")
+
+	botsRoot := t.TempDir()
+	bot := Bot{ID: "bot-1", Name: "Falacy Fixer", Kind: KindRepo, Cwd: repo}
+	wtClean, branchClean, err := CreateWorktree(context.Background(), repo, botsRoot, bot, "run-clean111")
+	if err != nil {
+		t.Fatalf("create clean worktree: %v", err)
+	}
+	wtEdited, branchEdited, err := CreateWorktree(context.Background(), repo, botsRoot, bot, "run-edit2222")
+	if err != nil {
+		t.Fatalf("create edited worktree: %v", err)
+	}
+
+	// Edit and commit inside wtEdited.
+	_ = os.WriteFile(filepath.Join(wtEdited, "feature.txt"), []byte("bot feature\n"), 0o644)
+	runGit(wtEdited, "add", "feature.txt")
+	runGit(wtEdited, "commit", "-m", "add feature")
+
+	// Advance the main repo ahead of both worktrees.
+	_ = os.WriteFile(filepath.Join(repo, "main-only.txt"), []byte("newer commit on dev\n"), 0o644)
+	runGit(repo, "add", "main-only.txt")
+	runGit(repo, "commit", "-m", "advance dev")
+
+	cleanDiff, err := InspectWorktreeDiff(context.Background(), repo, wtClean, branchClean)
+	if err != nil {
+		t.Fatalf("inspect clean worktree: %v", err)
+	}
+	if cleanDiff.HasChanges || len(cleanDiff.Files) != 0 {
+		t.Fatalf("expected clean worktree behind dev to report no changes, got %+v", cleanDiff)
+	}
+
+	editedDiff, err := InspectWorktreeDiff(context.Background(), repo, wtEdited, branchEdited)
+	if err != nil {
+		t.Fatalf("inspect edited worktree: %v", err)
+	}
+	if !editedDiff.HasChanges || len(editedDiff.Files) != 1 || editedDiff.Files[0].Path != "feature.txt" {
+		t.Fatalf("expected only feature.txt in worktree diff, got %+v", editedDiff)
+	}
+}
+
+func TestEngine_RepoAutoMergeAndEmptyCleanup(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s (%v)", args, string(out), err)
+		}
+	}
+	runGit("init")
+	runGit("config", "user.email", "bot@test.local")
+	runGit("config", "user.name", "Test Bot")
+	_ = os.WriteFile(filepath.Join(repo, "base.txt"), []byte("base\n"), 0o644)
+	runGit("add", ".")
+	runGit("commit", "-m", "initial")
+
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	runner := &fakeRunner{}
+	runner.handler = func(ctx context.Context, req RunRequest) RunResult {
+		switch req.Prompt {
+		case "auto-edit":
+			_ = os.WriteFile(filepath.Join(req.Cwd, "auto.txt"), []byte("auto merged\n"), 0o644)
+			return RunResult{ThreadID: "bot-" + req.RunID, Summary: "Added auto.txt"}
+		case "review-edit":
+			_ = os.WriteFile(filepath.Join(req.Cwd, "review.txt"), []byte("needs review\n"), 0o644)
+			return RunResult{ThreadID: "bot-" + req.RunID, Summary: "Added review.txt"}
+		default:
+			return RunResult{ThreadID: "bot-" + req.RunID, Summary: "No edits"}
+		}
+	}
+
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+
+	waitRun := func(runID string) BotRun {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			r, ok, _ := eng.store.GetRun(context.Background(), runID)
+			if ok && (r.Status == StatusCompleted || r.Status == StatusFailed) {
+				return r
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for run %s", runID)
+		return BotRun{}
+	}
+
+	autoBot, err := eng.CreateOrUpdateBot(context.Background(), Bot{
+		Name:         "Auto Bot",
+		SystemPrompt: "Edit repo files.",
+		Kind:         KindRepo,
+		Cwd:          repo,
+		Driver:       "claude",
+		ApprovalMode: ApprovalAuto,
+		Enabled:      true,
+		Schedule:     DefaultSchedulePolicy(),
+	})
+	if err != nil {
+		t.Fatalf("create auto bot: %v", err)
+	}
+	rAuto, err := eng.TriggerRun(context.Background(), autoBot.ID, OriginPerson, "auto-edit")
+	if err != nil {
+		t.Fatalf("trigger auto run: %v", err)
+	}
+	doneAuto := waitRun(rAuto.ID)
+	if doneAuto.Status != StatusCompleted || doneAuto.Outcome != "merged" || doneAuto.WorktreePath != "" {
+		t.Fatalf("expected auto-merged run with cleared worktree, got %+v", doneAuto)
+	}
+	if content, err := os.ReadFile(filepath.Join(repo, "auto.txt")); err != nil || !strings.Contains(string(content), "auto merged") {
+		t.Fatalf("expected auto.txt merged into main repo, err=%v content=%q", err, string(content))
+	}
+
+	reviewBot, err := eng.CreateOrUpdateBot(context.Background(), Bot{
+		Name:         "Review Bot",
+		SystemPrompt: "Review repo files.",
+		Kind:         KindRepo,
+		Cwd:          repo,
+		Driver:       "claude",
+		ApprovalMode: ApprovalReview,
+		Enabled:      true,
+		Schedule:     DefaultSchedulePolicy(),
+	})
+	if err != nil {
+		t.Fatalf("create review bot: %v", err)
+	}
+	rEmpty, err := eng.TriggerRun(context.Background(), reviewBot.ID, OriginPerson, "no-op")
+	if err != nil {
+		t.Fatalf("trigger empty run: %v", err)
+	}
+	doneEmpty := waitRun(rEmpty.ID)
+	if doneEmpty.Status != StatusCompleted || doneEmpty.WorktreePath != "" {
+		t.Fatalf("expected empty worktree to be cleaned up, got %+v", doneEmpty)
+	}
+
+	rReview, err := eng.TriggerRun(context.Background(), reviewBot.ID, OriginPerson, "review-edit")
+	if err != nil {
+		t.Fatalf("trigger review run: %v", err)
+	}
+	doneReview := waitRun(rReview.ID)
+	if doneReview.Status != StatusCompleted || doneReview.WorktreePath == "" || doneReview.Outcome != "done" {
+		t.Fatalf("expected review run to keep worktree for manual merge, got %+v", doneReview)
+	}
+}
+
 func TestEngine_QuotaReserveFallbackAndParkedInput(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
 	if err != nil {

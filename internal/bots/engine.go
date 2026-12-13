@@ -104,6 +104,7 @@ type Engine struct {
 	globalPaused atomic.Bool
 
 	mu              sync.Mutex
+	mergeMu         sync.Mutex
 	activeRuns      map[string]context.CancelFunc // runID -> cancel
 	botActive       map[string]string             // botID -> active primary runID
 	activeWorkers   map[string]int                // botID -> running parallel worker count
@@ -1716,9 +1717,73 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			}
 		}
 
+		settledRun := run
+		shouldSettleWorktree := run.Status == StatusCompleted && run.WorktreePath != "" && bot.Kind == KindRepo && !isWorker
+		runMu.Unlock()
+
+		if shouldSettleWorktree {
+			e.settleCompletedRepoWorktree(context.Background(), bot, &settledRun)
+		}
+
+		runMu.Lock()
+		run = settledRun
 		_ = e.store.SaveRun(context.Background(), run)
 		runMu.Unlock()
 	}()
+}
+
+// settleCompletedRepoWorktree cleans up empty/already-merged repo worktrees and,
+// when ApprovalAuto is enabled, auto-merges any remaining worktree changes back into bot.Cwd.
+func (e *Engine) settleCompletedRepoWorktree(ctx context.Context, bot Bot, run *BotRun) {
+	if run == nil || run.WorktreePath == "" || strings.TrimSpace(bot.Cwd) == "" {
+		return
+	}
+	diff, err := InspectWorktreeDiff(ctx, bot.Cwd, run.WorktreePath, run.BranchName)
+	if err != nil {
+		return
+	}
+	if !diff.HasChanges {
+		if err := RemoveWorktree(ctx, bot.Cwd, run.WorktreePath); err != nil {
+			return
+		}
+		if strings.TrimSpace(run.BranchName) != "" {
+			_ = gitCmd(ctx, bot.Cwd, "branch", "-d", run.BranchName).Run()
+		}
+		run.WorktreePath = ""
+		return
+	}
+	if bot.ApprovalMode != ApprovalAuto {
+		return
+	}
+
+	e.mergeMu.Lock()
+	defer e.mergeMu.Unlock()
+
+	firstLine := strings.TrimSpace(strings.SplitN(run.Summary, "\n", 2)[0])
+	if len(firstLine) > 100 {
+		firstLine = strings.TrimSpace(firstLine[:100])
+	}
+	if firstLine == "" {
+		firstLine = "apply changes"
+	}
+	commitMsg := fmt.Sprintf("bot(%s): %s", bot.Name, firstLine)
+	if err := MergeWorktree(ctx, bot.Cwd, run.WorktreePath, run.BranchName, commitMsg, false); err != nil {
+		e.appendRunEvent(RunEvent{
+			RunID: run.ID,
+			BotID: bot.ID,
+			Kind:  "status",
+			Text:  "Auto-merge skipped: " + err.Error(),
+		})
+		return
+	}
+	run.WorktreePath = ""
+	run.Outcome = "merged"
+	e.appendRunEvent(RunEvent{
+		RunID: run.ID,
+		BotID: bot.ID,
+		Kind:  "status",
+		Text:  "Auto-merged worktree changes",
+	})
 }
 
 // CancelRun stops an active bot run.

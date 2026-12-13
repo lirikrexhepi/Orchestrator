@@ -46,10 +46,26 @@ func InspectWorktreeDiff(ctx context.Context, repoDir, worktreePath, branchName 
 
 	baseRef := "HEAD"
 	if strings.TrimSpace(repoDir) != "" {
-		if baseOut, err := gitCmd(ctx, repoDir, "rev-parse", "HEAD").Output(); err == nil {
-			if sha := strings.TrimSpace(string(baseOut)); sha != "" {
-				baseRef = sha
+		repoHeadBytes, repoErr := gitCmd(ctx, repoDir, "rev-parse", "HEAD").Output()
+		wtHeadBytes, wtErr := gitCmd(ctx, worktreePath, "rev-parse", "HEAD").Output()
+		repoHead := strings.TrimSpace(string(repoHeadBytes))
+		wtHead := strings.TrimSpace(string(wtHeadBytes))
+		if repoErr == nil && wtErr == nil && repoHead != "" && wtHead != "" {
+			// If every commit on the worktree branch is already in repoDir's HEAD,
+			// only uncommitted working-tree edits inside worktreePath remain unmerged.
+			if err := gitCmd(ctx, worktreePath, "merge-base", "--is-ancestor", wtHead, repoHead).Run(); err == nil {
+				baseRef = "HEAD"
+			} else if mbBytes, mbErr := gitCmd(ctx, worktreePath, "merge-base", repoHead, "HEAD").Output(); mbErr == nil {
+				if mb := strings.TrimSpace(string(mbBytes)); mb != "" {
+					baseRef = mb
+				} else {
+					baseRef = repoHead
+				}
+			} else {
+				baseRef = repoHead
 			}
+		} else if repoErr == nil && repoHead != "" {
+			baseRef = repoHead
 		}
 	}
 
