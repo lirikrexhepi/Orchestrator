@@ -116,7 +116,7 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_update_config",
-		Description: "Update this bot's own configuration when asked by the user in chat (only permitted on human-rooted turns). Pass only the fields to change: name, description, icon, enabled, driver, model, accountIds, approvalMode, allowBrowser, controlWithoutAsking, cwd, scopePaths, maxTurnsPerRun, maxRunsPerHour, maxParallelTasks, systemPrompt, smartIdle, intervalMinutes, onBoot, onQuotaReset, yieldToInteractive.",
+		Description: "Update this bot's own configuration and/or triggers when asked by the user in chat (only permitted on human-rooted turns). Pass only the fields to change: name, description, icon, enabled, driver, model, accountIds, approvalMode, allowBrowser, controlWithoutAsking, cwd, scopePaths, maxTurnsPerRun, maxRunsPerHour, maxParallelTasks, systemPrompt, smartIdle, intervalMinutes, onBoot, onQuotaReset, yieldToInteractive, triggers (array of {id?, kind?, label?, enabled?, config?} to create or update triggers; config keys merge into existing config), deleteTriggerIds (array of trigger IDs to remove).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -141,6 +141,8 @@ var botTools = []Tool{
 				"onBoot":               {Type: "boolean"},
 				"onQuotaReset":         {Type: "boolean"},
 				"yieldToInteractive":   {Type: "boolean"},
+				"triggers":             {Type: "array", Items: &PropertySchema{Type: "object"}, Description: "Triggers to create or update ({id?, kind?, label?, enabled?, config?})"},
+				"deleteTriggerIds":     {Type: "array", Items: &PropertySchema{Type: "string"}, Description: "Trigger IDs owned by this bot to delete"},
 			},
 		},
 	},
@@ -154,7 +156,7 @@ var botToolAcceptedKeys = map[string][]string{
 	"bot_exec_with_secrets": {"command", "cwd"},
 	"bot_remember":          {"key", "note"},
 	"bot_get_config":        {},
-	"bot_update_config":     {"name", "description", "icon", "enabled", "driver", "model", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxParallelTasks", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive"},
+	"bot_update_config":     {"name", "description", "icon", "enabled", "driver", "model", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxParallelTasks", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "triggers", "deleteTriggerIds"},
 }
 
 func isBotTool(name string) bool {

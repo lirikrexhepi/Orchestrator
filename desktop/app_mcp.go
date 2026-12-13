@@ -1008,7 +1008,79 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	if err != nil {
 		return nil, err
 	}
-	return updated, nil
+
+	// Optional trigger updates / creations / deletions scoped strictly to this bot.
+	existingTriggers, _ := b.app.bots.ListTriggers(ctx, scope.BotID)
+	byID := make(map[string]bots.BotTrigger, len(existingTriggers))
+	for _, t := range existingTriggers {
+		byID[t.ID] = t
+	}
+	if delIDs, ok := strSlice("deleteTriggerIds"); ok {
+		for _, id := range delIDs {
+			if _, owned := byID[id]; owned {
+				if err := b.app.bots.DeleteTrigger(ctx, id); err != nil {
+					return nil, err
+				}
+				delete(byID, id)
+			}
+		}
+	}
+	if rawTrigs, ok := patch["triggers"].([]any); ok {
+		for _, item := range rawTrigs {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := m["id"].(string)
+			id = strings.TrimSpace(id)
+			var trig bots.BotTrigger
+			if id != "" {
+				cur, owned := byID[id]
+				if !owned {
+					return nil, fmt.Errorf("trigger %q not found on this bot", id)
+				}
+				trig = cur
+			} else {
+				trig = bots.BotTrigger{
+					BotID:   scope.BotID,
+					Enabled: true,
+				}
+			}
+			if k, ok := m["kind"].(string); ok && strings.TrimSpace(k) != "" {
+				trig.Kind = strings.TrimSpace(k)
+			}
+			if lbl, ok := m["label"].(string); ok {
+				trig.Label = strings.TrimSpace(lbl)
+			}
+			if en, ok := m["enabled"].(bool); ok {
+				trig.Enabled = en
+			}
+			if cfgStr, ok := m["configJson"].(string); ok && strings.TrimSpace(cfgStr) != "" {
+				trig.ConfigJSON = strings.TrimSpace(cfgStr)
+			} else if cfgMap, ok := m["config"].(map[string]any); ok {
+				merged := map[string]any{}
+				if strings.TrimSpace(trig.ConfigJSON) != "" {
+					_ = json.Unmarshal([]byte(trig.ConfigJSON), &merged)
+				}
+				for ck, cv := range cfgMap {
+					merged[ck] = cv
+				}
+				if rawBytes, err := json.Marshal(merged); err == nil {
+					trig.ConfigJSON = string(rawBytes)
+				}
+			}
+			trig.BotID = scope.BotID
+			if _, err := b.app.bots.SaveTrigger(ctx, trig); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	latestTriggers, _ := b.app.bots.ListTriggers(ctx, scope.BotID)
+	return map[string]any{
+		"bot":      updated,
+		"triggers": latestTriggers,
+	}, nil
 }
 
 type appMCPProvider struct {
