@@ -61,14 +61,14 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO bots (
 			id, name, description, icon, system_prompt, kind, cwd,
-			driver, account, model, fallback_driver, fallback_model,
+			driver, account, model, fallback_driver, fallback_account, fallback_model, fallback_instructions,
 			session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
 			allow_browser, allowed_secrets_json,
 			mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
 			schedule_policy_json,
 			max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
 			consecutive_fails, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -80,7 +80,9 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 			account = excluded.account,
 			model = excluded.model,
 			fallback_driver = excluded.fallback_driver,
+			fallback_account = excluded.fallback_account,
 			fallback_model = excluded.fallback_model,
+			fallback_instructions = excluded.fallback_instructions,
 			session_id = excluded.session_id,
 			session_driver = excluded.session_driver,
 			session_tokens = excluded.session_tokens,
@@ -102,7 +104,7 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 			updated_at = excluded.updated_at
 	`,
 		bot.ID, bot.Name, bot.Description, bot.Icon, bot.SystemPrompt, string(bot.Kind), bot.Cwd,
-		bot.Driver, bot.Account, bot.Model, bot.FallbackDriver, bot.FallbackModel,
+		bot.Driver, bot.Account, bot.Model, bot.FallbackDriver, bot.FallbackAccount, bot.FallbackModel, bot.FallbackInstructions,
 		bot.SessionID, bot.SessionDriver, bot.SessionTokens, bot.CompactionThreshold, bot.CompactionSummary,
 		allowBrowserInt, string(secretsJSON),
 		string(mcpJSON), string(bot.ApprovalMode), controlNoAskInt, ClampMaxParallelTasks(bot.MaxParallelTasks), string(scopePathsJSON),
@@ -119,7 +121,7 @@ func (s *Store) GetBot(ctx context.Context, id string) (Bot, bool, error) {
 	}
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, name, description, icon, system_prompt, kind, cwd,
-		       driver, account, model, fallback_driver, fallback_model,
+		       driver, account, model, fallback_driver, fallback_account, fallback_model, fallback_instructions,
 		       session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
 		       allow_browser, allowed_secrets_json,
 		       mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
@@ -146,7 +148,7 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, description, icon, system_prompt, kind, cwd,
-		       driver, account, model, fallback_driver, fallback_model,
+		       driver, account, model, fallback_driver, fallback_account, fallback_model, fallback_instructions,
 		       session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
 		       allow_browser, allowed_secrets_json,
 		       mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
@@ -342,18 +344,23 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 	if run.HumanRooted {
 		humanRootedInt = 1
 	}
+	usedFallbackInt := 0
+	if run.UsedFallback {
+		usedFallbackInt = 1
+	}
 	artJSON, _ := json.Marshal(run.Artifacts)
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO bot_runs (
-			id, bot_id, parent_run_id, mode, task_title, human_rooted,
+			id, bot_id, room_id, parent_run_id, mode, task_title, human_rooted, used_fallback,
 			origin, status, outcome, thread_id, worktree_path, branch_name,
 			session_id, session_driver, session_account,
 			resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
 			turn_count, tokens_used, error_text, created_at, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			status = excluded.status,
 			outcome = excluded.outcome,
+			used_fallback = excluded.used_fallback,
 			thread_id = excluded.thread_id,
 			worktree_path = excluded.worktree_path,
 			branch_name = excluded.branch_name,
@@ -371,7 +378,7 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 			started_at = excluded.started_at,
 			finished_at = excluded.finished_at
 	`,
-		run.ID, run.BotID, run.ParentRunID, string(run.Mode), run.TaskTitle, humanRootedInt,
+		run.ID, run.BotID, run.RoomID, run.ParentRunID, string(run.Mode), run.TaskTitle, humanRootedInt, usedFallbackInt,
 		string(run.Origin), string(run.Status), run.Outcome,
 		run.ThreadID, run.WorktreePath, run.BranchName,
 		run.SessionID, run.SessionDriver, run.SessionAccount,
@@ -381,17 +388,17 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 	return err
 }
 
+const botRunSelectCols = `id, bot_id, room_id, parent_run_id, mode, task_title, human_rooted, used_fallback,
+		       origin, status, outcome, thread_id, worktree_path, branch_name,
+		       session_id, session_driver, session_account,
+		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
+		       turn_count, tokens_used, error_text, created_at, started_at, finished_at`
+
 func (s *Store) GetRun(ctx context.Context, id string) (BotRun, bool, error) {
 	if s == nil || s.db == nil {
 		return BotRun{}, false, nil
 	}
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
-		       origin, status, outcome, thread_id, worktree_path, branch_name,
-		       session_id, session_driver, session_account,
-		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
-		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
-		FROM bot_runs WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE id = ?`, id)
 	run, err := scanRun(row)
 	if err == sql.ErrNoRows {
 		return BotRun{}, false, nil
@@ -412,22 +419,33 @@ func (s *Store) ListRuns(ctx context.Context, botID string, limit int) ([]BotRun
 	var rows *sql.Rows
 	var err error
 	if botID != "" {
-		rows, err = s.db.QueryContext(ctx, `
-			SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
-			       origin, status, outcome, thread_id, worktree_path, branch_name,
-			       session_id, session_driver, session_account,
-			       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
-			       turn_count, tokens_used, error_text, created_at, started_at, finished_at
-			FROM bot_runs WHERE bot_id = ? ORDER BY created_at DESC LIMIT ?`, botID, limit)
+		rows, err = s.db.QueryContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE bot_id = ? AND room_id = '' ORDER BY created_at DESC LIMIT ?`, botID, limit)
 	} else {
-		rows, err = s.db.QueryContext(ctx, `
-			SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
-			       origin, status, outcome, thread_id, worktree_path, branch_name,
-			       session_id, session_driver, session_account,
-			       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
-			       turn_count, tokens_used, error_text, created_at, started_at, finished_at
-			FROM bot_runs ORDER BY created_at DESC LIMIT ?`, limit)
+		rows, err = s.db.QueryContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE room_id = '' ORDER BY created_at DESC LIMIT ?`, limit)
 	}
+	if err != nil {
+		return []BotRun{}, err
+	}
+	defer rows.Close()
+	out := make([]BotRun, 0)
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return []BotRun{}, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListRoomRuns(ctx context.Context, roomID string, limit int) ([]BotRun, error) {
+	if s == nil || s.db == nil || roomID == "" {
+		return []BotRun{}, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE room_id = ? ORDER BY created_at DESC LIMIT ?`, roomID, limit)
 	if err != nil {
 		return []BotRun{}, err
 	}
@@ -447,13 +465,7 @@ func (s *Store) ListChildRuns(ctx context.Context, parentRunID string) ([]BotRun
 	if s == nil || s.db == nil || parentRunID == "" {
 		return []BotRun{}, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
-		       origin, status, outcome, thread_id, worktree_path, branch_name,
-		       session_id, session_driver, session_account,
-		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
-		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
-		FROM bot_runs WHERE parent_run_id = ? ORDER BY created_at ASC`, parentRunID)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE parent_run_id = ? ORDER BY created_at ASC`, parentRunID)
 	if err != nil {
 		return []BotRun{}, err
 	}
@@ -474,13 +486,7 @@ func (s *Store) NextQueuedRun(ctx context.Context, botID string) (BotRun, bool, 
 	if s == nil || s.db == nil {
 		return BotRun{}, false, nil
 	}
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, bot_id, parent_run_id, mode, task_title, human_rooted,
-		       origin, status, outcome, thread_id, worktree_path, branch_name,
-		       session_id, session_driver, session_account,
-		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
-		       turn_count, tokens_used, error_text, created_at, started_at, finished_at
-		FROM bot_runs WHERE bot_id = ? AND status = 'queued' AND parent_run_id = '' ORDER BY created_at ASC LIMIT 1`, botID)
+	row := s.db.QueryRowContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE bot_id = ? AND room_id = '' AND status = 'queued' AND parent_run_id = '' ORDER BY created_at ASC LIMIT 1`, botID)
 	run, err := scanRun(row)
 	if err == sql.ErrNoRows {
 		return BotRun{}, false, nil
@@ -893,7 +899,7 @@ func scanBot(r rowScanner) (Bot, error) {
 	var enabled, allowBrowser, controlNoAsk int
 	if err := r.Scan(
 		&b.ID, &b.Name, &b.Description, &b.Icon, &b.SystemPrompt, &kind, &b.Cwd,
-		&b.Driver, &b.Account, &b.Model, &b.FallbackDriver, &b.FallbackModel,
+		&b.Driver, &b.Account, &b.Model, &b.FallbackDriver, &b.FallbackAccount, &b.FallbackModel, &b.FallbackInstructions,
 		&b.SessionID, &b.SessionDriver, &b.SessionTokens, &b.CompactionThreshold, &b.CompactionSummary,
 		&allowBrowser, &secretsJSON,
 		&mcpJSON, &approval, &controlNoAsk, &b.MaxParallelTasks, &scopePathsJSON,
@@ -935,10 +941,10 @@ func scanBot(r rowScanner) (Bot, error) {
 func scanRun(r rowScanner) (BotRun, error) {
 	var run BotRun
 	var mode, origin, status, artJSON string
-	var humanInt int
+	var humanInt, usedFallbackInt int
 	var resumeAt, startedAt, finishedAt sql.NullTime
 	if err := r.Scan(
-		&run.ID, &run.BotID, &run.ParentRunID, &mode, &run.TaskTitle, &humanInt,
+		&run.ID, &run.BotID, &run.RoomID, &run.ParentRunID, &mode, &run.TaskTitle, &humanInt, &usedFallbackInt,
 		&origin, &status, &run.Outcome,
 		&run.ThreadID, &run.WorktreePath, &run.BranchName,
 		&run.SessionID, &run.SessionDriver, &run.SessionAccount,
@@ -952,6 +958,7 @@ func scanRun(r rowScanner) (BotRun, error) {
 		run.Mode = ModeDirect
 	}
 	run.HumanRooted = humanInt != 0
+	run.UsedFallback = usedFallbackInt != 0
 	run.Origin = RunOrigin(origin)
 	run.Status = RunStatus(status)
 	if resumeAt.Valid {

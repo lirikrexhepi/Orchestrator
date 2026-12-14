@@ -109,14 +109,14 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_get_config",
-		Description: "Inspect this bot's full configuration, triggers, approval rules, memory, and PC idle-learning status.",
+		Description: "Inspect this bot's full configuration, available providers/accounts, triggers, approval rules, memory, and PC idle-learning status.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 		},
 	},
 	{
 		Name:        "bot_update_config",
-		Description: "Update this bot's own configuration, schedule, triggers, memory, approval rules, or session when asked by the user in chat (only permitted on human-rooted turns). Pass only the fields to change.",
+		Description: "Update this bot's own configuration (including same-provider or cross-provider quota fallback account/driver/instructions), schedule, triggers, memory, approval rules, or session when asked by the user in chat (only permitted on human-rooted turns). Pass only the fields to change.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -127,8 +127,10 @@ var botTools = []Tool{
 				"enabled":              {Type: "boolean"},
 				"driver":               {Type: "string"},
 				"model":                {Type: "string"},
-				"fallbackDriver":       {Type: "string"},
+				"fallbackDriver":       {Type: "string", Description: "Fallback provider (can be the same driver as primary when using fallbackAccount, or '' to wait for reset)"},
+				"fallbackAccount":      {Type: "string", Description: "Specific fallback account ID to fail over to on quota exhaustion"},
 				"fallbackModel":        {Type: "string"},
+				"fallbackInstructions": {Type: "string", Description: "Custom instructions applied only when running in quota fallback mode"},
 				"accountIds":           {Type: "array", Items: &PropertySchema{Type: "string"}},
 				"approvalMode":         {Type: "string", Description: "review or auto"},
 				"allowBrowser":         {Type: "boolean"},
@@ -169,7 +171,7 @@ var botToolAcceptedKeys = map[string][]string{
 	"bot_exec_with_secrets": {"command", "cwd"},
 	"bot_remember":          {"key", "note"},
 	"bot_get_config":        {},
-	"bot_update_config":     {"name", "description", "icon", "kind", "enabled", "driver", "model", "fallbackDriver", "fallbackModel", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
+	"bot_update_config":     {"name", "description", "icon", "kind", "enabled", "driver", "model", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
 }
 
 func isBotTool(name string) bool {

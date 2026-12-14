@@ -877,12 +877,32 @@ func (b *appMCPBackend) GetBotConfig(ctx context.Context, scope mcp.CallerScope)
 			presenceEnabled = st.Enabled
 		}
 	}
+	var availableProviders []map[string]any
+	if b.app.registry != nil {
+		for _, snap := range b.app.enrichProviderSnapshots(b.app.registry.Snapshots()) {
+			accs := make([]map[string]any, 0, len(snap.Accounts))
+			for _, acc := range snap.Accounts {
+				accs = append(accs, map[string]any{
+					"id":        acc.ID,
+					"name":      acc.Name,
+					"isDefault": acc.IsDefault,
+				})
+			}
+			availableProviders = append(availableProviders, map[string]any{
+				"driver":       string(snap.Driver),
+				"label":        snap.DisplayName,
+				"availability": string(snap.Availability),
+				"accounts":     accs,
+			})
+		}
+	}
 	return map[string]any{
-		"bot":             bot,
-		"triggers":        triggers,
-		"memoryFile":      b.app.bots.ReadBotMemoryFile(scope.BotID),
-		"memoryEntries":   entries,
-		"presenceEnabled": presenceEnabled,
+		"bot":                bot,
+		"availableProviders": availableProviders,
+		"triggers":           triggers,
+		"memoryFile":         b.app.bots.ReadBotMemoryFile(scope.BotID),
+		"memoryEntries":      entries,
+		"presenceEnabled":    presenceEnabled,
 	}, nil
 }
 
@@ -974,9 +994,23 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	}
 	if v, ok := strVal("fallbackDriver"); ok {
 		bot.FallbackDriver = v
+		if v == "" {
+			if _, hasAcc := patch["fallbackAccount"]; !hasAcc {
+				bot.FallbackAccount = ""
+			}
+		}
+	}
+	if v, ok := strVal("fallbackAccount"); ok {
+		bot.FallbackAccount = b.resolveAccountID(bot, v)
+		if bot.FallbackAccount != "" && strings.TrimSpace(bot.FallbackDriver) == "" {
+			bot.FallbackDriver = bot.Driver
+		}
 	}
 	if v, ok := strVal("fallbackModel"); ok {
 		bot.FallbackModel = v
+	}
+	if v, ok := strVal("fallbackInstructions"); ok {
+		bot.FallbackInstructions = v
 	}
 	if v, ok := strSlice("accountIds"); ok {
 		bot.AccountIDs = v
@@ -1136,6 +1170,28 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 		"bot":      updated,
 		"triggers": latestTriggers,
 	}, nil
+}
+
+func (b *appMCPBackend) resolveAccountID(bot bots.Bot, candidate string) string {
+	cand := strings.TrimSpace(candidate)
+	if cand == "" || b.app == nil || b.app.registry == nil {
+		return cand
+	}
+	targetDrv := strings.TrimSpace(bot.FallbackDriver)
+	if targetDrv == "" {
+		targetDrv = strings.TrimSpace(bot.Driver)
+	}
+	for _, snap := range b.app.enrichProviderSnapshots(b.app.registry.Snapshots()) {
+		if !strings.EqualFold(string(snap.Driver), targetDrv) {
+			continue
+		}
+		for _, acc := range snap.Accounts {
+			if strings.EqualFold(acc.ID, cand) || strings.EqualFold(acc.Name, cand) {
+				return acc.ID
+			}
+		}
+	}
+	return cand
 }
 
 type appMCPProvider struct {

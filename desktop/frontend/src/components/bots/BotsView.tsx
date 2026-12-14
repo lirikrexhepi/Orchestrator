@@ -63,6 +63,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [roomDraft, setRoomDraft] = useState<BotRoomModel>({ id: '', name: '', description: '', memberBotIds: [] });
   const [roomMessages, setRoomMessages] = useState<BotRoomMessageModel[]>([]);
+  const [roomRuns, setRoomRuns] = useState<BotRunModel[]>([]);
   const [runs, setRuns] = useState<BotRunModel[]>([]);
   const [delegations, setDelegations] = useState<BotDelegationModel[]>([]);
   const [triggers, setTriggers] = useState<BotTriggerModel[]>([]);
@@ -92,6 +93,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
   const [pendingSetupTrigger, setPendingSetupTrigger] = useState<ParsedBotSetupProposal['trigger'] | null>(null);
   const [showSetupInspector, setShowSetupInspector] = useState(false);
   const [showBotInspector, setShowBotInspector] = useState(false);
+  const [showRoomInspector, setShowRoomInspector] = useState(false);
 
   const refreshGlobal = useCallback(async () => {
     const api = botsApi();
@@ -194,11 +196,16 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
     const api = botsApi();
     if (!api || !roomId) {
       setRoomMessages([]);
+      setRoomRuns([]);
       return;
     }
     try {
-      const msgs = await api.ListBotRoomMessages?.(roomId, 100);
+      const [msgs, rRuns] = await Promise.all([
+        api.ListBotRoomMessages?.(roomId, 100),
+        api.ListBotRoomRuns?.(roomId, 20),
+      ]);
       setRoomMessages(Array.isArray(msgs) ? msgs : []);
+      setRoomRuns(Array.isArray(rRuns) ? rRuns : []);
     } catch {
       // ignore
     }
@@ -275,9 +282,11 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
 
   // Free live event buffers for settled runs so React state stays lean.
   useEffect(() => {
-    if (runs.length === 0) return;
+    if (runs.length === 0 && roomRuns.length === 0) return;
     const activeRunIds = new Set(
-      runs.filter((r) => r.status === 'running' || r.status === 'needs_input').map((r) => r.id),
+      [...runs, ...roomRuns]
+        .filter((r) => r.status === 'running' || r.status === 'needs_input')
+        .map((r) => r.id),
     );
     setLiveEventsByRun((prev) => {
       let changed = false;
@@ -291,7 +300,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
       }
       return changed ? next : prev;
     });
-  }, [runs]);
+  }, [runs, roomRuns]);
 
   useEffect(() => {
     void refreshSelected(selectedBotId);
@@ -462,6 +471,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
     try {
       const saved = await api.SaveBotRoom(roomDraft);
       setCreatingRoom(false);
+      setShowRoomInspector(false);
       setSelectedRoomId(saved.id);
       await refreshGlobal();
       await refreshRoomMessages(saved.id);
@@ -569,6 +579,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           stopActiveSetupSession();
           setCreating(false);
           setCreatingRoom(false);
+          setShowRoomInspector(false);
           setPendingTemplate(null);
           setSelectedBotId(null);
           setSelectedRoomId(id);
@@ -579,6 +590,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           setSelectedBotId(null);
           setSelectedRoomId(null);
           setCreatingRoom(true);
+          setShowRoomInspector(true);
           setRoomDraft({ id: '', name: '', description: '', memberBotIds: overview.bots.slice(0, 2).map((b) => b.id) });
         }}
         onCreateBot={handleCreateBot}
@@ -591,10 +603,15 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           creatingRoom={creatingRoom}
           bots={overview.bots}
           messages={roomMessages}
+          roomRuns={roomRuns}
+          liveEventsByRun={liveEventsByRun}
+          showInspector={creatingRoom || showRoomInspector}
+          onToggleInspector={() => setShowRoomInspector((v) => !v)}
           onSendMessage={async (roomId, text) => {
             await botsApi()?.PostBotRoomMessage?.(roomId, text);
             await refreshRoomMessages(roomId);
           }}
+          onCancelRun={(runId) => void botsApi()?.CancelBotRun?.(runId).then(refreshAll)}
         />
       ) : (
         <BotStage
@@ -653,9 +670,9 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         />
       )}
 
-      {((!creating && !selectedBot) ||
+      {((!creating && !selectedBot && !creatingRoom && !selectedRoom) ||
         creatingRoom ||
-        Boolean(selectedRoom) ||
+        (Boolean(selectedRoom) && showRoomInspector) ||
         (creating && showSetupInspector) ||
         (Boolean(selectedBot) && !creating && showBotInspector)) && (
       <BotInspector

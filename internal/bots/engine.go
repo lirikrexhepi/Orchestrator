@@ -31,10 +31,12 @@ type RunRequest struct {
 	Prompt          string
 	ResumeThread    string
 	ResumeSessionID string
-	Driver          string // allows fallback provider override
-	Account         string // resolved single account for this run attempt
-	Model           string
-	MaxTurns        int
+	Driver               string // allows fallback provider override
+	Account              string // resolved single account for this run attempt
+	Model                string
+	IsFallback           bool
+	FallbackInstructions string
+	MaxTurns             int
 	OnEvent         func(RunEvent)
 	OnParkInput     func(ParkedInput)
 	OnClearInput    func(requestID string)
@@ -1162,42 +1164,109 @@ func (e *Engine) selectAccountForDriver(bot Bot, driver string, origin RunOrigin
 	return rotated[0], nil, false, earliestReset
 }
 
-func (e *Engine) selectDriverForStart(bot Bot, origin RunOrigin) (driver, account string, backupAccounts []string, model string, quotaOK bool, resetsAt time.Time) {
+func effectiveFallbackDriver(bot Bot) string {
+	if d := strings.TrimSpace(bot.FallbackDriver); d != "" {
+		return d
+	}
+	if strings.TrimSpace(bot.FallbackAccount) != "" {
+		return strings.TrimSpace(bot.Driver)
+	}
+	return ""
+}
+
+func (e *Engine) resolveFallbackTarget(bot Bot, curDriver, curAccount string) (fbDriver, fbAccount, fbModel string, ok bool) {
+	fbDrv := effectiveFallbackDriver(bot)
+	fbAcc := strings.TrimSpace(bot.FallbackAccount)
+	if fbDrv == "" || !e.IsDriverAllowed(fbDrv) {
+		return "", "", "", false
+	}
+	if strings.EqualFold(fbDrv, curDriver) {
+		if fbAcc == "" || strings.EqualFold(fbAcc, curAccount) {
+			return "", "", "", false
+		}
+		mdl := strings.TrimSpace(bot.FallbackModel)
+		if mdl == "" {
+			mdl = bot.Model
+		}
+		return fbDrv, fbAcc, mdl, true
+	}
+	return fbDrv, fbAcc, strings.TrimSpace(bot.FallbackModel), true
+}
+
+func formatDriverAccount(driver, account string) string {
+	if strings.TrimSpace(account) != "" {
+		return fmt.Sprintf("%s (%s)", driver, account)
+	}
+	return driver
+}
+
+func fallbackRequiresReview(instructions string) bool {
+	low := strings.ToLower(strings.TrimSpace(instructions))
+	if low == "" {
+		return false
+	}
+	if strings.Contains(low, "review") {
+		return true
+	}
+	for _, phrase := range []string{
+		"don't merge", "dont merge", "do not merge",
+		"shouldn't merge", "shouldnt merge", "should not merge",
+		"never merge", "without merge", "no auto-merge", "no automerge",
+	} {
+		if strings.Contains(low, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+type startSelection struct {
+	driver     string
+	account    string
+	backups    []string
+	model      string
+	isFallback bool
+}
+
+func (e *Engine) selectDriverForStart(bot Bot, origin RunOrigin) (sel startSelection, quotaOK bool, resetsAt time.Time) {
 	primaryAllowed := e.IsDriverAllowed(bot.Driver)
-	fallbackAllowed := bot.FallbackDriver != "" &&
-		!strings.EqualFold(bot.FallbackDriver, bot.Driver) &&
-		e.IsDriverAllowed(bot.FallbackDriver)
 
 	if origin == OriginPerson {
 		if primaryAllowed {
 			acc, backups, _, _ := e.selectAccountForDriver(bot, bot.Driver, origin)
-			return bot.Driver, acc, backups, bot.Model, true, time.Time{}
+			// If primary account is already known hard-exhausted (<=1%), try fallback immediately.
+			if len(backups) == 0 && e.quota != nil && !e.accountNotHardExhausted(bot.Driver, acc) {
+				if fbDrv, fbAcc, fbMdl, fbOK := e.resolveFallbackTarget(bot, bot.Driver, acc); fbOK && e.accountNotHardExhausted(fbDrv, fbAcc) {
+					return startSelection{driver: fbDrv, account: fbAcc, model: fbMdl, isFallback: true}, true, time.Time{}
+				}
+			}
+			return startSelection{driver: bot.Driver, account: acc, backups: backups, model: bot.Model}, true, time.Time{}
 		}
-		if fallbackAllowed {
-			return bot.FallbackDriver, "", nil, bot.FallbackModel, true, time.Time{}
+		if fbDrv, fbAcc, fbMdl, fbOK := e.resolveFallbackTarget(bot, bot.Driver, ""); fbOK {
+			return startSelection{driver: fbDrv, account: fbAcc, model: fbMdl, isFallback: true}, true, time.Time{}
 		}
-		return "", "", nil, "", true, time.Time{}
+		return startSelection{}, true, time.Time{}
 	}
 	if primaryAllowed {
 		if acc, backups, ok, rAt := e.selectAccountForDriver(bot, bot.Driver, origin); ok {
-			return bot.Driver, acc, backups, bot.Model, true, rAt
+			return startSelection{driver: bot.Driver, account: acc, backups: backups, model: bot.Model}, true, rAt
 		} else {
-			if fallbackAllowed {
-				if fOK, fAt := e.quotaAllowsStart(bot.FallbackDriver, "", bot.Schedule); fOK {
-					return bot.FallbackDriver, "", nil, bot.FallbackModel, true, fAt
+			if fbDrv, fbAcc, fbMdl, fbOK := e.resolveFallbackTarget(bot, bot.Driver, acc); fbOK {
+				if fOK, fAt := e.quotaAllowsStart(fbDrv, fbAcc, bot.Schedule); fOK {
+					return startSelection{driver: fbDrv, account: fbAcc, model: fbMdl, isFallback: true}, true, fAt
 				}
 			}
-			return bot.Driver, acc, nil, bot.Model, false, rAt
+			return startSelection{driver: bot.Driver, account: acc, model: bot.Model}, false, rAt
 		}
 	}
-	if fallbackAllowed {
-		if fOK, fAt := e.quotaAllowsStart(bot.FallbackDriver, "", bot.Schedule); fOK {
-			return bot.FallbackDriver, "", nil, bot.FallbackModel, true, fAt
+	if fbDrv, fbAcc, fbMdl, fbOK := e.resolveFallbackTarget(bot, bot.Driver, ""); fbOK {
+		if fOK, fAt := e.quotaAllowsStart(fbDrv, fbAcc, bot.Schedule); fOK {
+			return startSelection{driver: fbDrv, account: fbAcc, model: fbMdl, isFallback: true}, true, fAt
 		} else {
-			return bot.FallbackDriver, "", nil, bot.FallbackModel, false, fAt
+			return startSelection{driver: fbDrv, account: fbAcc, model: fbMdl, isFallback: true}, false, fAt
 		}
 	}
-	return "", "", nil, "", true, time.Time{}
+	return startSelection{}, true, time.Time{}
 }
 
 // TriggerRun enqueues and asynchronously executes a bot run while enforcing rate limits,
@@ -1263,8 +1332,8 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 		e.mu.Unlock()
 	}
 
-	driver, chosenAccount, backupAccounts, model, okQuota, resetsAt := e.selectDriverForStart(bot, origin)
-	if driver == "" {
+	sel, okQuota, resetsAt := e.selectDriverForStart(bot, origin)
+	if sel.driver == "" {
 		releaseClaim()
 		return BotRun{}, fmt.Errorf("provider %q is disabled in Allowed Bot CLIs", bot.Driver)
 	}
@@ -1282,8 +1351,8 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 			_, _ = e.QueueQuotaResume(ctx, QuotaResumeItem{
 				TargetKind: "bot_run",
 				TargetID:   run.ID,
-				Driver:     driver,
-				Account:    chosenAccount,
+				Driver:     sel.driver,
+				Account:    sel.account,
 				ResumeAt:   resetsAt,
 				Prompt:     prompt,
 			})
@@ -1291,13 +1360,14 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 		e.notify()
 		return run, nil
 	}
+	run.UsedFallback = sel.isFallback
 
 	if err := e.store.SaveRun(ctx, run); err != nil {
 		releaseClaim()
 		return BotRun{}, err
 	}
 
-	e.launchRun(bot, run, driver, chosenAccount, backupAccounts, model)
+	e.launchRun(bot, run, sel.driver, sel.account, sel.backups, sel.model)
 	return run, nil
 }
 
@@ -1322,7 +1392,7 @@ func (e *Engine) drainQueuedRun(botID string) {
 	e.botActive[botID] = nextRun.ID
 	e.mu.Unlock()
 
-	driver, chosenAccount, backupAccounts, model, okQuota, resetsAt := e.selectDriverForStart(bot, nextRun.Origin)
+	sel, okQuota, resetsAt := e.selectDriverForStart(bot, nextRun.Origin)
 	if !okQuota {
 		e.mu.Lock()
 		if e.botActive[botID] == nextRun.ID {
@@ -1338,7 +1408,8 @@ func (e *Engine) drainQueuedRun(botID string) {
 		e.notify()
 		return
 	}
-	e.launchRun(bot, nextRun, driver, chosenAccount, backupAccounts, model)
+	nextRun.UsedFallback = sel.isFallback
+	e.launchRun(bot, nextRun, sel.driver, sel.account, sel.backups, sel.model)
 }
 
 func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAccounts []string, model string) {
@@ -1525,7 +1596,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			return
 		}
 
-		execOnce := func(drv, acc, mdl string) RunResult {
+		execOnce := func(drv, acc, mdl string, isFallback bool) RunResult {
 			threadID := "bot-" + run.ID
 			e.registerThreadContext(threadID, ThreadContext{
 				BotID:                bot.ID,
@@ -1547,27 +1618,29 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				strings.EqualFold(strings.TrimSpace(run.SessionDriver), strings.TrimSpace(drv)) &&
 				strings.EqualFold(strings.TrimSpace(run.SessionAccount), strings.TrimSpace(acc)) {
 				resumeSessID = strings.TrimSpace(run.SessionID)
-			} else if !isWorker && bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
+			} else if !isFallback && !isWorker && bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
 				resumeSessID = bot.SessionID
 			}
 			reqBot := bot
 			reqBot.Account = acc
 			return e.runner.ExecuteBotRun(runCtx, RunRequest{
-				Bot:             reqBot,
-				RunID:           run.ID,
-				ParentRunID:     run.ParentRunID,
-				Mode:            run.Mode,
-				TaskTitle:       run.TaskTitle,
-				HumanRooted:     run.HumanRooted,
-				IsWorktree:      run.WorktreePath != "",
-				Cwd:             workDir,
-				MemoryPath:      memPath,
-				Prompt:          run.PromptSnapshot,
-				ResumeSessionID: resumeSessID,
-				Driver:          drv,
-				Account:         acc,
-				Model:           mdl,
-				MaxTurns:        bot.MaxTurnsPerRun,
+				Bot:                  reqBot,
+				RunID:                run.ID,
+				ParentRunID:          run.ParentRunID,
+				Mode:                 run.Mode,
+				TaskTitle:            run.TaskTitle,
+				HumanRooted:          run.HumanRooted,
+				IsWorktree:           run.WorktreePath != "",
+				Cwd:                  workDir,
+				MemoryPath:           memPath,
+				Prompt:               run.PromptSnapshot,
+				ResumeSessionID:      resumeSessID,
+				Driver:               drv,
+				Account:              acc,
+				Model:                mdl,
+				IsFallback:           isFallback,
+				FallbackInstructions: bot.FallbackInstructions,
+				MaxTurns:             bot.MaxTurnsPerRun,
 				OnEvent: func(ev RunEvent) {
 					ev.RunID = run.ID
 					ev.BotID = bot.ID
@@ -1618,7 +1691,8 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 
 		usedDriver := driver
 		usedAccount := account
-		res := execOnce(driver, usedAccount, model)
+		usedFallback := run.UsedFallback
+		res := execOnce(driver, usedAccount, model, usedFallback)
 
 		// Rotate through any remaining selected accounts if the primary account hit quota mid-run.
 		if res.QuotaHit && len(backupAccounts) > 0 {
@@ -1634,36 +1708,50 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 					RunID: run.ID,
 					BotID: bot.ID,
 					Kind:  "status",
-					Text:  fmt.Sprintf("Quota hit on %s (%s) — rotating to next selected account", usedDriver, usedAccount),
+					Text:  fmt.Sprintf("Quota hit on %s — rotating to next selected account (%s)", formatDriverAccount(usedDriver, usedAccount), nextAcc),
 				})
 				usedAccount = nextAcc
-				res = execOnce(usedDriver, usedAccount, model)
+				res = execOnce(usedDriver, usedAccount, model, usedFallback)
 				if !res.QuotaHit {
 					break
 				}
 			}
 		}
 
-		// Automatic fallback provider failover if all selected accounts hit quota during execution.
-		if res.QuotaHit && bot.FallbackDriver != "" && !strings.EqualFold(driver, bot.FallbackDriver) && e.IsDriverAllowed(bot.FallbackDriver) {
-			e.appendRunEvent(RunEvent{
-				RunID: run.ID,
-				BotID: bot.ID,
-				Kind:  "status",
-				Text:  fmt.Sprintf("Quota hit on %s — failing over to %s", driver, bot.FallbackDriver),
-			})
-			usedDriver = bot.FallbackDriver
-			usedAccount = ""
-			res = execOnce(bot.FallbackDriver, "", bot.FallbackModel)
+		// Automatic fallback (another account on the same provider OR another provider) if quota hit.
+		if res.QuotaHit {
+			if fbDrv, fbAcc, fbMdl, fbOK := e.resolveFallbackTarget(bot, usedDriver, usedAccount); fbOK {
+				eligible := true
+				if e.quota != nil {
+					if run.Origin != OriginPerson {
+						eligible, _ = e.quotaAllowsStart(fbDrv, fbAcc, bot.Schedule)
+					} else {
+						eligible = e.accountNotHardExhausted(fbDrv, fbAcc)
+					}
+				}
+				if eligible {
+					e.appendRunEvent(RunEvent{
+						RunID: run.ID,
+						BotID: bot.ID,
+						Kind:  "status",
+						Text:  fmt.Sprintf("Quota hit on %s — failing over to %s", formatDriverAccount(usedDriver, usedAccount), formatDriverAccount(fbDrv, fbAcc)),
+					})
+					usedFallback = true
+					usedDriver = fbDrv
+					usedAccount = fbAcc
+					res = execOnce(fbDrv, fbAcc, fbMdl, true)
+				}
+			}
 		}
 
 		// Persist native provider session ID & trigger auto-compaction if token threshold exceeded.
-		if bot.Kind != KindRepo && res.Err == nil && !res.QuotaHit {
+		if bot.Kind != KindRepo && res.Err == nil && !res.QuotaHit && !usedFallback {
 			e.recordBotSessionUsage(context.Background(), bot, res.SessionID, usedDriver, res.TokensUsed)
 		}
 
 		finished := e.now()
 		runMu.Lock()
+		run.UsedFallback = usedFallback
 		run.ThreadID = res.ThreadID
 		run.Summary = e.redactSecrets(strings.TrimSpace(res.Summary))
 		run.Artifacts = res.Artifacts
@@ -1770,6 +1858,16 @@ func (e *Engine) settleCompletedRepoWorktree(ctx context.Context, bot Bot, run *
 		return
 	}
 	if bot.ApprovalMode != ApprovalAuto {
+		return
+	}
+	if run.UsedFallback && fallbackRequiresReview(bot.FallbackInstructions) {
+		e.appendRunEvent(RunEvent{
+			RunID:  run.ID,
+			BotID:  bot.ID,
+			RoomID: run.RoomID,
+			Kind:   "status",
+			Text:   "Fallback worktree left unmerged for review",
+		})
 		return
 	}
 
@@ -1919,6 +2017,12 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 					continue
 				}
 				if run, ok, _ := e.store.GetRun(ctx, item.TargetID); ok {
+					e.mu.Lock()
+					_, busy := e.botActive[run.BotID]
+					e.mu.Unlock()
+					if busy {
+						continue
+					}
 					if bot, bok, _ := e.GetBot(ctx, run.BotID); bok && bot.Enabled {
 						_ = e.store.UpdateQuotaResumeStatus(ctx, item.ID, "resumed")
 						run.ResumeAt = nil
@@ -1933,8 +2037,11 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 							acc, backups, _, _ = e.selectAccountForDriver(bot, drv, OriginQuotaReset)
 						}
 						mdl := bot.Model
-						if drv != "" && strings.EqualFold(drv, bot.FallbackDriver) && !strings.EqualFold(drv, bot.Driver) {
-							mdl = bot.FallbackModel
+						if drv != "" && strings.EqualFold(drv, effectiveFallbackDriver(bot)) && (!strings.EqualFold(drv, bot.Driver) || (bot.FallbackAccount != "" && strings.EqualFold(acc, bot.FallbackAccount))) {
+							run.UsedFallback = true
+							if strings.TrimSpace(bot.FallbackModel) != "" {
+								mdl = bot.FallbackModel
+							}
 						}
 						e.launchRun(bot, run, drv, acc, backups, mdl)
 					}

@@ -46,7 +46,9 @@ export interface BotModel {
   accountIds?: string[];
   model: string;
   fallbackDriver: string;
+  fallbackAccount?: string;
   fallbackModel: string;
+  fallbackInstructions?: string;
   sessionId?: string;
   sessionDriver?: string;
   sessionTokens?: number;
@@ -84,10 +86,12 @@ export interface BotTriggerModel {
 export interface BotRunModel {
   id: string;
   botId: string;
+  roomId?: string;
   parentRunId?: string;
   mode?: 'direct' | 'coordinator' | 'worker';
   taskTitle?: string;
   humanRooted?: boolean;
+  usedFallback?: boolean;
   origin: string;
   status: string;
   outcome: string;
@@ -137,6 +141,7 @@ export interface ParkedInputModel {
 export interface RunEventModel {
   runId: string;
   botId: string;
+  roomId?: string;
   kind:
     | 'message'
     | 'thought'
@@ -277,6 +282,7 @@ export interface BotsBindings {
   SaveBotRoom?: (room: BotRoomModel) => Promise<BotRoomModel>;
   DeleteBotRoom?: (id: string) => Promise<void>;
   ListBotRoomMessages?: (roomId: string, limit: number) => Promise<BotRoomMessageModel[]>;
+  ListBotRoomRuns?: (roomId: string, limit: number) => Promise<BotRunModel[]>;
   PostBotRoomMessage?: (roomId: string, text: string) => Promise<BotRoomMessageModel>;
   SaveBot?: (bot: BotModel) => Promise<BotModel>;
   DeleteBot?: (id: string) => Promise<void>;
@@ -395,7 +401,9 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       accountIds: [],
       model: '',
       fallbackDriver: '',
+      fallbackAccount: '',
       fallbackModel: '',
+      fallbackInstructions: '',
       mcpServers: [],
       approvalMode: 'review',
       schedule: { ...DEFAULT_SCHEDULE },
@@ -430,7 +438,9 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       accountIds: [],
       model: '',
       fallbackDriver: '',
+      fallbackAccount: '',
       fallbackModel: '',
+      fallbackInstructions: '',
       mcpServers: [],
       approvalMode: 'review',
       schedule: { ...DEFAULT_SCHEDULE },
@@ -464,7 +474,9 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       accountIds: [],
       model: '',
       fallbackDriver: '',
+      fallbackAccount: '',
       fallbackModel: '',
+      fallbackInstructions: '',
       mcpServers: [],
       approvalMode: 'review',
       schedule: { ...DEFAULT_SCHEDULE },
@@ -519,6 +531,10 @@ export function parseBotSetupConfig(text: string, defaultCwd: string): ParsedBot
             : 'antigravity';
       const driver = driverRaw.trim().toLowerCase() || 'antigravity';
       const model = typeof raw.model === 'string' ? raw.model.trim() : '';
+      const fallbackDriver = typeof raw.fallbackDriver === 'string' ? raw.fallbackDriver.trim().toLowerCase() : '';
+      const fallbackAccount = typeof raw.fallbackAccount === 'string' ? raw.fallbackAccount.trim() : '';
+      const fallbackModel = typeof raw.fallbackModel === 'string' ? raw.fallbackModel.trim() : '';
+      const fallbackInstructions = typeof raw.fallbackInstructions === 'string' ? raw.fallbackInstructions.trim() : '';
 
       let accountIds: string[] = [];
       if (Array.isArray(raw.accountIds)) {
@@ -549,6 +565,10 @@ export function parseBotSetupConfig(text: string, defaultCwd: string): ParsedBot
         account: accountIds[0] || '',
         accountIds,
         model,
+        fallbackDriver: fallbackDriver || (fallbackAccount ? driver : ''),
+        fallbackAccount,
+        fallbackModel,
+        fallbackInstructions,
         approvalMode,
         allowBrowser: Boolean(raw.allowBrowser),
         schedule: {

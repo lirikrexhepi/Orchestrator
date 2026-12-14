@@ -348,8 +348,8 @@ func (e *Engine) DelegateToBot(ctx context.Context, callerThreadID, targetBotID,
 		return BotDelegation{}, fmt.Errorf("target bot %q is paused", target.Name)
 	}
 
-	driver, chosenAccount, backupAccounts, model, okQuota, _ := e.selectDriverForStart(target, OriginAgentMCP)
-	if driver == "" {
+	sel, okQuota, _ := e.selectDriverForStart(target, OriginAgentMCP)
+	if sel.driver == "" {
 		return BotDelegation{}, fmt.Errorf("target bot provider %q is disabled", target.Driver)
 	}
 	if !okQuota {
@@ -370,6 +370,7 @@ func (e *Engine) DelegateToBot(ctx context.Context, callerThreadID, targetBotID,
 		Mode:           ModeDirect,
 		TaskTitle:      fmt.Sprintf("From %s", tc.BotName),
 		HumanRooted:    tc.HumanRooted,
+		UsedFallback:   sel.isFallback,
 		Origin:         OriginAgentMCP,
 		Status:         StatusQueued,
 		PromptSnapshot: delegationPrompt,
@@ -425,7 +426,7 @@ func (e *Engine) DelegateToBot(ctx context.Context, callerThreadID, targetBotID,
 		ChildRunID:   childRun.ID,
 	})
 
-	e.launchRunWithChain(target, childRun, driver, chosenAccount, backupAccounts, model, nextDepth, nextChain)
+	e.launchRunWithChain(target, childRun, sel.driver, sel.account, sel.backups, sel.model, nextDepth, nextChain)
 	e.notify()
 	return del, nil
 }

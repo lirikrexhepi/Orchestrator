@@ -120,7 +120,9 @@ type Bot struct {
 	AccountIDs           []string       `json:"accountIds,omitempty"`
 	Model                string         `json:"model"`
 	FallbackDriver       string         `json:"fallbackDriver"`
+	FallbackAccount      string         `json:"fallbackAccount"`
 	FallbackModel        string         `json:"fallbackModel"`
+	FallbackInstructions string         `json:"fallbackInstructions"`
 	SessionID            string         `json:"sessionId"`
 	SessionDriver        string         `json:"sessionDriver"`
 	SessionTokens        int64          `json:"sessionTokens"`
@@ -160,10 +162,12 @@ type BotTrigger struct {
 type BotRun struct {
 	ID             string     `json:"id"`
 	BotID          string     `json:"botId"`
+	RoomID         string     `json:"roomId,omitempty"`
 	ParentRunID    string     `json:"parentRunId,omitempty"`
 	Mode           RunMode    `json:"mode,omitempty"`
 	TaskTitle      string     `json:"taskTitle,omitempty"`
 	HumanRooted    bool       `json:"humanRooted,omitempty"`
+	UsedFallback   bool       `json:"usedFallback,omitempty"`
 	Origin         RunOrigin  `json:"origin"`
 	Status         RunStatus  `json:"status"`
 	Outcome        string     `json:"outcome"`
@@ -273,6 +277,7 @@ type ParkedInput struct {
 type RunEvent struct {
 	RunID        string `json:"runId"`
 	BotID        string `json:"botId"`
+	RoomID       string `json:"roomId,omitempty"`
 	Kind         string `json:"kind"` // "message" | "thought" | "tool_call" | "tool_result" | "needs_input" | "rule_allowed" | "task_spawned" | "delegation" | "rollup" | "status" | "error"
 	Text         string `json:"text,omitempty"`
 	ToolName     string `json:"toolName,omitempty"`

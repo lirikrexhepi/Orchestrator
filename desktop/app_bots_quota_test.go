@@ -11,6 +11,7 @@ import (
 
 	"composer/internal/bots"
 	"composer/internal/domain"
+	"composer/internal/mcp"
 	"composer/internal/provider"
 	"composer/internal/session"
 	"composer/internal/storage/sqlite"
@@ -263,5 +264,100 @@ func TestObserveQuotaEvent_InteractiveStandaloneBanner(t *testing.T) {
 	})
 	if len(emitted) != 1 {
 		t.Fatalf("expected no false positive emission for prose, got %d (%+v)", len(emitted), emitted)
+	}
+}
+
+func TestExecuteBotRun_InjectsFallbackInstructionsOnlyOnFallback(t *testing.T) {
+	var sentTexts []string
+	driver := &fakeBotDriver{}
+	driver.onSend = func(emit provider.Emitter, in domain.SendTurnInput) {
+		sentTexts = append(sentTexts, in.Text)
+		emit.Emit(domain.RuntimeEvent{
+			ThreadID: in.ThreadID,
+			TurnID:   in.TurnID,
+			Kind:     domain.EventAgentMessage,
+			Text:     "Done.",
+			Delta:    true,
+		})
+		emit.Emit(domain.RuntimeEvent{
+			ThreadID: in.ThreadID,
+			TurnID:   in.TurnID,
+			Kind:     domain.EventTurnCompleted,
+		})
+	}
+
+	registry := provider.NewRegistry(driver)
+	app := &App{manager: session.NewManager(registry)}
+	runner := &appBotRunner{app: app}
+
+	runner.ExecuteBotRun(context.Background(), bots.RunRequest{
+		Bot:                  bots.Bot{ID: "b1", Name: "B1", Driver: string(domain.DriverAntigravity)},
+		RunID:                "r1",
+		Cwd:                  t.TempDir(),
+		Prompt:               "Check repo",
+		IsFallback:           false,
+		FallbackInstructions: "Never merge without review",
+	})
+	runner.ExecuteBotRun(context.Background(), bots.RunRequest{
+		Bot:                  bots.Bot{ID: "b1", Name: "B1", Driver: string(domain.DriverAntigravity)},
+		RunID:                "r2",
+		Cwd:                  t.TempDir(),
+		Prompt:               "Check repo",
+		IsFallback:           true,
+		FallbackInstructions: "Never merge without review",
+	})
+	if len(sentTexts) != 2 {
+		t.Fatalf("expected 2 sent prompts, got %d", len(sentTexts))
+	}
+	if strings.Contains(sentTexts[0], "<fallback_instructions>") {
+		t.Fatalf("primary run should not include fallback instructions: %s", sentTexts[0])
+	}
+	if !strings.Contains(sentTexts[1], "<fallback_instructions>") || !strings.Contains(sentTexts[1], "Never merge without review") {
+		t.Fatalf("fallback run missing fallback instructions: %s", sentTexts[1])
+	}
+}
+
+func TestMCPUpdateBotConfig_FallbackAccountAndInstructions(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "mcp_fallback.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	eng := bots.NewEngine(bots.EngineOptions{
+		Store:    bots.NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+	})
+	bot, err := eng.CreateOrUpdateBot(context.Background(), bots.Bot{
+		Name:       "Orchestrator bot",
+		Driver:     "antigravity",
+		AccountIDs: []string{"acc-main"},
+		Enabled:    true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	app := &App{bots: eng}
+	backend := &appMCPBackend{app: app}
+	scope := mcp.CallerScope{IsBot: true, BotID: bot.ID, HumanRooted: true}
+
+	res, err := backend.UpdateBotConfig(context.Background(), scope, map[string]any{
+		"fallbackAccount":      "acc-second",
+		"fallbackInstructions": "Do not merge without review when quota comes back",
+	})
+	if err != nil {
+		t.Fatalf("UpdateBotConfig: %v", err)
+	}
+	resMap := res.(map[string]any)
+	updated := resMap["bot"].(bots.Bot)
+	if updated.FallbackDriver != "antigravity" {
+		t.Fatalf("expected FallbackDriver defaulted to antigravity, got %q", updated.FallbackDriver)
+	}
+	if updated.FallbackAccount != "acc-second" {
+		t.Fatalf("expected FallbackAccount=acc-second, got %q", updated.FallbackAccount)
+	}
+	if updated.FallbackInstructions != "Do not merge without review when quota comes back" {
+		t.Fatalf("unexpected FallbackInstructions: %q", updated.FallbackInstructions)
 	}
 }

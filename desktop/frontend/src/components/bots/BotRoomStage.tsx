@@ -1,8 +1,18 @@
-import React, { useState } from 'react';
-import { Send } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { Hash, SlidersHorizontal, Square } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
+import { GlassInput } from '../layout/GlassInput';
 import { MarkdownText } from '../agent-session/MarkdownText';
-import { BotModel, BotRoomMessageModel, BotRoomModel } from './types';
+import { BotAvatar } from './BotAvatar';
+import { formatSeparatorTime } from './botThreadLogic';
+import { latestLiveStep } from './stepWords';
+import {
+  BotModel,
+  BotRoomMessageModel,
+  BotRoomModel,
+  BotRunModel,
+  RunEventModel,
+} from './types';
 
 interface BotRoomStageProps {
   isLight: boolean;
@@ -10,7 +20,26 @@ interface BotRoomStageProps {
   creatingRoom: boolean;
   bots: BotModel[];
   messages: BotRoomMessageModel[];
+  roomRuns: BotRunModel[];
+  liveEventsByRun: Record<string, RunEventModel[]>;
+  showInspector: boolean;
+  onToggleInspector: () => void;
   onSendMessage: (roomId: string, text: string) => Promise<void>;
+  onCancelRun: (runId: string) => void;
+}
+
+const SEPARATOR_GAP_MS = 60 * 60 * 1000;
+
+function formatShortTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function localDayKey(ms: number): number {
+  const d = new Date(ms);
+  return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
 }
 
 export const BotRoomStage: React.FC<BotRoomStageProps> = ({
@@ -19,27 +48,39 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   creatingRoom,
   bots,
   messages,
+  roomRuns,
+  liveEventsByRun,
+  showInspector,
+  onToggleInspector,
   onSendMessage,
+  onCancelRun,
 }) => {
-  const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
+  const scrollEndRef = useRef<HTMLDivElement>(null);
 
   const fg = isLight ? 'text-black/90' : 'text-white/90';
   const muted = isLight ? 'text-black/45' : 'text-white/40';
   const subtle = isLight ? 'text-black/65' : 'text-white/60';
-  const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
-  const cardBg = isLight ? 'bg-black/[0.03]' : 'bg-white/[0.03]';
-  const inputBg = isLight
-    ? 'bg-black/[0.04] text-black placeholder:text-black/35'
-    : 'bg-white/[0.04] text-white/90 placeholder:text-white/30';
+  const userBubbleBg = isLight ? 'bg-black text-white' : 'bg-white/[0.11] text-white/95';
+  const botBubbleBg = isLight ? 'bg-black/[0.045] text-black/90' : 'bg-white/[0.04] text-white/90';
+
+  const activeRuns = roomRuns.filter((r) => r.status === 'running' || r.status === 'needs_input');
+
+  useEffect(() => {
+    if (room && !creatingRoom) {
+      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [room?.id, creatingRoom, messages.length, activeRuns.length]);
 
   if (creatingRoom || !room) {
     return (
-      <main className="flex-1 min-w-0 h-full flex items-center justify-center p-8">
-        <div className="text-center space-y-1.5 max-w-[380px]">
-          <div className={`text-[14px] font-medium ${fg}`}>Create a Multi-Bot Room</div>
+      <main className="flex-1 min-w-0 h-full flex flex-col items-center justify-center p-8 text-center">
+        <div className="max-w-[340px] space-y-2">
+          <div className="flex items-center justify-center mb-2">
+            <Hash size={22} className={muted} />
+          </div>
+          <div className={`text-[15px] font-medium ${fg}`}>New room</div>
           <div className={`text-[12px] ${muted}`}>
-            Pick member bots in the right inspector. Mention <span className="font-mono">@BotName</span> to route or let bots hand work off to each other.
+            Name the room and pick member bots on the right.
           </div>
         </div>
       </main>
@@ -47,96 +88,182 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   }
 
   const memberBots = bots.filter((b) => room.memberBotIds.includes(b.id));
-
-  const submit = async () => {
-    const trimmed = input.trim();
-    if (!trimmed || sending) return;
-    setSending(true);
-    try {
-      await onSendMessage(room.id, trimmed);
-      setInput('');
-    } finally {
-      setSending(false);
-    }
-  };
+  const botById = new Map(bots.map((b) => [b.id, b]));
+  const firstBotMention = memberBots[0]?.name.split(' ')[0] || 'Bot';
 
   return (
-    <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
-      <div className={`px-7 py-4 border-b ${hairline} flex items-center justify-between gap-4`}>
-        <div className="min-w-0">
-          <div className={`text-[15px] font-medium truncate ${fg}`}>{room.name}</div>
-          <div className={`text-[12px] truncate ${muted}`}>
-            {memberBots.length > 0
-              ? memberBots.map((b) => b.name).join(' · ')
-              : 'No member bots selected yet'}
-          </div>
-        </div>
-        <div className={`text-[11px] shrink-0 ${muted}`}>
-          {memberBots.length} {memberBots.length === 1 ? 'member' : 'members'}
-        </div>
-      </div>
-
+    <main className="flex-1 min-w-0 h-full flex flex-col relative">
       <ScrollArea className="flex-1 min-h-0">
-        <div className="max-w-[740px] mx-auto px-7 py-6 space-y-3">
-          {messages.length === 0 ? (
-            <div className={`py-10 text-[12.5px] ${muted}`}>
-              No messages yet. Post a message below — mention <span className={`font-mono ${subtle}`}>@{memberBots[0]?.name.split(' ')[0] || 'Bot'}</span> to direct a specific bot, or message everyone.
+        <div className="max-w-[720px] mx-auto px-7 py-6 space-y-6">
+          {/* Unified borderless header matching BotStage */}
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0 flex items-center gap-3">
+              {memberBots.length > 0 ? (
+                <div className="flex items-center -space-x-1.5 shrink-0">
+                  {memberBots.slice(0, 3).map((b) => (
+                    <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={22} />
+                  ))}
+                </div>
+              ) : (
+                <Hash size={18} className={muted} />
+              )}
+              <div className="min-w-0 flex items-center gap-2">
+                <span className={`text-[15px] font-medium truncate ${fg}`}>{room.name}</span>
+                {memberBots.length > 0 && (
+                  <span className={`text-[12px] truncate ${muted}`}>
+                    · {memberBots.map((b) => b.name).join(', ')}
+                  </span>
+                )}
+              </div>
             </div>
-          ) : (
-            messages.map((m) => (
-              <div
-                key={m.id}
-                className={`px-3.5 py-2.5 rounded-[12px] space-y-1 ${
-                  m.senderKind === 'person'
+            <div className="flex items-center gap-4 shrink-0">
+              {activeRuns.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => activeRuns.forEach((r) => onCancelRun(r.id))}
+                  className={`text-[12px] cursor-pointer transition-colors ${muted} hover:text-white`}
+                >
+                  Stop
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onToggleInspector}
+                title="Room settings"
+                className={`cursor-pointer transition-colors ${
+                  showInspector
                     ? isLight
-                      ? 'bg-black/[0.06]'
-                      : 'bg-white/[0.06]'
-                    : cardBg
+                      ? 'text-black'
+                      : 'text-white'
+                    : isLight
+                      ? 'text-black/40 hover:text-black/75'
+                      : 'text-white/40 hover:text-white/80'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className={`font-medium ${m.senderKind === 'system' ? muted : fg}`}>
-                    {m.senderName}
-                  </span>
-                  <span className={`tabular-nums ${muted}`}>
-                    {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                  </span>
-                </div>
-                <div className={`text-[12.5px] leading-relaxed select-text ${subtle}`}>
-                  <MarkdownText content={m.text} />
-                </div>
+                <SlidersHorizontal size={14} />
+              </button>
+            </div>
+          </div>
+
+          {/* Messaging-style room conversation */}
+          <div className="space-y-4">
+            {messages.length === 0 && activeRuns.length === 0 ? (
+              <div className={`py-14 text-center text-[12.5px] ${muted}`}>
+                Mention <span className={`font-mono ${subtle}`}>@{firstBotMention}</span> to direct a bot, or message everyone.
               </div>
-            ))
-          )}
+            ) : (
+              messages.map((m, idx) => {
+                const createdMs = Date.parse(m.createdAt) || 0;
+                const prevMs = idx > 0 ? Date.parse(messages[idx - 1].createdAt) || 0 : 0;
+                const showDateSeparator =
+                  idx === 0 ||
+                  createdMs - prevMs >= SEPARATOR_GAP_MS ||
+                  localDayKey(createdMs) !== localDayKey(prevMs);
+                const senderBot = m.senderKind === 'bot' ? botById.get(m.senderId) : undefined;
+                const timeLabel = formatShortTime(m.createdAt);
+
+                return (
+                  <div key={m.id} className="space-y-2.5">
+                    {showDateSeparator && (
+                      <div className={`text-center text-[11px] py-1 ${muted}`}>
+                        {formatSeparatorTime(m.createdAt)}
+                      </div>
+                    )}
+
+                    {m.senderKind === 'person' ? (
+                      <div className="flex flex-col items-end gap-1">
+                        <div
+                          className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                        >
+                          {m.text}
+                        </div>
+                        {timeLabel && (
+                          <span className={`text-[10px] px-1 tabular-nums ${muted}`}>{timeLabel}</span>
+                        )}
+                      </div>
+                    ) : m.senderKind === 'system' ? (
+                      <div className={`text-[12px] px-1 select-text ${muted}`}>{m.text}</div>
+                    ) : (
+                      <div className="flex items-start gap-2.5">
+                        <div className="pt-1 shrink-0">
+                          <BotAvatar
+                            icon={senderBot?.icon || 'bot'}
+                            seed={senderBot?.id || m.senderId}
+                            size={20}
+                          />
+                        </div>
+                        <div className="max-w-[82%] space-y-1 min-w-0">
+                          <div className={`text-[11px] font-medium px-1 ${subtle}`}>
+                            {m.senderName}
+                          </div>
+                          <div
+                            className={`px-3.5 py-2.5 rounded-[16px] rounded-bl-[5px] text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
+                          >
+                            <MarkdownText content={m.text} />
+                          </div>
+                          {timeLabel && (
+                            <div className={`text-[10.5px] px-1 tabular-nums ${muted}`}>
+                              {timeLabel}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+
+            {/* Live typing indicator for active room bot turns */}
+            {activeRuns.map((run) => {
+              const bot = botById.get(run.botId);
+              const { step } = latestLiveStep(liveEventsByRun[run.id] || []);
+              return (
+                <div key={run.id} className="flex items-center justify-between gap-3 px-1">
+                  <div className={`flex items-center gap-2 text-[12px] min-w-0 ${muted}`}>
+                    {bot && <BotAvatar icon={bot.icon} seed={bot.id} size={16} status="running" />}
+                    <span className="inline-flex items-center gap-1 shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:150ms]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
+                    </span>
+                    <span className="truncate">
+                      {bot?.name || 'Bot'}: {step ? `${step}…` : 'Thinking…'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onCancelRun(run.id)}
+                    className={`cursor-pointer shrink-0 ${muted} hover:text-white`}
+                    title="Stop"
+                  >
+                    <Square size={10} />
+                  </button>
+                </div>
+              );
+            })}
+            <div ref={scrollEndRef} />
+          </div>
         </div>
       </ScrollArea>
 
-      <div className={`px-7 py-3.5 border-t ${hairline}`}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
+      {/* Shared GlassInput composer matching BotStage */}
+      <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
+        <GlassInput
+          isLight={isLight}
+          isBusy={activeRuns.length > 0}
+          onInterrupt={
+            activeRuns.length > 0 ? () => activeRuns.forEach((r) => onCancelRun(r.id)) : undefined
+          }
+          activeChatKey={`room:${room.id}`}
+          hideModelPicker
+          placeholder={`Message ${room.name}…`}
+          onSubmit={(prompt) => {
+            const text = prompt.trim();
+            if (!text) return;
+            void onSendMessage(room.id, text);
           }}
-          className="max-w-[740px] mx-auto flex items-center gap-2"
-        >
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={`Message ${room.name} (use @BotName to route)...`}
-            className={`flex-1 h-[36px] px-3.5 rounded-[10px] text-[12.5px] outline-none ${inputBg}`}
-          />
-          <button
-            type="submit"
-            disabled={!input.trim() || sending}
-            className={`w-[36px] h-[36px] rounded-[10px] flex items-center justify-center cursor-pointer transition-opacity disabled:opacity-35 ${
-              isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d]'
-            }`}
-            title="Send to room"
-          >
-            <Send size={14} />
-          </button>
-        </form>
+        />
       </div>
     </main>
   );

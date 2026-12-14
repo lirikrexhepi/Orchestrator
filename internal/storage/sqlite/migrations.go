@@ -326,6 +326,17 @@ ALTER TABLE bot_runs ADD COLUMN session_driver TEXT NOT NULL DEFAULT '';
 ALTER TABLE bot_runs ADD COLUMN session_account TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		version: 10,
+		name:    "bots_fallback_and_room_runs",
+		sql: `
+ALTER TABLE bots ADD COLUMN fallback_account TEXT NOT NULL DEFAULT '';
+ALTER TABLE bots ADD COLUMN fallback_instructions TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_runs ADD COLUMN room_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_runs ADD COLUMN used_fallback INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_bot_runs_room ON bot_runs(room_id, created_at DESC);
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {

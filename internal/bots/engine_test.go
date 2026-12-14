@@ -1100,4 +1100,137 @@ func TestEngine_MultiBotRoomAndHandoff(t *testing.T) {
 	if msgs[1].SenderName != "Nova" || msgs[2].SenderName != "Rivet" {
 		t.Fatalf("expected Nova -> Rivet handoff order, got %s -> %s", msgs[1].SenderName, msgs[2].SenderName)
 	}
+
+	// Room turns must stay isolated from 1-on-1 bot runs and never overwrite bot sessions.
+	novaDirectRuns, err := eng.ListRuns(ctx, nova.ID, 20)
+	if err != nil {
+		t.Fatalf("list nova runs: %v", err)
+	}
+	if len(novaDirectRuns) != 0 {
+		t.Fatalf("expected 0 direct runs for Nova after room chat, got %d: %+v", len(novaDirectRuns), novaDirectRuns)
+	}
+	roomRuns, err := eng.ListRoomRuns(ctx, room.ID, 20)
+	if err != nil {
+		t.Fatalf("list room runs: %v", err)
+	}
+	if len(roomRuns) != 2 {
+		t.Fatalf("expected 2 room runs recorded, got %d", len(roomRuns))
+	}
+	for _, r := range roomRuns {
+		if r.RoomID != room.ID {
+			t.Fatalf("expected room run RoomID=%q, got %q", room.ID, r.RoomID)
+		}
+	}
+	for _, call := range runner.calls {
+		if call.ResumeSessionID != "" {
+			t.Fatalf("expected room turn to not resume 1-on-1 session, got %q", call.ResumeSessionID)
+		}
+	}
+}
+
+func TestEngine_SameProviderAccountFallbackAndReviewGuard(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s (%v)", args, string(out), err)
+		}
+	}
+	runGit("init")
+	runGit("config", "user.email", "bot@test.local")
+	runGit("config", "user.name", "Test Bot")
+	_ = os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\n"), 0o644)
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "fallback.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			if req.Account == "acc-primary" {
+				return RunResult{
+					QuotaHit:      true,
+					QuotaResetsAt: time.Now().Add(40 * time.Minute),
+					Summary:       "Paused at limit",
+				}
+			}
+			_ = os.WriteFile(filepath.Join(req.Cwd, "fallback_change.txt"), []byte("from fallback\n"), 0o644)
+			return RunResult{Summary: "Applied fix on fallback account"}
+		},
+	}
+
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	ctx := context.Background()
+
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:                 "AG Bot",
+		Kind:                 KindRepo,
+		Cwd:                  repo,
+		Driver:               "antigravity",
+		AccountIDs:           []string{"acc-primary"},
+		FallbackDriver:       "antigravity",
+		FallbackAccount:      "acc-backup",
+		FallbackInstructions: "The fallback shouldnt merge its changes without you reviewing them when the quota comes back",
+		ApprovalMode:         ApprovalAuto,
+		Enabled:              true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	loaded, found, err := eng.GetBot(ctx, bot.ID)
+	if err != nil || !found {
+		t.Fatalf("get bot: %v (found=%v)", err, found)
+	}
+	if loaded.FallbackDriver != "antigravity" || loaded.FallbackAccount != "acc-backup" || loaded.FallbackInstructions == "" {
+		t.Fatalf("unexpected persisted fallback fields: %+v", loaded)
+	}
+
+	runner.doneCh = make(chan struct{})
+	run, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "Fix issue")
+	if err != nil {
+		t.Fatalf("trigger run: %v", err)
+	}
+	<-runner.doneCh
+	// Wait for second call and store save
+	deadline := time.Now().Add(2 * time.Second)
+	var finalRun BotRun
+	for time.Now().Before(deadline) {
+		r, ok, _ := eng.GetRun(ctx, run.ID)
+		if ok && r.Status == StatusCompleted {
+			finalRun = r
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if finalRun.Status != StatusCompleted {
+		t.Fatalf("expected completed run after fallback, got %+v", finalRun)
+	}
+	if !finalRun.UsedFallback {
+		t.Fatalf("expected UsedFallback=true, got false")
+	}
+	if finalRun.WorktreePath == "" {
+		t.Fatalf("expected fallback worktree left unmerged for review, but WorktreePath is empty (outcome=%q)", finalRun.Outcome)
+	}
+	if len(runner.calls) != 2 {
+		t.Fatalf("expected 2 runner attempts (primary + fallback), got %d", len(runner.calls))
+	}
+	if runner.calls[1].Driver != "antigravity" || runner.calls[1].Account != "acc-backup" || !runner.calls[1].IsFallback {
+		t.Fatalf("expected fallback call on antigravity/acc-backup with IsFallback=true, got %+v", runner.calls[1])
+	}
+	if runner.calls[1].FallbackInstructions != bot.FallbackInstructions {
+		t.Fatalf("expected FallbackInstructions propagated, got %q", runner.calls[1].FallbackInstructions)
+	}
 }

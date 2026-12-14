@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Folder, KeyRound, Plus, Trash2, X } from 'lucide-react';
+import { Check, Folder, Hash, KeyRound, Plus, Trash2, X } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
 import { CleanDropdown } from '../common/CleanDropdown';
 import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
@@ -144,9 +144,10 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     () => providers.find((p) => p.driver === draft.driver) ?? enabledProviders[0] ?? providers[0],
     [providers, enabledProviders, draft.driver],
   );
+  const effectiveFallbackDriver = draft.fallbackDriver || (draft.fallbackAccount ? draft.driver : '');
   const fallbackProvider = useMemo(
-    () => providers.find((p) => p.driver === draft.fallbackDriver),
-    [providers, draft.fallbackDriver],
+    () => providers.find((p) => p.driver === effectiveFallbackDriver),
+    [providers, effectiveFallbackDriver],
   );
 
   const providerOptions = useMemo(() => {
@@ -193,19 +194,45 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     () => [
       { value: '', label: 'Wait for reset' },
       ...providers
-        .filter((p) => p.driver !== draft.driver)
-        .map((p) => ({ value: p.driver, label: p.label })),
+        .filter((p) => {
+          if (p.driver !== draft.driver) return true;
+          return (p.accounts?.length || 0) > 1 || draft.fallbackDriver === draft.driver;
+        })
+        .map((p) => ({
+          value: p.driver,
+          label: p.driver === draft.driver ? `${p.label} (account)` : p.label,
+        })),
     ],
-    [providers, draft.driver],
+    [providers, draft.driver, draft.fallbackDriver],
   );
 
-  const fallbackModelOptions = useMemo(
-    () => [
+  const fallbackAccountOptions = useMemo(() => {
+    const accounts = fallbackProvider?.accounts || [];
+    if (accounts.length === 0) return [];
+    if (effectiveFallbackDriver === draft.driver) {
+      const others = accounts.filter((a) => !selectedAccountIds.includes(a.id));
+      const pool = others.length > 0 ? others : accounts;
+      return pool.map((a) => ({ value: a.id, label: a.name || a.id }));
+    }
+    return [
       { value: '', label: 'Default' },
-      ...(fallbackProvider?.models || []).map((m) => ({ value: m.id, label: m.label || m.id })),
-    ],
-    [fallbackProvider],
-  );
+      ...accounts.map((a) => ({ value: a.id, label: a.name || a.id })),
+    ];
+  }, [fallbackProvider, effectiveFallbackDriver, draft.driver, selectedAccountIds]);
+
+  const fallbackModelOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ value: string; label: string }> = [{ value: '', label: 'Default' }];
+    const addModel = (m: { id: string; label?: string }) => {
+      if (!m.id || seen.has(m.id)) return;
+      seen.add(m.id);
+      list.push({ value: m.id, label: m.label || m.id });
+    };
+    const accMatch = (fallbackProvider?.accounts || []).find((a) => a.id === draft.fallbackAccount);
+    for (const m of accMatch?.models || []) addModel(m);
+    for (const m of fallbackProvider?.models || []) addModel(m);
+    return list;
+  }, [fallbackProvider, draft.fallbackAccount]);
 
   const toggleAccountId = (accId: string) => {
     onDraftChange((d) => {
@@ -389,7 +416,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     </div>
   );
 
-  // Multi-Bot Room Inspector Mode
+  // Multi-Bot Room Inspector Mode (unified with Bot Inspector styling)
   if (creatingRoom || selectedRoom) {
     const toggleMember = (botId: string) => {
       onRoomDraftChange((prev) => {
@@ -402,18 +429,30 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
         };
       });
     };
+    const memberBots = allBots.filter((b) => roomDraft.memberBotIds.includes(b.id));
 
     return (
       <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
-        <div className={`px-5 pt-5 pb-3 border-b ${hairline}`}>
-          <div className={`text-[13.5px] font-medium ${fg}`}>
-            {creatingRoom ? 'New Room' : selectedRoom?.name || 'Room'}
+        <div className="px-5 pt-5 pb-3 flex flex-col items-center text-center">
+          <div className="h-[44px] flex items-center justify-center mb-2">
+            {memberBots.length > 0 ? (
+              <div className="flex items-center -space-x-1.5">
+                {memberBots.slice(0, 4).map((b) => (
+                  <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={28} />
+                ))}
+              </div>
+            ) : (
+              <Hash size={22} className={muted} />
+            )}
+          </div>
+          <div className={`text-[13.5px] font-medium truncate max-w-full ${fg}`}>
+            {roomDraft.name.trim() || (creatingRoom ? 'New Room' : selectedRoom?.name || 'Room')}
           </div>
         </div>
-        <ScrollArea className="flex-1 min-h-0 px-5 py-4">
+        <ScrollArea className="flex-1 min-h-0 px-5 pb-4">
           <div className="space-y-4 text-[12px]">
             <div>
-              <label className={`block mb-1 text-[11px] ${muted}`}>Room name</label>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Name</label>
               <input
                 type="text"
                 value={roomDraft.name}
@@ -427,7 +466,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               {allBots.length === 0 ? (
                 <div className={`text-[11.5px] ${muted}`}>Create at least one bot first.</div>
               ) : (
-                <div className="space-y-1.5">
+                <div className="space-y-0.5">
                   {allBots.map((b) => {
                     const checked = roomDraft.memberBotIds.includes(b.id);
                     return (
@@ -435,11 +474,31 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         key={b.id}
                         type="button"
                         onClick={() => toggleMember(b.id)}
-                        className="w-full flex items-center justify-between py-1 text-left cursor-pointer"
+                        className={`w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[7px] text-left cursor-pointer transition-colors ${
+                          isLight ? 'hover:bg-black/[0.04]' : 'hover:bg-white/[0.04]'
+                        }`}
                       >
-                        <span className={checked ? `${fg} font-medium` : muted}>{b.name}</span>
-                        <span className={`text-[11px] ${checked ? fg : muted}`}>
-                          {checked ? 'In room' : 'Add'}
+                        <span className="min-w-0 flex items-center gap-2">
+                          <span
+                            className={`w-3.5 h-3.5 rounded-[4px] flex items-center justify-center shrink-0 transition-colors ${
+                              checked
+                                ? isLight
+                                  ? 'bg-black text-white'
+                                  : 'bg-white text-[#0b0b0d]'
+                                : isLight
+                                  ? 'bg-black/[0.08] text-transparent'
+                                  : 'bg-white/[0.09] text-transparent'
+                            }`}
+                          >
+                            <Check size={10} strokeWidth={2.5} />
+                          </span>
+                          <BotAvatar icon={b.icon} seed={b.id} size={16} />
+                          <span className={`truncate ${checked ? `${fg} font-medium` : subtle}`}>
+                            {b.name}
+                          </span>
+                        </span>
+                        <span className={`text-[10.5px] shrink-0 ${checked ? fg : muted}`}>
+                          {checked ? 'Selected' : 'Off'}
                         </span>
                       </button>
                     );
@@ -769,16 +828,28 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
             )}
 
-            {/* Fallback Provider Failover */}
+            {/* Fallback Provider / Account Failover */}
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Quota fallback</label>
                 <CleanDropdown
-                  value={draft.fallbackDriver}
+                  value={effectiveFallbackDriver}
                   options={fallbackDriverOptions}
-                  onChange={(v) =>
-                    onDraftChange((d) => ({ ...d, fallbackDriver: v, fallbackModel: '' }))
-                  }
+                  onChange={(v) => {
+                    const nextProv = providers.find((p) => p.driver === v);
+                    const nextAccs = nextProv?.accounts || [];
+                    let nextFallbackAcc = '';
+                    if (v && v === draft.driver && nextAccs.length > 0) {
+                      const other = nextAccs.find((a) => !selectedAccountIds.includes(a.id));
+                      nextFallbackAcc = other?.id || nextAccs[0].id;
+                    }
+                    onDraftChange((d) => ({
+                      ...d,
+                      fallbackDriver: v,
+                      fallbackAccount: nextFallbackAcc,
+                      fallbackModel: '',
+                    }));
+                  }}
                   className="w-full"
                 />
               </div>
@@ -807,15 +878,54 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               />
             </div>
 
-            {fallbackProvider && fallbackProvider.models.length > 0 && (
-              <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Fallback model</label>
-                <CleanDropdown
-                  value={draft.fallbackModel}
-                  options={fallbackModelOptions}
-                  onChange={(v) => onDraftChange((d) => ({ ...d, fallbackModel: v }))}
-                  className="w-full"
-                />
+            {effectiveFallbackDriver && (
+              <div className="space-y-3">
+                {(fallbackAccountOptions.length > 0 || (fallbackProvider && fallbackProvider.models.length > 0)) && (
+                  <div
+                    className={`grid gap-2 ${
+                      fallbackAccountOptions.length > 0 && fallbackProvider && fallbackProvider.models.length > 0
+                        ? 'grid-cols-2'
+                        : 'grid-cols-1'
+                    }`}
+                  >
+                    {fallbackAccountOptions.length > 0 && (
+                      <div>
+                        <label className={`block mb-1 text-[11px] ${muted}`}>Fallback account</label>
+                        <CleanDropdown
+                          value={draft.fallbackAccount || ''}
+                          options={fallbackAccountOptions}
+                          onChange={(v) =>
+                            onDraftChange((d) => ({ ...d, fallbackAccount: v }))
+                          }
+                          className="w-full"
+                        />
+                      </div>
+                    )}
+                    {fallbackProvider && fallbackProvider.models.length > 0 && (
+                      <div>
+                        <label className={`block mb-1 text-[11px] ${muted}`}>Fallback model</label>
+                        <CleanDropdown
+                          value={draft.fallbackModel}
+                          options={fallbackModelOptions}
+                          onChange={(v) => onDraftChange((d) => ({ ...d, fallbackModel: v }))}
+                          className="w-full"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div>
+                  <label className={`block mb-1 text-[11px] ${muted}`}>Fallback instructions</label>
+                  <textarea
+                    rows={3}
+                    value={draft.fallbackInstructions || ''}
+                    onChange={(e) =>
+                      onDraftChange((d) => ({ ...d, fallbackInstructions: e.target.value }))
+                    }
+                    placeholder="Optional instructions when running on fallback…"
+                    className={`w-full p-2.5 rounded-[8px] outline-none resize-none leading-relaxed ${inputBg}`}
+                  />
+                </div>
               </div>
             )}
 
