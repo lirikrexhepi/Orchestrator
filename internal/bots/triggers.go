@@ -25,11 +25,10 @@ type TriggerConfig struct {
 	// interval / poll interval in minutes (used by interval, falacy_board, shell_check, file_watch)
 	IntervalMinutes int `json:"intervalMinutes,omitempty"`
 	// falacy_board
-	BoardName   string `json:"boardName,omitempty"`
-	BoardID     string `json:"boardId,omitempty"`
-	FalacyURL   string `json:"falacyUrl,omitempty"`
-	SecretKey   string `json:"secretKey,omitempty"` // default "FALACY_API_KEY"
-	MinItems    int    `json:"minItems,omitempty"`  // minimum active items before firing (0 = any change)
+	BoardName string `json:"boardName,omitempty"`
+	BoardID   string `json:"boardId,omitempty"`
+	FalacyURL string `json:"falacyUrl,omitempty"`
+	SecretKey string `json:"secretKey,omitempty"` // default "FALACY_API_KEY"
 	// shell_check
 	Command       string `json:"command,omitempty"`
 	Cwd           string `json:"cwd,omitempty"`
@@ -152,12 +151,9 @@ func EvaluateTrigger(
 			return TriggerEvalResult{NextRunAt: &next}, nil
 		}
 		next := now.Add(time.Duration(pollMins) * time.Minute)
-		hash, summary, activeCount, err := pollFalacyBoard(ctx, cfg, vault, httpClient)
+		hash, summary, err := pollFalacyBoard(ctx, cfg, vault, httpClient)
 		if err != nil {
 			return TriggerEvalResult{NextRunAt: &next}, err
-		}
-		if cfg.MinItems > 0 && activeCount < cfg.MinItems {
-			return TriggerEvalResult{NextRunAt: &next}, nil
 		}
 		// Seed initial state without burning a turn if there's nothing new, or fire if items exist and hash changed.
 		if hash == "" || hash == trig.LastStateHash {
@@ -261,7 +257,7 @@ func EvaluateTrigger(
 	return TriggerEvalResult{}, nil
 }
 
-func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault, client *http.Client) (hash string, summary string, activeCount int, err error) {
+func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault, client *http.Client) (hash string, summary string, err error) {
 	secretName := strings.TrimSpace(cfg.SecretKey)
 	if secretName == "" {
 		secretName = "FALACY_API_KEY"
@@ -277,7 +273,7 @@ func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault,
 		apiKey = resolveFalacyAPIKeyFallback(secretName)
 	}
 	if apiKey == "" {
-		return "", "", 0, fmt.Errorf("missing secret %s for falacy_board trigger", secretName)
+		return "", "", fmt.Errorf("missing secret %s for falacy_board trigger", secretName)
 	}
 
 	endpoint := strings.TrimSpace(cfg.FalacyURL)
@@ -304,7 +300,7 @@ func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault,
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return "", "", 0, err
+		return "", "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
@@ -314,15 +310,15 @@ func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", 0, err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if err != nil {
-		return "", "", 0, err
+		return "", "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", "", 0, fmt.Errorf("falacy MCP HTTP %d", resp.StatusCode)
+		return "", "", fmt.Errorf("falacy MCP HTTP %d", resp.StatusCode)
 	}
 
 	var rpc struct {
@@ -337,13 +333,13 @@ func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault,
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &rpc); err != nil {
-		return "", "", 0, err
+		return "", "", err
 	}
 	if rpc.Error != nil {
-		return "", "", 0, fmt.Errorf("falacy MCP: %s", rpc.Error.Message)
+		return "", "", fmt.Errorf("falacy MCP: %s", rpc.Error.Message)
 	}
 	if len(rpc.Result.Content) == 0 {
-		return "", "", 0, nil
+		return "", "", nil
 	}
 
 	var parsed struct {
@@ -357,7 +353,7 @@ func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault,
 		} `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(rpc.Result.Content[0].Text), &parsed); err != nil {
-		return "", "", 0, err
+		return "", "", err
 	}
 
 	var active []string
@@ -381,7 +377,7 @@ func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault,
 		lines = append(lines, fmt.Sprintf("- [%s] %s", it.ID, snippet))
 	}
 	if len(active) == 0 {
-		return "", "", 0, nil
+		return "", "", nil
 	}
 	sort.Strings(active)
 	sum := sha256.Sum256([]byte(strings.Join(active, "\n")))
@@ -389,7 +385,7 @@ func pollFalacyBoard(ctx context.Context, cfg TriggerConfig, vault *SecretVault,
 	if boardLabel == "" {
 		boardLabel = cfg.BoardID
 	}
-	return hex.EncodeToString(sum[:16]), fmt.Sprintf("Falacy board %q updated (%d active items):\n%s", boardLabel, len(lines), strings.Join(lines, "\n")), len(active), nil
+	return hex.EncodeToString(sum[:16]), fmt.Sprintf("Falacy board %q updated (%d active items):\n%s", boardLabel, len(lines), strings.Join(lines, "\n")), nil
 }
 
 func runShellCheck(ctx context.Context, command, cwd string) (hash, output string, exitCode int, err error) {

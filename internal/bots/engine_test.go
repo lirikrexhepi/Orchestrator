@@ -1600,60 +1600,6 @@ func TestEngine_GracefulStopRequeuesAndRerunsOnRestart(t *testing.T) {
 	}
 }
 
-func TestTriggers_FalacyBoardMinItems(t *testing.T) {
-	itemsJSON := `{"items":[{"id":"i1","title":"One","archived":false,"updated_at":"2026-12-08T10:00:00Z"},{"id":"i2","title":"Two","archived":false,"updated_at":"2026-12-08T10:01:00Z"}]}`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"jsonrpc": "2.0",
-			"id":      1,
-			"result": map[string]any{
-				"content": []map[string]string{{"type": "text", "text": itemsJSON}},
-			},
-		})
-	}))
-	defer srv.Close()
-
-	vault := NewSecretVault(filepath.Join(t.TempDir(), "vault.json"))
-	_ = vault.Set("FALACY_API_KEY", "fal_test")
-	cfgBytes, _ := json.Marshal(TriggerConfig{
-		BoardName:       "orchestrator",
-		FalacyURL:       srv.URL,
-		IntervalMinutes: 1,
-		MinItems:        5,
-	})
-	trig := BotTrigger{Kind: "falacy_board", ConfigJSON: string(cfgBytes), Enabled: true}
-	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-
-	// 2 active items < minItems(5) -> must NOT fire and must NOT advance LastStateHash.
-	res1, err := EvaluateTrigger(context.Background(), trig, Bot{}, now, false, 0.5, vault, srv.Client())
-	if err != nil || res1.Fired || res1.NewHash != "" {
-		t.Fatalf("expected 2 items (<5) not to fire or set hash, got res=%+v err=%v", res1, err)
-	}
-
-	// 4 active items + 1 archived -> still < 5 active -> must NOT fire.
-	itemsJSON = `{"items":[{"id":"i1","title":"1","archived":false},{"id":"i2","title":"2","archived":false},{"id":"i3","title":"3","archived":false},{"id":"i4","title":"4","archived":false},{"id":"i5","title":"5","archived":true}]}`
-	res2, err := EvaluateTrigger(context.Background(), trig, Bot{}, now.Add(2*time.Minute), false, 0.5, vault, srv.Client())
-	if err != nil || res2.Fired {
-		t.Fatalf("expected 4 active items (<5) not to fire, got res=%+v err=%v", res2, err)
-	}
-
-	// 5 active items -> fires!
-	itemsJSON = `{"items":[{"id":"i1","title":"1","archived":false},{"id":"i2","title":"2","archived":false},{"id":"i3","title":"3","archived":false},{"id":"i4","title":"4","archived":false},{"id":"i5","title":"5","archived":false}]}`
-	res3, err := EvaluateTrigger(context.Background(), trig, Bot{}, now.Add(4*time.Minute), false, 0.5, vault, srv.Client())
-	if err != nil || !res3.Fired || res3.NewHash == "" {
-		t.Fatalf("expected 5 active items to fire, got res=%+v err=%v", res3, err)
-	}
-
-	// Same 5 items -> does NOT re-fire.
-	checked := now.Add(4 * time.Minute)
-	trig.LastStateHash = res3.NewHash
-	trig.LastCheckedAt = &checked
-	res4, err := EvaluateTrigger(context.Background(), trig, Bot{}, now.Add(6*time.Minute), false, 0.5, vault, srv.Client())
-	if err != nil || res4.Fired {
-		t.Fatalf("expected unchanged 5 items not to re-fire, got res=%+v err=%v", res4, err)
-	}
-}
-
 func TestEngine_MaxRunsPerDayAndHashPreserved(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
 	if err != nil {
