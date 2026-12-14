@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -389,7 +390,7 @@ func TestMCPInteractiveAgentCanInspectAndFixBot(t *testing.T) {
 		t.Fatal("expected paused schedule trigger to fail")
 	}
 
-	backend := &appMCPBackend{app: &App{bots: eng}}
+	backend := &appMCPBackend{app: &App{bots: eng, registry: provider.NewRegistry()}}
 	interactiveScope := mcp.CallerScope{ThreadID: "interactive-1", IsBot: false, IsSubagent: false}
 	subagentScope := mcp.CallerScope{ThreadID: "sub-1", IsBot: false, IsSubagent: true}
 
@@ -402,6 +403,9 @@ func TestMCPInteractiveAgentCanInspectAndFixBot(t *testing.T) {
 	cfgAny, err := backend.GetBotConfig(context.Background(), interactiveScope, "Relay Bot")
 	if err != nil {
 		t.Fatalf("GetBotConfig by name: %v", err)
+	}
+	if _, err := json.Marshal(cfgAny); err != nil {
+		t.Fatalf("GetBotConfig response must be JSON-serializable: %v", err)
 	}
 	cfg := cfgAny.(map[string]any)
 	if _, hasMem := cfg["memoryFile"]; hasMem {
@@ -419,17 +423,18 @@ func TestMCPInteractiveAgentCanInspectAndFixBot(t *testing.T) {
 		t.Fatal("expected non-bot memoryFile update to be rejected")
 	}
 
-	// Interactive agent fixes Relay Bot from repo -> general and re-enables it.
+	// Interactive agent fixes Relay Bot from repo -> general, sets maxRunsPerDay, and re-enables it.
 	updAny, err := backend.UpdateBotConfig(context.Background(), interactiveScope, map[string]any{
-		"botId":   "Relay Bot",
-		"kind":    "general",
-		"enabled": true,
+		"botId":         "Relay Bot",
+		"kind":          "general",
+		"enabled":       true,
+		"maxRunsPerDay": 5,
 	})
 	if err != nil {
 		t.Fatalf("UpdateBotConfig by name: %v", err)
 	}
 	updated := updAny.(map[string]any)["bot"].(bots.Bot)
-	if updated.Kind != bots.KindGeneral || !updated.Enabled || updated.ConsecutiveFails != 0 {
+	if updated.Kind != bots.KindGeneral || !updated.Enabled || updated.ConsecutiveFails != 0 || updated.MaxRunsPerDay != 5 {
 		t.Fatalf("unexpected updated bot state: %+v", updated)
 	}
 }

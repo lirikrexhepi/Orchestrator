@@ -65,6 +65,7 @@ export interface BotModel {
   schedule: BotSchedulePolicy;
   maxTurnsPerRun: number;
   maxRunsPerHour: number;
+  maxRunsPerDay?: number;
   maxConsecutiveFails: number;
   consecutiveFails: number;
   enabled: boolean;
@@ -351,6 +352,7 @@ export function normalizeBotsOverview(raw: Partial<BotsOverviewModel> | null | u
           allowBrowser: Boolean(b.allowBrowser),
           sessionTokens: typeof b.sessionTokens === 'number' ? b.sessionTokens : 0,
           compactionThreshold: typeof b.compactionThreshold === 'number' && b.compactionThreshold > 0 ? b.compactionThreshold : 120000,
+          maxRunsPerDay: typeof b.maxRunsPerDay === 'number' && b.maxRunsPerDay >= 0 ? b.maxRunsPerDay : 0,
         }))
       : [],
     digest: Array.isArray(raw?.digest) ? raw.digest : [],
@@ -409,6 +411,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       schedule: { ...DEFAULT_SCHEDULE },
       maxTurnsPerRun: 0,
       maxRunsPerHour: 4,
+      maxRunsPerDay: 0,
       maxConsecutiveFails: 3,
       consecutiveFails: 0,
       enabled: true,
@@ -446,6 +449,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       schedule: { ...DEFAULT_SCHEDULE },
       maxTurnsPerRun: 0,
       maxRunsPerHour: 4,
+      maxRunsPerDay: 0,
       maxConsecutiveFails: 3,
       consecutiveFails: 0,
       enabled: true,
@@ -482,6 +486,7 @@ export const BOT_TEMPLATES: BotTemplate[] = [
       schedule: { ...DEFAULT_SCHEDULE },
       maxTurnsPerRun: 0,
       maxRunsPerHour: 6,
+      maxRunsPerDay: 0,
       maxConsecutiveFails: 3,
       consecutiveFails: 0,
       enabled: true,
@@ -571,6 +576,7 @@ export function parseBotSetupConfig(text: string, defaultCwd: string): ParsedBot
         fallbackInstructions,
         approvalMode,
         allowBrowser: Boolean(raw.allowBrowser),
+        maxRunsPerDay: typeof raw.maxRunsPerDay === 'number' && raw.maxRunsPerDay >= 0 ? raw.maxRunsPerDay : 0,
         schedule: {
           ...DEFAULT_SCHEDULE,
           ...schedRaw,

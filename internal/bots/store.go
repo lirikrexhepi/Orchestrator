@@ -66,9 +66,9 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 			allow_browser, allowed_secrets_json,
 			mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
 			schedule_policy_json,
-			max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
+			max_turns_per_run, max_runs_per_hour, max_runs_per_day, max_consecutive_fails,
 			consecutive_fails, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -98,6 +98,7 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 			schedule_policy_json = excluded.schedule_policy_json,
 			max_turns_per_run = excluded.max_turns_per_run,
 			max_runs_per_hour = excluded.max_runs_per_hour,
+			max_runs_per_day = excluded.max_runs_per_day,
 			max_consecutive_fails = excluded.max_consecutive_fails,
 			consecutive_fails = excluded.consecutive_fails,
 			enabled = excluded.enabled,
@@ -109,7 +110,7 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 		allowBrowserInt, string(secretsJSON),
 		string(mcpJSON), string(bot.ApprovalMode), controlNoAskInt, ClampMaxParallelTasks(bot.MaxParallelTasks), string(scopePathsJSON),
 		string(schedJSON),
-		bot.MaxTurnsPerRun, bot.MaxRunsPerHour, bot.MaxConsecutiveFails,
+		bot.MaxTurnsPerRun, bot.MaxRunsPerHour, bot.MaxRunsPerDay, bot.MaxConsecutiveFails,
 		bot.ConsecutiveFails, enabledInt, bot.CreatedAt.UTC(), bot.UpdatedAt.UTC(),
 	)
 	return err
@@ -126,7 +127,7 @@ func (s *Store) GetBot(ctx context.Context, id string) (Bot, bool, error) {
 		       allow_browser, allowed_secrets_json,
 		       mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
 		       schedule_policy_json,
-		       max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
+		       max_turns_per_run, max_runs_per_hour, max_runs_per_day, max_consecutive_fails,
 		       consecutive_fails, enabled, created_at, updated_at
 		FROM bots WHERE id = ?`, id)
 	bot, err := scanBot(row)
@@ -153,7 +154,7 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 		       allow_browser, allowed_secrets_json,
 		       mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
 		       schedule_policy_json,
-		       max_turns_per_run, max_runs_per_hour, max_consecutive_fails,
+		       max_turns_per_run, max_runs_per_hour, max_runs_per_day, max_consecutive_fails,
 		       consecutive_fails, enabled, created_at, updated_at
 		FROM bots ORDER BY created_at ASC`)
 	if err != nil {
@@ -524,6 +525,15 @@ func (s *Store) CountRecentRuns(ctx context.Context, botID string, since time.Ti
 	}
 	var count int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM bot_runs WHERE bot_id = ? AND created_at >= ?`, botID, since.UTC()).Scan(&count)
+	return count, err
+}
+
+func (s *Store) CountRecentAutoRuns(ctx context.Context, botID string, since time.Time) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, nil
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM bot_runs WHERE bot_id = ? AND origin != 'person' AND status != 'cancelled' AND created_at >= ?`, botID, since.UTC()).Scan(&count)
 	return count, err
 }
 
@@ -936,7 +946,7 @@ func scanBot(r rowScanner) (Bot, error) {
 		&allowBrowser, &secretsJSON,
 		&mcpJSON, &approval, &controlNoAsk, &b.MaxParallelTasks, &scopePathsJSON,
 		&schedJSON,
-		&b.MaxTurnsPerRun, &b.MaxRunsPerHour, &b.MaxConsecutiveFails,
+		&b.MaxTurnsPerRun, &b.MaxRunsPerHour, &b.MaxRunsPerDay, &b.MaxConsecutiveFails,
 		&b.ConsecutiveFails, &enabled, &b.CreatedAt, &b.UpdatedAt,
 	); err != nil {
 		return Bot{}, err

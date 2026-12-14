@@ -139,6 +139,7 @@ type Bot struct {
 	Schedule             SchedulePolicy `json:"schedule"`
 	MaxTurnsPerRun       int            `json:"maxTurnsPerRun"`
 	MaxRunsPerHour       int            `json:"maxRunsPerHour"`
+	MaxRunsPerDay        int            `json:"maxRunsPerDay"`
 	MaxConsecutiveFails  int            `json:"maxConsecutiveFails"`
 	ConsecutiveFails     int            `json:"consecutiveFails"`
 	Enabled              bool           `json:"enabled"`

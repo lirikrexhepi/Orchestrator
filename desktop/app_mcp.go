@@ -931,7 +931,7 @@ func (b *appMCPBackend) GetBotConfig(ctx context.Context, scope mcp.CallerScope,
 				accs = append(accs, map[string]any{
 					"id":        acc.ID,
 					"name":      acc.Name,
-					"isDefault": acc.IsDefault,
+					"isDefault": acc.IsDefault(),
 				})
 			}
 			availableProviders = append(availableProviders, map[string]any{
@@ -1089,6 +1089,9 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	}
 	if v, ok := intVal("maxRunsPerHour"); ok && v > 0 {
 		bot.MaxRunsPerHour = v
+	}
+	if v, ok := intVal("maxRunsPerDay"); ok && v >= 0 {
+		bot.MaxRunsPerDay = v
 	}
 	if v, ok := intVal("maxConsecutiveFails"); ok && v > 0 {
 		bot.MaxConsecutiveFails = v
