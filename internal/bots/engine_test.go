@@ -1599,3 +1599,170 @@ func TestEngine_GracefulStopRequeuesAndRerunsOnRestart(t *testing.T) {
 		t.Fatalf("expected Second task to drain after First task, got %+v", resumed[1])
 	}
 }
+
+func TestTriggers_FalacyBoardMinItems(t *testing.T) {
+	itemsJSON := `{"items":[{"id":"i1","title":"One","archived":false,"updated_at":"2026-12-08T10:00:00Z"},{"id":"i2","title":"Two","archived":false,"updated_at":"2026-12-08T10:01:00Z"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"result": map[string]any{
+				"content": []map[string]string{{"type": "text", "text": itemsJSON}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	vault := NewSecretVault(filepath.Join(t.TempDir(), "vault.json"))
+	_ = vault.Set("FALACY_API_KEY", "fal_test")
+	cfgBytes, _ := json.Marshal(TriggerConfig{
+		BoardName:       "orchestrator",
+		FalacyURL:       srv.URL,
+		IntervalMinutes: 1,
+		MinItems:        5,
+	})
+	trig := BotTrigger{Kind: "falacy_board", ConfigJSON: string(cfgBytes), Enabled: true}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	// 2 active items < minItems(5) -> must NOT fire and must NOT advance LastStateHash.
+	res1, err := EvaluateTrigger(context.Background(), trig, Bot{}, now, false, 0.5, vault, srv.Client())
+	if err != nil || res1.Fired || res1.NewHash != "" {
+		t.Fatalf("expected 2 items (<5) not to fire or set hash, got res=%+v err=%v", res1, err)
+	}
+
+	// 4 active items + 1 archived -> still < 5 active -> must NOT fire.
+	itemsJSON = `{"items":[{"id":"i1","title":"1","archived":false},{"id":"i2","title":"2","archived":false},{"id":"i3","title":"3","archived":false},{"id":"i4","title":"4","archived":false},{"id":"i5","title":"5","archived":true}]}`
+	res2, err := EvaluateTrigger(context.Background(), trig, Bot{}, now.Add(2*time.Minute), false, 0.5, vault, srv.Client())
+	if err != nil || res2.Fired {
+		t.Fatalf("expected 4 active items (<5) not to fire, got res=%+v err=%v", res2, err)
+	}
+
+	// 5 active items -> fires!
+	itemsJSON = `{"items":[{"id":"i1","title":"1","archived":false},{"id":"i2","title":"2","archived":false},{"id":"i3","title":"3","archived":false},{"id":"i4","title":"4","archived":false},{"id":"i5","title":"5","archived":false}]}`
+	res3, err := EvaluateTrigger(context.Background(), trig, Bot{}, now.Add(4*time.Minute), false, 0.5, vault, srv.Client())
+	if err != nil || !res3.Fired || res3.NewHash == "" {
+		t.Fatalf("expected 5 active items to fire, got res=%+v err=%v", res3, err)
+	}
+
+	// Same 5 items -> does NOT re-fire.
+	checked := now.Add(4 * time.Minute)
+	trig.LastStateHash = res3.NewHash
+	trig.LastCheckedAt = &checked
+	res4, err := EvaluateTrigger(context.Background(), trig, Bot{}, now.Add(6*time.Minute), false, 0.5, vault, srv.Client())
+	if err != nil || res4.Fired {
+		t.Fatalf("expected unchanged 5 items not to re-fire, got res=%+v err=%v", res4, err)
+	}
+}
+
+func TestEngine_MaxRunsPerDayAndHashPreserved(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db.Raw())
+	runner := &fakeRunner{}
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Vault:    NewSecretVault(filepath.Join(t.TempDir(), "vault.json")),
+		Runner:   runner,
+	})
+
+	curTime := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	eng.now = func() time.Time { return curTime }
+
+	doneCh := make(chan struct{}, 10)
+	runner.handler = func(ctx context.Context, req RunRequest) RunResult {
+		doneCh <- struct{}{}
+		return RunResult{ThreadID: "th-" + req.RunID, Summary: "ok"}
+	}
+
+	bot, err := eng.CreateOrUpdateBot(context.Background(), Bot{
+		Name:           "Daily Capped",
+		Kind:           KindGeneral,
+		MaxRunsPerHour: 10,
+		MaxRunsPerDay:  2,
+		Enabled:        true,
+		Schedule:       SchedulePolicy{SmartIdle: false},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateBot: %v", err)
+	}
+
+	// Two automatic runs succeed.
+	for i := 0; i < 2; i++ {
+		if _, err := eng.TriggerRun(context.Background(), bot.ID, OriginTrigger, "auto"); err != nil {
+			t.Fatalf("auto run %d failed: %v", i+1, err)
+		}
+		<-doneCh
+		for eng.HasActiveRuns() {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	// 3rd automatic run same day hits daily cap.
+	if _, err := eng.TriggerRun(context.Background(), bot.ID, OriginTrigger, "auto"); err == nil || !strings.Contains(err.Error(), "daily run cap reached") {
+		t.Fatalf("expected daily run cap error, got %v", err)
+	}
+
+	// Person-initiated run is NOT blocked by MaxRunsPerDay.
+	if _, err := eng.TriggerRun(context.Background(), bot.ID, OriginPerson, "hello"); err != nil {
+		t.Fatalf("expected OriginPerson to bypass MaxRunsPerDay, got %v", err)
+	}
+	<-doneCh
+	for eng.HasActiveRuns() {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Tick with a ready falacy_board trigger while capped: must NOT overwrite LastStateHash.
+	itemsJSON := `{"items":[{"id":"b1","title":"Bug 1","archived":false}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"result": map[string]any{
+				"content": []map[string]string{{"type": "text", "text": itemsJSON}},
+			},
+		})
+	}))
+	defer srv.Close()
+	_ = eng.vault.Set("FALACY_API_KEY", "fal_test")
+	eng.httpClient = srv.Client()
+
+	cfgBytes, _ := json.Marshal(TriggerConfig{
+		BoardName:       "orchestrator",
+		FalacyURL:       srv.URL,
+		IntervalMinutes: 1,
+	})
+	trig, err := eng.SaveTrigger(context.Background(), BotTrigger{
+		BotID:      bot.ID,
+		Kind:       "falacy_board",
+		Label:      "Watch",
+		ConfigJSON: string(cfgBytes),
+		Enabled:    true,
+	})
+	if err != nil {
+		t.Fatalf("SaveTrigger: %v", err)
+	}
+
+	eng.Tick(context.Background(), false)
+	trigs, _ := store.ListTriggers(context.Background(), bot.ID)
+	if len(trigs) != 1 || trigs[0].ID != trig.ID || trigs[0].LastStateHash != "" {
+		t.Fatalf("expected LastStateHash to remain empty when TriggerRun hits daily cap, got %+v", trigs)
+	}
+
+	// Next day: daily cap resets -> Tick fires and records LastStateHash!
+	curTime = curTime.Add(24 * time.Hour)
+	eng.Tick(context.Background(), false)
+	select {
+	case <-doneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for trigger run on next day")
+	}
+	trigsAfter, _ := store.ListTriggers(context.Background(), bot.ID)
+	if trigsAfter[0].LastStateHash == "" {
+		t.Fatal("expected LastStateHash to be saved once TriggerRun succeeded")
+	}
+}

@@ -115,6 +115,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   const [routineCmd, setRoutineCmd] = useState('');
   const [routineDir, setRoutineDir] = useState('');
   const [routineMins, setRoutineMins] = useState(15);
+  const [routineMinItems, setRoutineMinItems] = useState(0);
 
   const [memDraft, setMemDraft] = useState(memoryFile);
   const [memDirty, setMemDirty] = useState(false);
@@ -293,6 +294,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     } else if (routineKind === 'falacy_board') {
       cfg.boardName = routineBoard.trim() || 'falacy';
       cfg.intervalMinutes = routineMins;
+      if (routineMinItems > 0) cfg.minItems = routineMinItems;
       cfg.secretKey = 'FALACY_API_KEY';
       if (!label) label = `Watch ${cfg.boardName} board`;
     } else if (routineKind === 'shell_check') {
@@ -324,6 +326,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     });
     setAddingRoutine(false);
     setRoutineLabel('');
+    setRoutineMinItems(0);
     onRefresh();
   };
 
@@ -948,7 +951,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             )}
 
             {/* Sentinel & Parallel Limits */}
-            <div className="grid grid-cols-3 gap-2 pt-1">
+            <div className="grid grid-cols-2 gap-2 pt-1">
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Parallel tasks</label>
                 <input
@@ -985,6 +988,18 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   max={60}
                   value={draft.maxRunsPerHour}
                   onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerHour: Number(e.target.value) || 6 }))}
+                  className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
+                />
+              </div>
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Runs / day</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  placeholder="∞"
+                  value={draft.maxRunsPerDay ?? 0}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerDay: Math.max(0, Number(e.target.value) || 0) }))}
                   className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
                 />
               </div>
@@ -1126,6 +1141,20 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         />
                       </div>
                     )}
+                    {routineKind === 'falacy_board' && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className={muted}>Min issues</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          placeholder="Any"
+                          value={routineMinItems}
+                          onChange={(e) => setRoutineMinItems(Math.max(0, Number(e.target.value) || 0))}
+                          className={`w-[64px] h-[26px] px-2 rounded-[6px] tabular-nums outline-none ${inputBg}`}
+                        />
+                      </div>
+                    )}
                     <div className="flex justify-end gap-2 pt-1">
                       <button
                         type="button"
@@ -1162,6 +1191,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                           <div className={`text-[12px] truncate ${fg}`}>{tr.label || tr.kind}</div>
                           <div className={`text-[10.5px] truncate ${muted}`}>
                             {tr.kind}
+                            {(() => {
+                              try {
+                                const c = JSON.parse(tr.configJson || '{}') as { minItems?: number };
+                                return c.minItems && c.minItems > 0 ? ` · min ${c.minItems}` : '';
+                              } catch {
+                                return '';
+                              }
+                            })()}
                             {tr.lastCheckedAt
                               ? ` · checked ${new Date(tr.lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
                               : ''}

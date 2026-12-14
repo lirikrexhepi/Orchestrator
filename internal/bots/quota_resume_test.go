@@ -482,7 +482,7 @@ func TestTriggers_FalacyAPIKeyFallback(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			_, _, err := pollFalacyBoard(context.Background(), TriggerConfig{
+			_, _, _, err := pollFalacyBoard(context.Background(), TriggerConfig{
 				BoardName: "orchestrator",
 				FalacyURL: srv.URL,
 			}, nil, srv.Client())

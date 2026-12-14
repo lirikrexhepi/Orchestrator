@@ -143,6 +143,7 @@ var botTools = []Tool{
 				"scopePaths":           {Type: "array", Items: &PropertySchema{Type: "string"}},
 				"maxTurnsPerRun":       {Type: "integer", Description: "0 for unlimited"},
 				"maxRunsPerHour":       {Type: "integer"},
+				"maxRunsPerDay":        {Type: "integer", Description: "Max automatic runs per day (0 for unlimited)"},
 				"maxConsecutiveFails":  {Type: "integer"},
 				"maxParallelTasks":     {Type: "integer"},
 				"compactionThreshold":  {Type: "integer"},
@@ -175,7 +176,7 @@ var botToolAcceptedKeys = map[string][]string{
 	"bot_exec_with_secrets": {"command", "cwd"},
 	"bot_remember":          {"key", "note"},
 	"bot_get_config":        {"botId"},
-	"bot_update_config":     {"botId", "name", "description", "icon", "kind", "enabled", "driver", "model", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
+	"bot_update_config":     {"botId", "name", "description", "icon", "kind", "enabled", "driver", "model", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxRunsPerDay", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
 }
 
 func isBotTool(name string) bool {

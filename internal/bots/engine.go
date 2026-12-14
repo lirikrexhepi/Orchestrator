@@ -507,6 +507,9 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 	if bot.MaxRunsPerHour <= 0 {
 		bot.MaxRunsPerHour = 6
 	}
+	if bot.MaxRunsPerDay < 0 {
+		bot.MaxRunsPerDay = 0
+	}
 	if bot.MaxConsecutiveFails <= 0 {
 		bot.MaxConsecutiveFails = 3
 	}
@@ -1299,12 +1302,19 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 		return BotRun{}, fmt.Errorf("bot %q is paused", bot.Name)
 	}
 
-	recentCount, err := e.store.CountRecentRuns(ctx, bot.ID, e.now().Add(-time.Hour))
+	now := e.now()
+	recentCount, err := e.store.CountRecentRuns(ctx, bot.ID, now.Add(-time.Hour))
 	if err == nil && bot.MaxRunsPerHour > 0 && recentCount >= bot.MaxRunsPerHour {
 		return BotRun{}, fmt.Errorf("hourly run cap reached (%d/%d) for bot %q", recentCount, bot.MaxRunsPerHour, bot.Name)
 	}
+	if origin != OriginPerson && bot.MaxRunsPerDay > 0 {
+		startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		dayCount, err := e.store.CountRecentAutoRuns(ctx, bot.ID, startOfDay)
+		if err == nil && dayCount >= bot.MaxRunsPerDay {
+			return BotRun{}, fmt.Errorf("daily run cap reached (%d/%d) for bot %q", dayCount, bot.MaxRunsPerDay, bot.Name)
+		}
+	}
 
-	now := e.now()
 	prompt := strings.TrimSpace(promptOverride)
 	if prompt == "" {
 		prompt = bot.SystemPrompt
@@ -2224,15 +2234,15 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 				evalRes, evalErr := EvaluateTrigger(ctx, trig, bot, now, isBoot, idleScore, e.vault, e.httpClient)
 				checked := now
 				trig.LastCheckedAt = &checked
-				if evalRes.NewHash != "" {
-					trig.LastStateHash = evalRes.NewHash
-				}
 				if evalRes.NextRunAt != nil {
 					trig.NextRunAt = evalRes.NextRunAt
 				}
-				_ = e.store.SaveTrigger(ctx, trig)
 
 				if evalErr != nil || !evalRes.Fired {
+					if evalRes.NewHash != "" {
+						trig.LastStateHash = evalRes.NewHash
+					}
+					_ = e.store.SaveTrigger(ctx, trig)
 					continue
 				}
 				prompt := bot.SystemPrompt
@@ -2250,9 +2260,15 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 					origin = OriginSmartIdle
 				}
 				if _, err := e.TriggerRun(ctx, bot.ID, origin, prompt); err == nil {
+					if evalRes.NewHash != "" {
+						trig.LastStateHash = evalRes.NewHash
+					}
+					_ = e.store.SaveTrigger(ctx, trig)
 					firedTrigger = true
 					break
 				}
+				// TriggerRun failed (e.g. hourly/daily cap or paused): preserve old LastStateHash so it retries when eligible.
+				_ = e.store.SaveTrigger(ctx, trig)
 			}
 		}
 		if firedTrigger {

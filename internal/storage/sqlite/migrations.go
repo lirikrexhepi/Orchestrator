@@ -337,6 +337,13 @@ ALTER TABLE bot_runs ADD COLUMN used_fallback INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_bot_runs_room ON bot_runs(room_id, created_at DESC);
 `,
 	},
+	{
+		version: 11,
+		name:    "bots_max_runs_per_day",
+		sql: `
+ALTER TABLE bots ADD COLUMN max_runs_per_day INTEGER NOT NULL DEFAULT 0;
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {
