@@ -105,6 +105,8 @@ type Engine struct {
 
 	sentinel     *Sentinel
 	globalPaused atomic.Bool
+	stopping     atomic.Bool
+	runWG        sync.WaitGroup
 
 	mu              sync.Mutex
 	mergeMu         sync.Mutex
@@ -386,6 +388,7 @@ func (e *Engine) Start(tickInterval time.Duration) {
 	if e == nil || e.store == nil {
 		return
 	}
+	e.stopping.Store(false)
 	_ = e.store.RecoverInterruptedRuns(context.Background(), e.now())
 	_ = e.store.MigrateLegacyTurnCaps(context.Background())
 	if tickInterval <= 0 {
@@ -420,6 +423,7 @@ func (e *Engine) Stop() {
 	if e == nil {
 		return
 	}
+	e.stopping.Store(true)
 	e.mu.Lock()
 	schedCancel := e.schedCancel
 	e.schedCancel = nil
@@ -434,6 +438,17 @@ func (e *Engine) Stop() {
 	}
 	for _, c := range cancels {
 		c()
+	}
+
+	// Give active runs a brief window to persist interrupted state as queued before shutdown closes SQLite.
+	done := make(chan struct{})
+	go func() {
+		e.runWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
 	}
 }
 
@@ -1373,16 +1388,16 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 }
 
 func (e *Engine) drainQueuedRun(botID string) {
-	if e == nil || e.store == nil || e.GlobalPaused() {
+	if e == nil || e.store == nil || e.GlobalPaused() || e.stopping.Load() {
 		return
 	}
 	ctx := context.Background()
-	bot, ok, err := e.GetBot(ctx, botID)
-	if err != nil || !ok || !bot.Enabled {
-		return
-	}
 	nextRun, found, err := e.store.NextQueuedRun(ctx, botID)
 	if err != nil || !found {
+		return
+	}
+	bot, ok, err := e.GetBot(ctx, botID)
+	if err != nil || !ok || (!bot.Enabled && nextRun.Origin != OriginPerson) {
 		return
 	}
 	e.mu.Lock()
@@ -1394,6 +1409,21 @@ func (e *Engine) drainQueuedRun(botID string) {
 	e.mu.Unlock()
 
 	sel, okQuota, resetsAt := e.selectDriverForStart(bot, nextRun.Origin)
+	if sel.driver == "" {
+		e.mu.Lock()
+		if e.botActive[botID] == nextRun.ID {
+			delete(e.botActive, botID)
+		}
+		e.mu.Unlock()
+		finished := e.now()
+		nextRun.Status = StatusFailed
+		nextRun.Outcome = "error"
+		nextRun.ErrorText = fmt.Sprintf("provider %q is disabled in Allowed Bot CLIs", bot.Driver)
+		nextRun.FinishedAt = &finished
+		_ = e.store.SaveRun(ctx, nextRun)
+		e.notify()
+		return
+	}
 	if !okQuota {
 		e.mu.Lock()
 		if e.botActive[botID] == nextRun.ID {
@@ -1406,6 +1436,16 @@ func (e *Engine) drainQueuedRun(botID string) {
 		}
 		nextRun.Summary = "Waiting for quota reset"
 		_ = e.store.SaveRun(ctx, nextRun)
+		if !resetsAt.IsZero() && bot.Schedule.OnQuotaReset {
+			_, _ = e.QueueQuotaResume(ctx, QuotaResumeItem{
+				TargetKind: "bot_run",
+				TargetID:   nextRun.ID,
+				Driver:     sel.driver,
+				Account:    sel.account,
+				ResumeAt:   resetsAt,
+				Prompt:     nextRun.PromptSnapshot,
+			})
+		}
 		e.notify()
 		return
 	}
@@ -1499,7 +1539,9 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 	}
 	e.mu.Unlock()
 
+	e.runWG.Add(1)
 	go func() {
+		defer e.runWG.Done()
 		defer func() {
 			cancel()
 			<-watchdogDone
@@ -1522,7 +1564,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			e.mu.Unlock()
 			e.settleRunRelations(context.Background(), run.ID)
 			e.notify()
-			if !isWorker {
+			if !isWorker && !e.stopping.Load() {
 				e.drainQueuedRun(bot.ID)
 			}
 		}()
@@ -1530,8 +1572,13 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		var runMu sync.Mutex
 		started := e.now()
 		runMu.Lock()
+		wasInterrupted := run.Outcome == "interrupted"
 		run.Status = StatusRunning
+		run.Outcome = ""
+		run.Summary = ""
+		run.ErrorText = ""
 		run.StartedAt = &started
+		run.FinishedAt = nil
 		runMu.Unlock()
 
 		var memPath string
@@ -1607,10 +1654,23 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			}
 		}
 
+		if wasInterrupted {
+			restartNotice := "Previous attempt of this run was interrupted by an app restart and is now rerunning automatically. Check the workspace/worktree for any partial changes before continuing."
+			if runtimeNotice != "" {
+				runtimeNotice += "\n\n" + restartNotice
+			} else {
+				runtimeNotice = restartNotice
+			}
+		}
+
 		runMu.Lock()
 		_ = e.store.SaveRun(context.Background(), run)
 		runMu.Unlock()
-		e.appendRunEvent(RunEvent{RunID: run.ID, BotID: bot.ID, Kind: "status", Text: "Started on " + driver})
+		startText := "Started on " + driver
+		if wasInterrupted {
+			startText = "Resuming interrupted run after restart on " + driver
+		}
+		e.appendRunEvent(RunEvent{RunID: run.ID, BotID: bot.ID, Kind: "status", Text: startText})
 		e.notify()
 
 		if e.runner == nil {
@@ -1823,8 +1883,30 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			run.NeedsInputMsg = res.NeedsInput
 		case res.Err != nil:
 			if runCtx.Err() == context.Canceled && !timedOut.Load() {
-				run.Status = StatusCancelled
-				run.Outcome = "cancelled"
+				if e.stopping.Load() {
+					if run.RoomID == "" && run.ParentRunID == "" && !isWorker {
+						run.Status = StatusQueued
+						run.Outcome = "interrupted"
+						run.Summary = "Interrupted by app restart; queued to rerun"
+						run.ErrorText = ""
+						run.StartedAt = nil
+						run.FinishedAt = nil
+						if sessID := strings.TrimSpace(res.SessionID); sessID != "" {
+							run.SessionID = sessID
+							run.SessionDriver = usedDriver
+							run.SessionAccount = usedAccount
+						}
+					} else {
+						run.Status = StatusFailed
+						run.Outcome = "interrupted"
+						run.ErrorText = "interrupted by app restart"
+						run.FinishedAt = &finished
+					}
+				} else {
+					run.Status = StatusCancelled
+					run.Outcome = "cancelled"
+					run.FinishedAt = &finished
+				}
 			} else {
 				run.Status = StatusFailed
 				run.Outcome = "failed"
@@ -1844,8 +1926,8 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				}
 				latestBot.UpdatedAt = finished
 				_ = e.saveBotPreservingAccounts(context.Background(), latestBot)
+				run.FinishedAt = &finished
 			}
-			run.FinishedAt = &finished
 		default:
 			run.Status = StatusCompleted
 			run.Outcome = "done"

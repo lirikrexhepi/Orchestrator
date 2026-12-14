@@ -801,8 +801,8 @@ export const BotStage: React.FC<BotStageProps> = ({
                           )}
 
                           {/* Main Bot Reply Bubble (shown once settled, or if failed/cancelled) */}
-                          {(!turn.isLive || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota') &&
-                            (turn.finalSegment || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota') && (
+                          {(!turn.isLive || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') &&
+                            (turn.finalSegment || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
                             <div className="flex justify-start">
                               <div className="max-w-[84%] space-y-1">
                                 {turn.finalSegment && (
@@ -825,6 +825,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   {formatShortTime(run.finishedAt || run.createdAt) && (
                                     <span className="tabular-nums">{formatShortTime(run.finishedAt || run.createdAt)}</span>
                                   )}
+                                  {run.status === 'queued' && <span>Queued</span>}
                                   {run.status === 'cancelled' && <span>Stopped</span>}
                                   {run.status === 'waiting_quota' && <span>Paused at quota limit</span>}
                                   {turn.toolCount > 0 && (

@@ -258,11 +258,13 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, e.maxRunDuration)
+	e.runWG.Add(1)
 	e.mu.Lock()
 	e.activeRuns[run.ID] = cancel
 	e.runBot[run.ID] = bot.ID
 	e.mu.Unlock()
 	defer func() {
+		defer e.runWG.Done()
 		cancel()
 		e.flushTranscript(bot.ID, run.ID)
 		e.mu.Lock()
@@ -375,8 +377,14 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 		return run, nil
 	case res.Err != nil:
 		if runCtx.Err() == context.Canceled {
-			run.Status = StatusCancelled
-			run.Outcome = "cancelled"
+			if e.stopping.Load() {
+				run.Status = StatusFailed
+				run.Outcome = "interrupted"
+				run.ErrorText = "interrupted by app restart"
+			} else {
+				run.Status = StatusCancelled
+				run.Outcome = "cancelled"
+			}
 			run.FinishedAt = &finished
 			_ = e.store.SaveRun(ctx, run)
 			return run, nil

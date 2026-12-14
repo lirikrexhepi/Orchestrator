@@ -1309,3 +1309,293 @@ func TestEngine_SameProviderAccountFallbackAndReviewGuard(t *testing.T) {
 		t.Fatalf("expected FallbackInstructions propagated, got %q", runner.calls[1].FallbackInstructions)
 	}
 }
+
+func TestEngine_InterruptedCrashRunsRerunOnStart(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s (%v)", args, string(out), err)
+		}
+	}
+	runGit("init")
+	runGit("config", "user.email", "bot@test.local")
+	runGit("config", "user.name", "Test Bot")
+	_ = os.WriteFile(filepath.Join(repo, "app.txt"), []byte("v1\n"), 0o644)
+	runGit("add", ".")
+	runGit("commit", "-m", "initial")
+
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "crash-rerun.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	botsRoot := filepath.Join(t.TempDir(), "bots")
+	store := NewStore(db.Raw())
+	ctx := context.Background()
+
+	seedEng := NewEngine(EngineOptions{Store: store, BotsRoot: botsRoot})
+	bot, err := seedEng.CreateOrUpdateBot(ctx, Bot{
+		Name:         "Crash Recovery Bot",
+		Kind:         KindRepo,
+		Cwd:          repo,
+		Driver:       "claude",
+		ApprovalMode: ApprovalAuto,
+		Enabled:      true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+	peerBot, err := seedEng.CreateOrUpdateBot(ctx, Bot{
+		Name:    "Peer Bot",
+		Kind:    KindGeneral,
+		Driver:  "claude",
+		Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("create peer bot: %v", err)
+	}
+
+	wt, branch, err := CreateWorktree(ctx, repo, botsRoot, bot, "run-crashed-1")
+	if err != nil {
+		t.Fatalf("create worktree: %v", err)
+	}
+	_ = os.WriteFile(filepath.Join(wt, "partial.txt"), []byte("wip\n"), 0o644)
+
+	startedAt := time.Now().Add(-2 * time.Minute)
+	if err := store.SaveRun(ctx, BotRun{
+		ID:             "run-crashed-1",
+		BotID:          bot.ID,
+		Mode:           ModeDirect,
+		Origin:         OriginPerson,
+		Status:         StatusRunning,
+		WorktreePath:   wt,
+		BranchName:     branch,
+		PromptSnapshot: "Finish the feature",
+		CreatedAt:      startedAt,
+		StartedAt:      &startedAt,
+	}); err != nil {
+		t.Fatalf("seed crashed run: %v", err)
+	}
+	if err := store.SaveRun(ctx, BotRun{
+		ID:             "run-worker-1",
+		BotID:          bot.ID,
+		ParentRunID:    "run-crashed-1",
+		Mode:           ModeWorker,
+		TaskTitle:      "Subtask",
+		Origin:         OriginAgentMCP,
+		Status:         StatusRunning,
+		PromptSnapshot: "worker",
+		CreatedAt:      startedAt,
+		StartedAt:      &startedAt,
+	}); err != nil {
+		t.Fatalf("seed crashed worker: %v", err)
+	}
+	if err := store.SaveRun(ctx, BotRun{
+		ID:             "run-child-1",
+		BotID:          peerBot.ID,
+		ParentRunID:    "run-crashed-1",
+		Mode:           ModeDirect,
+		Origin:         OriginAgentMCP,
+		Status:         StatusRunning,
+		PromptSnapshot: "delegated",
+		CreatedAt:      startedAt,
+		StartedAt:      &startedAt,
+	}); err != nil {
+		t.Fatalf("seed crashed child: %v", err)
+	}
+	if err := store.SaveDelegation(ctx, BotDelegation{
+		ID:          "del-1",
+		ParentRunID: "run-crashed-1",
+		FromBotID:   bot.ID,
+		ToBotID:     peerBot.ID,
+		ChildRunID:  "run-child-1",
+		Brief:       "help",
+		Depth:       1,
+		State:       DelegationRunning,
+		CreatedAt:   startedAt,
+	}); err != nil {
+		t.Fatalf("seed delegation: %v", err)
+	}
+
+	var gotReq RunRequest
+	doneCh := make(chan struct{})
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			gotReq = req
+			_ = os.WriteFile(filepath.Join(req.Cwd, "done.txt"), []byte("reran\n"), 0o644)
+			return RunResult{ThreadID: "bot-" + req.RunID, Summary: "Completed after restart"}
+		},
+		doneCh: doneCh,
+	}
+
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: botsRoot,
+		Runner:   runner,
+	})
+	eng.Start(time.Minute)
+	defer eng.Stop()
+
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for interrupted run to rerun on Start")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	var finalRun BotRun
+	for time.Now().Before(deadline) {
+		r, ok, _ := eng.GetRun(ctx, "run-crashed-1")
+		if ok && r.Status == StatusCompleted {
+			finalRun = r
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if finalRun.Status != StatusCompleted || finalRun.Outcome != "merged" {
+		t.Fatalf("expected interrupted run to rerun, complete, and auto-merge; got %+v", finalRun)
+	}
+	if gotReq.Cwd != wt || gotReq.Prompt != "Finish the feature" {
+		t.Fatalf("expected rerun in preserved worktree %q with original prompt, got cwd=%q prompt=%q", wt, gotReq.Cwd, gotReq.Prompt)
+	}
+	if !strings.Contains(gotReq.RuntimeNotice, "interrupted by an app restart") {
+		t.Fatalf("expected restart RuntimeNotice, got %q", gotReq.RuntimeNotice)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "done.txt")); err != nil {
+		t.Fatalf("expected done.txt merged into repo: %v", err)
+	}
+
+	workerRun, _, _ := eng.GetRun(ctx, "run-worker-1")
+	if workerRun.Status != StatusFailed || workerRun.Outcome != "interrupted" {
+		t.Fatalf("expected orphaned worker run settled as failed/interrupted, got %+v", workerRun)
+	}
+	del, ok, _ := store.GetDelegationByChildRun(ctx, "run-child-1")
+	if !ok || del.State != DelegationFailed {
+		t.Fatalf("expected orphaned delegation settled as failed, got %+v (ok=%v)", del, ok)
+	}
+	if probs := eng.CheckInvariants(ctx); len(probs) > 0 {
+		t.Fatalf("invariant violations: %v", probs)
+	}
+}
+
+func TestEngine_GracefulStopRequeuesAndRerunsOnRestart(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "graceful-rerun.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	botsRoot := filepath.Join(t.TempDir(), "bots")
+	store := NewStore(db.Raw())
+	ctx := context.Background()
+
+	startedFirst := make(chan struct{})
+	runner1 := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			close(startedFirst)
+			<-ctx.Done()
+			return RunResult{
+				ThreadID:  "bot-" + req.RunID,
+				SessionID: "sess-graceful-1",
+				Err:       ctx.Err(),
+			}
+		},
+	}
+
+	eng1 := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: botsRoot,
+		Runner:   runner1,
+	})
+	eng1.Start(time.Minute)
+
+	bot, err := eng1.CreateOrUpdateBot(ctx, Bot{
+		Name:           "Graceful Restart Bot",
+		Kind:           KindWorkspace,
+		Driver:         "claude",
+		Enabled:        true,
+		MaxRunsPerHour: 10,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	run1, err := eng1.TriggerRun(ctx, bot.ID, OriginPerson, "First task")
+	if err != nil {
+		t.Fatalf("trigger run1: %v", err)
+	}
+	<-startedFirst
+	// Enqueue a second run behind run1; Stop() must not drain run2 while shutting down.
+	run2, err := eng1.TriggerRun(ctx, bot.ID, OriginPerson, "Second task")
+	if err != nil {
+		t.Fatalf("trigger run2: %v", err)
+	}
+
+	eng1.Stop()
+
+	saved1, ok, _ := store.GetRun(ctx, run1.ID)
+	if !ok || saved1.Status != StatusQueued || saved1.Outcome != "interrupted" {
+		t.Fatalf("expected run1 saved as queued/interrupted on Stop(), got %+v (ok=%v)", saved1, ok)
+	}
+	if saved1.SessionID != "sess-graceful-1" {
+		t.Fatalf("expected SessionID preserved across graceful Stop(), got %q", saved1.SessionID)
+	}
+	saved2, _, _ := store.GetRun(ctx, run2.ID)
+	if saved2.Status != StatusQueued {
+		t.Fatalf("expected run2 to stay queued during Stop(), got %+v", saved2)
+	}
+
+	// Simulate app coming back up with a new Engine on the same store.
+	var mu sync.Mutex
+	var resumed []RunRequest
+	bothDone := make(chan struct{})
+	runner2 := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			mu.Lock()
+			resumed = append(resumed, req)
+			n := len(resumed)
+			mu.Unlock()
+			if n == 2 {
+				close(bothDone)
+			}
+			return RunResult{ThreadID: "bot-" + req.RunID, Summary: "Done: " + req.Prompt}
+		},
+	}
+
+	eng2 := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: botsRoot,
+		Runner:   runner2,
+	})
+	eng2.Start(time.Minute)
+	defer eng2.Stop()
+
+	select {
+	case <-bothDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for interrupted run1 and queued run2 to rerun after restart")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for eng2.HasActiveRuns() && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(resumed) != 2 {
+		t.Fatalf("expected 2 runs executed after restart, got %d", len(resumed))
+	}
+	if resumed[0].Prompt != "First task" || resumed[0].ResumeSessionID != "sess-graceful-1" {
+		t.Fatalf("expected First task to rerun first with ResumeSessionID=sess-graceful-1, got %+v", resumed[0])
+	}
+	if resumed[1].Prompt != "Second task" {
+		t.Fatalf("expected Second task to drain after First task, got %+v", resumed[1])
+	}
+}

@@ -502,7 +502,7 @@ func (s *Store) ListQueuedBotIDs(ctx context.Context) ([]string, error) {
 	if s == nil || s.db == nil {
 		return []string{}, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT bot_id FROM bot_runs WHERE status = 'queued'`)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT bot_id FROM bot_runs WHERE status = 'queued' AND room_id = '' AND parent_run_id = '' AND mode != 'worker'`)
 	if err != nil {
 		return []string{}, err
 	}
@@ -527,16 +527,48 @@ func (s *Store) CountRecentRuns(ctx context.Context, botID string, since time.Ti
 	return count, err
 }
 
-// RecoverInterruptedRuns marks any runs left in "running" state from a crash/reboot as queued
-// or interrupted so they are never stranded forever.
+// RecoverInterruptedRuns re-queues top-level runs left in "running" state from a crash/reboot
+// so they rerun automatically on startup, and settles any orphaned child/room runs as interrupted.
 func (s *Store) RecoverInterruptedRuns(ctx context.Context, now time.Time) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `
+	if _, err := s.db.ExecContext(ctx, `
 		UPDATE bot_runs
-		SET status = 'failed', outcome = 'interrupted', error_text = 'interrupted by app restart', finished_at = ?
-		WHERE status = 'running'`, now.UTC())
+		SET status = 'queued',
+		    outcome = 'interrupted',
+		    summary = 'Interrupted by app restart; queued to rerun',
+		    error_text = '',
+		    started_at = NULL,
+		    finished_at = NULL
+		WHERE status = 'running'
+		  AND room_id = ''
+		  AND parent_run_id = ''
+		  AND mode != 'worker'`,
+	); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE bot_runs
+		SET status = 'failed',
+		    outcome = 'interrupted',
+		    error_text = 'interrupted by app restart',
+		    finished_at = ?
+		WHERE status = 'running'
+		  AND (room_id != '' OR parent_run_id != '' OR mode = 'worker')`,
+		now.UTC(),
+	); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE bot_delegations
+		SET state = 'failed',
+		    result_summary = CASE WHEN result_summary = '' THEN 'interrupted by app restart' ELSE result_summary END,
+		    settled_at = ?
+		WHERE state IN ('sent', 'running', 'waiting')
+		  AND child_run_id IN (SELECT id FROM bot_runs WHERE status = 'failed' AND outcome = 'interrupted')`,
+		now.UTC(),
+	)
 	return err
 }
 
