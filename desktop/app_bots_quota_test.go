@@ -361,3 +361,75 @@ func TestMCPUpdateBotConfig_FallbackAccountAndInstructions(t *testing.T) {
 		t.Fatalf("unexpected FallbackInstructions: %q", updated.FallbackInstructions)
 	}
 }
+
+func TestMCPInteractiveAgentCanInspectAndFixBot(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "mcp_interactive_bot_fix.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	eng := bots.NewEngine(bots.EngineOptions{
+		Store:    bots.NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+	})
+	nonGitDir := t.TempDir()
+	bot, err := eng.CreateOrUpdateBot(context.Background(), bots.Bot{
+		Name:             "Relay Bot",
+		Kind:             bots.KindRepo,
+		Cwd:              nonGitDir,
+		ConsecutiveFails: 2,
+		Enabled:          false,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+	// Record an autonomous failure so recentRuns contains the diagnostic error.
+	if _, err := eng.TriggerRun(context.Background(), bot.ID, bots.OriginSchedule, "auto"); err == nil {
+		t.Fatal("expected paused schedule trigger to fail")
+	}
+
+	backend := &appMCPBackend{app: &App{bots: eng}}
+	interactiveScope := mcp.CallerScope{ThreadID: "interactive-1", IsBot: false, IsSubagent: false}
+	subagentScope := mcp.CallerScope{ThreadID: "sub-1", IsBot: false, IsSubagent: true}
+
+	// Subagent must be rejected.
+	if _, err := backend.GetBotConfig(context.Background(), subagentScope, bot.ID); err == nil {
+		t.Fatal("expected subagent GetBotConfig to be rejected")
+	}
+
+	// Interactive agent can look up bot by name and inspect config + recentRuns (without private memory).
+	cfgAny, err := backend.GetBotConfig(context.Background(), interactiveScope, "Relay Bot")
+	if err != nil {
+		t.Fatalf("GetBotConfig by name: %v", err)
+	}
+	cfg := cfgAny.(map[string]any)
+	if _, hasMem := cfg["memoryFile"]; hasMem {
+		t.Fatal("interactive agent must NOT see bot private memoryFile")
+	}
+	if _, hasRuns := cfg["recentRuns"]; !hasRuns {
+		t.Fatal("expected recentRuns in GetBotConfig response")
+	}
+
+	// Interactive agent cannot write bot memory.
+	if _, err := backend.UpdateBotConfig(context.Background(), interactiveScope, map[string]any{
+		"botId":      bot.ID,
+		"memoryFile": "hacked",
+	}); err == nil {
+		t.Fatal("expected non-bot memoryFile update to be rejected")
+	}
+
+	// Interactive agent fixes Relay Bot from repo -> general and re-enables it.
+	updAny, err := backend.UpdateBotConfig(context.Background(), interactiveScope, map[string]any{
+		"botId":   "Relay Bot",
+		"kind":    "general",
+		"enabled": true,
+	})
+	if err != nil {
+		t.Fatalf("UpdateBotConfig by name: %v", err)
+	}
+	updated := updAny.(map[string]any)["bot"].(bots.Bot)
+	if updated.Kind != bots.KindGeneral || !updated.Enabled || updated.ConsecutiveFails != 0 {
+		t.Fatalf("unexpected updated bot state: %+v", updated)
+	}
+}

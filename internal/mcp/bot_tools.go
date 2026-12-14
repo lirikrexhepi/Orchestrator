@@ -37,7 +37,7 @@ type BotBackend interface {
 	ListBotTasks(ctx context.Context, scope CallerScope) (any, error)
 	ExecBotCommandWithSecrets(ctx context.Context, scope CallerScope, command, cwd string) (any, error)
 	RememberBotNote(ctx context.Context, scope CallerScope, key, note string) error
-	GetBotConfig(ctx context.Context, scope CallerScope) (any, error)
+	GetBotConfig(ctx context.Context, scope CallerScope, botID string) (any, error)
 	UpdateBotConfig(ctx context.Context, scope CallerScope, patch map[string]any) (any, error)
 }
 
@@ -109,17 +109,21 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_get_config",
-		Description: "Inspect this bot's full configuration, available providers/accounts, triggers, approval rules, memory, and PC idle-learning status.",
+		Description: "Inspect a bot's full configuration, available providers/accounts, triggers, recent runs/errors, approval rules, and PC idle-learning status (bots inspect themselves; interactive agents pass botId or bot name).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
+			Properties: map[string]PropertySchema{
+				"botId": {Type: "string", Description: "Bot ID or name (required for interactive agents; omitted by bots)"},
+			},
 		},
 	},
 	{
 		Name:        "bot_update_config",
-		Description: "Update this bot's own configuration (including same-provider or cross-provider quota fallback account/driver/instructions), schedule, triggers, memory, approval rules, or session when asked by the user in chat (only permitted on human-rooted turns). Pass only the fields to change.",
+		Description: "Update a bot's configuration (isolation kind, cwd, fallback account/driver/instructions, model, enabled, schedule, triggers, approval rules, or session). Pass only fields to change (interactive agents pass botId or bot name; bots target themselves on human-rooted turns).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
+				"botId":                {Type: "string", Description: "Bot ID or name (required for interactive agents; omitted by bots)"},
 				"name":                 {Type: "string"},
 				"description":          {Type: "string"},
 				"icon":                 {Type: "string"},
@@ -170,8 +174,8 @@ var botToolAcceptedKeys = map[string][]string{
 	"bot_list_tasks":        {},
 	"bot_exec_with_secrets": {"command", "cwd"},
 	"bot_remember":          {"key", "note"},
-	"bot_get_config":        {},
-	"bot_update_config":     {"name", "description", "icon", "kind", "enabled", "driver", "model", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
+	"bot_get_config":        {"botId"},
+	"bot_update_config":     {"botId", "name", "description", "icon", "kind", "enabled", "driver", "model", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
 }
 
 func isBotTool(name string) bool {
@@ -181,7 +185,15 @@ func isBotTool(name string) bool {
 
 func botToolAllowedForScope(name string, scope CallerScope) bool {
 	if !scope.IsBot {
-		return false
+		if scope.IsSubagent {
+			return false
+		}
+		switch name {
+		case "bot_list_peers", "bot_get_config", "bot_update_config":
+			return true
+		default:
+			return false
+		}
 	}
 	switch name {
 	case "bot_delegate", "bot_spawn_tasks":
@@ -198,9 +210,6 @@ func botToolAllowedForScope(name string, scope CallerScope) bool {
 }
 
 func botToolsForScope(scope CallerScope) []Tool {
-	if !scope.IsBot {
-		return nil
-	}
 	out := make([]Tool, 0, len(botTools))
 	for _, t := range botTools {
 		if botToolAllowedForScope(t.Name, scope) {
@@ -327,7 +336,15 @@ func executeBotTool(ctx context.Context, backend Backend, scope CallerScope, nam
 		return toolSuccess(map[string]any{"ok": true, "key": args.Key})
 
 	case "bot_get_config":
-		res, err := bb.GetBotConfig(ctx, scope)
+		var args struct {
+			BotID string `json:"botId"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		res, err := bb.GetBotConfig(ctx, scope, strings.TrimSpace(args.BotID))
 		if err != nil {
 			return toolError(err.Error())
 		}
@@ -340,7 +357,14 @@ func executeBotTool(ctx context.Context, backend Backend, scope CallerScope, nam
 				return toolError(fmt.Sprintf("invalid arguments: %v", err))
 			}
 		}
-		if len(patch) == 0 {
+		hasUpdateField := false
+		for k := range patch {
+			if k != "botId" {
+				hasUpdateField = true
+				break
+			}
+		}
+		if !hasUpdateField {
 			return toolError("provide at least one config field to update")
 		}
 		res, err := bb.UpdateBotConfig(ctx, scope, patch)

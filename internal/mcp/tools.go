@@ -268,12 +268,17 @@ func AllTools() []Tool {
 }
 
 // ToolsForScope narrows the advertised MCP catalog to what this caller is allowed to invoke:
-// - Normal agents see standard + browser tools (zero bot-tool bloat).
+// - Normal top-level agents see standard + browser tools plus bot inspection/config tools (no secret/runtime bot tools).
+// - Subagents see standard + browser tools only.
 // - Bots see standard tools (workers cannot delegate further), browser tools ONLY if AllowBrowser is enabled,
 //   and bot orchestration tools scoped to their role and secret permissions.
 func ToolsForScope(scope CallerScope) []Tool {
 	if !scope.IsBot {
-		return AllTools()
+		base := AllTools()
+		if scope.IsSubagent {
+			return base
+		}
+		return append(base, botToolsForScope(scope)...)
 	}
 	out := make([]Tool, 0, len(allTools)+len(browserTools)+len(botTools))
 	for _, t := range allTools {

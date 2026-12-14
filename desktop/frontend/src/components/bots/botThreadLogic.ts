@@ -140,12 +140,20 @@ export function buildBotThreadTurns(input: {
       } else {
         finalSegment = segments[0];
       }
-    } else if (!isLive && (run.summary || run.errorText)) {
-      finalSegment = {
-        key: `summary-${run.id}`,
-        text: run.summary || run.errorText,
-        at: Date.parse(run.finishedAt || run.createdAt) || createdMs,
-      };
+    } else if (!isLive) {
+      const fallbackText =
+        run.status === 'failed'
+          ? run.summary && run.summary !== run.errorText
+            ? run.summary
+            : ''
+          : run.summary || run.errorText;
+      if (fallbackText) {
+        finalSegment = {
+          key: `summary-${run.id}`,
+          text: fallbackText,
+          at: Date.parse(run.finishedAt || run.createdAt) || createdMs,
+        };
+      }
     }
 
     const promptText = (run.promptSnapshot || '').trim();

@@ -373,6 +373,9 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 				"\n</fallback_instructions>",
 		)
 	}
+	if strings.TrimSpace(req.RuntimeNotice) != "" {
+		promptParts = append(promptParts, "<runtime_notice>\n"+strings.TrimSpace(req.RuntimeNotice)+"\n</runtime_notice>")
+	}
 	if taskPrompt != "" {
 		promptParts = append(promptParts, taskPrompt)
 	}
@@ -1365,7 +1368,7 @@ func (a *App) buildBotSetupPrompt(defaultCwd string, priorHistory []string, user
 	sb.WriteString("You are the Orchestrator Bot Setup Assistant. Help the user create and configure an autonomous Bot through a natural conversation.\n")
 	sb.WriteString("Rules:\n")
 	sb.WriteString("1. Ask ONLY ONE concise question at a time (1-3 sentences max). Do not list multiple questions in one message.\n")
-	sb.WriteString("2. Gather what you need across brief turns: (a) what the bot should do & its name, (b) workspace/repo folder, isolation kind (`repo` for git worktree, `workspace` for dedicated folder, or `general`), and trigger/schedule (`smart_idle`, `interval`, `cron`, `falacy_board`, `file_watch`, `shell_check`, or manual), (c) provider, model, account(s) if multiple exist, and approvalMode (`review` vs `auto`).\n")
+	sb.WriteString("2. Gather what you need across brief turns: (a) what the bot should do & its name, (b) workspace/repo folder, isolation kind (`repo` for git worktree — requires a `.git` repository, `general` to work directly in a non-git folder or general tasks, or `workspace` for an isolated bot-only folder), and trigger/schedule (`smart_idle`, `interval`, `cron`, `falacy_board`, `file_watch`, `shell_check`, or manual), (c) provider, model, account(s) if multiple exist, and approvalMode (`review` vs `auto`).\n")
 	sb.WriteString("3. If the user already specified details in their message, skip redundant questions.\n")
 	sb.WriteString("4. Do NOT run shell commands, MCP tools, or edit files. The complete list of ready providers, models, and accounts is already in Environment context below — answer directly from it.\n")
 	sb.WriteString("5. As soon as you have enough information (usually 2-4 turns), output a 1-sentence summary (no bulleted essay) and a single fenced ```json block with the final bot config (the UI renders the JSON as a clean card and hides the raw JSON):\n")

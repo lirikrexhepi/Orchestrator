@@ -855,22 +855,68 @@ func (b *appMCPBackend) RememberBotNote(ctx context.Context, scope mcp.CallerSco
 	return b.app.bots.PutMemory(ctx, scope.BotID, key, string(payload))
 }
 
-func (b *appMCPBackend) GetBotConfig(ctx context.Context, scope mcp.CallerScope) (any, error) {
+func (b *appMCPBackend) resolveBotForScope(ctx context.Context, scope mcp.CallerScope, botRef string) (bots.Bot, error) {
+	ref := strings.TrimSpace(botRef)
+	if scope.IsBot {
+		if scope.BotID == "" {
+			return bots.Bot{}, fmt.Errorf("bot identity unavailable")
+		}
+		if ref != "" && !strings.EqualFold(ref, scope.BotID) && !strings.EqualFold(ref, scope.BotName) {
+			return bots.Bot{}, fmt.Errorf("bots can only inspect or update their own configuration")
+		}
+		bot, found, err := b.app.bots.GetBot(ctx, scope.BotID)
+		if err != nil {
+			return bots.Bot{}, err
+		}
+		if !found {
+			return bots.Bot{}, fmt.Errorf("bot %q not found", scope.BotID)
+		}
+		return bot, nil
+	}
+	if scope.IsSubagent {
+		return bots.Bot{}, fmt.Errorf("subagents cannot inspect or update bot configurations")
+	}
+	if ref == "" {
+		return bots.Bot{}, fmt.Errorf("botId is required (pass a bot ID or name from bot_list_peers)")
+	}
+	if bot, found, err := b.app.bots.GetBot(ctx, ref); err != nil {
+		return bots.Bot{}, err
+	} else if found {
+		return bot, nil
+	}
+	all, err := b.app.bots.ListBots(ctx)
+	if err != nil {
+		return bots.Bot{}, err
+	}
+	var matches []bots.Bot
+	for _, cand := range all {
+		if strings.EqualFold(strings.TrimSpace(cand.Name), ref) {
+			matches = append(matches, cand)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) > 1 {
+		ids := make([]string, 0, len(matches))
+		for _, m := range matches {
+			ids = append(ids, m.ID)
+		}
+		return bots.Bot{}, fmt.Errorf("multiple bots named %q; specify botId (%s)", ref, strings.Join(ids, ", "))
+	}
+	return bots.Bot{}, fmt.Errorf("bot %q not found", ref)
+}
+
+func (b *appMCPBackend) GetBotConfig(ctx context.Context, scope mcp.CallerScope, botID string) (any, error) {
 	if b.app == nil || b.app.bots == nil {
 		return nil, fmt.Errorf("bots engine unavailable")
 	}
-	if scope.BotID == "" {
-		return nil, fmt.Errorf("only bot sessions can inspect their own config")
-	}
-	bot, found, err := b.app.bots.GetBot(ctx, scope.BotID)
+	bot, err := b.resolveBotForScope(ctx, scope, botID)
 	if err != nil {
 		return nil, err
 	}
-	if !found {
-		return nil, fmt.Errorf("bot %q not found", scope.BotID)
-	}
-	triggers, _ := b.app.bots.ListTriggers(ctx, scope.BotID)
-	entries, _ := b.app.bots.ListMemory(ctx, scope.BotID)
+	triggers, _ := b.app.bots.ListTriggers(ctx, bot.ID)
+	recentRuns, _ := b.app.bots.ListRuns(ctx, bot.ID, 10)
 	presenceEnabled := false
 	if b.app.presence != nil {
 		if st, err := b.app.presence.Status(ctx); err == nil {
@@ -896,32 +942,40 @@ func (b *appMCPBackend) GetBotConfig(ctx context.Context, scope mcp.CallerScope)
 			})
 		}
 	}
-	return map[string]any{
+	res := map[string]any{
 		"bot":                bot,
 		"availableProviders": availableProviders,
 		"triggers":           triggers,
-		"memoryFile":         b.app.bots.ReadBotMemoryFile(scope.BotID),
-		"memoryEntries":      entries,
+		"recentRuns":         recentRuns,
 		"presenceEnabled":    presenceEnabled,
-	}, nil
+	}
+	if scope.IsBot {
+		entries, _ := b.app.bots.ListMemory(ctx, bot.ID)
+		res["memoryFile"] = b.app.bots.ReadBotMemoryFile(bot.ID)
+		res["memoryEntries"] = entries
+	}
+	return res, nil
 }
 
 func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerScope, patch map[string]any) (any, error) {
 	if b.app == nil || b.app.bots == nil {
 		return nil, fmt.Errorf("bots engine unavailable")
 	}
-	if scope.BotID == "" {
-		return nil, fmt.Errorf("only bot sessions can update their own config")
-	}
-	if !scope.HumanRooted {
+	if scope.IsBot && !scope.HumanRooted {
 		return nil, fmt.Errorf("bot_update_config is only permitted on human-rooted turns")
 	}
-	bot, found, err := b.app.bots.GetBot(ctx, scope.BotID)
+	botRef, _ := patch["botId"].(string)
+	bot, err := b.resolveBotForScope(ctx, scope, botRef)
 	if err != nil {
 		return nil, err
 	}
-	if !found {
-		return nil, fmt.Errorf("bot %q not found", scope.BotID)
+	if !scope.IsBot {
+		if _, hasMem := patch["memoryFile"]; hasMem {
+			return nil, fmt.Errorf("memoryFile is only permitted for the bot itself")
+		}
+		if _, hasDelMem := patch["deleteMemoryKeys"]; hasDelMem {
+			return nil, fmt.Errorf("deleteMemoryKeys is only permitted for the bot itself")
+		}
 	}
 	strVal := func(k string) (string, bool) {
 		v, ok := patch[k]
@@ -1069,13 +1123,21 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	if v, ok := intVal("useItOrLoseItMins"); ok && v >= 0 {
 		bot.Schedule.UseItOrLoseItMins = v
 	}
+	for _, resetKey := range []string{"enabled", "kind", "cwd", "driver", "model", "accountIds", "fallbackDriver", "fallbackAccount", "fallbackModel"} {
+		if _, touched := patch[resetKey]; touched {
+			if resetKey != "enabled" || bot.Enabled {
+				bot.ConsecutiveFails = 0
+				break
+			}
+		}
+	}
 	updated, err := b.app.bots.CreateOrUpdateBot(ctx, bot)
 	if err != nil {
 		return nil, err
 	}
 
 	// Optional trigger updates / creations / deletions scoped strictly to this bot.
-	existingTriggers, _ := b.app.bots.ListTriggers(ctx, scope.BotID)
+	existingTriggers, _ := b.app.bots.ListTriggers(ctx, bot.ID)
 	byID := make(map[string]bots.BotTrigger, len(existingTriggers))
 	for _, t := range existingTriggers {
 		byID[t.ID] = t
@@ -1107,7 +1169,7 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 				trig = cur
 			} else {
 				trig = bots.BotTrigger{
-					BotID:   scope.BotID,
+					BotID:   bot.ID,
 					Enabled: true,
 				}
 			}
@@ -1134,7 +1196,7 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 					trig.ConfigJSON = string(rawBytes)
 				}
 			}
-			trig.BotID = scope.BotID
+			trig.BotID = bot.ID
 			if _, err := b.app.bots.SaveTrigger(ctx, trig); err != nil {
 				return nil, err
 			}
@@ -1143,29 +1205,29 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 
 	if cmds, ok := strSlice("removeApprovalRules"); ok {
 		for _, cmd := range cmds {
-			_, _ = b.app.bots.RemoveApprovalRule(ctx, scope.BotID, cmd)
+			_, _ = b.app.bots.RemoveApprovalRule(ctx, bot.ID, cmd)
 		}
 	}
 	if memContent, ok := patch["memoryFile"].(string); ok {
-		if err := b.app.bots.WriteBotMemoryFile(scope.BotID, memContent); err != nil {
+		if err := b.app.bots.WriteBotMemoryFile(bot.ID, memContent); err != nil {
 			return nil, err
 		}
 	}
 	if keys, ok := strSlice("deleteMemoryKeys"); ok {
 		for _, k := range keys {
-			_ = b.app.bots.DeleteMemory(ctx, scope.BotID, k)
+			_ = b.app.bots.DeleteMemory(ctx, bot.ID, k)
 		}
 	}
 	if v, ok := boolVal("presenceEnabled"); ok && b.app.presence != nil {
 		b.app.presence.SetEnabled(v)
 	}
 	if v, ok := boolVal("resetSession"); ok && v {
-		_ = b.app.bots.ResetBotSession(ctx, scope.BotID)
+		_ = b.app.bots.ResetBotSession(ctx, bot.ID)
 	} else if v, ok := boolVal("compactSession"); ok && v {
-		_, _ = b.app.bots.CompactBotSession(ctx, scope.BotID)
+		_, _ = b.app.bots.CompactBotSession(ctx, bot.ID)
 	}
 
-	latestTriggers, _ := b.app.bots.ListTriggers(ctx, scope.BotID)
+	latestTriggers, _ := b.app.bots.ListTriggers(ctx, bot.ID)
 	return map[string]any{
 		"bot":      updated,
 		"triggers": latestTriggers,

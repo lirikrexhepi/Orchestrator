@@ -15,13 +15,23 @@ func toolNames(tools []Tool) map[string]bool {
 }
 
 func TestToolsForScopeFiltering(t *testing.T) {
-	// 1. Normal agent: gets standard + browser tools, ZERO bot_* tools
+	// 1. Normal top-level agent: gets standard + browser tools + bot inspection/config tools,
+	//    NEVER bot runtime/secret tools (bot_spawn_tasks, bot_delegate, bot_exec_with_secrets, bot_remember, bot_list_tasks).
 	normal := toolNames(ToolsForScope(CallerScope{ThreadID: "t-1", Permission: domain.PermissionDefault}))
 	if !normal["delegate_task"] || !normal["browser_open"] {
 		t.Fatalf("expected normal agent to see delegate_task and browser_open")
 	}
-	if normal["bot_spawn_tasks"] || normal["bot_delegate"] || normal["bot_exec_with_secrets"] {
-		t.Fatalf("normal agent must NOT see bot_* tools")
+	if !normal["bot_list_peers"] || !normal["bot_get_config"] || !normal["bot_update_config"] {
+		t.Fatalf("expected normal top-level agent to see bot_list_peers, bot_get_config, and bot_update_config")
+	}
+	if normal["bot_spawn_tasks"] || normal["bot_delegate"] || normal["bot_exec_with_secrets"] || normal["bot_remember"] || normal["bot_list_tasks"] {
+		t.Fatalf("normal agent must NOT see bot runtime/secret tools")
+	}
+
+	// 1b. Subagent: gets ZERO bot_* tools
+	sub := toolNames(ToolsForScope(CallerScope{ThreadID: "t-sub", Permission: domain.PermissionDefault, IsSubagent: true}))
+	if sub["bot_list_peers"] || sub["bot_get_config"] || sub["bot_update_config"] || sub["bot_spawn_tasks"] {
+		t.Fatalf("subagent must NOT see any bot_* tools")
 	}
 
 	// 2. Bot without browser or secrets: gets bot coordinator tools, NO browser_*, NO bot_exec_with_secrets

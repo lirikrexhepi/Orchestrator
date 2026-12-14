@@ -222,10 +222,13 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 
 	workDir := bot.Cwd
 	var memPath string
+	var wsDir string
+	var runtimeNotice string
 	if e.botsRoot != "" {
-		_, wsDir, mp, err := EnsureBotHome(e.botsRoot, bot.ID)
+		_, resolvedWsDir, mp, err := EnsureBotHome(e.botsRoot, bot.ID)
 		if err == nil {
 			memPath = mp
+			wsDir = resolvedWsDir
 			if bot.Kind == KindWorkspace || workDir == "" {
 				workDir = wsDir
 			}
@@ -233,15 +236,25 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 	}
 	if bot.Kind == KindRepo && e.botsRoot != "" {
 		if strings.TrimSpace(bot.Cwd) == "" {
-			return BotRun{}, fmt.Errorf("repo bot requires a repository path")
+			if wsDir == "" {
+				return BotRun{}, fmt.Errorf("repo bot requires a repository path")
+			}
+			workDir = wsDir
+			runtimeNotice = directChatWorktreeNotice(bot.Cwd, wsDir, nil)
+		} else {
+			wt, branch, err := CreateWorktree(ctx, bot.Cwd, e.botsRoot, bot, run.ID)
+			if err != nil {
+				if wsDir == "" {
+					return BotRun{}, fmt.Errorf("isolated worktree creation failed: %w", err)
+				}
+				workDir = wsDir
+				runtimeNotice = directChatWorktreeNotice(bot.Cwd, wsDir, err)
+			} else {
+				run.WorktreePath = wt
+				run.BranchName = branch
+				workDir = wt
+			}
 		}
-		wt, branch, err := CreateWorktree(ctx, bot.Cwd, e.botsRoot, bot, run.ID)
-		if err != nil {
-			return BotRun{}, fmt.Errorf("isolated worktree creation failed: %w", err)
-		}
-		run.WorktreePath = wt
-		run.BranchName = branch
-		workDir = wt
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, e.maxRunDuration)
@@ -290,6 +303,7 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 			IsWorktree:           run.WorktreePath != "",
 			Cwd:                  workDir,
 			MemoryPath:           memPath,
+			RuntimeNotice:        runtimeNotice,
 			Prompt:               prompt,
 			Driver:               drv,
 			Account:              acc,

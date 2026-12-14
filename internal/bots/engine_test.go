@@ -812,18 +812,93 @@ func TestEngine_RepoWorktreeHardFailure(t *testing.T) {
 		t.Fatalf("create bot: %v", err)
 	}
 
-	run, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "check")
+	// Autonomous/background runs MUST hard-fail rather than running without a worktree.
+	run, err := eng.TriggerRun(ctx, bot.ID, OriginSchedule, "check")
 	if err != nil {
 		t.Fatalf("trigger: %v", err)
 	}
 	time.Sleep(150 * time.Millisecond)
 
 	if runnerCalled {
-		t.Fatal("repo bot must NOT execute directly on cwd when worktree creation fails")
+		t.Fatal("autonomous repo bot must NOT execute when worktree creation fails")
 	}
 	got, ok, _ := eng.GetRun(ctx, run.ID)
 	if !ok || got.Status != StatusFailed || !strings.Contains(got.ErrorText, "worktree") {
 		t.Fatalf("expected failed run with worktree error, got status=%s err=%q", got.Status, got.ErrorText)
+	}
+}
+
+func TestEngine_RepoWorktreeHumanChatFallsBackSafelyAndPreservesConfigEdits(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "wtchat.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	nonGitDir := t.TempDir()
+	botsRoot := filepath.Join(t.TempDir(), "bots")
+
+	var eng *Engine
+	var seenReq RunRequest
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			seenReq = req
+			// Simulate the bot updating its own kind via bot_update_config during the chat turn.
+			latest, ok, _ := eng.GetBot(ctx, req.Bot.ID)
+			if ok {
+				latest.Kind = KindGeneral
+				_, _ = eng.CreateOrUpdateBot(ctx, latest)
+			}
+			return RunResult{Summary: "Switched to general mode"}
+		},
+	}
+	eng = NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: botsRoot,
+		Runner:   runner,
+	})
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:             "Relay Bot",
+		Kind:             KindRepo,
+		Cwd:              nonGitDir,
+		SystemPrompt:     "help with relay",
+		ConsecutiveFails: 2, // Ensure end-of-run reset does not clobber KindGeneral update!
+		Enabled:          true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	run, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "edit the folder directly without git for now")
+	if err != nil {
+		t.Fatalf("trigger: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for eng.HasActiveRuns() && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	gotRun, ok, _ := eng.GetRun(ctx, run.ID)
+	if !ok || gotRun.Status != StatusCompleted {
+		t.Fatalf("expected human chat turn to complete with notice, got status=%s err=%q", gotRun.Status, gotRun.ErrorText)
+	}
+	if seenReq.Cwd == nonGitDir || !strings.Contains(seenReq.Cwd, "workspace") {
+		t.Fatalf("expected safe isolated workspace cwd, got %q (nonGitDir=%q)", seenReq.Cwd, nonGitDir)
+	}
+	if !strings.Contains(seenReq.RuntimeNotice, "bot_update_config") || !strings.Contains(seenReq.RuntimeNotice, nonGitDir) {
+		t.Fatalf("expected RuntimeNotice explaining worktree failure and bot_update_config, got %q", seenReq.RuntimeNotice)
+	}
+
+	updatedBot, ok, _ := eng.GetBot(ctx, bot.ID)
+	if !ok {
+		t.Fatal("bot not found")
+	}
+	if updatedBot.Kind != KindGeneral {
+		t.Fatalf("expected bot Kind=general to be preserved after end-of-run ConsecutiveFails reset, got %q", updatedBot.Kind)
+	}
+	if updatedBot.ConsecutiveFails != 0 {
+		t.Fatalf("expected ConsecutiveFails=0 after completed run, got %d", updatedBot.ConsecutiveFails)
 	}
 }
 

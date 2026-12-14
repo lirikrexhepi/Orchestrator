@@ -26,9 +26,10 @@ type RunRequest struct {
 	TaskTitle       string
 	HumanRooted     bool
 	IsWorktree      bool
-	Cwd             string
-	MemoryPath      string
-	Prompt          string
+	Cwd                  string
+	MemoryPath           string
+	RuntimeNotice        string
+	Prompt               string
 	ResumeThread    string
 	ResumeSessionID string
 	Driver               string // allows fallback provider override
@@ -1412,6 +1413,21 @@ func (e *Engine) drainQueuedRun(botID string) {
 	e.launchRun(bot, nextRun, sel.driver, sel.account, sel.backups, sel.model)
 }
 
+// directChatWorktreeNotice builds a safe fallback notice when a KindRepo bot receives a
+// human chat turn but cannot create a git worktree (e.g. non-git folder or missing cwd).
+func directChatWorktreeNotice(botCwd, wsDir string, wtErr error) string {
+	if strings.TrimSpace(botCwd) == "" {
+		return fmt.Sprintf(
+			"This repo bot has no repository path (cwd) configured, so this direct user chat turn started safely in your isolated workspace (%s) instead. Use bot_get_config / bot_update_config if the user asks to set cwd or switch isolation mode (kind: \"general\" for a non-git folder, \"workspace\" for your isolated workspace, or \"repo\" for a git repo).",
+			wsDir,
+		)
+	}
+	return fmt.Sprintf(
+		"Isolated git worktree creation failed for %q (%v). Because this is a direct user chat turn, this session started in your safe isolated workspace (%s) instead of %q. Do NOT edit %q unless the user asks to work without git; you can call bot_update_config (e.g. kind=\"general\" to edit %q directly without git worktrees, kind=\"workspace\" for your isolated workspace, or update cwd) and proceed or reply concisely.",
+		botCwd, wtErr, wsDir, botCwd, botCwd, botCwd,
+	)
+}
+
 func (e *Engine) launchRun(bot Bot, run BotRun, driver, account string, backupAccounts []string, model string) {
 	e.launchRunWithChain(bot, run, driver, account, backupAccounts, model, 0, []string{bot.ID})
 }
@@ -1519,11 +1535,14 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		runMu.Unlock()
 
 		var memPath string
+		var wsDir string
+		var runtimeNotice string
 		workDir := bot.Cwd
 		if e.botsRoot != "" {
-			_, wsDir, mp, err := EnsureBotHome(e.botsRoot, bot.ID)
+			_, resolvedWsDir, mp, err := EnsureBotHome(e.botsRoot, bot.ID)
 			if err == nil {
 				memPath = mp
+				wsDir = resolvedWsDir
 				if bot.Kind == KindWorkspace || workDir == "" {
 					workDir = wsDir
 				}
@@ -1544,29 +1563,39 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		if wantWorktree {
 			if strings.TrimSpace(bot.Cwd) == "" {
 				if bot.Kind == KindRepo {
-					finished := e.now()
-					runMu.Lock()
-					run.Status = StatusFailed
-					run.Outcome = "error"
-					run.ErrorText = "repo bot requires a repository path (cwd)"
-					run.FinishedAt = &finished
-					_ = e.store.SaveRun(context.Background(), run)
-					runMu.Unlock()
-					return
+					if run.Origin == OriginPerson && !isWorker && wsDir != "" {
+						workDir = wsDir
+						runtimeNotice = directChatWorktreeNotice(bot.Cwd, wsDir, nil)
+					} else {
+						finished := e.now()
+						runMu.Lock()
+						run.Status = StatusFailed
+						run.Outcome = "error"
+						run.ErrorText = "repo bot requires a repository path (cwd)"
+						run.FinishedAt = &finished
+						_ = e.store.SaveRun(context.Background(), run)
+						runMu.Unlock()
+						return
+					}
 				}
 			} else {
 				wt, branch, err := CreateWorktree(runCtx, bot.Cwd, e.botsRoot, bot, run.ID)
 				if err != nil {
 					if bot.Kind == KindRepo {
-						finished := e.now()
-						runMu.Lock()
-						run.Status = StatusFailed
-						run.Outcome = "error"
-						run.ErrorText = fmt.Sprintf("isolated worktree creation failed (refusing to edit live repo): %v", err)
-						run.FinishedAt = &finished
-						_ = e.store.SaveRun(context.Background(), run)
-						runMu.Unlock()
-						return
+						if run.Origin == OriginPerson && !isWorker && wsDir != "" {
+							workDir = wsDir
+							runtimeNotice = directChatWorktreeNotice(bot.Cwd, wsDir, err)
+						} else {
+							finished := e.now()
+							runMu.Lock()
+							run.Status = StatusFailed
+							run.Outcome = "error"
+							run.ErrorText = fmt.Sprintf("isolated worktree creation failed (refusing to edit live repo): %v", err)
+							run.FinishedAt = &finished
+							_ = e.store.SaveRun(context.Background(), run)
+							runMu.Unlock()
+							return
+						}
 					}
 				} else {
 					runMu.Lock()
@@ -1633,6 +1662,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				IsWorktree:           run.WorktreePath != "",
 				Cwd:                  workDir,
 				MemoryPath:           memPath,
+				RuntimeNotice:        runtimeNotice,
 				Prompt:               run.PromptSnapshot,
 				ResumeSessionID:      resumeSessID,
 				Driver:               drv,
@@ -1803,22 +1833,31 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				} else {
 					run.ErrorText = e.redactSecrets(res.Err.Error())
 				}
-				bot.ConsecutiveFails++
-				if bot.MaxConsecutiveFails > 0 && bot.ConsecutiveFails >= bot.MaxConsecutiveFails {
-					bot.Enabled = false
+				// Re-read latest bot state so any config updates made during the run (e.g. bot_update_config) are preserved.
+				latestBot := bot
+				if fresh, ok, getErr := e.GetBot(context.Background(), bot.ID); getErr == nil && ok {
+					latestBot = fresh
 				}
-				bot.UpdatedAt = finished
-				_ = e.saveBotPreservingAccounts(context.Background(), bot)
+				latestBot.ConsecutiveFails++
+				if latestBot.MaxConsecutiveFails > 0 && latestBot.ConsecutiveFails >= latestBot.MaxConsecutiveFails {
+					latestBot.Enabled = false
+				}
+				latestBot.UpdatedAt = finished
+				_ = e.saveBotPreservingAccounts(context.Background(), latestBot)
 			}
 			run.FinishedAt = &finished
 		default:
 			run.Status = StatusCompleted
 			run.Outcome = "done"
 			run.FinishedAt = &finished
-			if bot.ConsecutiveFails > 0 {
-				bot.ConsecutiveFails = 0
-				bot.UpdatedAt = finished
-				_ = e.saveBotPreservingAccounts(context.Background(), bot)
+			latestBot := bot
+			if fresh, ok, getErr := e.GetBot(context.Background(), bot.ID); getErr == nil && ok {
+				latestBot = fresh
+			}
+			if latestBot.ConsecutiveFails > 0 {
+				latestBot.ConsecutiveFails = 0
+				latestBot.UpdatedAt = finished
+				_ = e.saveBotPreservingAccounts(context.Background(), latestBot)
 			}
 		}
 
