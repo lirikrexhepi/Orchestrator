@@ -85,6 +85,7 @@ interface BotStageProps {
   onToggleSetupInspector: () => void;
   onToggleBotInspector?: () => void;
   onCreateFromProposal: (proposal: ParsedBotSetupProposal) => void;
+  onResetSetup?: () => void;
   runs: BotRunModel[];
   delegations?: BotDelegationModel[];
   parkedInputs: ParkedInputModel[];
@@ -155,6 +156,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   onToggleSetupInspector: _onToggleSetupInspector,
   onToggleBotInspector,
   onCreateFromProposal,
+  onResetSetup,
   runs,
   delegations = [],
   parkedInputs,
@@ -489,6 +491,19 @@ export const BotStage: React.FC<BotStageProps> = ({
                         </div>
                       </div>
                     </div>
+                    {onResetSetup && (visibleMessages.length > 0 || setupProposal !== null || setupBusy) && (
+                      <button
+                        type="button"
+                        onClick={onResetSetup}
+                        className={`text-[12px] cursor-pointer transition-colors shrink-0 ${
+                          isLight
+                            ? 'text-black/40 hover:text-black/75'
+                            : 'text-white/40 hover:text-white/75'
+                        }`}
+                      >
+                        Start over
+                      </button>
+                    )}
                   </div>
 
                   {/* Conversational Setup Messages */}

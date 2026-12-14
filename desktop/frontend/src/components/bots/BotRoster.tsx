@@ -2,10 +2,11 @@ import React from 'react';
 import { Hash, Plus, Search } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
 import { BotAvatar } from './BotAvatar';
-import { BotDigestRow, BotRoomModel } from './types';
+import { BotDigestRow, BotModel, BotRoomModel } from './types';
 
 interface BotRosterProps {
   isLight: boolean;
+  bots: BotModel[];
   digest: BotDigestRow[];
   rooms: BotRoomModel[];
   totalBots: number;
@@ -13,6 +14,12 @@ interface BotRosterProps {
   selectedRoomId: string | null;
   creating: boolean;
   creatingRoom: boolean;
+  setupDraft?: {
+    active: boolean;
+    name: string;
+    icon?: string;
+    busy?: boolean;
+  };
   search: string;
   onSearchChange: (q: string) => void;
   onSelectOverview: () => void;
@@ -24,6 +31,7 @@ interface BotRosterProps {
 
 export const BotRoster: React.FC<BotRosterProps> = ({
   isLight,
+  bots,
   digest,
   rooms,
   totalBots,
@@ -31,6 +39,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   selectedRoomId,
   creating,
   creatingRoom,
+  setupDraft,
   search,
   onSearchChange,
   onSelectOverview,
@@ -44,6 +53,8 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
   const panelBg = isLight ? 'bg-[#f4f4f7]/75' : 'bg-[#0b0b0e]/78';
   const inputBg = isLight ? 'bg-black/[0.04] text-black' : 'bg-white/[0.04] text-white/90';
+
+  const botById = new Map(bots.map((b) => [b.id, b]));
 
   const needsCount = digest.filter((d) => d.status === 'needs_input').length;
   const teamPreview = digest.length > 0
@@ -71,8 +82,8 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         <button
           type="button"
           onClick={onCreateBot}
-          title="New bot"
-          className={`w-[30px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors ${
+          title={setupDraft?.active ? 'Resume bot setup' : 'New bot'}
+          className={`w-[30px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
             creating
               ? isLight
                 ? 'bg-black/[0.1] text-black'
@@ -117,6 +128,52 @@ export const BotRoster: React.FC<BotRosterProps> = ({
             </div>
           </div>
         </button>
+
+        {setupDraft?.active && (
+          <button
+            type="button"
+            onClick={onCreateBot}
+            className={`w-full px-2.5 py-2 rounded-[10px] flex items-center gap-2.5 text-left transition-colors cursor-pointer mb-0.5 ${
+              creating && !creatingRoom
+                ? isLight
+                  ? 'bg-black/[0.07] text-black'
+                  : 'bg-white/[0.07] text-white'
+                : isLight
+                  ? 'text-black/70 hover:bg-black/[0.04]'
+                  : 'text-white/70 hover:bg-white/[0.04]'
+            }`}
+          >
+            <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
+              <BotAvatar
+                icon={setupDraft.icon}
+                seed={setupDraft.name || 'new-bot'}
+                size={22}
+                status={setupDraft.busy ? 'running' : undefined}
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-medium truncate">
+                  {setupDraft.name.trim() || 'New bot'}
+                </span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    setupDraft.busy
+                      ? isLight
+                        ? 'bg-black animate-pulse'
+                        : 'bg-white animate-pulse'
+                      : isLight
+                        ? 'bg-black/35'
+                        : 'bg-white/40'
+                  }`}
+                />
+              </div>
+              <div className={`text-[11px] truncate ${muted}`}>
+                {setupDraft.busy ? 'Setting up…' : 'Draft'}
+              </div>
+            </div>
+          </button>
+        )}
 
         {digest.map((row) => {
           const active = selectedBotId === row.botId && !creating && !selectedRoomId && !creatingRoom;
@@ -184,12 +241,15 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           </div>
           {rooms.map((room) => {
             const active = selectedRoomId === room.id && !creatingRoom;
+            const memberBots = room.memberBotIds
+              .map((id) => botById.get(id))
+              .filter((b): b is BotModel => Boolean(b));
             return (
               <button
                 key={room.id}
                 type="button"
                 onClick={() => onSelectRoom(room.id)}
-                className={`w-full px-2.5 py-1.5 rounded-[9px] flex items-center gap-2 text-left transition-colors cursor-pointer mb-0.5 ${
+                className={`w-full px-2.5 py-1.5 rounded-[9px] flex items-center gap-2.5 text-left transition-colors cursor-pointer mb-0.5 ${
                   active
                     ? isLight
                       ? 'bg-black/[0.07] text-black'
@@ -199,7 +259,25 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                       : 'text-white/60 hover:bg-white/[0.04]'
                 }`}
               >
-                <Hash size={13} className="shrink-0 opacity-65" />
+                <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
+                  {memberBots.length === 0 ? (
+                    <Hash size={13} className="opacity-55" />
+                  ) : memberBots.length === 1 ? (
+                    <BotAvatar icon={memberBots[0].icon} seed={memberBots[0].id} size={18} />
+                  ) : memberBots.length === 2 ? (
+                    <div className="w-[24px] h-[24px] flex items-center justify-center gap-[2px]">
+                      {memberBots.map((b) => (
+                        <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={11} />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="w-[24px] h-[24px] grid grid-cols-2 gap-[2px] place-items-center">
+                      {memberBots.slice(0, 4).map((b) => (
+                        <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={10} />
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-[12px] font-medium truncate">{room.name}</div>
                   <div className={`text-[10.5px] truncate ${muted}`}>

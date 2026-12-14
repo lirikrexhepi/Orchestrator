@@ -175,6 +175,8 @@ export const Scene: React.FC<SceneProps> = () => {
   activeTaskThreadIdRef.current = activeTask?.threadId;
   const activeViewRef = useRef(activeView);
   activeViewRef.current = activeView;
+  const appModeRef = useRef(appMode);
+  appModeRef.current = appMode;
 
   // Track active bot runs for the bottom-left Bot Mode indicator dot
   useEffect(() => {
@@ -215,7 +217,7 @@ export const Scene: React.FC<SceneProps> = () => {
       const currentTid = activeTaskThreadIdRef.current;
       if (!payload?.threadId || !currentTid || payload.threadId !== currentTid) return;
       setHasActiveBrowser(true);
-      if (activeViewRef.current !== 'chat') return;
+      if (appModeRef.current !== 'agents' || activeViewRef.current !== 'chat') return;
       setIsBrowserSplit(true);
       closeArtifact();
       setCardMode('browser');
@@ -249,6 +251,7 @@ export const Scene: React.FC<SceneProps> = () => {
       (payload: { threadId?: string; path?: string; title?: string }) => {
         const currentTid = activeTaskThreadIdRef.current;
         if (!payload?.path || !payload?.threadId || !currentTid || payload.threadId !== currentTid) return;
+        if (appModeRef.current !== 'agents' || activeViewRef.current !== 'chat') return;
         setCardMode('chat');
         setActiveView('chat');
         openArtifact({
@@ -958,14 +961,19 @@ export const Scene: React.FC<SceneProps> = () => {
         activeView={activeView}
         appMode={appMode}
         onAppModeChange={(nextMode) => {
+          if (nextMode !== appMode) {
+            closeArtifact();
+          }
           setAppMode(nextMode);
           if (nextMode === 'bots') {
             setBotsMounted(true);
-            closeArtifact();
           }
         }}
         hasActiveBots={hasActiveBots}
         onHomeClick={() => {
+          if (appMode !== 'agents') {
+            closeArtifact();
+          }
           setAppMode('agents');
           setDirection(-1);
           setCardMode('chat');
@@ -984,6 +992,9 @@ export const Scene: React.FC<SceneProps> = () => {
         isLight={isLight}
         cardMode={cardMode}
         onModeSelect={(mode) => {
+          if (appMode !== 'agents') {
+            closeArtifact();
+          }
           setAppMode('agents');
           handleCardModeChange(mode);
           if (mode === 'chat') {
