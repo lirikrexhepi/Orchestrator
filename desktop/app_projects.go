@@ -72,7 +72,14 @@ func (a *App) AddProject(dir string) (*projects.Project, error) {
 }
 
 // SelectProject makes a saved project the one agents start in.
+// Passing an empty id clears the active project selection ("No project").
 func (a *App) SelectProject(id string) (*projects.Project, error) {
+	if strings.TrimSpace(id) == "" {
+		if err := a.projects.ClearActive(); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
 	project, err := a.projects.Activate(id)
 	if err != nil {
 		return nil, err

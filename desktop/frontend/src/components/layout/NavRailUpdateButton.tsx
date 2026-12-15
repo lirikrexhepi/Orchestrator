@@ -23,6 +23,9 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
   const status = appUpdate?.status;
   const isAvailable = Boolean(status?.available);
   const isInstalling = Boolean(appUpdate?.installing);
+  const isQueued = Boolean(appUpdate?.queued);
+  const isBusyPrompt = Boolean(appUpdate?.busyPromptOpen);
+  const activeWork = appUpdate?.activeWork;
   const progress = appUpdate?.progress;
   const error = appUpdate?.error || (progress?.stage === 'error' ? progress.error : null);
   const version = status?.latestVersion || fallbackVersion || '';
@@ -63,12 +66,12 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
     return () => window.removeEventListener('mousedown', handleOutsideClick);
   }, [isPinned, isInstalling]);
 
-  // Keep card open while installing so user can track progress effortlessly.
+  // Keep card open while installing or confirming busy update so user can see options cleanly.
   useEffect(() => {
-    if (isInstalling) {
+    if (isInstalling || isBusyPrompt) {
       setIsPinned(true);
     }
-  }, [isInstalling]);
+  }, [isInstalling, isBusyPrompt]);
 
   const clearHoverTimer = useCallback(() => {
     if (hoverLeaveTimerRef.current !== null) {
@@ -92,7 +95,7 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
 
   useEffect(() => clearHoverTimer, [clearHoverTimer]);
 
-  const showCard = (isAvailable || isInstalling || Boolean(error)) && (isPinned || isHovered);
+  const showCard = (isAvailable || isInstalling || isQueued || isBusyPrompt || Boolean(error)) && (isPinned || isHovered);
   const cardWidth = releaseBullets.length > 0 ? 258 : 224;
 
   const updateCardPosition = useCallback(() => {
@@ -141,21 +144,21 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
 
   const handleButtonClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isInstalling) {
+    if (isInstalling || isQueued) {
       setIsPinned((prev) => !prev);
       return;
     }
-    if (appUpdate?.install) {
+    if (appUpdate?.installOrConfirm) {
       setIsPinned(true);
-      void appUpdate.install();
+      void appUpdate.installOrConfirm();
     }
   };
 
   const handleInstallClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (appUpdate?.install && !isInstalling) {
+    if (appUpdate?.installOrConfirm && !isInstalling) {
       setIsPinned(true);
-      void appUpdate.install();
+      void appUpdate.installOrConfirm();
     }
   };
 
@@ -279,7 +282,7 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                 </svg>
               </span>
               <span className="text-[12px] font-semibold tracking-tight truncate">
-                {isInstalling ? 'Updating App' : 'Update Ready'}
+                {isInstalling ? 'Updating App' : isQueued ? 'Update Queued' : isBusyPrompt ? 'Active Work Running' : 'Update Ready'}
               </span>
             </div>
             {version && (
@@ -337,6 +340,91 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                   }`}
                 >
                   Orchestrator will relaunch automatically when done.
+                </div>
+              </div>
+            ) : isBusyPrompt ? (
+              <div className="space-y-2.5">
+                <div className={`text-[11px] leading-snug ${isLight ? 'text-black/75' : 'text-white/75'}`}>
+                  {(() => {
+                    const parts: string[] = [];
+                    if (activeWork?.activeBots) parts.push(`${activeWork.activeBots} ${activeWork.activeBots === 1 ? 'bot' : 'bots'}`);
+                    if (activeWork?.activeAgents) parts.push(`${activeWork.activeAgents} ${activeWork.activeAgents === 1 ? 'agent' : 'agents'}`);
+                    const who = parts.length > 0 ? parts.join(' & ') : 'Bots or agents';
+                    return `${who} running. Updating now stops active work.`;
+                  })()}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void appUpdate?.queueForLater();
+                    }}
+                    className={`w-full py-1.5 px-2.5 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors ${
+                      isLight ? 'bg-black text-white hover:bg-black/85' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
+                    }`}
+                  >
+                    Queue for later
+                  </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void appUpdate?.install();
+                      }}
+                      className={`py-1 px-2 rounded-md text-[11px] cursor-pointer transition-colors ${
+                        isLight ? 'bg-black/[0.06] hover:bg-black/[0.1] text-black/85' : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85'
+                      }`}
+                    >
+                      Update now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        appUpdate?.dismissBusyPrompt();
+                        setIsPinned(false);
+                      }}
+                      className={`py-1 px-2 rounded-md text-[11px] cursor-pointer transition-colors ${
+                        isLight ? 'text-black/55 hover:text-black hover:bg-black/[0.05]' : 'text-white/55 hover:text-white hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      Exit
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : isQueued ? (
+              <div className="space-y-2.5">
+                <div className={`text-[11px] leading-snug ${isLight ? 'text-black/70' : 'text-white/70'}`}>
+                  Waiting for active bots and agents to finish, then installing automatically.
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void appUpdate?.install();
+                    }}
+                    className={`py-1 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                      isLight ? 'bg-black/[0.06] hover:bg-black/[0.1] text-black/85' : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85'
+                    }`}
+                  >
+                    Update now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void appUpdate?.cancelQueued();
+                    }}
+                    className={`py-1 px-2 rounded-md text-[11px] cursor-pointer transition-colors ${
+                      isLight ? 'text-black/55 hover:text-black hover:bg-black/[0.05]' : 'text-white/55 hover:text-white hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    Cancel queue
+                  </button>
                 </div>
               </div>
             ) : (

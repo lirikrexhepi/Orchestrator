@@ -39,6 +39,7 @@ type BotBackend interface {
 	RememberBotNote(ctx context.Context, scope CallerScope, key, note string) error
 	GetBotConfig(ctx context.Context, scope CallerScope, botID string) (any, error)
 	UpdateBotConfig(ctx context.Context, scope CallerScope, patch map[string]any) (any, error)
+	CreateBot(ctx context.Context, scope CallerScope, spec map[string]any) (any, error)
 }
 
 var botTools = []Tool{
@@ -135,6 +136,9 @@ var botTools = []Tool{
 				"fallbackAccount":      {Type: "string", Description: "Specific fallback account ID to fail over to on quota exhaustion"},
 				"fallbackModel":        {Type: "string"},
 				"fallbackInstructions": {Type: "string", Description: "Custom instructions applied only when running in quota fallback mode"},
+				"subagentDriver":       {Type: "string", Description: "Preferred provider for delegated child subagents/workers (defaults to primary driver)"},
+				"subagentModel":        {Type: "string", Description: "Preferred model for delegated child subagents/workers (e.g. gemini-4-hydrogen)"},
+				"subagentAccounts":     {Type: "array", Items: &PropertySchema{Type: "string"}, Description: "Ordered account priority list for child subagents/workers (drains earlier accounts first)"},
 				"accountIds":           {Type: "array", Items: &PropertySchema{Type: "string"}},
 				"approvalMode":         {Type: "string", Description: "review or auto"},
 				"allowBrowser":         {Type: "boolean"},
@@ -166,6 +170,50 @@ var botTools = []Tool{
 			},
 		},
 	},
+	{
+		Name:        "bot_create",
+		Description: "Create a new Orchestrator Bot with optional schedule/triggers, model/account routing, and subagent preferences.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"name":                 {Type: "string", Description: "Bot name"},
+				"description":          {Type: "string"},
+				"icon":                 {Type: "string", Description: "Mascot icon: cat, blob, star, ghost, crab, owl, sprout, spark"},
+				"kind":                 {Type: "string", Description: "Isolation mode: repo, workspace, or general"},
+				"enabled":              {Type: "boolean"},
+				"driver":               {Type: "string"},
+				"model":                {Type: "string"},
+				"accountIds":           {Type: "array", Items: &PropertySchema{Type: "string"}},
+				"fallbackDriver":       {Type: "string"},
+				"fallbackAccount":      {Type: "string"},
+				"fallbackModel":        {Type: "string"},
+				"fallbackInstructions": {Type: "string"},
+				"subagentDriver":       {Type: "string"},
+				"subagentModel":        {Type: "string"},
+				"subagentAccounts":     {Type: "array", Items: &PropertySchema{Type: "string"}},
+				"approvalMode":         {Type: "string", Description: "review or auto"},
+				"allowBrowser":         {Type: "boolean"},
+				"controlWithoutAsking": {Type: "boolean"},
+				"cwd":                  {Type: "string"},
+				"scopePaths":           {Type: "array", Items: &PropertySchema{Type: "string"}},
+				"maxTurnsPerRun":       {Type: "integer", Description: "0 for unlimited"},
+				"maxRunsPerHour":       {Type: "integer"},
+				"maxRunsPerDay":        {Type: "integer"},
+				"maxConsecutiveFails":  {Type: "integer"},
+				"maxParallelTasks":     {Type: "integer"},
+				"systemPrompt":         {Type: "string"},
+				"smartIdle":            {Type: "boolean"},
+				"intervalMinutes":      {Type: "integer"},
+				"onBoot":               {Type: "boolean"},
+				"onQuotaReset":         {Type: "boolean"},
+				"yieldToInteractive":   {Type: "boolean"},
+				"quotaReservePct":      {Type: "integer"},
+				"useItOrLoseItMins":    {Type: "integer"},
+				"triggers":             {Type: "array", Items: &PropertySchema{Type: "object"}, Description: "Initial triggers ({kind, label?, enabled?, config?})"},
+			},
+			Required: []string{"name"},
+		},
+	},
 }
 
 var botToolAcceptedKeys = map[string][]string{
@@ -176,7 +224,8 @@ var botToolAcceptedKeys = map[string][]string{
 	"bot_exec_with_secrets": {"command", "cwd"},
 	"bot_remember":          {"key", "note"},
 	"bot_get_config":        {"botId"},
-	"bot_update_config":     {"botId", "name", "description", "icon", "kind", "enabled", "driver", "model", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxRunsPerDay", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
+	"bot_update_config":     {"botId", "name", "description", "icon", "kind", "enabled", "driver", "model", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "subagentDriver", "subagentModel", "subagentAccounts", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxRunsPerDay", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
+	"bot_create":            {"name", "description", "icon", "kind", "enabled", "driver", "model", "accountIds", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "subagentDriver", "subagentModel", "subagentAccounts", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxRunsPerDay", "maxConsecutiveFails", "maxParallelTasks", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers"},
 }
 
 func isBotTool(name string) bool {
@@ -190,7 +239,7 @@ func botToolAllowedForScope(name string, scope CallerScope) bool {
 			return false
 		}
 		switch name {
-		case "bot_list_peers", "bot_get_config", "bot_update_config":
+		case "bot_list_peers", "bot_get_config", "bot_update_config", "bot_create":
 			return true
 		default:
 			return false
@@ -199,7 +248,7 @@ func botToolAllowedForScope(name string, scope CallerScope) bool {
 	switch name {
 	case "bot_delegate", "bot_spawn_tasks":
 		return scope.BotMode != "worker"
-	case "bot_update_config":
+	case "bot_update_config", "bot_create":
 		return scope.BotMode != "worker" && scope.HumanRooted
 	case "bot_exec_with_secrets":
 		return scope.HasAllowedSecrets
@@ -369,6 +418,22 @@ func executeBotTool(ctx context.Context, backend Backend, scope CallerScope, nam
 			return toolError("provide at least one config field to update")
 		}
 		res, err := bb.UpdateBotConfig(ctx, scope, patch)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
+
+	case "bot_create":
+		var spec map[string]any
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &spec); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		if nameStr, _ := spec["name"].(string); strings.TrimSpace(nameStr) == "" {
+			return toolError("name is required")
+		}
+		res, err := bb.CreateBot(ctx, scope, spec)
 		if err != nil {
 			return toolError(err.Error())
 		}

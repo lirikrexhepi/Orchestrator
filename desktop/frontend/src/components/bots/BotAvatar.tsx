@@ -37,6 +37,7 @@ interface BotAvatarProps {
   seed?: string;
   size?: number;
   status?: string;
+  showStateBadge?: boolean;
   monochrome?: boolean;
   className?: string;
 }
@@ -46,6 +47,7 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
   seed,
   size = 24,
   status,
+  showStateBadge = false,
   monochrome = false,
   className = '',
 }) => {
@@ -53,7 +55,7 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
   const meta = PIXEL_MASCOTS.find((m) => m.id === id) || PIXEL_MASCOTS[0];
   const fill = monochrome ? 'currentColor' : meta.color;
   const eye = monochrome ? '#0b0b0d' : '#ffffff';
-  const isPaused = status === 'paused';
+  const isSleepy = status === 'paused' || status === 'waiting_quota';
   const isRunning = status === 'running';
 
   return (
@@ -62,10 +64,27 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
       height={size}
       viewBox="0 0 12 12"
       shapeRendering="crispEdges"
-      className={`shrink-0 ${isRunning ? 'animate-bounce' : ''} ${isPaused ? 'opacity-45' : ''} ${className}`}
-      style={isRunning ? { animationDuration: '1.8s' } : undefined}
+      overflow="visible"
+      className={`shrink-0 ${isRunning ? 'bot-avatar-working' : ''} ${status === 'paused' ? 'opacity-50' : ''} ${className}`}
       aria-hidden="true"
     >
+      {/* Subtle pixel activity sparkles while running (compositor opacity/transform only) */}
+      {isRunning && showStateBadge && (
+        <>
+          <rect x="0" y="0" width="1.2" height="1.2" fill={fill} className="bot-spark-1" />
+          <rect x="10.8" y="1" width="1.2" height="1.2" fill={fill} className="bot-spark-2" />
+        </>
+      )}
+
+      {/* Subtle static pixel 'z' when paused or waiting for quota */}
+      {isSleepy && showStateBadge && (
+        <g opacity="0.65">
+          <rect x="9" y="0" width="3" height="0.8" fill={fill} />
+          <rect x="10" y="0.8" width="1" height="0.8" fill={fill} />
+          <rect x="9" y="1.6" width="3" height="0.8" fill={fill} />
+        </g>
+      )}
+
       {id === 'cat' && (
         <>
           {/* Pixel cat ears + rounded head (Dusk-inspired) */}
@@ -77,7 +96,7 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
           <rect x="1" y="4" width="10" height="4" fill={fill} />
           <rect x="3" y="9" width="6" height="1" fill={fill} />
           {/* Eyes */}
-          {isPaused ? (
+          {isSleepy ? (
             <>
               <rect x="3" y="6" width="2" height="1" fill={eye} />
               <rect x="7" y="6" width="2" height="1" fill={eye} />
@@ -96,8 +115,17 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
           <rect x="3" y="2" width="6" height="8" fill={fill} />
           <rect x="2" y="3" width="8" height="6" fill={fill} />
           <rect x="1" y="4" width="10" height="4" fill={fill} />
-          <rect x="3" y="5" width="1" height="2" fill={eye} />
-          <rect x="7" y="5" width="2" height="1" fill={eye} />
+          {isSleepy ? (
+            <>
+              <rect x="3" y="6" width="2" height="1" fill={eye} />
+              <rect x="7" y="6" width="2" height="1" fill={eye} />
+            </>
+          ) : (
+            <>
+              <rect x="3" y="5" width="1" height="2" fill={eye} />
+              <rect x="7" y="5" width="2" height="1" fill={eye} />
+            </>
+          )}
         </>
       )}
 
@@ -109,8 +137,17 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
           <rect x="2" y="5" width="8" height="2" fill={fill} />
           <rect x="3" y="7" width="2" height="3" fill={fill} />
           <rect x="7" y="7" width="2" height="3" fill={fill} />
-          <rect x="4" y="5" width="1" height="1" fill={eye} />
-          <rect x="7" y="5" width="1" height="1" fill={eye} />
+          {isSleepy ? (
+            <>
+              <rect x="3.5" y="5.5" width="1.5" height="0.8" fill={eye} />
+              <rect x="7" y="5.5" width="1.5" height="0.8" fill={eye} />
+            </>
+          ) : (
+            <>
+              <rect x="4" y="5" width="1" height="1" fill={eye} />
+              <rect x="7" y="5" width="1" height="1" fill={eye} />
+            </>
+          )}
         </>
       )}
 
@@ -121,8 +158,17 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
           <rect x="2" y="10" width="2" height="1" fill={fill} />
           <rect x="5" y="10" width="2" height="1" fill={fill} />
           <rect x="8" y="10" width="2" height="1" fill={fill} />
-          <rect x="4" y="5" width="1" height="2" fill={eye} />
-          <rect x="7" y="5" width="1" height="2" fill={eye} />
+          {isSleepy ? (
+            <>
+              <rect x="3" y="6" width="2" height="1" fill={eye} />
+              <rect x="7" y="6" width="2" height="1" fill={eye} />
+            </>
+          ) : (
+            <>
+              <rect x="4" y="5" width="1" height="2" fill={eye} />
+              <rect x="7" y="5" width="1" height="2" fill={eye} />
+            </>
+          )}
         </>
       )}
 
@@ -133,8 +179,8 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
           <rect x="3" y="8" width="6" height="1" fill={fill} />
           <rect x="2" y="9" width="1" height="1" fill={fill} />
           <rect x="9" y="9" width="1" height="1" fill={fill} />
-          <rect x="3" y="5" width="2" height="1" fill={eye} />
-          <rect x="7" y="5" width="2" height="1" fill={eye} />
+          <rect x="3" y={isSleepy ? '6' : '5'} width="2" height="1" fill={eye} />
+          <rect x="7" y={isSleepy ? '6' : '5'} width="2" height="1" fill={eye} />
         </>
       )}
 
@@ -144,10 +190,19 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
           <rect x="8" y="2" width="2" height="2" fill={fill} />
           <rect x="2" y="3" width="8" height="6" fill={fill} />
           <rect x="3" y="9" width="6" height="1" fill={fill} />
-          <rect x="3" y="5" width="2" height="2" fill={eye} />
-          <rect x="7" y="5" width="2" height="2" fill={eye} />
-          <rect x="4" y="6" width="1" height="1" fill="#0b0b0d" />
-          <rect x="7" y="6" width="1" height="1" fill="#0b0b0d" />
+          {isSleepy ? (
+            <>
+              <rect x="3" y="6" width="2" height="1" fill={eye} />
+              <rect x="7" y="6" width="2" height="1" fill={eye} />
+            </>
+          ) : (
+            <>
+              <rect x="3" y="5" width="2" height="2" fill={eye} />
+              <rect x="7" y="5" width="2" height="2" fill={eye} />
+              <rect x="4" y="6" width="1" height="1" fill="#0b0b0d" />
+              <rect x="7" y="6" width="1" height="1" fill="#0b0b0d" />
+            </>
+          )}
         </>
       )}
 
@@ -158,8 +213,17 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
           <rect x="3" y="3" width="6" height="6" fill={fill} />
           <rect x="2" y="4" width="8" height="4" fill={fill} />
           <rect x="4" y="9" width="4" height="1" fill={fill} />
-          <rect x="4" y="5" width="1" height="2" fill={eye} />
-          <rect x="7" y="5" width="1" height="2" fill={eye} />
+          {isSleepy ? (
+            <>
+              <rect x="3" y="6" width="2" height="1" fill={eye} />
+              <rect x="7" y="6" width="2" height="1" fill={eye} />
+            </>
+          ) : (
+            <>
+              <rect x="4" y="5" width="1" height="2" fill={eye} />
+              <rect x="7" y="5" width="1" height="2" fill={eye} />
+            </>
+          )}
         </>
       )}
 
@@ -168,8 +232,17 @@ export const BotAvatar: React.FC<BotAvatarProps> = ({
           <rect x="5" y="1" width="2" height="10" fill={fill} />
           <rect x="3" y="3" width="6" height="6" fill={fill} />
           <rect x="1" y="5" width="10" height="2" fill={fill} />
-          <rect x="4" y="5" width="1" height="1" fill={eye} />
-          <rect x="7" y="5" width="1" height="1" fill={eye} />
+          {isSleepy ? (
+            <>
+              <rect x="3.5" y="5.5" width="1.5" height="0.8" fill={eye} />
+              <rect x="7" y="5.5" width="1.5" height="0.8" fill={eye} />
+            </>
+          ) : (
+            <>
+              <rect x="4" y="5" width="1" height="1" fill={eye} />
+              <rect x="7" y="5" width="1" height="1" fill={eye} />
+            </>
+          )}
         </>
       )}
     </svg>

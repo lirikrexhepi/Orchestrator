@@ -13,10 +13,12 @@ import {
 } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
 import { GlassInput } from '../layout/GlassInput';
+import { useAttachments } from '../common/useAttachments';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { openArtifact } from '../overlay/artifactStore';
 import { BotAvatar, ProviderLogo } from './BotAvatar';
 import { BotApprovalCard } from './BotApprovalCard';
+import { BotFileChips } from './BotFileChips';
 import { BotTaskPane } from './BotTaskPane';
 import { buildBotThreadTurns, formatSeparatorTime } from './botThreadLogic';
 import { latestLiveStep } from './stepWords';
@@ -26,6 +28,7 @@ const AgentBrowserView = React.lazy(() =>
 );
 import {
   BotDelegationModel,
+  BotFileRef,
   BotModel,
   BotRunModel,
   BotsOverviewModel,
@@ -95,7 +98,7 @@ interface BotStageProps {
   onDismissError: () => void;
   onPromptInputChange: (v: string) => void;
   onSelectBot: (botId: string) => void;
-  onTriggerRun: (botId: string, prompt: string) => void;
+  onTriggerRun: (botId: string, prompt: string, files?: BotFileRef[]) => void;
   onCancelRun: (runId: string) => void;
   onStopAllRuns?: (botId: string) => void;
   onResolveParked: (runId: string, requestId: string, decision: string, answers: string[]) => void;
@@ -317,12 +320,99 @@ export const BotStage: React.FC<BotStageProps> = ({
 
   const anyActiveRun = runs.some((r) => r.status === 'running' || r.status === 'needs_input');
   const inspectedRun = inspectedRunId ? runs.find((r) => r.id === inspectedRunId) ?? null : null;
+  const botAttachments = useAttachments(`bot:${selectedBot?.id || 'none'}`);
+  const selectedDigestStatus = selectedBot
+    ? overview.digest.find((r) => r.botId === selectedBot.id)?.status
+    : undefined;
+  const headerAvatarStatus = anyActiveRun ? 'running' : selectedDigestStatus;
 
   return (
     <div className="flex-1 min-w-0 h-full flex overflow-hidden">
     <main className="flex-1 min-w-0 h-full flex flex-col relative">
+      {selectedBot && !creating && (
+        <div className="shrink-0">
+          <div className="max-w-[720px] mx-auto px-7 pt-5 pb-3 flex items-center justify-between gap-4">
+            <div className="min-w-0 flex items-center gap-3">
+              <BotAvatar
+                icon={selectedBot.icon}
+                seed={selectedBot.id}
+                size={26}
+                status={headerAvatarStatus}
+                showStateBadge
+              />
+              <div className="min-w-0 flex items-center gap-2">
+                <span className={`text-[15px] font-medium truncate ${fg}`}>{selectedBot.name}</span>
+                <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={13} />
+              </div>
+            </div>
+            <div className="flex items-center gap-4 shrink-0">
+              {selectedBot.allowBrowser && (
+                <div className="flex items-center gap-3 text-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => setStageTab('runs')}
+                    className={`cursor-pointer transition-colors ${
+                      stageTab === 'runs'
+                        ? isLight
+                          ? 'text-black font-medium'
+                          : 'text-white font-medium'
+                        : isLight
+                          ? 'text-black/40 hover:text-black/70'
+                          : 'text-white/40 hover:text-white/70'
+                    }`}
+                  >
+                    Runs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStageTab('browser')}
+                    className={`cursor-pointer transition-colors ${
+                      stageTab === 'browser'
+                        ? isLight
+                          ? 'text-black font-medium'
+                          : 'text-white font-medium'
+                        : isLight
+                          ? 'text-black/40 hover:text-black/70'
+                          : 'text-white/40 hover:text-white/70'
+                    }`}
+                  >
+                    Browser
+                  </button>
+                </div>
+              )}
+              {anyActiveRun && onStopAllRuns && (
+                <button
+                  type="button"
+                  onClick={() => onStopAllRuns(selectedBot.id)}
+                  className={`text-[12px] cursor-pointer transition-colors ${muted} hover:text-white`}
+                >
+                  Stop
+                </button>
+              )}
+              {onToggleBotInspector && (
+                <button
+                  type="button"
+                  onClick={onToggleBotInspector}
+                  title="Settings"
+                  className={`cursor-pointer transition-colors ${
+                    showBotInspector
+                      ? isLight
+                        ? 'text-black'
+                        : 'text-white'
+                      : isLight
+                        ? 'text-black/40 hover:text-black/75'
+                        : 'text-white/40 hover:text-white/80'
+                  }`}
+                >
+                  <SlidersHorizontal size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       <ScrollArea className="flex-1 min-h-0">
-        <div className="max-w-[720px] mx-auto px-7 py-6 space-y-6">
+        <div className={`max-w-[720px] mx-auto px-7 space-y-6 ${selectedBot && !creating ? 'pt-2 pb-6' : 'py-6'}`}>
           {(errorMsg || worktreeError) && (
             <div className="flex items-center justify-between gap-2 text-[12px] text-white/85 bg-white/[0.06] px-3.5 py-2 rounded-[10px]">
               <span>{errorMsg || worktreeError}</span>
@@ -640,79 +730,6 @@ export const BotStage: React.FC<BotStageProps> = ({
           ) : (
             selectedBot && (
               <>
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0 flex items-center gap-3">
-                    <BotAvatar icon={selectedBot.icon} seed={selectedBot.id} size={26} />
-                    <div className="min-w-0 flex items-center gap-2">
-                      <span className={`text-[15px] font-medium truncate ${fg}`}>{selectedBot.name}</span>
-                      <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={13} />
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-4 shrink-0">
-                    {selectedBot.allowBrowser && (
-                      <div className="flex items-center gap-3 text-[12px]">
-                        <button
-                          type="button"
-                          onClick={() => setStageTab('runs')}
-                          className={`cursor-pointer transition-colors ${
-                            stageTab === 'runs'
-                              ? isLight
-                                ? 'text-black font-medium'
-                                : 'text-white font-medium'
-                              : isLight
-                                ? 'text-black/40 hover:text-black/70'
-                                : 'text-white/40 hover:text-white/70'
-                          }`}
-                        >
-                          Runs
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setStageTab('browser')}
-                          className={`cursor-pointer transition-colors ${
-                            stageTab === 'browser'
-                              ? isLight
-                                ? 'text-black font-medium'
-                                : 'text-white font-medium'
-                              : isLight
-                                ? 'text-black/40 hover:text-black/70'
-                                : 'text-white/40 hover:text-white/70'
-                          }`}
-                        >
-                          Browser
-                        </button>
-                      </div>
-                    )}
-                    {anyActiveRun && onStopAllRuns && (
-                      <button
-                        type="button"
-                        onClick={() => onStopAllRuns(selectedBot.id)}
-                        className={`text-[12px] cursor-pointer transition-colors ${muted} hover:text-white`}
-                      >
-                        Stop
-                      </button>
-                    )}
-                    {onToggleBotInspector && (
-                      <button
-                        type="button"
-                        onClick={onToggleBotInspector}
-                        title="Settings"
-                        className={`cursor-pointer transition-colors ${
-                          showBotInspector
-                            ? isLight
-                              ? 'text-black'
-                              : 'text-white'
-                            : isLight
-                              ? 'text-black/40 hover:text-black/75'
-                              : 'text-white/40 hover:text-white/80'
-                        }`}
-                      >
-                        <SlidersHorizontal size={14} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
                 {stageTab === 'browser' && selectedBot.allowBrowser ? (
                   <div className="h-[540px] rounded-[12px] overflow-hidden border border-white/[0.06]">
                     <Suspense fallback={<div className={`p-6 text-[12px] ${muted}`}>Loading browser…</div>}>
@@ -755,13 +772,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                           )}
 
                           {/* Right-aligned User Bubble */}
-                          {turn.userPrompt ? (
-                            <div className="flex flex-col items-end gap-1">
-                              <div
-                                className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
-                              >
-                                {turn.userPrompt}
-                              </div>
+                          {(turn.userPrompt || (run.files && run.files.length > 0)) ? (
+                            <div className="flex flex-col items-end gap-1.5">
+                              <BotFileChips files={run.files} isLight={isLight} align="end" />
+                              {turn.userPrompt && (
+                                <div
+                                  className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                                >
+                                  {turn.userPrompt}
+                                </div>
+                              )}
                               {formatShortTime(run.createdAt) && (
                                 <span className={`text-[10px] px-1 tabular-nums ${muted}`}>
                                   {formatShortTime(run.createdAt)}
@@ -800,11 +820,20 @@ export const BotStage: React.FC<BotStageProps> = ({
                             </div>
                           )}
 
-                          {/* Main Bot Reply Bubble (shown once settled, or if failed/cancelled) */}
-                          {(!turn.isLive || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') &&
-                            (turn.finalSegment || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
+                          {/* Main Bot Reply Bubble (streamed immediately once text begins, or if failed/cancelled) */}
+                          {(turn.finalSegment || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
                             <div className="flex justify-start">
-                              <div className="max-w-[84%] space-y-1">
+                              <div className="max-w-[84%] space-y-1.5">
+                                <div className="flex items-center gap-2 px-1">
+                                  <BotAvatar
+                                    icon={selectedBot.icon}
+                                    seed={selectedBot.id}
+                                    size={16}
+                                  />
+                                  <span className={`text-[11.5px] font-medium leading-none ${subtle}`}>
+                                    {selectedBot.name}
+                                  </span>
+                                </div>
                                 {turn.finalSegment && (
                                   <div
                                     className={`px-3.5 py-2.5 rounded-[16px] rounded-bl-[5px] text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
@@ -825,7 +854,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   {formatShortTime(run.finishedAt || run.createdAt) && (
                                     <span className="tabular-nums">{formatShortTime(run.finishedAt || run.createdAt)}</span>
                                   )}
-                                  {run.status === 'queued' && <span>Queued</span>}
+                                  {run.status === 'queued' && <span>Up next</span>}
                                   {run.status === 'cancelled' && <span>Stopped</span>}
                                   {run.status === 'waiting_quota' && <span>Paused at quota limit</span>}
                                   {turn.toolCount > 0 && (
@@ -1114,6 +1143,7 @@ export const BotStage: React.FC<BotStageProps> = ({
         <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
           <GlassInput
             isLight={isLight}
+            compact
             isBusy={setupBusy}
             activeChatKey="bot-setup"
             activeChatDriver={setupDriver}
@@ -1141,15 +1171,23 @@ export const BotStage: React.FC<BotStageProps> = ({
         <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
           <GlassInput
             isLight={isLight}
+            compact
             isBusy={anyActiveRun}
             onInterrupt={anyActiveRun && onStopAllRuns ? () => onStopAllRuns(selectedBot.id) : undefined}
             activeChatKey={`bot:${selectedBot.id}`}
             hideModelPicker
+            attachments={botAttachments}
             placeholder={`Message ${selectedBot.name}…`}
             onSubmit={(prompt) => {
               const text = prompt.trim();
-              if (!text) return;
-              onTriggerRun(selectedBot.id, text);
+              const files = botAttachments.items.map((a) => ({
+                path: a.path,
+                mime: a.mime,
+                name: a.name,
+              }));
+              if (!text && files.length === 0) return;
+              if (files.length > 0) botAttachments.release();
+              onTriggerRun(selectedBot.id, text, files.length > 0 ? files : undefined);
             }}
           />
         </div>

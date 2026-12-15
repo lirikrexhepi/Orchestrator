@@ -1,12 +1,15 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Hash, SlidersHorizontal, Square } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
-import { GlassInput } from '../layout/GlassInput';
+import { GlassInput, GlassMentionOption } from '../layout/GlassInput';
+import { useAttachments } from '../common/useAttachments';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { BotAvatar } from './BotAvatar';
+import { BotFileChips } from './BotFileChips';
 import { formatSeparatorTime } from './botThreadLogic';
 import { latestLiveStep } from './stepWords';
 import {
+  BotFileRef,
   BotModel,
   BotRoomMessageModel,
   BotRoomModel,
@@ -24,7 +27,7 @@ interface BotRoomStageProps {
   liveEventsByRun: Record<string, RunEventModel[]>;
   showInspector: boolean;
   onToggleInspector: () => void;
-  onSendMessage: (roomId: string, text: string) => Promise<void>;
+  onSendMessage: (roomId: string, text: string, files?: BotFileRef[]) => Promise<void>;
   onCancelRun: (runId: string) => void;
 }
 
@@ -90,60 +93,96 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   const memberBots = bots.filter((b) => room.memberBotIds.includes(b.id));
   const botById = new Map(bots.map((b) => [b.id, b]));
   const firstBotMention = memberBots[0]?.name.split(' ')[0] || 'Bot';
+  const roomAttachments = useAttachments(`room:${room.id}`);
+
+  const roomMentions = useMemo<GlassMentionOption[]>(() => {
+    const firstWordCounts = new Map<string, number>();
+    for (const b of memberBots) {
+      const first = b.name.trim().split(/\s+/)[0]?.toLowerCase() || '';
+      if (first) firstWordCounts.set(first, (firstWordCounts.get(first) || 0) + 1);
+    }
+    const items: GlassMentionOption[] = memberBots.map((b) => {
+      const trimmed = b.name.trim();
+      const first = trimmed.split(/\s+/)[0] || '';
+      const token =
+        first && (firstWordCounts.get(first.toLowerCase()) || 0) === 1
+          ? first
+          : trimmed.replace(/\s+/g, '-');
+      return {
+        id: b.id,
+        label: b.name,
+        token,
+        icon: b.icon,
+        subtitle: b.driver,
+      };
+    });
+    if (memberBots.length >= 2) {
+      items.push({
+        id: 'all',
+        label: 'all',
+        token: 'all',
+        subtitle: 'everyone',
+      });
+    }
+    return items;
+  }, [memberBots]);
 
   return (
     <main className="flex-1 min-w-0 h-full flex flex-col relative">
-      <ScrollArea className="flex-1 min-h-0">
-        <div className="max-w-[720px] mx-auto px-7 py-6 space-y-6">
-          {/* Unified borderless header matching BotStage */}
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0 flex items-center gap-3">
-              {memberBots.length > 0 ? (
-                <div className="flex items-center -space-x-1.5 shrink-0">
-                  {memberBots.slice(0, 3).map((b) => (
-                    <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={22} />
-                  ))}
-                </div>
-              ) : (
-                <Hash size={18} className={muted} />
-              )}
-              <div className="min-w-0 flex items-center gap-2">
-                <span className={`text-[15px] font-medium truncate ${fg}`}>{room.name}</span>
-                {memberBots.length > 0 && (
-                  <span className={`text-[12px] truncate ${muted}`}>
-                    · {memberBots.map((b) => b.name).join(', ')}
-                  </span>
-                )}
+      {/* Sticky/fixed borderless header matching BotStage */}
+      <div className="shrink-0">
+        <div className="max-w-[720px] mx-auto px-7 pt-5 pb-3 flex items-center justify-between gap-4">
+          <div className="min-w-0 flex items-center gap-3">
+            {memberBots.length > 0 ? (
+              <div className="flex items-center -space-x-1.5 shrink-0">
+                {memberBots.slice(0, 3).map((b) => (
+                  <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={22} />
+                ))}
               </div>
-            </div>
-            <div className="flex items-center gap-4 shrink-0">
-              {activeRuns.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => activeRuns.forEach((r) => onCancelRun(r.id))}
-                  className={`text-[12px] cursor-pointer transition-colors ${muted} hover:text-white`}
-                >
-                  Stop
-                </button>
+            ) : (
+              <Hash size={18} className={muted} />
+            )}
+            <div className="min-w-0 flex items-center gap-2">
+              <span className={`text-[15px] font-medium truncate ${fg}`}>{room.name}</span>
+              {memberBots.length > 0 && (
+                <span className={`text-[12px] truncate ${muted}`}>
+                  · {memberBots.map((b) => b.name).join(', ')}
+                </span>
               )}
-              <button
-                type="button"
-                onClick={onToggleInspector}
-                title="Room settings"
-                className={`cursor-pointer transition-colors ${
-                  showInspector
-                    ? isLight
-                      ? 'text-black'
-                      : 'text-white'
-                    : isLight
-                      ? 'text-black/40 hover:text-black/75'
-                      : 'text-white/40 hover:text-white/80'
-                }`}
-              >
-                <SlidersHorizontal size={14} />
-              </button>
             </div>
           </div>
+          <div className="flex items-center gap-4 shrink-0">
+            {activeRuns.length > 0 && (
+              <button
+                type="button"
+                onClick={() => activeRuns.forEach((r) => onCancelRun(r.id))}
+                className={`text-[12px] cursor-pointer transition-colors ${muted} hover:text-white`}
+              >
+                Stop
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggleInspector}
+              title="Room settings"
+              className={`cursor-pointer transition-colors ${
+                showInspector
+                  ? isLight
+                    ? 'text-black'
+                    : 'text-white'
+                  : isLight
+                    ? 'text-black/40 hover:text-black/75'
+                    : 'text-white/40 hover:text-white/80'
+              }`}
+            >
+              <SlidersHorizontal size={14} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <ScrollArea className="flex-1 min-h-0">
+        <div className="max-w-[720px] mx-auto px-7 pt-2 pb-6 space-y-6">
 
           {/* Messaging-style room conversation */}
           <div className="space-y-4">
@@ -171,12 +210,15 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                     )}
 
                     {m.senderKind === 'person' ? (
-                      <div className="flex flex-col items-end gap-1">
-                        <div
-                          className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
-                        >
-                          {m.text}
-                        </div>
+                      <div className="flex flex-col items-end gap-1.5">
+                        <BotFileChips files={m.files} isLight={isLight} align="end" />
+                        {m.text && (
+                          <div
+                            className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                          >
+                            {m.text}
+                          </div>
+                        )}
                         {timeLabel && (
                           <span className={`text-[10px] px-1 tabular-nums ${muted}`}>{timeLabel}</span>
                         )}
@@ -184,17 +226,17 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                     ) : m.senderKind === 'system' ? (
                       <div className={`text-[12px] px-1 select-text ${muted}`}>{m.text}</div>
                     ) : (
-                      <div className="flex items-start gap-2.5">
-                        <div className="pt-1 shrink-0">
-                          <BotAvatar
-                            icon={senderBot?.icon || 'bot'}
-                            seed={senderBot?.id || m.senderId}
-                            size={20}
-                          />
-                        </div>
-                        <div className="max-w-[82%] space-y-1 min-w-0">
-                          <div className={`text-[11px] font-medium px-1 ${subtle}`}>
-                            {m.senderName}
+                      <div className="flex justify-start">
+                        <div className="max-w-[84%] space-y-1.5 min-w-0">
+                          <div className="flex items-center gap-2 px-1">
+                            <BotAvatar
+                              icon={senderBot?.icon || 'bot'}
+                              seed={senderBot?.id || m.senderId}
+                              size={16}
+                            />
+                            <span className={`text-[11.5px] font-medium leading-none ${subtle}`}>
+                              {m.senderName}
+                            </span>
                           </div>
                           <div
                             className={`px-3.5 py-2.5 rounded-[16px] rounded-bl-[5px] text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
@@ -251,17 +293,26 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
       <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
         <GlassInput
           isLight={isLight}
+          compact
           isBusy={activeRuns.length > 0}
           onInterrupt={
             activeRuns.length > 0 ? () => activeRuns.forEach((r) => onCancelRun(r.id)) : undefined
           }
           activeChatKey={`room:${room.id}`}
           hideModelPicker
-          placeholder={`Message ${room.name}…`}
+          attachments={roomAttachments}
+          mentions={roomMentions}
+          placeholder={`Message ${room.name}… (@ to mention)`}
           onSubmit={(prompt) => {
             const text = prompt.trim();
-            if (!text) return;
-            void onSendMessage(room.id, text);
+            const files = roomAttachments.items.map((a) => ({
+              path: a.path,
+              mime: a.mime,
+              name: a.name,
+            }));
+            if (!text && files.length === 0) return;
+            if (files.length > 0) roomAttachments.release();
+            void onSendMessage(room.id, text, files.length > 0 ? files : undefined);
           }}
         />
       </div>

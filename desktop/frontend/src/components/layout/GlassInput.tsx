@@ -11,6 +11,15 @@ import { ProjectsState } from '../orchestrator/useProjects';
 import { readChatDrag, isChatDrag } from '../common/chatDrag';
 import { markChatContextTarget, leaveChatContextTarget } from '../common/ChatDragLayer';
 import { AIModel } from '../orchestrator/types';
+import { BotAvatar } from '../bots/BotAvatar';
+
+export interface GlassMentionOption {
+  id: string;
+  label: string;
+  token: string;
+  icon?: string;
+  subtitle?: string;
+}
 
 // Persist the last synced chat key and unsent draft text across GlassInput
 // unmounts (e.g. switching to full-page Web, Terminal, or Servers and coming
@@ -116,6 +125,8 @@ export interface GlassInputProps {
   activeChatAccount?: string;
   placeholder?: string;
   hideModelPicker?: boolean;
+  compact?: boolean;
+  mentions?: GlassMentionOption[];
 }
 
 export const GlassInput: React.FC<GlassInputProps> = ({
@@ -132,6 +143,8 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   activeChatAccount,
   placeholder = 'Write a task, or have an agent handle something for you',
   hideModelPicker = false,
+  compact = false,
+  mentions,
 }) => {
   const draftKey = activeChatKey || '__home__';
   const [text, setTextState] = useState(() => draftTextByChat.get(draftKey) ?? '');
@@ -327,10 +340,78 @@ export const GlassInput: React.FC<GlassInputProps> = ({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [text]);
+    el.style.height = `${Math.min(el.scrollHeight, compact ? 120 : 200)}px`;
+  }, [text, compact]);
+
+  // @mention autocomplete state
+  const [cursorPos, setCursorPos] = useState(0);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+
+  const mentionMatch = React.useMemo(() => {
+    if (!mentions || mentions.length === 0 || mentionDismissed) return null;
+    const before = text.slice(0, cursorPos);
+    const m = before.match(/(?:^|\s)@([^\s@]*)$/);
+    if (!m) return null;
+    const query = m[1].toLowerCase();
+    const atOffset = before.lastIndexOf('@');
+    const candidates = mentions.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(query) ||
+        opt.token.toLowerCase().includes(query),
+    );
+    if (candidates.length === 0) return null;
+    return { atOffset, endOffset: cursorPos, candidates };
+  }, [mentions, text, cursorPos, mentionDismissed]);
+
+  useEffect(() => {
+    setMentionIdx(0);
+  }, [mentionMatch?.candidates.length, mentionMatch?.atOffset]);
+
+  const applyMention = (opt: GlassMentionOption) => {
+    if (!mentionMatch) return;
+    const before = text.slice(0, mentionMatch.atOffset);
+    const after = text.slice(mentionMatch.endOffset);
+    const insertion = `@${opt.token} `;
+    const nextText = before + insertion + after;
+    const nextCursor = before.length + insertion.length;
+    setText(nextText);
+    setCursorPos(nextCursor);
+    setMentionDismissed(false);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionMatch && mentionMatch.candidates.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionIdx((i) => (i + 1) % mentionMatch.candidates.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionIdx((i) => (i - 1 + mentionMatch.candidates.length) % mentionMatch.candidates.length);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setMentionDismissed(true);
+        return;
+      }
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        e.preventDefault();
+        const chosen = mentionMatch.candidates[mentionIdx] || mentionMatch.candidates[0];
+        if (chosen) applyMention(chosen);
+        return;
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && (e.key === ';' || e.key === 'p')) {
       if (projects) {
         e.preventDefault();
@@ -395,6 +476,71 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   };
 
   const canSubmit = text.trim().length > 0 || (attachments && attachments.items.length > 0);
+  const inlineCompact = compact && hideModelPicker && !projects && !onNewChat;
+
+  const renderRightActions = () => (
+    <div className="flex items-center gap-1.5 shrink-0">
+      {attachments && (
+        <button
+          type="button"
+          onClick={() => attachments.browse()}
+          className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
+            isLight
+              ? 'text-black/40 hover:text-black hover:bg-black/[0.05]'
+              : 'text-white/35 hover:text-white hover:bg-white/[0.06]'
+          }`}
+          title="Attach files"
+          aria-label="Attach files"
+        >
+          <Paperclip size={compact ? 15 : 16} />
+        </button>
+      )}
+
+      {isBusy ? (
+        <button
+          type="button"
+          onClick={onInterrupt}
+          className={`${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'} rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 bg-red-500/20 hover:bg-red-500/30 text-red-400 border border-red-500/40 shadow-[0_2px_8px_rgba(239,68,68,0.3)]`}
+          title="Stop agent"
+          aria-label="Stop"
+        >
+          <Square size={compact ? 10 : 11} className="fill-current" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={!canSubmit}
+          onClick={handleSend}
+          style={{
+            backgroundColor: '#132B40',
+            borderColor: canSubmit ? 'rgba(165, 191, 213, 0.45)' : 'rgba(165, 191, 213, 0.2)',
+            boxShadow: '0 2px 4px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
+          }}
+          className={`${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'} rounded-full border flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
+            canSubmit
+              ? 'opacity-100 hover:brightness-110 active:scale-95'
+              : 'opacity-70 cursor-pointer hover:opacity-85'
+          }`}
+          title="Send task (Enter)"
+          aria-label="Send"
+        >
+          <svg
+            width={compact ? 14 : 16}
+            height={compact ? 14 : 16}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={canSubmit ? '#A5BFD5' : 'rgba(165, 191, 213, 0.5)'}
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M7 17v-2a3 3 0 0 1 3-3h7" />
+            <polyline points="13 7 18 12 13 17" />
+          </svg>
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -403,6 +549,65 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {/* @mention Autocomplete Popup */}
+      {mentionMatch && mentionMatch.candidates.length > 0 && (
+        <div className="absolute bottom-[calc(100%+8px)] left-2 z-50 w-[230px]">
+          <GlassSquircle
+            radius={14}
+            fill={isLight ? 'rgba(255, 255, 255, 0.96)' : 'linear-gradient(135deg, #11100F 0%, #1D1A1A 100%)'}
+            frost={20}
+            border={{
+              strokeWidth: 1,
+              align: 'inside',
+              gradient: isLight
+                ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.05) 50%, rgba(0, 0, 0, 0.15) 100%)'
+                : 'linear-gradient(135deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0.05) 50%, rgba(255, 255, 255, 0.2) 100%)',
+            }}
+            style={{
+              borderRadius: 14,
+              boxShadow: isLight ? '0 10px 30px rgba(0,0,0,0.12)' : '0 12px 36px rgba(0,0,0,0.6)',
+              overflow: 'hidden',
+            }}
+            className="flex flex-col p-1.5 text-[12px]"
+          >
+            <div className="max-h-[200px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
+              {mentionMatch.candidates.map((opt, idx) => {
+                const active = idx === mentionIdx;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applyMention(opt);
+                    }}
+                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
+                      active
+                        ? isLight
+                          ? 'bg-black/[0.08] font-medium text-black'
+                          : 'bg-white/[0.12] font-medium text-white'
+                        : isLight
+                          ? 'hover:bg-black/[0.04] text-black/80'
+                          : 'hover:bg-white/[0.06] text-white/80'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {opt.icon ? (
+                        <BotAvatar icon={opt.icon} seed={opt.id} size={15} />
+                      ) : (
+                        <span className="text-[11px] font-mono opacity-60">@</span>
+                      )}
+                      <span className="truncate">{opt.label}</span>
+                    </span>
+                    <span className="text-[10.5px] font-mono opacity-45 shrink-0">@{opt.token}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </GlassSquircle>
+        </div>
+      )}
+
       {/* Model Picker & Effort Picker Popups */}
       {!hideModelPicker && isModelPickerOpen && (
         <div
@@ -439,10 +644,10 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         }}
         style={{
           borderRadius: 22,
-          padding: '14px 18px 12px',
+          padding: inlineCompact ? '8px 10px 8px 16px' : compact ? '10px 14px' : '14px 18px 12px',
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
+          gap: compact ? 6 : 10,
           boxShadow: isLight
             ? '0 12px 32px rgba(0, 0, 0, 0.06)'
             : '0 14px 40px rgba(0, 0, 0, 0.55)',
@@ -511,6 +716,30 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                     Projects
                   </div>
                   <div className="max-h-[220px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void projects.clear();
+                        setIsProjectPickerOpen(false);
+                      }}
+                      className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
+                        !projects.active
+                          ? isLight
+                            ? 'bg-black/[0.08] font-semibold text-black'
+                            : 'bg-white/15 font-semibold text-white'
+                          : isLight
+                            ? 'hover:bg-black/[0.05] text-black/80'
+                            : 'hover:bg-white/[0.07] text-white/80'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <MaterialIcon name="chat" size={14} className="opacity-70 shrink-0" />
+                        <span className="truncate">No project</span>
+                      </span>
+                      {!projects.active && (
+                        <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
+                      )}
+                    </button>
                     {projects.projects.length === 0 ? (
                       <div className="px-2 py-1.5 text-[11.5px] opacity-50">
                         No projects yet
@@ -543,7 +772,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                             {p.missing ? (
                               <span className="text-[10px] opacity-45 shrink-0">moved</span>
                             ) : isCurrent ? (
-                              <MaterialIcon name="check" size={14} className="text-blue-400 shrink-0" />
+                              <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
                             ) : null}
                           </button>
                         );
@@ -584,147 +813,119 @@ export const GlassInput: React.FC<GlassInputProps> = ({
           </div>
         )}
 
-        {/* Text Area */}
-        <textarea
-          ref={textareaRef}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          placeholder={placeholder}
-          rows={1}
-          className={`w-full bg-transparent border-0 outline-none resize-none text-[14px] leading-relaxed tracking-tight ${
-            isLight
-              ? 'text-black placeholder:text-black/35'
-              : 'text-white/90 placeholder:text-white/35'
-          }`}
-          style={{ minHeight: '34px', maxHeight: '180px' }}
-        />
-
-        {/* Bottom Action Bar */}
-        <div className="flex items-center justify-between pt-0.5">
-          {/* Left: Model Pill & + Button */}
-          <div className="flex items-center gap-1.5">
-            {!hideModelPicker && (
-            <button
-              type="button"
-              onClick={() => {
-                const next = !isModelPickerOpen;
-                setIsModelPickerOpen(next);
-                if (!next) store.setEffortPickerOpen(false);
-              }}
-              className={`flex items-center gap-1.5 h-[26px] px-2.5 rounded-full transition-all duration-150 cursor-pointer active:scale-95 ${
-                isLight
-                  ? 'hover:bg-black/[0.05] text-black/80'
-                  : 'hover:bg-white/[0.06] text-white/85'
-              }`}
-              title="Select AI Model"
-            >
-              {icon ? (
-                <img
-                  src={icon}
-                  alt={provider}
-                  className="w-3.5 h-3.5 object-contain rounded-sm"
-                />
-              ) : (
-                <div className={`w-2.5 h-2.5 rounded-full ${isLight ? 'bg-black/25' : 'bg-white/30'}`} />
-              )}
-              <span className="text-[12px] font-medium tracking-tight">
-                {selectedModel?.name ?? (store.isLoadingProviders ? 'Loading models…' : 'Select model')}
-                {variantLabel ? ` · ${variantLabel}` : ''}
-              </span>
-              {accountName && (
-                <span className="text-[11px] font-medium tracking-tight opacity-50 truncate max-w-[100px]">
-                  · {accountName}
-                </span>
-              )}
-              <ChevronDown size={11} className="opacity-60 shrink-0 ml-0.5" />
-            </button>
-            )}
-
-            {/* + Button to open new chat */}
-            {onNewChat && (
-              <button
-                type="button"
-                onClick={onNewChat}
-                className={`w-[24px] h-[24px] rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
-                  isLight
-                    ? 'text-black/50 hover:text-black hover:bg-black/[0.06]'
-                    : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
-                }`}
-                title="New Chat (Ctrl+N)"
-                aria-label="New Chat"
-              >
-                <Plus size={13} strokeWidth={2.2} />
-              </button>
-            )}
-          </div>
-
-          {/* Right: Attachments & Send Button */}
+        {/* Text Area (+ inline right actions when compact & single-row) */}
+        {inlineCompact ? (
           <div className="flex items-center gap-2">
-            {/* Paperclip */}
-            {attachments && (
-              <button
-                type="button"
-                onClick={() => attachments.browse()}
-                className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
-                  isLight
-                    ? 'text-black/40 hover:text-black hover:bg-black/[0.05]'
-                    : 'text-white/35 hover:text-white hover:bg-white/[0.06]'
-                }`}
-                title="Attach files"
-                aria-label="Attach files"
-              >
-                <Paperclip size={16} />
-              </button>
-            )}
-
-            {/* Circular Send / Stop Button matching Screenshot (Glass #132B40 with border #A5BFD5) */}
-            {isBusy ? (
-              <button
-                type="button"
-                onClick={onInterrupt}
-                className="w-[32px] h-[32px] rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 bg-red-500/20 hover:bg-red-500/30 text-red-400 border border-red-500/40 shadow-[0_2px_8px_rgba(239,68,68,0.3)]"
-                title="Stop agent"
-                aria-label="Stop"
-              >
-                <Square size={11} className="fill-current" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!canSubmit}
-                onClick={handleSend}
-                style={{
-                  backgroundColor: '#132B40',
-                  borderColor: canSubmit ? 'rgba(165, 191, 213, 0.45)' : 'rgba(165, 191, 213, 0.2)',
-                  boxShadow: '0 2px 4px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
-                }}
-                className={`w-[32px] h-[32px] rounded-full border flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
-                  canSubmit
-                    ? 'opacity-100 hover:brightness-110 active:scale-95'
-                    : 'opacity-70 cursor-pointer hover:opacity-85'
-                }`}
-                title="Send task (Enter)"
-                aria-label="Send"
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke={canSubmit ? '#A5BFD5' : 'rgba(165, 191, 213, 0.5)'}
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M7 17v-2a3 3 0 0 1 3-3h7" />
-                  <polyline points="13 7 18 12 13 17" />
-                </svg>
-              </button>
-            )}
+            <textarea
+              ref={textareaRef}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setCursorPos(e.target.selectionStart ?? e.target.value.length);
+                setMentionDismissed(false);
+              }}
+              onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
+              onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder={placeholder}
+              rows={1}
+              className={`flex-1 min-w-0 bg-transparent border-0 outline-none resize-none text-[13.5px] leading-[22px] tracking-tight ${
+                isLight
+                  ? 'text-black placeholder:text-black/35'
+                  : 'text-white/90 placeholder:text-white/35'
+              }`}
+              style={{ minHeight: '22px', maxHeight: '120px' }}
+            />
+            {renderRightActions()}
           </div>
-        </div>
+        ) : (
+          <>
+            <textarea
+              ref={textareaRef}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setCursorPos(e.target.selectionStart ?? e.target.value.length);
+                setMentionDismissed(false);
+              }}
+              onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
+              onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder={placeholder}
+              rows={1}
+              className={`w-full bg-transparent border-0 outline-none resize-none text-[14px] leading-relaxed tracking-tight ${
+                isLight
+                  ? 'text-black placeholder:text-black/35'
+                  : 'text-white/90 placeholder:text-white/35'
+              }`}
+              style={{ minHeight: compact ? '24px' : '34px', maxHeight: compact ? '120px' : '180px' }}
+            />
+
+            {/* Bottom Action Bar */}
+            <div className="flex items-center justify-between pt-0.5">
+              {/* Left: Model Pill & + Button */}
+              <div className="flex items-center gap-1.5">
+                {!hideModelPicker && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !isModelPickerOpen;
+                    setIsModelPickerOpen(next);
+                    if (!next) store.setEffortPickerOpen(false);
+                  }}
+                  className={`flex items-center gap-1.5 h-[26px] px-2.5 rounded-full transition-all duration-150 cursor-pointer active:scale-95 ${
+                    isLight
+                      ? 'hover:bg-black/[0.05] text-black/80'
+                      : 'hover:bg-white/[0.06] text-white/85'
+                  }`}
+                  title="Select AI Model"
+                >
+                  {icon ? (
+                    <img
+                      src={icon}
+                      alt={provider}
+                      className="w-3.5 h-3.5 object-contain rounded-sm"
+                    />
+                  ) : (
+                    <div className={`w-2.5 h-2.5 rounded-full ${isLight ? 'bg-black/25' : 'bg-white/30'}`} />
+                  )}
+                  <span className="text-[12px] font-medium tracking-tight">
+                    {selectedModel?.name ?? (store.isLoadingProviders ? 'Loading models…' : 'Select model')}
+                    {variantLabel ? ` · ${variantLabel}` : ''}
+                  </span>
+                  {accountName && (
+                    <span className="text-[11px] font-medium tracking-tight opacity-50 truncate max-w-[100px]">
+                      · {accountName}
+                    </span>
+                  )}
+                  <ChevronDown size={11} className="opacity-60 shrink-0 ml-0.5" />
+                </button>
+                )}
+
+                {/* + Button to open new chat */}
+                {onNewChat && (
+                  <button
+                    type="button"
+                    onClick={onNewChat}
+                    className={`w-[24px] h-[24px] rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
+                      isLight
+                        ? 'text-black/50 hover:text-black hover:bg-black/[0.06]'
+                        : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
+                    }`}
+                    title="New Chat (Ctrl+N)"
+                    aria-label="New Chat"
+                  >
+                    <Plus size={13} strokeWidth={2.2} />
+                  </button>
+                )}
+              </div>
+
+              {renderRightActions()}
+            </div>
+          </>
+        )}
       </GlassSquircle>
     </div>
   );

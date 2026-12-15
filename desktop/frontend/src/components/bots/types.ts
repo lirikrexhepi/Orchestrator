@@ -33,6 +33,44 @@ export interface BotDelegationModel {
   settledAt?: string;
 }
 
+export interface BotFileRef {
+  path: string;
+  mime?: string;
+  name?: string;
+}
+
+export interface BotUsageEntry {
+  botId: string;
+  botName: string;
+  botIcon: string;
+  runsToday: number;
+  runs7d: number;
+  runsTotal: number;
+  tokensToday: number;
+  tokens7d: number;
+  tokensTotal: number;
+  lastRunAt?: string;
+}
+
+export interface AccountUsageEntry {
+  driver: string;
+  account: string;
+  runs7d: number;
+  tokens7d: number;
+  tokensTotal: number;
+}
+
+export interface BotUsageSummary {
+  totalTokensToday: number;
+  totalTokens7d: number;
+  totalTokensAll: number;
+  totalRunsToday: number;
+  totalRuns7d: number;
+  totalRunsAll: number;
+  bots: BotUsageEntry[];
+  accounts: AccountUsageEntry[];
+}
+
 export interface BotModel {
   id: string;
   name: string;
@@ -49,6 +87,9 @@ export interface BotModel {
   fallbackAccount?: string;
   fallbackModel: string;
   fallbackInstructions?: string;
+  subagentDriver?: string;
+  subagentModel?: string;
+  subagentAccounts?: string[];
   sessionId?: string;
   sessionDriver?: string;
   sessionTokens?: number;
@@ -89,7 +130,7 @@ export interface BotRunModel {
   botId: string;
   roomId?: string;
   parentRunId?: string;
-  mode?: 'direct' | 'coordinator' | 'worker';
+  mode?: 'direct' | 'coordinator' | 'worker' | 'quick_reply';
   taskTitle?: string;
   humanRooted?: boolean;
   usedFallback?: boolean;
@@ -104,6 +145,7 @@ export interface BotRunModel {
   summary: string;
   needsInputMsg: string;
   artifacts?: string[];
+  files?: BotFileRef[];
   turnCount: number;
   tokensUsed: number;
   errorText: string;
@@ -217,6 +259,7 @@ export interface BotRoomMessageModel {
   senderId: string;
   senderName: string;
   text: string;
+  files?: BotFileRef[];
   runId?: string;
   createdAt: string;
 }
@@ -285,11 +328,14 @@ export interface BotsBindings {
   ListBotRoomMessages?: (roomId: string, limit: number) => Promise<BotRoomMessageModel[]>;
   ListBotRoomRuns?: (roomId: string, limit: number) => Promise<BotRunModel[]>;
   PostBotRoomMessage?: (roomId: string, text: string) => Promise<BotRoomMessageModel>;
+  PostBotRoomMessageWithFiles?: (roomId: string, text: string, files: BotFileRef[]) => Promise<BotRoomMessageModel>;
   SaveBot?: (bot: BotModel) => Promise<BotModel>;
   DeleteBot?: (id: string) => Promise<void>;
   SetBotEnabled?: (id: string, enabled: boolean) => Promise<BotModel>;
   SetBotsGlobalPaused?: (paused: boolean) => Promise<boolean>;
   TriggerBotRun?: (botId: string, prompt: string) => Promise<BotRunModel>;
+  TriggerBotRunWithFiles?: (botId: string, prompt: string, files: BotFileRef[]) => Promise<BotRunModel>;
+  GetBotUsageStats?: () => Promise<BotUsageSummary>;
   CancelBotRun?: (runId: string) => Promise<void>;
   ResolveBotNeedsInput?: (runId: string, approve: boolean, note: string) => Promise<BotRunModel>;
   ListBotParkedInputs?: () => Promise<ParkedInputModel[]>;
@@ -346,6 +392,7 @@ export function normalizeBotsOverview(raw: Partial<BotsOverviewModel> | null | u
           mcpServers: Array.isArray(b.mcpServers) ? b.mcpServers : [],
           allowedSecrets: Array.isArray(b.allowedSecrets) ? b.allowedSecrets : [],
           scopePaths: Array.isArray(b.scopePaths) ? b.scopePaths : [],
+          subagentAccounts: Array.isArray(b.subagentAccounts) ? b.subagentAccounts : [],
           approvalRules: Array.isArray(b.approvalRules) ? b.approvalRules : [],
           controlWithoutAsking: b.controlWithoutAsking !== false,
           maxParallelTasks: typeof b.maxParallelTasks === 'number' && b.maxParallelTasks > 0 ? b.maxParallelTasks : 4,

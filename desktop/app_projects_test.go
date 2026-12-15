@@ -114,3 +114,37 @@ func TestRelocateProjectMigratesHistoryAndMemory(t *testing.T) {
 		t.Fatalf("project memory not migrated: got %q", got)
 	}
 }
+
+func TestSelectProjectEmptyClearsActiveProject(t *testing.T) {
+	dataDir := t.TempDir()
+	projDir := filepath.Join(t.TempDir(), "alpha")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", projDir, err)
+	}
+
+	projStore := projects.New(dataDir)
+	proj, err := projStore.Add(projDir, false)
+	if err != nil {
+		t.Fatalf("Add project: %v", err)
+	}
+	if active, ok := projStore.Active(); !ok || active.ID != proj.ID {
+		t.Fatalf("expected newly added project %q to be active, got %+v ok=%v", proj.ID, active, ok)
+	}
+
+	app := &App{
+		ctx:      context.Background(),
+		headless: true,
+		projects: projStore,
+	}
+
+	got, err := app.SelectProject("")
+	if err != nil {
+		t.Fatalf("SelectProject empty failed: %v", err)
+	}
+	if got != nil {
+		t.Fatalf("expected nil project when clearing active project, got %+v", got)
+	}
+	if _, ok := projStore.Active(); ok {
+		t.Fatal("expected active project to be cleared")
+	}
+}

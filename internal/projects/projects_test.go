@@ -79,6 +79,27 @@ func TestRemovingActiveProjectClearsSelection(t *testing.T) {
 	}
 }
 
+func TestClearActiveDeselectsProject(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir)
+	if _, err := store.Add(t.TempDir(), false); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if store.ActivePath() == "" {
+		t.Fatal("expected active project after Add")
+	}
+	if err := store.ClearActive(); err != nil {
+		t.Fatalf("ClearActive: %v", err)
+	}
+	if path := store.ActivePath(); path != "" {
+		t.Fatalf("expected no active project after ClearActive, got %q", path)
+	}
+	reopened := New(dir)
+	if path := reopened.ActivePath(); path != "" {
+		t.Fatalf("expected cleared selection to persist, got %q", path)
+	}
+}
+
 func TestDeletedDirectoryIsReportedMissing(t *testing.T) {
 	store := New(t.TempDir())
 	target := t.TempDir()

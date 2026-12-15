@@ -112,7 +112,7 @@ export function buildBotThreadTurns(input: {
   }
 
   let prevMs = 0;
-  return topRuns.map((run) => {
+  return topRuns.map((run, idx) => {
     const createdMs = Date.parse(run.createdAt) || 0;
     const showDateSeparator =
       prevMs === 0 ||
@@ -130,23 +130,25 @@ export function buildBotThreadTurns(input: {
     let earlierSegments: BotMessageSegment[] = [];
     let finalSegment: BotMessageSegment | null = null;
     if (segments.length > 0) {
-      if (isLive) {
-        // While running, show every interim progress message live; only fold after settling.
-        earlierSegments = segments.slice(0, -1);
-        finalSegment = segments[segments.length - 1];
-      } else if (segments.length > 1) {
+      if (segments.length > 1) {
         earlierSegments = segments.slice(0, -1);
         finalSegment = segments[segments.length - 1];
       } else {
         finalSegment = segments[0];
       }
     } else if (!isLive) {
+      const rawSummary = (run.summary || '').trim();
+      const hidePlaceholderSummary =
+        run.status === 'queued' &&
+        (rawSummary === 'Queued behind active run' || rawSummary === 'Up next');
       const fallbackText =
         run.status === 'failed'
-          ? run.summary && run.summary !== run.errorText
-            ? run.summary
+          ? rawSummary && rawSummary !== run.errorText
+            ? rawSummary
             : ''
-          : run.summary || run.errorText;
+          : hidePlaceholderSummary
+            ? ''
+            : rawSummary || run.errorText;
       if (fallbackText) {
         finalSegment = {
           key: `summary-${run.id}`,
@@ -157,7 +159,14 @@ export function buildBotThreadTurns(input: {
     }
 
     const promptText = (run.promptSnapshot || '').trim();
+    const prevRun = idx > 0 ? topRuns[idx - 1] : null;
+    const isDuplicateFollowup =
+      run.mode !== 'quick_reply' &&
+      Boolean(prevRun) &&
+      prevRun!.mode === 'quick_reply' &&
+      (prevRun!.promptSnapshot || '').trim() === promptText;
     const isCustomUserPrompt =
+      !isDuplicateFollowup &&
       run.origin === 'person' &&
       promptText.length > 0 &&
       promptText !== (botSystemPrompt || '').trim();

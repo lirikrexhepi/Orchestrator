@@ -344,6 +344,17 @@ CREATE INDEX IF NOT EXISTS idx_bot_runs_room ON bot_runs(room_id, created_at DES
 ALTER TABLE bots ADD COLUMN max_runs_per_day INTEGER NOT NULL DEFAULT 0;
 `,
 	},
+	{
+		version: 12,
+		name:    "bots_subagent_routing_and_files",
+		sql: `
+ALTER TABLE bots ADD COLUMN subagent_driver TEXT NOT NULL DEFAULT '';
+ALTER TABLE bots ADD COLUMN subagent_model TEXT NOT NULL DEFAULT '';
+ALTER TABLE bots ADD COLUMN subagent_accounts_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE bot_runs ADD COLUMN files_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE bot_room_messages ADD COLUMN files_json TEXT NOT NULL DEFAULT '[]';
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {
