@@ -1,5 +1,5 @@
 import React from 'react';
-import { Hash, Plus, Search } from 'lucide-react';
+import { Hash, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
 import { BotAvatar } from './BotAvatar';
 import { BotDigestRow, BotModel, BotRoomModel } from './types';
@@ -9,11 +9,11 @@ interface BotRosterProps {
   bots: BotModel[];
   digest: BotDigestRow[];
   rooms: BotRoomModel[];
-  totalBots: number;
   selectedBotId: string | null;
   selectedRoomId: string | null;
   creating: boolean;
   creatingRoom: boolean;
+  showingSettings?: boolean;
   setupDraft?: {
     active: boolean;
     name: string;
@@ -22,7 +22,7 @@ interface BotRosterProps {
   };
   search: string;
   onSearchChange: (q: string) => void;
-  onSelectOverview: () => void;
+  onSelectSettings: () => void;
   onSelectBot: (botId: string) => void;
   onSelectRoom: (roomId: string) => void;
   onCreateRoom: () => void;
@@ -34,21 +34,20 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   bots,
   digest,
   rooms,
-  totalBots,
   selectedBotId,
   selectedRoomId,
   creating,
   creatingRoom,
+  showingSettings = false,
   setupDraft,
   search,
   onSearchChange,
-  onSelectOverview,
+  onSelectSettings,
   onSelectBot,
   onSelectRoom,
   onCreateRoom,
   onCreateBot,
 }) => {
-  const fg = isLight ? 'text-black/90' : 'text-white/90';
   const muted = isLight ? 'text-black/45' : 'text-white/40';
   const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
   const panelBg = isLight ? 'bg-[#f4f4f7]/75' : 'bg-[#0b0b0e]/78';
@@ -56,19 +55,9 @@ export const BotRoster: React.FC<BotRosterProps> = ({
 
   const botById = new Map(bots.map((b) => [b.id, b]));
 
-  const needsCount = digest.filter((d) => d.status === 'needs_input').length;
-  const teamPreview = digest.length > 0
-    ? digest.slice(0, 4).map((d) => ({ icon: d.botIcon, seed: d.botId }))
-    : [
-        { icon: 'cat', seed: 't1' },
-        { icon: 'blob', seed: 't2' },
-        { icon: 'star', seed: 't3' },
-        { icon: 'ghost', seed: 't4' },
-      ];
-
   return (
     <aside className={`w-[244px] shrink-0 h-full flex flex-col border-r ${hairline} ${panelBg} relative`}>
-      <div className="px-3.5 pt-3 pb-2.5 flex items-center gap-2 relative">
+      <div className="px-3.5 pt-3 pb-2.5 flex items-center gap-1.5 relative">
         <div className={`flex-1 h-[30px] rounded-[9px] px-2.5 flex items-center gap-2 ${inputBg}`}>
           <Search size={13} className={muted} />
           <input
@@ -83,7 +72,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           type="button"
           onClick={onCreateBot}
           title={setupDraft?.active ? 'Resume bot setup' : 'New bot'}
-          className={`w-[30px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
+          className={`w-[28px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
             creating
               ? isLight
                 ? 'bg-black/[0.1] text-black'
@@ -95,39 +84,25 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         >
           <Plus size={15} />
         </button>
+        <button
+          type="button"
+          onClick={onSelectSettings}
+          title="Bots runtime & usage"
+          className={`w-[28px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
+            showingSettings
+              ? isLight
+                ? 'bg-black/[0.1] text-black'
+                : 'bg-white/[0.12] text-white'
+              : isLight
+                ? 'text-black/55 hover:bg-black/[0.06]'
+                : 'text-white/55 hover:text-white hover:bg-white/[0.07]'
+          }`}
+        >
+          <SlidersHorizontal size={13} />
+        </button>
       </div>
 
       <ScrollArea className="flex-1 min-h-0 px-2 pb-14">
-        <button
-          type="button"
-          onClick={onSelectOverview}
-          className={`w-full px-2.5 py-2 rounded-[10px] flex items-center gap-2.5 text-left transition-colors cursor-pointer mb-1 ${
-            !selectedBotId && !selectedRoomId && !creating && !creatingRoom
-              ? isLight
-                ? 'bg-black/[0.07] text-black'
-                : 'bg-white/[0.07] text-white'
-              : isLight
-                ? 'text-black/60 hover:bg-black/[0.04]'
-                : 'text-white/55 hover:bg-white/[0.04]'
-          }`}
-        >
-          <div className="w-[24px] h-[24px] shrink-0 grid grid-cols-2 gap-[2px] place-items-center">
-            {teamPreview.map((item, idx) => (
-              <BotAvatar key={idx} icon={item.icon} seed={item.seed} size={10} />
-            ))}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12.5px] font-medium truncate">overview</span>
-              {needsCount > 0 && (
-                <span className={`text-[10.5px] tabular-nums ${fg}`}>{needsCount}</span>
-              )}
-            </div>
-            <div className={`text-[11px] truncate ${muted}`}>
-              {totalBots} {totalBots === 1 ? 'bot' : 'bots'}
-            </div>
-          </div>
-        </button>
 
         {setupDraft?.active && (
           <button
@@ -193,7 +168,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
               }`}
             >
               <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
-                <BotAvatar icon={row.botIcon} seed={row.botId} size={22} status={row.status} />
+                <BotAvatar icon={row.botIcon} seed={row.botId} size={22} status={row.status} showStateBadge />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
@@ -202,8 +177,8 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                       row.status === 'running'
                         ? isLight
-                          ? 'bg-black animate-pulse'
-                          : 'bg-white animate-pulse'
+                          ? 'bg-black status-dot-working'
+                          : 'bg-white status-dot-working'
                         : row.status === 'needs_input'
                           ? isLight
                             ? 'bg-black/75'
@@ -219,7 +194,11 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                   />
                 </div>
                 <div className={`text-[11px] truncate ${muted}`}>
-                  {row.status === 'needs_input' ? `Waiting: ${row.needsYou}` : row.lastDid}
+                  {row.status === 'needs_input'
+                    ? `Waiting: ${row.needsYou}`
+                    : row.status === 'running' && (!row.lastDid || row.lastDid === 'running' || row.lastDid === 'queued' || row.lastDid === 'Up next')
+                      ? 'Working…'
+                      : row.lastDid}
                 </div>
               </div>
             </button>

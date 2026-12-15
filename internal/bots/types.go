@@ -66,10 +66,18 @@ func DefaultSchedulePolicy() SchedulePolicy {
 type RunMode string
 
 const (
-	ModeDirect      RunMode = "direct"
+	ModeDirect     RunMode = "direct"
 	ModeCoordinator RunMode = "coordinator"
-	ModeWorker      RunMode = "worker"
+	ModeWorker     RunMode = "worker"
+	ModeQuickReply RunMode = "quick_reply"
 )
+
+// BotFileRef attaches an image or file path to a bot or room message.
+type BotFileRef struct {
+	Path string `json:"path"`
+	Mime string `json:"mime,omitempty"`
+	Name string `json:"name,omitempty"`
+}
 
 type ApprovalRule struct {
 	BotID     string    `json:"botId"`
@@ -123,6 +131,9 @@ type Bot struct {
 	FallbackAccount      string         `json:"fallbackAccount"`
 	FallbackModel        string         `json:"fallbackModel"`
 	FallbackInstructions string         `json:"fallbackInstructions"`
+	SubagentDriver       string         `json:"subagentDriver,omitempty"`
+	SubagentModel        string         `json:"subagentModel,omitempty"`
+	SubagentAccounts     []string       `json:"subagentAccounts,omitempty"`
 	SessionID            string         `json:"sessionId"`
 	SessionDriver        string         `json:"sessionDriver"`
 	SessionTokens        int64          `json:"sessionTokens"`
@@ -179,11 +190,12 @@ type BotRun struct {
 	SessionDriver  string     `json:"sessionDriver,omitempty"`
 	SessionAccount string     `json:"sessionAccount,omitempty"`
 	ResumeAt       *time.Time `json:"resumeAt,omitempty"`
-	PromptSnapshot string     `json:"promptSnapshot"`
-	Summary        string     `json:"summary"`
-	NeedsInputMsg  string     `json:"needsInputMsg"`
-	Artifacts      []string   `json:"artifacts"`
-	TurnCount      int        `json:"turnCount"`
+	PromptSnapshot string       `json:"promptSnapshot"`
+	Summary        string       `json:"summary"`
+	NeedsInputMsg  string       `json:"needsInputMsg"`
+	Artifacts      []string     `json:"artifacts"`
+	Files          []BotFileRef `json:"files,omitempty"`
+	TurnCount      int          `json:"turnCount"`
 	TokensUsed     int64      `json:"tokensUsed"`
 	ErrorText      string     `json:"errorText"`
 	CreatedAt      time.Time  `json:"createdAt"`
@@ -240,14 +252,47 @@ type BotRoom struct {
 }
 
 type BotRoomMessage struct {
-	ID         string    `json:"id"`
-	RoomID     string    `json:"roomId"`
-	SenderKind string    `json:"senderKind"` // person, bot, system
-	SenderID   string    `json:"senderId"`
-	SenderName string    `json:"senderName"`
-	Text       string    `json:"text"`
-	RunID      string    `json:"runId,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID         string       `json:"id"`
+	RoomID     string       `json:"roomId"`
+	SenderKind string       `json:"senderKind"` // person, bot, system
+	SenderID   string       `json:"senderId"`
+	SenderName string       `json:"senderName"`
+	Text       string       `json:"text"`
+	Files      []BotFileRef `json:"files,omitempty"`
+	RunID      string       `json:"runId,omitempty"`
+	CreatedAt  time.Time    `json:"createdAt"`
+}
+
+type BotUsageEntry struct {
+	BotID       string     `json:"botId"`
+	BotName     string     `json:"botName"`
+	BotIcon     string     `json:"botIcon"`
+	RunsToday   int        `json:"runsToday"`
+	Runs7d      int        `json:"runs7d"`
+	RunsTotal   int        `json:"runsTotal"`
+	TokensToday int64      `json:"tokensToday"`
+	Tokens7d    int64      `json:"tokens7d"`
+	TokensTotal int64      `json:"tokensTotal"`
+	LastRunAt   *time.Time `json:"lastRunAt,omitempty"`
+}
+
+type AccountUsageEntry struct {
+	Driver      string `json:"driver"`
+	Account     string `json:"account"`
+	Runs7d      int    `json:"runs7d"`
+	Tokens7d    int64  `json:"tokens7d"`
+	TokensTotal int64  `json:"tokensTotal"`
+}
+
+type BotUsageSummary struct {
+	TotalTokensToday int64               `json:"totalTokensToday"`
+	TotalTokens7d    int64               `json:"totalTokens7d"`
+	TotalTokensAll   int64               `json:"totalTokensAll"`
+	TotalRunsToday   int                 `json:"totalRunsToday"`
+	TotalRuns7d      int                 `json:"totalRuns7d"`
+	TotalRunsAll     int                 `json:"totalRunsAll"`
+	Bots             []BotUsageEntry     `json:"bots"`
+	Accounts         []AccountUsageEntry `json:"accounts"`
 }
 
 type Overview struct {

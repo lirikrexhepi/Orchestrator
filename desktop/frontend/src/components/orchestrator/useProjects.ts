@@ -23,6 +23,7 @@ export interface ProjectsState {
   choose: () => Promise<boolean>;
   add: (path: string) => Promise<boolean>;
   select: (id: string) => Promise<boolean>;
+  clear: () => Promise<boolean>;
   relocate: (id: string) => Promise<boolean>;
   remove: (id: string) => Promise<void>;
   move: (id: string, toIndex: number) => Promise<void>;
@@ -116,6 +117,21 @@ export function useProjects(onSwitched?: () => void | Promise<void>): ProjectsSt
     [active?.id, apply],
   );
 
+  const clear = useCallback(async () => {
+    if (!active) return false;
+    try {
+      const previousId = active.id;
+      await SelectProject('');
+      setActive(null);
+      await refresh();
+      if (previousId) await onSwitched?.();
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
+    }
+  }, [active, onSwitched, refresh]);
+
   const remove = useCallback(
     async (id: string) => {
       try {
@@ -158,5 +174,5 @@ export function useProjects(onSwitched?: () => void | Promise<void>): ProjectsSt
     [refresh],
   );
 
-  return { projects: list, active, error, isChoosing, choose, add, select, relocate, remove, move, refresh };
+  return { projects: list, active, error, isChoosing, choose, add, select, clear, relocate, remove, move, refresh };
 }

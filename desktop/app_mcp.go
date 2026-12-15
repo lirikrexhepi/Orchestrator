@@ -278,14 +278,37 @@ func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateReques
 		return mcp.DelegateResult{}, err
 	}
 
-	account := b.resolveAccountForScope(req.CallerThreadID, req.Driver, cwd)
+	driver := req.Driver
 	model := req.Model
+	account := b.resolveAccountForScope(req.CallerThreadID, driver, cwd)
+
+	// If called by a bot with configured subagent routing (model / driver / ordered account priority),
+	// apply those preferences so orchestrating bots can route child work to specific models and drain
+	// secondary accounts before touching the primary account.
+	if b.app != nil && b.app.bots != nil && req.CallerThreadID != "" {
+		if bot, isBot := b.app.bots.BotForThread(req.CallerThreadID); isBot {
+			if subDrv := strings.TrimSpace(bot.SubagentDriver); subDrv != "" && (driver == "" || strings.EqualFold(string(driver), bot.Driver)) {
+				driver = domain.DriverKind(subDrv)
+			}
+			if subMdl := strings.TrimSpace(bot.SubagentModel); subMdl != "" && (model == "" || strings.EqualFold(string(driver), bot.Driver) || strings.EqualFold(string(driver), bot.SubagentDriver)) {
+				model = subMdl
+			}
+			if len(bot.SubagentAccounts) > 0 {
+				if chosenAcc, _ := b.app.bots.SelectOrderedAccountForDriver(string(driver), bot.SubagentAccounts); chosenAcc != "" {
+					account = chosenAcc
+				}
+			} else if account == domain.DefaultAccountID || account == "" {
+				account = b.resolveAccountForScope(req.CallerThreadID, driver, cwd)
+			}
+		}
+	}
+
 	if model == "" && b.app.registry != nil {
 		for _, s := range b.app.registry.Snapshots() {
-			if s.Driver == req.Driver && s.Availability == domain.AvailabilityReady {
+			if s.Driver == driver && s.Availability == domain.AvailabilityReady {
 				if def, ok := s.Settings.AccountDefaults[account]; ok && def.Model != "" {
 					model = def.Model
-				} else if s.Settings.Model != "" && (req.Driver != domain.DriverAntigravity || account == domain.DefaultAccountID) {
+				} else if s.Settings.Model != "" && (driver != domain.DriverAntigravity || account == domain.DefaultAccountID) {
 					model = s.Settings.Model
 				} else {
 					candidateModels := b.accountModelsForSnapshot(s, account)
@@ -320,7 +343,7 @@ func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateReques
 		ThreadID:       childThreadID,
 		Title:          req.Title,
 		Prompt:         req.Prompt,
-		Driver:         req.Driver,
+		Driver:         driver,
 		Account:        account,
 		Model:          model,
 		Cwd:            cwd,
@@ -333,7 +356,7 @@ func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateReques
 	}
 
 	opts := session.SpawnOptions{
-		Driver:         req.Driver,
+		Driver:         driver,
 		Account:        account,
 		Model:          model,
 		Cwd:            cwd,
@@ -957,6 +980,33 @@ func (b *appMCPBackend) GetBotConfig(ctx context.Context, scope mcp.CallerScope,
 	return res, nil
 }
 
+func (b *appMCPBackend) CreateBot(ctx context.Context, scope mcp.CallerScope, spec map[string]any) (any, error) {
+	if b.app == nil || b.app.bots == nil {
+		return nil, fmt.Errorf("bots engine unavailable")
+	}
+	if scope.IsBot && (!scope.HumanRooted || scope.BotMode == "worker") {
+		return nil, fmt.Errorf("bot_create is only permitted for interactive agents or human-rooted coordinator bots")
+	}
+	if scope.IsSubagent {
+		return nil, fmt.Errorf("subagents cannot create bots")
+	}
+	bot := bots.Bot{
+		Kind:                 bots.KindGeneral,
+		Driver:               "antigravity",
+		ApprovalMode:         bots.ApprovalReview,
+		ControlWithoutAsking: true,
+		Enabled:              true,
+		Schedule:             bots.DefaultSchedulePolicy(),
+	}
+	if b.app.projects != nil {
+		if active := b.app.projects.ActivePath(); active != "" {
+			bot.Cwd = active
+			bot.Kind = bots.KindRepo
+		}
+	}
+	return b.saveBotWithPatch(ctx, scope, bot, spec, true)
+}
+
 func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerScope, patch map[string]any) (any, error) {
 	if b.app == nil || b.app.bots == nil {
 		return nil, fmt.Errorf("bots engine unavailable")
@@ -969,6 +1019,10 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	if err != nil {
 		return nil, err
 	}
+	return b.saveBotWithPatch(ctx, scope, bot, patch, false)
+}
+
+func (b *appMCPBackend) saveBotWithPatch(ctx context.Context, scope mcp.CallerScope, bot bots.Bot, patch map[string]any, isCreate bool) (any, error) {
 	if !scope.IsBot {
 		if _, hasMem := patch["memoryFile"]; hasMem {
 			return nil, fmt.Errorf("memoryFile is only permitted for the bot itself")
@@ -1066,6 +1120,15 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	if v, ok := strVal("fallbackInstructions"); ok {
 		bot.FallbackInstructions = v
 	}
+	if v, ok := strVal("subagentDriver"); ok {
+		bot.SubagentDriver = v
+	}
+	if v, ok := strVal("subagentModel"); ok {
+		bot.SubagentModel = v
+	}
+	if v, ok := strSlice("subagentAccounts"); ok {
+		bot.SubagentAccounts = v
+	}
 	if v, ok := strSlice("accountIds"); ok {
 		bot.AccountIDs = v
 	}
@@ -1140,7 +1203,10 @@ func (b *appMCPBackend) UpdateBotConfig(ctx context.Context, scope mcp.CallerSco
 	}
 
 	// Optional trigger updates / creations / deletions scoped strictly to this bot.
-	existingTriggers, _ := b.app.bots.ListTriggers(ctx, bot.ID)
+	var existingTriggers []bots.BotTrigger
+	if !isCreate {
+		existingTriggers, _ = b.app.bots.ListTriggers(ctx, bot.ID)
+	}
 	byID := make(map[string]bots.BotTrigger, len(existingTriggers))
 	for _, t := range existingTriggers {
 		byID[t.ID] = t

@@ -30,7 +30,11 @@ func (a *App) CoordinatorSendFiles(
 	logger.Infof("App", "CoordinatorSendFiles: driver=%s model=%s files=%d prompt=%q", cfg.Driver, cfg.Model, len(files), preview)
 	var err error
 	if cfg.Cwd, err = a.requireCwd(cfg.Cwd); err != nil {
-		return "", err
+		if strings.TrimSpace(cfg.Cwd) == "" && (a.projects == nil || a.projects.ActivePath() == "") {
+			cfg.Cwd = a.generalChatDir()
+		} else {
+			return "", err
+		}
 	}
 	// Context rides along for the model only; the transcript records exactly
 	// what the user typed, which is what the UI's optimistic bubble shows.

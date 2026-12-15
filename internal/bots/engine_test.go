@@ -1712,3 +1712,144 @@ func TestEngine_MaxRunsPerDayAndHashPreserved(t *testing.T) {
 		t.Fatal("expected LastStateHash to be saved once TriggerRun succeeded")
 	}
 }
+
+func TestEngine_SendChatMessageQuickReplyAndFollowup(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db.Raw())
+	primaryStarted := make(chan struct{})
+	releasePrimary := make(chan struct{})
+	followupDone := make(chan RunRequest, 1)
+
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			switch req.Mode {
+			case "", ModeDirect:
+				if strings.Contains(req.Prompt, "primary task") {
+					close(primaryStarted)
+					<-releasePrimary
+					return RunResult{ThreadID: "t1", Summary: "primary done", TokensUsed: 150}
+				}
+				followupDone <- req
+				return RunResult{ThreadID: "t2", Summary: "followup done", TokensUsed: 30}
+			case ModeQuickReply:
+				return RunResult{
+					ThreadID: "tq",
+					Summary:  "Sure, I will handle that right after this task. [QUEUE_FOLLOWUP]",
+				}
+			default:
+				return RunResult{}
+			}
+		},
+	}
+
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	bot, err := eng.CreateOrUpdateBot(context.Background(), Bot{
+		Name:     "Quick Bot",
+		Kind:     KindGeneral,
+		Driver:   "claude",
+		Enabled:  true,
+		Schedule: DefaultSchedulePolicy(),
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateBot: %v", err)
+	}
+
+	if _, err := eng.TriggerRun(context.Background(), bot.ID, OriginPerson, "primary task"); err != nil {
+		t.Fatalf("TriggerRun: %v", err)
+	}
+	<-primaryStarted
+
+	// Overview should show live active status immediately without querying stale queued rows.
+	ov, err := eng.Overview(context.Background())
+	if err != nil {
+		t.Fatalf("Overview: %v", err)
+	}
+	if len(ov.Digest) != 1 || ov.Digest[0].Status != string(StatusRunning) {
+		t.Fatalf("expected Digest status running while active, got %+v", ov.Digest)
+	}
+
+	// Interactive message while primary is active runs concurrent ModeQuickReply and queues stripped follow-up.
+	qr, err := eng.SendChatMessage(context.Background(), bot.ID, "also check css", nil)
+	if err != nil {
+		t.Fatalf("SendChatMessage: %v", err)
+	}
+	if qr.Mode != ModeQuickReply {
+		t.Fatalf("expected ModeQuickReply, got %q", qr.Mode)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		got, ok, _ := store.GetRun(context.Background(), qr.ID)
+		if ok && got.Status == StatusCompleted {
+			if strings.Contains(got.Summary, "[QUEUE_FOLLOWUP]") {
+				t.Fatalf("expected [QUEUE_FOLLOWUP] marker stripped from summary, got %q", got.Summary)
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	close(releasePrimary)
+	select {
+	case fReq := <-followupDone:
+		if fReq.Prompt != "also check css" {
+			t.Fatalf("expected follow-up prompt 'also check css', got %q", fReq.Prompt)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for auto-queued follow-up run")
+	}
+
+	// Verify UsageStats aggregates runs and tokens across completed runs.
+	deadline = time.Now().Add(2 * time.Second)
+	for eng.HasActiveRuns() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stats, err := eng.UsageStats(context.Background())
+	if err != nil {
+		t.Fatalf("UsageStats: %v", err)
+	}
+	if stats.TotalTokensToday < 180 || len(stats.Bots) == 0 || stats.Bots[0].RunsToday < 2 {
+		t.Fatalf("expected UsageStats to aggregate today's runs & tokens, got %+v", stats)
+	}
+}
+
+func TestEngine_SelectOrderedAccountForDriver(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	exhaustWork := false
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Quota: func(driver, account string) QuotaSnapshot {
+			if exhaustWork && account == "work" {
+				return QuotaSnapshot{Known: true, RemainingPct: 0}
+			}
+			return QuotaSnapshot{Known: true, RemainingPct: 80}
+		},
+	})
+
+	primary, backups := eng.SelectOrderedAccountForDriver("antigravity", []string{"work", "personal"})
+	if primary != "work" || len(backups) != 1 || backups[0] != "personal" {
+		t.Fatalf("expected primary 'work' backups ['personal'], got %q %v", primary, backups)
+	}
+
+	// Drain/exhaust first account -> should fall through to 'personal' next.
+	exhaustWork = true
+	primary, backups = eng.SelectOrderedAccountForDriver("antigravity", []string{"work", "personal"})
+	if primary != "personal" || len(backups) != 0 {
+		t.Fatalf("expected fallback to 'personal' with no backups when 'work' exhausted, got %q %v", primary, backups)
+	}
+}

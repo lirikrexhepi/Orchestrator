@@ -629,3 +629,11 @@ func (a *App) requireCwd(requested string) (string, error) {
 	}
 	return cwd, nil
 }
+
+// generalChatDir returns an isolated scratch folder under configRoot for
+// general "No project" agent chats so they never run in Desktop or the app dir.
+func (a *App) generalChatDir() string {
+	dir := filepath.Join(configRoot(), "scratch")
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
+}

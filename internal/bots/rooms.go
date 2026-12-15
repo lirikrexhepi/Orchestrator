@@ -71,8 +71,13 @@ func (e *Engine) ListRoomRuns(ctx context.Context, roomID string, limit int) ([]
 // PostRoomMessage appends a user message to a Multi-Bot Room and asynchronously dispatches
 // targeted (@mentioned) or all enabled member bots, supporting chained @bot handoffs up to maxRoomHandoffDepth.
 func (e *Engine) PostRoomMessage(ctx context.Context, roomID, text string) (BotRoomMessage, error) {
+	return e.PostRoomMessageWithFiles(ctx, roomID, text, nil)
+}
+
+// PostRoomMessageWithFiles is PostRoomMessage with optional file/image attachments.
+func (e *Engine) PostRoomMessageWithFiles(ctx context.Context, roomID, text string, files []BotFileRef) (BotRoomMessage, error) {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" && len(files) == 0 {
 		return BotRoomMessage{}, fmt.Errorf("message text is required")
 	}
 	room, ok, err := e.store.GetRoom(ctx, roomID)
@@ -91,6 +96,7 @@ func (e *Engine) PostRoomMessage(ctx context.Context, roomID, text string) (BotR
 		SenderID:   "person",
 		SenderName: "You",
 		Text:       e.redactSecrets(text),
+		Files:      files,
 		CreatedAt:  now,
 	}
 	if err := e.store.AppendRoomMessage(ctx, userMsg); err != nil {
@@ -116,11 +122,11 @@ func (e *Engine) PostRoomMessage(ctx context.Context, roomID, text string) (BotR
 		targets = members
 	}
 
-	go e.runRoomDispatch(room, members, targets, 0)
+	go e.runRoomDispatch(room, members, targets, files, 0)
 	return userMsg, nil
 }
 
-func (e *Engine) runRoomDispatch(room BotRoom, members []Bot, targets []Bot, depth int) {
+func (e *Engine) runRoomDispatch(room BotRoom, members []Bot, targets []Bot, files []BotFileRef, depth int) {
 	if e == nil || e.runner == nil || depth > maxRoomHandoffDepth {
 		return
 	}
@@ -129,7 +135,7 @@ func (e *Engine) runRoomDispatch(room BotRoom, members []Bot, targets []Bot, dep
 		history, _ := e.store.ListRoomMessages(ctx, room.ID, 20)
 		prompt := buildRoomTurnPrompt(room, bot, members, history)
 
-		run, err := e.executeRoomBotTurn(ctx, room, bot, prompt)
+		run, err := e.executeRoomBotTurn(ctx, room, bot, prompt, files)
 		if err != nil {
 			_ = e.store.AppendRoomMessage(ctx, BotRoomMessage{
 				ID:         newID("rmsg"),
@@ -190,13 +196,13 @@ func (e *Engine) runRoomDispatch(room BotRoom, members []Bot, targets []Bot, dep
 				}
 			}
 			if len(nextTargets) > 0 {
-				e.runRoomDispatch(room, members, nextTargets, depth+1)
+				e.runRoomDispatch(room, members, nextTargets, nil, depth+1)
 			}
 		}
 	}
 }
 
-func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, prompt string) (BotRun, error) {
+func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, prompt string, files []BotFileRef) (BotRun, error) {
 	if fresh, ok, _ := e.GetBot(ctx, bot.ID); ok {
 		bot = fresh
 	}
@@ -307,6 +313,7 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 			MemoryPath:           memPath,
 			RuntimeNotice:        runtimeNotice,
 			Prompt:               prompt,
+			Files:                files,
 			Driver:               drv,
 			Account:              acc,
 			Model:                mdl,
@@ -353,6 +360,8 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 
 	finished := e.now()
 	run.UsedFallback = usedFallback
+	run.SessionDriver = usedDriver
+	run.SessionAccount = usedAccount
 	run.ThreadID = res.ThreadID
 	run.Summary = e.redactSecrets(strings.TrimSpace(res.Summary))
 	run.Artifacts = res.Artifacts

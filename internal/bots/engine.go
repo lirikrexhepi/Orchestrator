@@ -30,7 +30,8 @@ type RunRequest struct {
 	MemoryPath           string
 	RuntimeNotice        string
 	Prompt               string
-	ResumeThread    string
+	Files                []BotFileRef
+	ResumeThread         string
 	ResumeSessionID string
 	Driver               string // allows fallback provider override
 	Account              string // resolved single account for this run attempt
@@ -728,6 +729,13 @@ func (e *Engine) ListRuns(ctx context.Context, botID string, limit int) ([]BotRu
 	return e.store.ListRuns(ctx, botID, limit)
 }
 
+func (e *Engine) UsageStats(ctx context.Context) (BotUsageSummary, error) {
+	if e == nil || e.store == nil {
+		return BotUsageSummary{Bots: []BotUsageEntry{}, Accounts: []AccountUsageEntry{}}, nil
+	}
+	return e.store.ComputeUsageStats(ctx, e.now())
+}
+
 func (e *Engine) GetRun(ctx context.Context, runID string) (BotRun, bool, error) {
 	return e.store.GetRun(ctx, runID)
 }
@@ -1129,6 +1137,28 @@ func (e *Engine) accountNotHardExhausted(driver, account string) bool {
 	return snap.RemainingPct > 1
 }
 
+// SelectOrderedAccountForDriver picks the first non-exhausted account in priority order
+// (draining earlier accounts first before falling back to later ones).
+func (e *Engine) SelectOrderedAccountForDriver(driver string, orderedAccounts []string) (primary string, backups []string) {
+	clean := NormalizeBotAccounts("", orderedAccounts)
+	if len(clean) == 0 {
+		return "", nil
+	}
+	if len(clean) == 1 {
+		return clean[0], nil
+	}
+	for idx, acc := range clean {
+		if e.accountNotHardExhausted(driver, acc) {
+			var rest []string
+			for j := idx + 1; j < len(clean); j++ {
+				rest = append(rest, clean[j])
+			}
+			return acc, rest
+		}
+	}
+	return clean[0], clean[1:]
+}
+
 // selectAccountForDriver picks a non-exhausted account (rotating across bot.AccountIDs if multiple are selected)
 // and returns the remaining fallback accounts for mid-run failover.
 func (e *Engine) selectAccountForDriver(bot Bot, driver string, origin RunOrigin) (primary string, backups []string, quotaOK bool, resetsAt time.Time) {
@@ -1291,6 +1321,11 @@ func (e *Engine) selectDriverForStart(bot Bot, origin RunOrigin) (sel startSelec
 // TriggerRun enqueues and asynchronously executes a bot run while enforcing rate limits,
 // quota floors, fallback failover, and workspace/worktree isolation.
 func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin, promptOverride string) (BotRun, error) {
+	return e.TriggerRunWithFiles(ctx, botID, origin, promptOverride, nil)
+}
+
+// TriggerRunWithFiles is TriggerRun with optional attached file/image refs.
+func (e *Engine) TriggerRunWithFiles(ctx context.Context, botID string, origin RunOrigin, promptOverride string, files []BotFileRef) (BotRun, error) {
 	bot, ok, err := e.GetBot(ctx, botID)
 	if err != nil {
 		return BotRun{}, err
@@ -1328,6 +1363,7 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 		Origin:         origin,
 		Status:         StatusQueued,
 		PromptSnapshot: prompt,
+		Files:          files,
 		CreatedAt:      now,
 	}
 
@@ -1336,9 +1372,9 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 	e.mu.Lock()
 	if existingRunID, busy := e.botActive[bot.ID]; busy {
 		e.mu.Unlock()
-		if origin == OriginPerson && strings.TrimSpace(promptOverride) != "" {
+		if origin == OriginPerson && (strings.TrimSpace(promptOverride) != "" || len(files) > 0) {
 			run.Status = StatusQueued
-			run.Summary = "Queued behind active run"
+			run.Summary = "Up next"
 			if err := e.store.SaveRun(ctx, run); err != nil {
 				return BotRun{}, err
 			}
@@ -1393,6 +1429,88 @@ func (e *Engine) TriggerRun(ctx context.Context, botID string, origin RunOrigin,
 		return BotRun{}, err
 	}
 
+	e.launchRun(bot, run, sel.driver, sel.account, sel.backups, sel.model)
+	return run, nil
+}
+
+// SendChatMessage handles interactive 1-on-1 user messages to a bot. When the bot is idle it
+// starts a normal run; when the bot already has an active background run, it spawns a concurrent
+// quick-reply turn so the user gets an immediate human-like response instead of waiting behind
+// a long task (and automatically queues a follow-up run if code/workspace edits are needed).
+func (e *Engine) SendChatMessage(ctx context.Context, botID, prompt string, files []BotFileRef) (BotRun, error) {
+	trimmed := strings.TrimSpace(prompt)
+	if trimmed == "" && len(files) == 0 {
+		return BotRun{}, fmt.Errorf("message is required")
+	}
+	bot, ok, err := e.GetBot(ctx, botID)
+	if err != nil {
+		return BotRun{}, err
+	}
+	if !ok {
+		return BotRun{}, fmt.Errorf("bot not found: %s", botID)
+	}
+
+	e.mu.Lock()
+	existingRunID, busy := e.botActive[bot.ID]
+	e.mu.Unlock()
+	if !busy {
+		return e.TriggerRunWithFiles(ctx, botID, OriginPerson, trimmed, files)
+	}
+
+	// Bot is actively running another task — respond immediately with a concurrent quick-reply turn.
+	sel, _, _ := e.selectDriverForStart(bot, OriginPerson)
+	if sel.driver == "" {
+		return BotRun{}, fmt.Errorf("provider %q is disabled in Allowed Bot CLIs", bot.Driver)
+	}
+
+	activeSummary := existingRunID
+	if activeRun, found, _ := e.store.GetRun(ctx, existingRunID); found {
+		taskPreview := strings.TrimSpace(activeRun.TaskTitle)
+		if taskPreview == "" {
+			taskPreview = strings.TrimSpace(activeRun.PromptSnapshot)
+		}
+		if len(taskPreview) > 140 {
+			taskPreview = taskPreview[:137] + "..."
+		}
+		evs := e.GetRunTranscript(ctx, existingRunID)
+		var lastStep string
+		for i := len(evs) - 1; i >= 0; i-- {
+			if evs[i].Kind == "tool_call" && evs[i].ToolName != "" {
+				lastStep = evs[i].ToolName
+				if evs[i].ToolTarget != "" {
+					lastStep += " " + evs[i].ToolTarget
+				}
+				break
+			}
+			if evs[i].Kind == "status" && evs[i].Text != "" {
+				lastStep = evs[i].Text
+				break
+			}
+		}
+		if taskPreview != "" && lastStep != "" {
+			activeSummary = fmt.Sprintf("%s (task: %q; latest step: %s)", existingRunID, taskPreview, lastStep)
+		} else if taskPreview != "" {
+			activeSummary = fmt.Sprintf("%s (task: %q)", existingRunID, taskPreview)
+		}
+	}
+
+	run := BotRun{
+		ID:             newID("run"),
+		BotID:          bot.ID,
+		ParentRunID:    existingRunID,
+		Mode:           ModeQuickReply,
+		HumanRooted:    true,
+		UsedFallback:   sel.isFallback,
+		Origin:         OriginPerson,
+		Status:         StatusQueued,
+		PromptSnapshot: trimmed,
+		Files:          files,
+		TaskTitle:      activeSummary,
+		CreatedAt:      e.now(),
+	}
+	if err := e.store.SaveRun(ctx, run); err != nil {
+		return BotRun{}, err
+	}
 	e.launchRun(bot, run, sel.driver, sel.account, sel.backups, sel.model)
 	return run, nil
 }
@@ -1538,11 +1656,12 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		run.Mode = ModeDirect
 	}
 	isWorker := run.Mode == ModeWorker
+	isQuickReply := run.Mode == ModeQuickReply
 
 	e.mu.Lock()
 	e.activeRuns[run.ID] = cancel
 	e.runBot[run.ID] = bot.ID
-	if isWorker {
+	if isWorker || isQuickReply {
 		e.activeWorkers[bot.ID]++
 	} else {
 		e.botActive[bot.ID] = run.ID
@@ -1562,7 +1681,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			delete(e.activeRuns, run.ID)
 			delete(e.runBot, run.ID)
 			delete(e.parked, run.ID)
-			if isWorker {
+			if isWorker || isQuickReply {
 				if e.activeWorkers[bot.ID] > 1 {
 					e.activeWorkers[bot.ID]--
 				} else {
@@ -1574,7 +1693,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			e.mu.Unlock()
 			e.settleRunRelations(context.Background(), run.ID)
 			e.notify()
-			if !isWorker && !e.stopping.Load() {
+			if !isWorker && !isQuickReply && !e.stopping.Load() {
 				e.drainQueuedRun(bot.ID)
 			}
 		}()
@@ -1616,7 +1735,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				run.WorktreePath = ""
 			}
 		}
-		wantWorktree := (bot.Kind == KindRepo || isWorker) && e.botsRoot != "" && run.WorktreePath == ""
+		wantWorktree := (bot.Kind == KindRepo || isWorker) && !isQuickReply && e.botsRoot != "" && run.WorktreePath == ""
 		if wantWorktree {
 			if strings.TrimSpace(bot.Cwd) == "" {
 				if bot.Kind == KindRepo {
@@ -1664,6 +1783,19 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			}
 		}
 
+		if isQuickReply {
+			quickNotice := fmt.Sprintf(
+				"You are currently busy running an active background task: %s.\n"+
+					"The user just messaged you in chat. Respond immediately and naturally like a human teammate (1-3 concise sentences): answer their question directly using your memory, context, and active task status, or confirm you got their update.\n"+
+					"Do NOT make code edits in this quick reply. If the user's message asks for code/workspace changes or follow-up work that should run once your active task finishes, append [QUEUE_FOLLOWUP] on a new line at the very end of your reply.",
+				run.TaskTitle,
+			)
+			if runtimeNotice != "" {
+				runtimeNotice += "\n\n" + quickNotice
+			} else {
+				runtimeNotice = quickNotice
+			}
+		}
 		if wasInterrupted {
 			restartNotice := "Previous attempt of this run was interrupted by an app restart and is now rerunning automatically. Check the workspace/worktree for any partial changes before continuing."
 			if runtimeNotice != "" {
@@ -1677,6 +1809,19 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		_ = e.store.SaveRun(context.Background(), run)
 		runMu.Unlock()
 		startText := "Started on " + driver
+		if isQuickReply {
+			quickNotice := fmt.Sprintf(
+				"You are currently busy running an active background task: %s.\n"+
+					"The user just messaged you in chat. Respond immediately and naturally like a human teammate (1-3 concise sentences): answer their question directly using your memory, context, and active task status, or confirm you got their update.\n"+
+					"Do NOT make code edits in this quick reply. If the user's message asks for code/workspace changes or follow-up work that should run once your active task finishes, append [QUEUE_FOLLOWUP] on a new line at the very end of your reply.",
+				run.TaskTitle,
+			)
+			if runtimeNotice != "" {
+				runtimeNotice += "\n\n" + quickNotice
+			} else {
+				runtimeNotice = quickNotice
+			}
+		}
 		if wasInterrupted {
 			startText = "Resuming interrupted run after restart on " + driver
 		}
@@ -1717,11 +1862,15 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				strings.EqualFold(strings.TrimSpace(run.SessionDriver), strings.TrimSpace(drv)) &&
 				strings.EqualFold(strings.TrimSpace(run.SessionAccount), strings.TrimSpace(acc)) {
 				resumeSessID = strings.TrimSpace(run.SessionID)
-			} else if !isFallback && !isWorker && bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
+			} else if !isFallback && !isWorker && !isQuickReply && bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
 				resumeSessID = bot.SessionID
 			}
 			reqBot := bot
 			reqBot.Account = acc
+			maxTurns := bot.MaxTurnsPerRun
+			if isQuickReply && (maxTurns == 0 || maxTurns > 8) {
+				maxTurns = 8
+			}
 			return e.runner.ExecuteBotRun(runCtx, RunRequest{
 				Bot:                  reqBot,
 				RunID:                run.ID,
@@ -1734,13 +1883,14 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				MemoryPath:           memPath,
 				RuntimeNotice:        runtimeNotice,
 				Prompt:               run.PromptSnapshot,
+				Files:                run.Files,
 				ResumeSessionID:      resumeSessID,
 				Driver:               drv,
 				Account:              acc,
 				Model:                mdl,
 				IsFallback:           isFallback,
 				FallbackInstructions: bot.FallbackInstructions,
-				MaxTurns:             bot.MaxTurnsPerRun,
+				MaxTurns:             maxTurns,
 				OnEvent: func(ev RunEvent) {
 					ev.RunID = run.ID
 					ev.BotID = bot.ID
@@ -1845,15 +1995,23 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		}
 
 		// Persist native provider session ID & trigger auto-compaction if token threshold exceeded.
-		if bot.Kind != KindRepo && res.Err == nil && !res.QuotaHit && !usedFallback {
+		if bot.Kind != KindRepo && !isQuickReply && res.Err == nil && !res.QuotaHit && !usedFallback {
 			e.recordBotSessionUsage(context.Background(), bot, res.SessionID, usedDriver, res.TokensUsed)
 		}
 
 		finished := e.now()
 		runMu.Lock()
 		run.UsedFallback = usedFallback
+		run.SessionDriver = usedDriver
+		run.SessionAccount = usedAccount
 		run.ThreadID = res.ThreadID
-		run.Summary = e.redactSecrets(strings.TrimSpace(res.Summary))
+		summaryText := e.redactSecrets(strings.TrimSpace(res.Summary))
+		queueFollowup := false
+		if isQuickReply && strings.Contains(summaryText, "[QUEUE_FOLLOWUP]") {
+			queueFollowup = true
+			summaryText = strings.TrimSpace(strings.ReplaceAll(summaryText, "[QUEUE_FOLLOWUP]", ""))
+		}
+		run.Summary = summaryText
 		run.Artifacts = res.Artifacts
 		if run.Artifacts == nil {
 			run.Artifacts = []string{}
@@ -1965,6 +2123,12 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		run = settledRun
 		_ = e.store.SaveRun(context.Background(), run)
 		runMu.Unlock()
+
+		if isQuickReply && queueFollowup && run.Status == StatusCompleted && !e.stopping.Load() {
+			if _, qErr := e.TriggerRunWithFiles(context.Background(), bot.ID, OriginPerson, run.PromptSnapshot, run.Files); qErr != nil {
+				// Ignore errors if hourly limit hit; quick reply already informed the user.
+			}
+		}
 	}()
 }
 
@@ -2347,10 +2511,28 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 		return Overview{}, err
 	}
 	queue, _ := e.store.ListWaitingQuotaResumes(ctx)
+
+	e.mu.Lock()
+	activeByBot := make(map[string]string, len(e.botActive))
+	for bID, rID := range e.botActive {
+		activeByBot[bID] = rID
+	}
+	anyRunByBot := make(map[string]string, len(e.runBot))
+	for rID, bID := range e.runBot {
+		if _, exists := anyRunByBot[bID]; !exists {
+			anyRunByBot[bID] = rID
+		}
+	}
+	parkedByBot := make(map[string]ParkedInput, len(e.parked))
+	for _, p := range e.parked {
+		parkedByBot[p.BotID] = p
+	}
+	e.mu.Unlock()
+
 	digest := make([]DigestRow, 0, len(botsList))
 
 	for _, bot := range botsList {
-		runs, _ := e.store.ListRuns(ctx, bot.ID, 1)
+		runs, _ := e.store.ListRuns(ctx, bot.ID, 5)
 		row := DigestRow{
 			BotID:    bot.ID,
 			BotName:  bot.Name,
@@ -2392,6 +2574,22 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 					row.NeedsYou = "Needs approval"
 				}
 			}
+		}
+		// Live in-memory active state overrides stale/queued SQLite ordering (covers room turns, workers, and follow-ups).
+		if p, parked := parkedByBot[bot.ID]; parked {
+			row.Status = "needs_input"
+			row.ActiveRunID = p.RunID
+			if p.Title != "" {
+				row.NeedsYou = p.Title
+			} else {
+				row.NeedsYou = "Needs approval"
+			}
+		} else if liveRunID := activeByBot[bot.ID]; liveRunID != "" {
+			row.Status = "running"
+			row.ActiveRunID = liveRunID
+		} else if liveRunID := anyRunByBot[bot.ID]; liveRunID != "" {
+			row.Status = "running"
+			row.ActiveRunID = liveRunID
 		}
 		digest = append(digest, row)
 	}

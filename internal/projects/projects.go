@@ -327,6 +327,19 @@ func (s *Store) Activate(id string) (Project, error) {
 	return selected, nil
 }
 
+// ClearActive deselects any active project so general non-project chats can run
+// without forcing the user to pick an unrelated folder.
+func (s *Store) ClearActive() error {
+	s.mu.Lock()
+	if s.saved.ActiveID == "" {
+		s.mu.Unlock()
+		return nil
+	}
+	s.saved.ActiveID = ""
+	s.mu.Unlock()
+	return s.persist()
+}
+
 // Move places a project at an explicit position, which List then keeps.
 // Out-of-range indexes clamp to the ends; the active selection is untouched,
 // so rearranging never switches the project agents start in.

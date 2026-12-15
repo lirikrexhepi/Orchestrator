@@ -146,7 +146,12 @@ func (a *App) SpawnTasks(requests []session.SpawnRequest, opts session.SpawnOpti
 			}
 		}
 		if err != nil {
-			return session.SpawnResult{}, err
+			if strings.TrimSpace(opts.Cwd) == "" && (a.projects == nil || a.projects.ActivePath() == "") {
+				opts.Cwd = a.generalChatDir()
+				err = nil
+			} else {
+				return session.SpawnResult{}, err
+			}
 		}
 	}
 	// A per-task directory still wins, so a plan that names another project

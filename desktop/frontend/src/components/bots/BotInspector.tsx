@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Folder, Hash, KeyRound, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Folder, Hash, KeyRound, Plus, Trash2, X } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
 import { CleanDropdown } from '../common/CleanDropdown';
 import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
@@ -8,12 +8,20 @@ import {
   BotModel,
   BotRoomModel,
   BotTriggerModel,
+  BotUsageSummary,
   PresenceSlotModel,
   PresenceStatusModel,
   ProviderOption,
   UsageDriverSnapshot,
   botsApi,
 } from './types';
+
+function formatTokens(n: number): string {
+  if (!n) return '0';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
 
 const ToggleSwitch: React.FC<{ checked: boolean; onChange: (v: boolean) => void; isLight: boolean }> = ({
   checked,
@@ -62,6 +70,7 @@ interface BotInspectorProps {
   globalPaused: boolean;
   onToggleGlobalPause: () => void;
   usageDrivers: UsageDriverSnapshot[];
+  botUsageStats?: BotUsageSummary | null;
   triggers: BotTriggerModel[];
   memoryFile: string;
   memoryEntries: BotMemoryEntryModel[];
@@ -94,6 +103,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   globalPaused,
   onToggleGlobalPause,
   usageDrivers,
+  botUsageStats = null,
   triggers,
   memoryFile,
   memoryEntries,
@@ -148,6 +158,11 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   const fallbackProvider = useMemo(
     () => providers.find((p) => p.driver === effectiveFallbackDriver),
     [providers, effectiveFallbackDriver],
+  );
+  const effectiveSubagentDriver = draft.subagentDriver || draft.driver;
+  const subagentProvider = useMemo(
+    () => providers.find((p) => p.driver === effectiveSubagentDriver) ?? activeProvider,
+    [providers, effectiveSubagentDriver, activeProvider],
   );
 
   const providerOptions = useMemo(() => {
@@ -233,6 +248,58 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     for (const m of fallbackProvider?.models || []) addModel(m);
     return list;
   }, [fallbackProvider, draft.fallbackAccount]);
+
+  const subagentDriverOptions = useMemo(
+    () => [
+      { value: '', label: 'Same as bot' },
+      ...providerOptions,
+    ],
+    [providerOptions],
+  );
+
+  const subagentAccounts = subagentProvider?.accounts || [];
+  const selectedSubagentAccounts = useMemo(
+    () => (Array.isArray(draft.subagentAccounts) ? draft.subagentAccounts : []),
+    [draft.subagentAccounts],
+  );
+
+  const subagentModelOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ value: string; label: string }> = [{ value: '', label: 'Same as bot' }];
+    const addModel = (m: { id: string; label?: string }) => {
+      if (!m.id || seen.has(m.id)) return;
+      seen.add(m.id);
+      list.push({ value: m.id, label: m.label || m.id });
+    };
+    const accScope =
+      selectedSubagentAccounts.length > 0 ? selectedSubagentAccounts : subagentAccounts.map((a) => a.id);
+    for (const accId of accScope) {
+      const acc = subagentAccounts.find((a) => a.id === accId);
+      for (const m of acc?.models || []) addModel(m);
+    }
+    for (const m of subagentProvider?.models || []) addModel(m);
+    return list;
+  }, [subagentProvider, subagentAccounts, selectedSubagentAccounts]);
+
+  const toggleSubagentAccount = (accId: string) => {
+    onDraftChange((d) => {
+      const current = Array.isArray(d.subagentAccounts) ? d.subagentAccounts : [];
+      const next = current.includes(accId) ? current.filter((id) => id !== accId) : [...current, accId];
+      return { ...d, subagentAccounts: next };
+    });
+  };
+
+  const moveSubagentAccount = (idx: number, dir: -1 | 1) => {
+    onDraftChange((d) => {
+      const list = [...(Array.isArray(d.subagentAccounts) ? d.subagentAccounts : [])];
+      const nextIdx = idx + dir;
+      if (nextIdx < 0 || nextIdx >= list.length) return d;
+      const tmp = list[idx];
+      list[idx] = list[nextIdx];
+      list[nextIdx] = tmp;
+      return { ...d, subagentAccounts: list };
+    });
+  };
 
   const toggleAccountId = (accId: string) => {
     onDraftChange((d) => {
@@ -549,6 +616,49 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
         </div>
 
         <div className={`pt-4 border-t ${hairline}`}>{presenceSection}</div>
+
+        {botUsageStats && (
+          <div className={`pt-4 border-t ${hairline} space-y-2.5 text-[12px]`}>
+            <div className="flex items-center justify-between">
+              <span className={fg}>Bot usage</span>
+              <span className={`text-[11px] tabular-nums ${muted}`}>
+                {formatTokens(botUsageStats.totalTokensToday)} today · {formatTokens(botUsageStats.totalTokens7d)} 7d
+              </span>
+            </div>
+            {botUsageStats.bots.length === 0 ? (
+              <div className={`text-[11px] ${muted}`}>No runs recorded yet.</div>
+            ) : (
+              <div className="space-y-1.5">
+                {botUsageStats.bots.slice(0, 6).map((b) => (
+                  <div key={b.botId} className="flex items-center justify-between text-[11px] gap-2">
+                    <span className={`truncate ${subtle}`}>{b.botName}</span>
+                    <span className={`tabular-nums shrink-0 ${muted}`}>
+                      {b.runsToday} today · {formatTokens(b.tokens7d)} 7d
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {botUsageStats.accounts.length > 0 && (
+              <div className="pt-1 space-y-1">
+                <div className={`text-[10.5px] ${muted}`}>By account (7d)</div>
+                {botUsageStats.accounts.slice(0, 5).map((a) => (
+                  <div
+                    key={`${a.driver}:${a.account}`}
+                    className="flex items-center justify-between text-[11px] gap-2"
+                  >
+                    <span className={`truncate ${subtle}`}>
+                      {a.driver} · {a.account}
+                    </span>
+                    <span className={`tabular-nums shrink-0 ${muted}`}>
+                      {formatTokens(a.tokens7d)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className={`pt-4 border-t ${hairline} space-y-2.5 text-[12px]`}>
           <div className={fg}>Allowed CLIs</div>
@@ -929,6 +1039,93 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
             )}
 
+            {/* Subagent Routing & Ordered Drain-First Account Priority */}
+            <div className="space-y-2.5 pt-1">
+              <div className={`text-[11px] ${muted}`}>Subagent routing</div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block mb-1 text-[11px] ${muted}`}>Subagent provider</label>
+                  <CleanDropdown
+                    value={draft.subagentDriver || ''}
+                    options={subagentDriverOptions}
+                    onChange={(v) =>
+                      onDraftChange((d) => ({
+                        ...d,
+                        subagentDriver: v,
+                        subagentModel: '',
+                        subagentAccounts: [],
+                      }))
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <label className={`block mb-1 text-[11px] ${muted}`}>Subagent model</label>
+                  <CleanDropdown
+                    value={draft.subagentModel || ''}
+                    options={subagentModelOptions}
+                    onChange={(v) => onDraftChange((d) => ({ ...d, subagentModel: v }))}
+                    className="w-full"
+                  />
+                </div>
+              </div>
+              {subagentAccounts.length > 0 && (
+                <div className="space-y-1">
+                  <div className={`text-[10.5px] ${muted}`}>
+                    Subagent accounts (drain #1 first)
+                  </div>
+                  <div className="space-y-1">
+                    {[
+                      ...selectedSubagentAccounts
+                        .map((id) => subagentAccounts.find((a) => a.id === id))
+                        .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+                      ...subagentAccounts.filter((a) => !selectedSubagentAccounts.includes(a.id)),
+                    ].map((acc) => {
+                      const selIdx = selectedSubagentAccounts.indexOf(acc.id);
+                      const checked = selIdx >= 0;
+                      return (
+                        <div key={acc.id} className="flex items-center justify-between gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => toggleSubagentAccount(acc.id)}
+                            className={`flex items-center gap-1.5 min-w-0 cursor-pointer ${
+                              checked ? fg : muted
+                            }`}
+                          >
+                            <Check size={11} className={checked ? 'opacity-90' : 'opacity-0'} />
+                            {checked && <span className={`tabular-nums ${muted}`}>{selIdx + 1}.</span>}
+                            <span className="truncate">{acc.name || acc.id}</span>
+                          </button>
+                          {checked && selectedSubagentAccounts.length > 1 && (
+                            <span className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={selIdx === 0}
+                                onClick={() => moveSubagentAccount(selIdx, -1)}
+                                className={`cursor-pointer disabled:opacity-20 ${muted} hover:text-white`}
+                                title="Prioritize earlier"
+                              >
+                                <ArrowUp size={11} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={selIdx === selectedSubagentAccounts.length - 1}
+                                onClick={() => moveSubagentAccount(selIdx, 1)}
+                                className={`cursor-pointer disabled:opacity-20 ${muted} hover:text-white`}
+                                title="Demote later"
+                              >
+                                <ArrowDown size={11} />
+                              </button>
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Minimal Live Quota Bar */}
             {liveQuota && (
               <div className="pt-1 space-y-1.5">
@@ -946,6 +1143,20 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 </div>
               </div>
             )}
+            {selectedBot &&
+              botUsageStats &&
+              (() => {
+                const entry = botUsageStats.bots.find((b) => b.botId === selectedBot.id);
+                if (!entry) return null;
+                return (
+                  <div className={`flex items-center justify-between text-[11px] pt-1 ${muted}`}>
+                    <span>Bot tokens</span>
+                    <span className={`tabular-nums ${subtle}`}>
+                      {entry.runsToday} today ({formatTokens(entry.tokensToday)}) · {formatTokens(entry.tokens7d)} 7d
+                    </span>
+                  </div>
+                );
+              })()}
 
             {/* Sentinel & Parallel Limits */}
             <div className="grid grid-cols-2 gap-2 pt-1">

@@ -1015,10 +1015,6 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
       try {
         const currentProj = project || (await ActiveProject().catch(() => null));
         const projCwd = currentProj?.path || '';
-        if (!projCwd) {
-          setError('Choose a project folder before starting an agent');
-          return;
-        }
 
         const resolvedAccount =
           accountId || store.accountFor(chosen.providerId, projCwd) || store.shownAccount(chosen.providerId);
@@ -1038,8 +1034,8 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
           blocks: [userBlock(trimmed, `orch-prompt-${pendingId}`, files, pendingStamp)],
           isBusy: true,
           isLive: true,
-          projectName: currentProj?.name,
-          projectPath: currentProj?.path,
+          projectName: currentProj?.name || 'No Project',
+          projectPath: currentProj?.path || '',
         };
         setTasks((previous) => {
           if (replaceDraftId) {
@@ -1098,8 +1094,8 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
             account: task.account,
             blocks: [userBlock(trimmed, `orch-prompt-${task.threadId}`, files, task.createdAt || pendingStamp)],
             isBusy: true,
-            projectName: currentProj?.name,
-            projectPath: currentProj?.path,
+            projectName: currentProj?.name || 'No Project',
+            projectPath: currentProj?.path || '',
           }),
         );
         setTasks((previous) => {

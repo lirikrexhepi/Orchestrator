@@ -39,12 +39,16 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	if bot.ScopePaths == nil {
 		bot.ScopePaths = []string{}
 	}
+	if bot.SubagentAccounts == nil {
+		bot.SubagentAccounts = []string{}
+	}
 	if bot.MaxParallelTasks <= 0 {
 		bot.MaxParallelTasks = DefaultMaxParallelTasks
 	}
 	mcpJSON, _ := json.Marshal(bot.MCPServers)
 	secretsJSON, _ := json.Marshal(bot.AllowedSecrets)
 	scopePathsJSON, _ := json.Marshal(bot.ScopePaths)
+	subagentAccountsJSON, _ := json.Marshal(bot.SubagentAccounts)
 	schedJSON, _ := json.Marshal(bot.Schedule)
 	enabledInt := 0
 	if bot.Enabled {
@@ -62,13 +66,14 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 		INSERT INTO bots (
 			id, name, description, icon, system_prompt, kind, cwd,
 			driver, account, model, fallback_driver, fallback_account, fallback_model, fallback_instructions,
+			subagent_driver, subagent_model, subagent_accounts_json,
 			session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
 			allow_browser, allowed_secrets_json,
 			mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
 			schedule_policy_json,
 			max_turns_per_run, max_runs_per_hour, max_runs_per_day, max_consecutive_fails,
 			consecutive_fails, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -83,6 +88,9 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 			fallback_account = excluded.fallback_account,
 			fallback_model = excluded.fallback_model,
 			fallback_instructions = excluded.fallback_instructions,
+			subagent_driver = excluded.subagent_driver,
+			subagent_model = excluded.subagent_model,
+			subagent_accounts_json = excluded.subagent_accounts_json,
 			session_id = excluded.session_id,
 			session_driver = excluded.session_driver,
 			session_tokens = excluded.session_tokens,
@@ -106,6 +114,7 @@ func (s *Store) SaveBot(ctx context.Context, bot Bot) error {
 	`,
 		bot.ID, bot.Name, bot.Description, bot.Icon, bot.SystemPrompt, string(bot.Kind), bot.Cwd,
 		bot.Driver, bot.Account, bot.Model, bot.FallbackDriver, bot.FallbackAccount, bot.FallbackModel, bot.FallbackInstructions,
+		bot.SubagentDriver, bot.SubagentModel, string(subagentAccountsJSON),
 		bot.SessionID, bot.SessionDriver, bot.SessionTokens, bot.CompactionThreshold, bot.CompactionSummary,
 		allowBrowserInt, string(secretsJSON),
 		string(mcpJSON), string(bot.ApprovalMode), controlNoAskInt, ClampMaxParallelTasks(bot.MaxParallelTasks), string(scopePathsJSON),
@@ -123,6 +132,7 @@ func (s *Store) GetBot(ctx context.Context, id string) (Bot, bool, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, name, description, icon, system_prompt, kind, cwd,
 		       driver, account, model, fallback_driver, fallback_account, fallback_model, fallback_instructions,
+		       subagent_driver, subagent_model, subagent_accounts_json,
 		       session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
 		       allow_browser, allowed_secrets_json,
 		       mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
@@ -150,6 +160,7 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, description, icon, system_prompt, kind, cwd,
 		       driver, account, model, fallback_driver, fallback_account, fallback_model, fallback_instructions,
+		       subagent_driver, subagent_model, subagent_accounts_json,
 		       session_id, session_driver, session_tokens, compaction_threshold, compaction_summary,
 		       allow_browser, allowed_secrets_json,
 		       mcp_servers_json, approval_mode, control_without_asking, max_parallel_tasks, scope_paths_json,
@@ -287,10 +298,14 @@ func (s *Store) AppendRoomMessage(ctx context.Context, msg BotRoomMessage) error
 	if s == nil || s.db == nil {
 		return fmt.Errorf("bot store unavailable")
 	}
+	if msg.Files == nil {
+		msg.Files = []BotFileRef{}
+	}
+	filesJSON, _ := json.Marshal(msg.Files)
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO bot_room_messages (id, room_id, sender_kind, sender_id, sender_name, text, run_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		msg.ID, msg.RoomID, msg.SenderKind, msg.SenderID, msg.SenderName, msg.Text, msg.RunID, msg.CreatedAt.UTC(),
+		INSERT INTO bot_room_messages (id, room_id, sender_kind, sender_id, sender_name, text, files_json, run_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		msg.ID, msg.RoomID, msg.SenderKind, msg.SenderID, msg.SenderName, msg.Text, string(filesJSON), msg.RunID, msg.CreatedAt.UTC(),
 	)
 	return err
 }
@@ -303,9 +318,9 @@ func (s *Store) ListRoomMessages(ctx context.Context, roomID string, limit int) 
 		limit = 100
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, room_id, sender_kind, sender_id, sender_name, text, run_id, created_at
+		SELECT id, room_id, sender_kind, sender_id, sender_name, text, files_json, run_id, created_at
 		FROM (
-			SELECT rowid AS _rid, id, room_id, sender_kind, sender_id, sender_name, text, run_id, created_at
+			SELECT rowid AS _rid, id, room_id, sender_kind, sender_id, sender_name, text, files_json, run_id, created_at
 			FROM bot_room_messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?
 		) ORDER BY created_at ASC, _rid ASC`, roomID, limit)
 	if err != nil {
@@ -315,8 +330,12 @@ func (s *Store) ListRoomMessages(ctx context.Context, roomID string, limit int) 
 	out := make([]BotRoomMessage, 0)
 	for rows.Next() {
 		var m BotRoomMessage
-		if err := rows.Scan(&m.ID, &m.RoomID, &m.SenderKind, &m.SenderID, &m.SenderName, &m.Text, &m.RunID, &m.CreatedAt); err != nil {
+		var filesJSON string
+		if err := rows.Scan(&m.ID, &m.RoomID, &m.SenderKind, &m.SenderID, &m.SenderName, &m.Text, &filesJSON, &m.RunID, &m.CreatedAt); err != nil {
 			return []BotRoomMessage{}, err
+		}
+		if filesJSON != "" && filesJSON != "[]" {
+			_ = json.Unmarshal([]byte(filesJSON), &m.Files)
 		}
 		out = append(out, m)
 	}
@@ -338,6 +357,9 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 	if run.Artifacts == nil {
 		run.Artifacts = []string{}
 	}
+	if run.Files == nil {
+		run.Files = []BotFileRef{}
+	}
 	if run.Mode == "" {
 		run.Mode = ModeDirect
 	}
@@ -350,14 +372,15 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 		usedFallbackInt = 1
 	}
 	artJSON, _ := json.Marshal(run.Artifacts)
+	filesJSON, _ := json.Marshal(run.Files)
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO bot_runs (
 			id, bot_id, room_id, parent_run_id, mode, task_title, human_rooted, used_fallback,
 			origin, status, outcome, thread_id, worktree_path, branch_name,
 			session_id, session_driver, session_account,
-			resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
+			resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json, files_json,
 			turn_count, tokens_used, error_text, created_at, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			status = excluded.status,
 			outcome = excluded.outcome,
@@ -373,6 +396,7 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 			summary = excluded.summary,
 			needs_input_msg = excluded.needs_input_msg,
 			artifacts_json = excluded.artifacts_json,
+			files_json = excluded.files_json,
 			turn_count = excluded.turn_count,
 			tokens_used = excluded.tokens_used,
 			error_text = excluded.error_text,
@@ -383,7 +407,7 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 		string(run.Origin), string(run.Status), run.Outcome,
 		run.ThreadID, run.WorktreePath, run.BranchName,
 		run.SessionID, run.SessionDriver, run.SessionAccount,
-		nullTime(run.ResumeAt), run.PromptSnapshot, run.Summary, run.NeedsInputMsg, string(artJSON),
+		nullTime(run.ResumeAt), run.PromptSnapshot, run.Summary, run.NeedsInputMsg, string(artJSON), string(filesJSON),
 		run.TurnCount, run.TokensUsed, run.ErrorText, run.CreatedAt.UTC(), nullTime(run.StartedAt), nullTime(run.FinishedAt),
 	)
 	return err
@@ -392,7 +416,7 @@ func (s *Store) SaveRun(ctx context.Context, run BotRun) error {
 const botRunSelectCols = `id, bot_id, room_id, parent_run_id, mode, task_title, human_rooted, used_fallback,
 		       origin, status, outcome, thread_id, worktree_path, branch_name,
 		       session_id, session_driver, session_account,
-		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json,
+		       resume_at, prompt_snapshot, summary, needs_input_msg, artifacts_json, files_json,
 		       turn_count, tokens_used, error_text, created_at, started_at, finished_at`
 
 func (s *Store) GetRun(ctx context.Context, id string) (BotRun, bool, error) {
@@ -937,11 +961,12 @@ type rowScanner interface {
 
 func scanBot(r rowScanner) (Bot, error) {
 	var b Bot
-	var kind, approval, secretsJSON, mcpJSON, scopePathsJSON, schedJSON string
+	var kind, approval, subagentAccountsJSON, secretsJSON, mcpJSON, scopePathsJSON, schedJSON string
 	var enabled, allowBrowser, controlNoAsk int
 	if err := r.Scan(
 		&b.ID, &b.Name, &b.Description, &b.Icon, &b.SystemPrompt, &kind, &b.Cwd,
 		&b.Driver, &b.Account, &b.Model, &b.FallbackDriver, &b.FallbackAccount, &b.FallbackModel, &b.FallbackInstructions,
+		&b.SubagentDriver, &b.SubagentModel, &subagentAccountsJSON,
 		&b.SessionID, &b.SessionDriver, &b.SessionTokens, &b.CompactionThreshold, &b.CompactionSummary,
 		&allowBrowser, &secretsJSON,
 		&mcpJSON, &approval, &controlNoAsk, &b.MaxParallelTasks, &scopePathsJSON,
@@ -961,6 +986,11 @@ func scanBot(r rowScanner) (Bot, error) {
 		b.CompactionThreshold = 120000
 	}
 	b.Schedule = DefaultSchedulePolicy()
+	b.SubagentAccounts = make([]string, 0)
+	_ = json.Unmarshal([]byte(subagentAccountsJSON), &b.SubagentAccounts)
+	if b.SubagentAccounts == nil {
+		b.SubagentAccounts = make([]string, 0)
+	}
 	b.AllowedSecrets = make([]string, 0)
 	_ = json.Unmarshal([]byte(secretsJSON), &b.AllowedSecrets)
 	if b.AllowedSecrets == nil {
@@ -982,7 +1012,7 @@ func scanBot(r rowScanner) (Bot, error) {
 
 func scanRun(r rowScanner) (BotRun, error) {
 	var run BotRun
-	var mode, origin, status, artJSON string
+	var mode, origin, status, artJSON, filesJSON string
 	var humanInt, usedFallbackInt int
 	var resumeAt, startedAt, finishedAt sql.NullTime
 	if err := r.Scan(
@@ -990,7 +1020,7 @@ func scanRun(r rowScanner) (BotRun, error) {
 		&origin, &status, &run.Outcome,
 		&run.ThreadID, &run.WorktreePath, &run.BranchName,
 		&run.SessionID, &run.SessionDriver, &run.SessionAccount,
-		&resumeAt, &run.PromptSnapshot, &run.Summary, &run.NeedsInputMsg, &artJSON,
+		&resumeAt, &run.PromptSnapshot, &run.Summary, &run.NeedsInputMsg, &artJSON, &filesJSON,
 		&run.TurnCount, &run.TokensUsed, &run.ErrorText, &run.CreatedAt, &startedAt, &finishedAt,
 	); err != nil {
 		return BotRun{}, err
@@ -1020,7 +1050,107 @@ func scanRun(r rowScanner) (BotRun, error) {
 	if run.Artifacts == nil {
 		run.Artifacts = make([]string, 0)
 	}
+	if filesJSON != "" && filesJSON != "[]" {
+		_ = json.Unmarshal([]byte(filesJSON), &run.Files)
+	}
 	return run, nil
+}
+
+// ComputeUsageStats aggregates token and run usage across all bots and accounts.
+func (s *Store) ComputeUsageStats(ctx context.Context, now time.Time) (BotUsageSummary, error) {
+	summary := BotUsageSummary{
+		Bots:     []BotUsageEntry{},
+		Accounts: []AccountUsageEntry{},
+	}
+	if s == nil || s.db == nil {
+		return summary, nil
+	}
+	botsList, err := s.ListBots(ctx)
+	if err != nil {
+		return summary, err
+	}
+	startOfToday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UTC()
+	sevenDaysAgo := now.Add(-7 * 24 * time.Hour).UTC()
+
+	botIdx := make(map[string]int, len(botsList))
+	for _, b := range botsList {
+		botIdx[b.ID] = len(summary.Bots)
+		summary.Bots = append(summary.Bots, BotUsageEntry{
+			BotID:   b.ID,
+			BotName: b.Name,
+			BotIcon: b.Icon,
+		})
+	}
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT bot_id, session_driver, session_account, tokens_used, created_at
+		FROM bot_runs
+		WHERE status != 'cancelled'
+		ORDER BY created_at DESC`,
+	)
+	if err != nil {
+		return summary, err
+	}
+	defer rows.Close()
+
+	accMap := make(map[string]*AccountUsageEntry)
+	for rows.Next() {
+		var botID, drv, acc string
+		var tokens int64
+		var createdAt time.Time
+		if err := rows.Scan(&botID, &drv, &acc, &tokens, &createdAt); err != nil {
+			return summary, err
+		}
+		summary.TotalRunsAll++
+		summary.TotalTokensAll += tokens
+		is7d := !createdAt.UTC().Before(sevenDaysAgo)
+		isToday := !createdAt.UTC().Before(startOfToday)
+		if is7d {
+			summary.TotalRuns7d++
+			summary.TotalTokens7d += tokens
+		}
+		if isToday {
+			summary.TotalRunsToday++
+			summary.TotalTokensToday += tokens
+		}
+		if idx, ok := botIdx[botID]; ok {
+			entry := &summary.Bots[idx]
+			entry.RunsTotal++
+			entry.TokensTotal += tokens
+			if is7d {
+				entry.Runs7d++
+				entry.Tokens7d += tokens
+			}
+			if isToday {
+				entry.RunsToday++
+				entry.TokensToday += tokens
+			}
+			if entry.LastRunAt == nil || createdAt.After(*entry.LastRunAt) {
+				t := createdAt
+				entry.LastRunAt = &t
+			}
+		}
+		if drv != "" || acc != "" {
+			key := drv + "\x00" + acc
+			ae, ok := accMap[key]
+			if !ok {
+				ae = &AccountUsageEntry{Driver: drv, Account: acc}
+				accMap[key] = ae
+			}
+			ae.TokensTotal += tokens
+			if is7d {
+				ae.Runs7d++
+				ae.Tokens7d += tokens
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return summary, err
+	}
+	for _, ae := range accMap {
+		summary.Accounts = append(summary.Accounts, *ae)
+	}
+	return summary, nil
 }
 
 func nullTime(t *time.Time) any {

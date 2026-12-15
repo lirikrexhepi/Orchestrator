@@ -7,6 +7,7 @@ import { BotInspector } from './BotInspector';
 import {
   BOT_TEMPLATES,
   BotDelegationModel,
+  BotFileRef,
   BotMemoryEntryModel,
   BotModel,
   BotRoomMessageModel,
@@ -15,6 +16,7 @@ import {
   BotSetupEvent,
   BotTemplate,
   BotTriggerModel,
+  BotUsageSummary,
   BotsOverviewModel,
   ParsedBotSetupProposal,
   ParkedInputModel,
@@ -104,11 +106,13 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [allowedDrivers, setAllowedDrivers] = useState<string[]>([]);
   const [usageDrivers, setUsageDrivers] = useState<UsageDriverSnapshot[]>([]);
+  const [botUsageStats, setBotUsageStats] = useState<BotUsageSummary | null>(null);
   const [parkedInputs, setParkedInputs] = useState<ParkedInputModel[]>([]);
   const [secretNames, setSecretNames] = useState<string[]>([]);
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [showingSettings, setShowingSettings] = useState(false);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [roomDraft, setRoomDraft] = useState<BotRoomModel>({ id: '', name: '', description: '', memberBotIds: [] });
   const [roomMessages, setRoomMessages] = useState<BotRoomMessageModel[]>([]);
@@ -209,7 +213,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
     const api = botsApi();
     if (!api) return;
     try {
-      const [ov, pr, slots, parked, secrets, provs, allowedDrv, usage] = await Promise.all([
+      const [ov, pr, slots, parked, secrets, provs, allowedDrv, usage, botUsage] = await Promise.all([
         api.GetBotsOverview?.(),
         api.GetPresenceStatus?.(),
         api.GetPresenceSlots?.(),
@@ -218,6 +222,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         api.ListProviders?.(false),
         api.GetBotAllowedDrivers?.(),
         api.UsageReport?.(),
+        api.GetBotUsageStats?.(),
       ]);
       if (ov) setOverview(normalizeBotsOverview(ov));
       if (pr) setPresence(pr);
@@ -225,6 +230,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
       if (Array.isArray(parked)) setParkedInputs(parked);
       if (Array.isArray(secrets)) setSecretNames(secrets);
       if (Array.isArray(allowedDrv)) setAllowedDrivers(allowedDrv.map((d) => d.toLowerCase()));
+      if (botUsage) setBotUsageStats(botUsage);
       if (Array.isArray(provs)) {
         const mapped = provs.map((p) => {
           const rawProv = p as { displayName?: string };
@@ -439,6 +445,20 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
     [overview.rooms, selectedRoomId],
   );
 
+  // Default to the first bot when bots exist (overview row was removed from the left sidebar).
+  useEffect(() => {
+    if (
+      !selectedBotId &&
+      !selectedRoomId &&
+      !creating &&
+      !creatingRoom &&
+      !showingSettings &&
+      overview.bots.length > 0
+    ) {
+      setSelectedBotId(overview.bots[0].id);
+    }
+  }, [selectedBotId, selectedRoomId, creating, creatingRoom, showingSettings, overview.bots]);
+
   useEffect(() => {
     if (selectedRoom && !creatingRoom) {
       setRoomDraft(selectedRoom);
@@ -488,6 +508,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
   );
 
   const handleCreateBot = () => {
+    setShowingSettings(false);
     if (hasSetupDraft) {
       if (setupMessages.length === 0) {
         setSetupMessages([INITIAL_SETUP_GREETING]);
@@ -669,12 +690,16 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
     }
   };
 
-  const handleTriggerRun = async (botId: string, prompt: string) => {
+  const handleTriggerRun = async (botId: string, prompt: string, files?: BotFileRef[]) => {
     const api = botsApi();
-    if (!api?.TriggerBotRun) return;
+    if (!api?.TriggerBotRun && !api?.TriggerBotRunWithFiles) return;
     setErrorMsg(null);
     try {
-      await api.TriggerBotRun(botId, prompt);
+      if (files && files.length > 0 && api.TriggerBotRunWithFiles) {
+        await api.TriggerBotRunWithFiles(botId, prompt, files);
+      } else if (api.TriggerBotRun) {
+        await api.TriggerBotRun(botId, prompt);
+      }
       setPromptInput('');
       await refreshGlobal();
       await refreshSelected(botId);
@@ -702,11 +727,11 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         bots={overview.bots}
         digest={filteredDigest}
         rooms={overview.rooms}
-        totalBots={overview.bots.length}
         selectedBotId={selectedBotId}
         selectedRoomId={selectedRoomId}
         creating={creating}
         creatingRoom={creatingRoom}
+        showingSettings={showingSettings}
         setupDraft={{
           active: hasSetupDraft,
           name: setupDraft.name,
@@ -715,14 +740,16 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         }}
         search={search}
         onSearchChange={setSearch}
-        onSelectOverview={() => {
+        onSelectSettings={() => {
           setCreating(false);
           setCreatingRoom(false);
           setPendingTemplate(null);
           setSelectedBotId(null);
           setSelectedRoomId(null);
+          setShowingSettings(true);
         }}
         onSelectBot={(id) => {
+          setShowingSettings(false);
           setCreating(false);
           setCreatingRoom(false);
           setPendingTemplate(null);
@@ -730,6 +757,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           setSelectedBotId(id);
         }}
         onSelectRoom={(id) => {
+          setShowingSettings(false);
           setCreating(false);
           setCreatingRoom(false);
           setShowRoomInspector(false);
@@ -738,6 +766,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           setSelectedRoomId(id);
         }}
         onCreateRoom={() => {
+          setShowingSettings(false);
           setCreating(false);
           setSelectedBotId(null);
           setSelectedRoomId(null);
@@ -759,8 +788,13 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           liveEventsByRun={liveEventsByRun}
           showInspector={creatingRoom || showRoomInspector}
           onToggleInspector={() => setShowRoomInspector((v) => !v)}
-          onSendMessage={async (roomId, text) => {
-            await botsApi()?.PostBotRoomMessage?.(roomId, text);
+          onSendMessage={async (roomId, text, files) => {
+            const api = botsApi();
+            if (files && files.length > 0 && api?.PostBotRoomMessageWithFiles) {
+              await api.PostBotRoomMessageWithFiles(roomId, text, files);
+            } else {
+              await api?.PostBotRoomMessage?.(roomId, text);
+            }
             await refreshRoomMessages(roomId);
           }}
           onCancelRun={(runId) => void botsApi()?.CancelBotRun?.(runId).then(refreshAll)}
@@ -801,10 +835,11 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           onDismissError={() => setErrorMsg(null)}
           onPromptInputChange={setPromptInput}
           onSelectBot={(id) => {
+            setShowingSettings(false);
             setCreating(false);
             setSelectedBotId(id);
           }}
-          onTriggerRun={(id, prompt) => void handleTriggerRun(id, prompt)}
+          onTriggerRun={(id, prompt, files) => void handleTriggerRun(id, prompt, files)}
           onCancelRun={(runId) => void botsApi()?.CancelBotRun?.(runId).then(refreshAll)}
           onStopAllRuns={(botId) => void botsApi()?.StopAllBotRuns?.(botId).then(refreshAll)}
           onResolveParked={(runId, requestId, decision, answers) =>
@@ -823,6 +858,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
       )}
 
       {((!creating && !selectedBot && !creatingRoom && !selectedRoom) ||
+        showingSettings ||
         creatingRoom ||
         (Boolean(selectedRoom) && showRoomInspector) ||
         (creating && showSetupInspector) ||
@@ -854,6 +890,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         globalPaused={overview.globalPaused}
         onToggleGlobalPause={() => void botsApi()?.SetBotsGlobalPaused?.(!overview.globalPaused).then(refreshGlobal)}
         usageDrivers={usageDrivers}
+        botUsageStats={botUsageStats}
         triggers={triggers}
         memoryFile={memoryFile}
         memoryEntries={memoryEntries}

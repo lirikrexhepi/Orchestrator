@@ -147,6 +147,7 @@ export function GeneralSettings({ isLight, appUpdate }: { isLight: boolean; appU
   const [gpuChanged, setGpuChanged] = useState(false);
   const [launchFullscreen, setLaunchFullscreen] = useState(false);
   const [restoreOpenChats, setRestoreOpenChats] = useState(false);
+  const [queueUpdates, setQueueUpdates] = useState(false);
 
   useEffect(() => {
     GetUserPreference('disable_gpu_acceleration')
@@ -157,6 +158,9 @@ export function GeneralSettings({ isLight, appUpdate }: { isLight: boolean; appU
       .catch(() => undefined);
     GetUserPreference('restore_open_chats')
       .then((val) => setRestoreOpenChats(val === 'true'))
+      .catch(() => undefined);
+    GetUserPreference('queue_updates_when_busy')
+      .then((val) => setQueueUpdates(val === 'true'))
       .catch(() => undefined);
   }, []);
 
@@ -173,6 +177,9 @@ export function GeneralSettings({ isLight, appUpdate }: { isLight: boolean; appU
       return `Downloading v${updateStatus?.latestVersion || ''} (${appUpdate.progress.percent ?? 0}%)…`;
     }
     if (appUpdate?.error) return appUpdate.error;
+    if (appUpdate?.queued && updateStatus?.latestVersion) {
+      return `v${updateStatus.latestVersion} queued until active bots & agents finish`;
+    }
     if (updateStatus?.available && updateStatus.latestVersion) {
       return `v${updateStatus.latestVersion} is ready to install`;
     }
@@ -195,14 +202,28 @@ export function GeneralSettings({ isLight, appUpdate }: { isLight: boolean; appU
             isLight={isLight}
             control={
               updateStatus?.available ? (
+                appUpdate.queued ? (
+                  <button
+                    type="button"
+                    onClick={() => void appUpdate.cancelQueued()}
+                    className={`h-[26px] px-3 rounded-full text-[11.5px] font-medium active:scale-95 transition-all cursor-pointer shrink-0 ${
+                      isLight
+                        ? 'bg-black/[0.06] hover:bg-black/[0.11] text-black/80'
+                        : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85'
+                    }`}
+                  >
+                    Queued · Cancel
+                  </button>
+                ) : (
                 <button
                   type="button"
                   disabled={appUpdate.installing}
-                  onClick={() => void appUpdate.install()}
+                  onClick={() => void appUpdate.installOrConfirm()}
                   className="h-[26px] px-3 rounded-full text-[11.5px] font-medium bg-[#007AFF] hover:bg-[#0A84FF] text-white active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   {appUpdate.installing ? 'Updating…' : `Update to v${updateStatus.latestVersion}`}
                 </button>
+                )
               ) : (
                 <button
                   type="button"
@@ -227,7 +248,60 @@ export function GeneralSettings({ isLight, appUpdate }: { isLight: boolean; appU
                 />
               </div>
             )}
+            {appUpdate.busyPromptOpen && (
+              <div className="pt-2 flex flex-col gap-1.5">
+                <span className={`text-[11px] ${isLight ? 'text-black/65' : 'text-white/65'}`}>
+                  Bots or agents are currently running.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void appUpdate.queueForLater()}
+                    className={`h-[25px] px-2.5 rounded-md text-[11px] font-medium cursor-pointer ${
+                      isLight ? 'bg-black text-white' : 'bg-white text-black'
+                    }`}
+                  >
+                    Queue for later
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void appUpdate.install()}
+                    className={`h-[25px] px-2.5 rounded-md text-[11px] cursor-pointer ${
+                      isLight ? 'bg-black/[0.06] text-black/80' : 'bg-white/[0.08] text-white/85'
+                    }`}
+                  >
+                    Update now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => appUpdate.dismissBusyPrompt()}
+                    className={`h-[25px] px-2 rounded-md text-[11px] cursor-pointer ${
+                      isLight ? 'text-black/50 hover:text-black' : 'text-white/50 hover:text-white'
+                    }`}
+                  >
+                    Exit
+                  </button>
+                </div>
+              </div>
+            )}
           </SettingsRow>
+          <SettingsRow
+            title="Queue updates while busy"
+            hint="Wait until running bots and agents finish before installing"
+            isLight={isLight}
+            control={
+              <Switch
+                on={queueUpdates}
+                onChange={() => {
+                  const next = !queueUpdates;
+                  setQueueUpdates(next);
+                  void SetUserPreference('queue_updates_when_busy', next ? 'true' : 'false');
+                }}
+                isLight={isLight}
+                label="Queue updates while busy"
+              />
+            }
+          />
         </SettingsGroup>
       )}
 

@@ -147,11 +147,57 @@ body,
   animation: status-breathe 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+/* Bot mascot working animation: pure compositor transform/opacity, light on GPU. */
+@keyframes bot-working-bob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  35% {
+    transform: translate3d(0, -1.5px, 0) rotate(-3deg);
+  }
+  70% {
+    transform: translate3d(0, 0.5px, 0) rotate(2.5deg);
+  }
+}
+
+@keyframes bot-spark-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: translate3d(0, 0, 0) scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -0.5px, 0) scale(1);
+  }
+}
+
+.bot-avatar-working {
+  animation: bot-working-bob 1.5s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+  transform-origin: center bottom;
+}
+
+.bot-spark-1 {
+  animation: bot-spark-pulse 1.1s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+  transform-origin: center;
+}
+
+.bot-spark-2 {
+  animation: bot-spark-pulse 1.1s cubic-bezier(0.23, 1, 0.32, 1) 0.45s infinite;
+  transform-origin: center;
+}
+
 /* Motion is decoration here; the dot stays legible without it. */
 @media (prefers-reduced-motion: reduce) {
   .status-dot-working {
     animation: none;
     opacity: 0.75;
+  }
+  .bot-avatar-working,
+  .bot-spark-1,
+  .bot-spark-2 {
+    animation: none;
   }
 }
 
