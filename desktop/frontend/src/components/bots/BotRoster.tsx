@@ -1,5 +1,5 @@
 import React from 'react';
-import { Hash, Pause, Play, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { Hash, Pause, Play, Plus, Search, SlidersHorizontal } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
 import { BotAvatar } from './BotAvatar';
 import { BotDigestRow, BotModel, BotRoomModel } from './types';

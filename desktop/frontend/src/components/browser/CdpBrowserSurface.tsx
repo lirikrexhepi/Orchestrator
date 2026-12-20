@@ -56,6 +56,7 @@ export interface CdpBrowserSurfaceProps {
   onError?: (message: string) => void;
   onAgentActivity?: () => void;
   userMarks?: BrowserUserMark[];
+  previewOnly?: boolean;
   className?: string;
 }
 
@@ -161,6 +162,7 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   onError,
   onAgentActivity,
   userMarks,
+  previewOnly = false,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -703,6 +705,7 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
 
   // Debounced ResizeObserver to track container dimension changes
   useEffect(() => {
+    if (previewOnly) return;
     const container = containerRef.current;
     if (!container) return;
 
@@ -738,7 +741,7 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       observer.disconnect();
     };
-  }, [send]);
+  }, [send, previewOnly]);
 
   // Cancel any pending rAF batches on unmount
   useEffect(() => {
@@ -1086,17 +1089,17 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     >
       <canvas
         ref={canvasRef}
-        tabIndex={0}
-        onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
-        onPointerMove={handlePointerMove}
-        onKeyDown={handleKeyDown}
-        onKeyUp={handleKeyUp}
-        onPaste={handlePaste}
+        tabIndex={previewOnly ? undefined : 0}
+        onPointerDown={previewOnly ? undefined : handlePointerDown}
+        onPointerUp={previewOnly ? undefined : handlePointerUp}
+        onPointerMove={previewOnly ? undefined : handlePointerMove}
+        onKeyDown={previewOnly ? undefined : handleKeyDown}
+        onKeyUp={previewOnly ? undefined : handleKeyUp}
+        onPaste={previewOnly ? undefined : handlePaste}
         onContextMenu={(e) => {
-          if (isFocused) e.preventDefault();
+          if (isFocused && !previewOnly) e.preventDefault();
         }}
-        className="w-full h-full block object-contain focus:outline-none"
+        className={`w-full h-full block object-contain focus:outline-none ${previewOnly ? 'pointer-events-none' : ''}`}
         style={{
           touchAction: 'none',
           imageRendering: 'auto',

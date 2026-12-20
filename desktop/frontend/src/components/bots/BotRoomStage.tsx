@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Hash, SlidersHorizontal, Square } from 'lucide-react';
+import { Hash, SlidersHorizontal, Square } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
 import { GlassInput, GlassMentionOption } from '../layout/GlassInput';
 import { useAttachments } from '../common/useAttachments';

@@ -23,6 +23,7 @@ import {
   Attachment01Icon,
   AudioWave01Icon,
   BlockedIcon,
+  BlocksIcon,
   Bookmark01Icon,
   BookmarkAdd01Icon,
   Cancel01Icon,
@@ -62,8 +63,10 @@ import {
   GitCommitIcon,
   GitCompareIcon,
   GitForkIcon,
+  GitMergeIcon,
   Globe02Icon,
   HardDriveIcon,
+  HashtagIcon,
   HelpCircleIcon,
   Home01Icon,
   HourglassIcon,
@@ -83,11 +86,14 @@ import {
   Mic01Icon,
   MinusSignIcon,
   Moon02Icon,
+  MoreHorizontalIcon,
   Note01Icon,
   Notification01Icon,
   Notification03Icon,
   PaintBoardIcon,
+  PauseIcon,
   Pdf01Icon,
+  PinIcon,
   PlayIcon,
   PlugSocketIcon,
   QrCodeIcon,
@@ -102,6 +108,7 @@ import {
   Settings01Icon,
   Shield01Icon,
   ShutDownIcon,
+  SidebarRight01Icon,
   SlidersHorizontalIcon,
   SmartPhone01Icon,
   SourceCodeSquareIcon,
@@ -138,10 +145,12 @@ export const Activity = make(Activity01Icon);
 export const Archive = make(Archive01Icon);
 export const ArchiveRestore = make(ArchiveRestoreIcon);
 export const ArrowDown = make(ArrowDown02Icon);
+export const ArrowRight = make(ArrowRight02Icon);
 export const ArrowUp = make(ArrowUp02Icon);
 export const ArrowUpRight = make(ArrowUpRight02Icon);
 export const Bell = make(Notification01Icon);
 export const BellRing = make(Notification03Icon);
+export const Blocks = make(BlocksIcon);
 export const Bot = make(RoboticIcon);
 export const Check = make(Tick02Icon);
 export const ChevronDown = make(ArrowDown01Icon);
@@ -163,11 +172,14 @@ export const Folder = make(Folder01Icon);
 export const FolderGit2 = make(FolderGitIcon);
 export const FolderOpen = make(FolderOpenIcon);
 export const GitBranch = make(GitBranchIcon);
+export const GitMerge = make(GitMergeIcon);
 export const Globe = make(Globe02Icon);
 export const GripVertical = make(DragDropVerticalIcon);
 export const HardDrive = make(HardDriveIcon);
+export const Hash = make(HashtagIcon);
 export const HelpCircle = make(HelpCircleIcon);
 export const House = make(Home01Icon);
+export const KeyRound = make(Key01Icon);
 export const Layers = make(Layers01Icon);
 export const LayoutGrid = make(DashboardSquare01Icon);
 export const Loader2 = make(Loading03Icon);
@@ -182,8 +194,12 @@ export const Minus = make(MinusSignIcon);
 export const Monitor = make(ComputerIcon);
 export const MonitorOff = make(ComputerRemoveIcon);
 export const Moon = make(Moon02Icon);
+export const MoreHorizontal = make(MoreHorizontalIcon);
 export const Palette = make(PaintBoardIcon);
+export const PanelRight = make(SidebarRight01Icon);
 export const Paperclip = make(Attachment01Icon);
+export const Pause = make(PauseIcon);
+export const Pin = make(PinIcon);
 export const Play = make(PlayIcon);
 export const Plus = make(Add01Icon);
 export const Power = make(ShutDownIcon);

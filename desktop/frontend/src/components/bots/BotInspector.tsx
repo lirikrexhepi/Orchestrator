@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Folder, Hash, KeyRound, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Folder, Hash, KeyRound, Plus, Trash2, X } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
 import { CleanDropdown } from '../common/CleanDropdown';
 import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { GitBranch, GitMerge, Square, Trash2, X } from 'lucide-react';
+import { GitBranch, GitMerge, Square, Trash2, X } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { openArtifact } from '../overlay/artifactStore';

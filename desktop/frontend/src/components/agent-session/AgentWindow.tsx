@@ -98,6 +98,7 @@ export interface AgentWindowProps {
   onBrowserImmersiveChange?: (immersive: boolean) => void;
   isBrowserSplit?: boolean;
   onBrowserSplitChange?: (split: boolean) => void;
+  onFloatBrowser?: (info: { sessionId?: string; url: string; title?: string }) => void;
   browserSplitRatio?: number;
   onBrowserSplitRatioChange?: (ratio: number) => void;
   cardWidth?: number;
@@ -185,6 +186,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
   onBrowserImmersiveChange,
   isBrowserSplit,
   onBrowserSplitChange,
+  onFloatBrowser,
   browserSplitRatio,
   onBrowserSplitRatioChange,
   cardWidth,
@@ -1190,6 +1192,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                   immersive={immersive}
                   isSplit={isSplitBrowser}
                   onToggleSplit={() => setSplitBrowser((v) => !v)}
+                  onFloatBrowser={onFloatBrowser}
                   onCloseBrowser={() => {
                     setSplitBrowser(false);
                     setMode('chat');

@@ -1,6 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, type Variants } from 'motion/react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from '../common/icons';
 import { useWallpaper } from '../sidebar/useWallpaper';
 import { useProjects } from '../orchestrator/useProjects';
 import { useSpawner } from '../orchestrator/useSpawner';
@@ -14,6 +14,7 @@ import { useAppUpdate } from '../sidebar/useAppUpdate';
 import { useTheme } from '../../themes';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { AgentWindow, AgentBrowserView, AgentCardMode } from '../agent-session';
+import { FloatingBrowserPreview } from '../browser/FloatingBrowserPreview';
 import { collectThreadChanges } from '../agent-session/threadChanges';
 import { useGit } from '../git';
 import { NavRail } from '../layout/NavRail';
@@ -163,6 +164,14 @@ export const Scene: React.FC<SceneProps> = () => {
   const [isBrowserSplit, setIsBrowserSplit] = useState(true);
   const [browserSplitRatio, setBrowserSplitRatio] = useState(0.38);
   const [browserTarget, setBrowserTarget] = useState<{ url: string; nonce: number } | null>(null);
+  const [floatingBrowser, setFloatingBrowser] = useState<{
+    threadId: string;
+    sessionId?: string;
+    url: string;
+    title?: string;
+    agentActive?: boolean;
+  } | null>(null);
+  const floatingActiveTimerRef = useRef<number | null>(null);
   const [hasActiveBrowser, setHasActiveBrowser] = useState(false);
 
   // Dynamic Island Notifications
@@ -177,6 +186,8 @@ export const Scene: React.FC<SceneProps> = () => {
   activeViewRef.current = activeView;
   const appModeRef = useRef(appMode);
   appModeRef.current = appMode;
+  const cardModeRef = useRef(cardMode);
+  cardModeRef.current = cardMode;
 
   // Track active bot runs for the bottom-left Bot Mode indicator dot
   useEffect(() => {
@@ -211,19 +222,43 @@ export const Scene: React.FC<SceneProps> = () => {
     };
   }, []);
 
-  // Auto-open split browser pane when an agent opens or interacts with the embedded browser
+  // Show floating mini browser preview when an agent opens/uses the browser while in chat,
+  // or keep the docked sidebar browser updated if already open.
   useEffect(() => {
-    const off = EventsOn('browser:agent_tab_opened', (payload: { threadId?: string }) => {
-      const currentTid = activeTaskThreadIdRef.current;
-      if (!payload?.threadId || !currentTid || payload.threadId !== currentTid) return;
-      setHasActiveBrowser(true);
-      if (appModeRef.current !== 'agents' || activeViewRef.current !== 'chat') return;
-      setIsBrowserSplit(true);
-      closeArtifact();
-      setCardMode('browser');
-    });
+    const off = EventsOn(
+      'browser:agent_tab_opened',
+      (payload: { threadId?: string; tab?: { id?: string; url?: string; title?: string } }) => {
+        const currentTid = activeTaskThreadIdRef.current;
+        if (!payload?.threadId || !currentTid || payload.threadId !== currentTid) return;
+        setHasActiveBrowser(true);
+        if (appModeRef.current !== 'agents' || activeViewRef.current !== 'chat') return;
+        if (cardModeRef.current === 'browser') {
+          setIsBrowserSplit(true);
+          closeArtifact();
+          return;
+        }
+        setFloatingBrowser({
+          threadId: payload.threadId,
+          sessionId: payload.tab?.id,
+          url: payload.tab?.url || 'about:blank',
+          title: payload.tab?.title,
+          agentActive: true,
+        });
+        if (floatingActiveTimerRef.current !== null) {
+          window.clearTimeout(floatingActiveTimerRef.current);
+        }
+        floatingActiveTimerRef.current = window.setTimeout(() => {
+          floatingActiveTimerRef.current = null;
+          setFloatingBrowser((prev) => (prev ? { ...prev, agentActive: false } : prev));
+        }, 8000);
+      },
+    );
     return () => {
       if (typeof off === 'function') off();
+      if (floatingActiveTimerRef.current !== null) {
+        window.clearTimeout(floatingActiveTimerRef.current);
+        floatingActiveTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -240,6 +275,9 @@ export const Scene: React.FC<SceneProps> = () => {
     (mode: AgentCardMode) => {
       if (mode !== 'chat') {
         closeArtifact();
+      }
+      if (mode === 'browser') {
+        setFloatingBrowser(null);
       }
       setCardMode(mode);
     },
@@ -1185,6 +1223,16 @@ export const Scene: React.FC<SceneProps> = () => {
                     onCardModeChange={handleCardModeChange}
                     isBrowserSplit={isBrowserSplit}
                     onBrowserSplitChange={setIsBrowserSplit}
+                    onFloatBrowser={(info) => {
+                      setIsBrowserSplit(false);
+                      setCardMode('chat');
+                      setFloatingBrowser({
+                        threadId: activeTask.threadId,
+                        sessionId: info.sessionId,
+                        url: info.url || 'about:blank',
+                        title: info.title,
+                      });
+                    }}
                     browserSplitRatio={browserSplitRatio}
                     onBrowserSplitRatioChange={setBrowserSplitRatio}
                     detectedServers={currentTaskServers}
@@ -1240,6 +1288,7 @@ export const Scene: React.FC<SceneProps> = () => {
         {/* Floating Bottom Liquid Glass Input (Home and Chat, or Split Browser left pane) */}
         {appMode === 'agents' && (cardMode !== 'browser' || (activeView === 'chat' && isBrowserSplit)) && cardMode !== 'terminal' && !isSubagentViewOpen && (
           <div
+            data-floating-composer-avoid="true"
             className="absolute bottom-6 left-1/2 -translate-x-1/2 w-full max-w-[640px] px-4 z-40 pointer-events-auto"
             style={{
               transition: 'left 260ms cubic-bezier(0.32, 0.72, 0, 1), max-width 260ms cubic-bezier(0.32, 0.72, 0, 1)',
@@ -1350,6 +1399,31 @@ export const Scene: React.FC<SceneProps> = () => {
             />
           </div>
         )}
+
+        {/* Resizable, movable floating mini browser preview over chat */}
+        {appMode === 'agents' &&
+          activeView === 'chat' &&
+          cardMode !== 'browser' &&
+          cardMode !== 'terminal' &&
+          !isSubagentViewOpen &&
+          activeTask &&
+          floatingBrowser &&
+          floatingBrowser.threadId === activeTask.threadId && (
+            <FloatingBrowserPreview
+              threadId={floatingBrowser.threadId}
+              sessionId={floatingBrowser.sessionId}
+              url={floatingBrowser.url}
+              title={floatingBrowser.title}
+              agentActive={Boolean(floatingBrowser.agentActive)}
+              onDockToSidebar={() => {
+                setFloatingBrowser(null);
+                closeArtifact();
+                setIsBrowserSplit(true);
+                setCardMode('browser');
+              }}
+              onClose={() => setFloatingBrowser(null)}
+            />
+          )}
       </div>
 
       {/* Web Bookmark Modal */}
