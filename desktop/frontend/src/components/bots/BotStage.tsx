@@ -11,7 +11,7 @@ import {
   X,
 } from '../common/icons';
 import type { session } from '../../../wailsjs/go/models';
-import { NotchUsageTrigger, UsageDriverName } from '../common/NotchUsageRing';
+import { NotchMorphPill, UsageDriverName } from '../common/NotchUsageRing';
 import { ScrollArea } from '../common/ScrollArea';
 import { GlassInput } from '../layout/GlassInput';
 import { useAttachments } from '../common/useAttachments';
@@ -459,12 +459,13 @@ export const BotStage: React.FC<BotStageProps> = ({
             className="absolute top-3 left-1/2 -translate-x-1/2 z-[70] pointer-events-auto"
             style={{ ['--wails-draggable' as string]: 'no-drag' }}
           >
-            <div
-              className={`h-[36px] pl-[9px] pr-[5px] rounded-full inline-flex items-center gap-1.5 transition-colors ${
-                isLight
-                  ? 'bg-white/90 hover:bg-white shadow-[0_6px_20px_rgba(0,0,0,0.08)]'
-                  : 'bg-[#18181b]/95 shadow-[0_6px_22px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)]'
-              }`}
+            <NotchMorphPill
+              isLight={isLight}
+              usageReport={usageReport}
+              usageError={usageError}
+              defaultDriver={(selectedBot.driver || 'antigravity') as UsageDriverName}
+              defaultAccount={selectedBot.accountIds?.[0] || selectedBot.account || 'default'}
+              onOpenChange={onUsageOpenChange}
             >
               <button
                 type="button"
@@ -483,15 +484,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                   {selectedBot.name}
                 </span>
               </button>
-              <NotchUsageTrigger
-                isLight={isLight}
-                usageReport={usageReport}
-                usageError={usageError}
-                defaultDriver={(selectedBot.driver || 'antigravity') as UsageDriverName}
-                defaultAccount={selectedBot.accountIds?.[0] || selectedBot.account || 'default'}
-                onOpenChange={onUsageOpenChange}
-              />
-            </div>
+            </NotchMorphPill>
           </div>
         </>
       )}

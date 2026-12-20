@@ -9,6 +9,7 @@ import antigravityLogo from '../../assets/logo/antigravity-icon-logo.png';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { providerIcon } from '../orchestrator/providerIcons';
 import { windowLabel } from '../sidebar/usageBars';
+import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
 
 export type UsageDriverName = 'claude' | 'codex' | 'antigravity' | 'opencode';
 
@@ -673,5 +674,197 @@ export const NotchUsageTrigger: React.FC<NotchUsageTriggerProps> = ({
           document.body,
         )}
     </>
+  );
+};
+
+export interface NotchMorphPillProps {
+  children: React.ReactNode;
+  usageReport?: session.UsageReport | null;
+  usageError?: string | null;
+  defaultDriver?: UsageDriverName;
+  defaultAccount?: string;
+  isLight?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  className?: string;
+}
+
+const MORPH_SPRING = {
+  type: 'spring' as const,
+  stiffness: 440,
+  damping: 32,
+  mass: 0.8,
+};
+
+export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
+  children,
+  usageReport,
+  usageError,
+  defaultDriver,
+  defaultAccount,
+  isLight = false,
+  onOpenChange,
+  className = '',
+}) => {
+  const [mode, setMode] = useState<'idle' | 'usage'>('idle');
+  const pillRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const compactRef = useRef<HTMLDivElement>(null);
+  const [compactWidth, setCompactWidth] = useState<number | null>(null);
+  const [contentHeight, setContentHeight] = useState(0);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const didMountRef = useRef(false);
+
+  const isUsage = mode === 'usage';
+  useSuppressNativeBrowser(isUsage);
+
+  const state = useNotchUsageState({
+    usageReport,
+    usageError,
+    defaultDriver,
+    defaultAccount,
+    isLight,
+    isOpen: isUsage,
+  });
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    onOpenChangeRef.current?.(isUsage);
+  }, [isUsage]);
+
+  useLayoutEffect(() => {
+    if (mode !== 'idle') return;
+    const el = compactRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.max(128, Math.ceil(el.getBoundingClientRect().width));
+      setCompactWidth((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mode, children]);
+
+  useLayoutEffect(() => {
+    if (mode !== 'usage') return;
+    const el = contentRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.ceil(el.getBoundingClientRect().height);
+      if (next > 0) setContentHeight((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mode, state.limits.length, state.showAllLimits, state.hasQuota]);
+
+  useEffect(() => {
+    if (!isUsage) return;
+
+    const handlePointerDown = (e: MouseEvent) => {
+      if (pillRef.current && !pillRef.current.contains(e.target as Node)) {
+        setMode('idle');
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setMode('idle');
+      }
+    };
+
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [isUsage]);
+
+  const targetWidth = isUsage ? POPOVER_WIDTH : compactWidth ?? 'auto';
+  const targetHeight = isUsage ? Math.max(contentHeight, 120) : 36;
+  const targetRadius = isUsage ? 24 : 18;
+
+  return (
+    <motion.div
+      ref={pillRef}
+      initial={false}
+      animate={{
+        width: targetWidth,
+        height: targetHeight,
+        borderRadius: targetRadius,
+      }}
+      transition={MORPH_SPRING}
+      className={`relative z-[70] overflow-hidden select-none pointer-events-auto ${className}`}
+      style={{
+        ['--wails-draggable' as string]: 'no-drag',
+        transformOrigin: 'top center',
+        background: isLight
+          ? 'rgba(255, 255, 255, 0.94)'
+          : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)',
+        boxShadow: isLight
+          ? '0 8px 24px rgba(0, 0, 0, 0.08)'
+          : '0 10px 32px rgba(0, 0, 0, 0.65)',
+      }}
+    >
+      <GlassBorder
+        radius={targetRadius}
+        width={typeof targetWidth === 'number' ? targetWidth : undefined}
+        height={targetHeight}
+        strokeWidth={1}
+        align="inside"
+        gradient={
+          isLight
+            ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.06) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.18) 100%)'
+            : 'linear-gradient(135deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.10) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.08) 75%, rgba(255, 255, 255, 0.32) 100%)'
+        }
+      />
+
+      <div ref={contentRef} className="w-full relative z-10" style={{ height: isUsage ? 'auto' : '100%' }}>
+        <AnimatePresence mode="wait" initial={false}>
+          {mode === 'idle' ? (
+            <motion.div
+              key="compact"
+              ref={compactRef}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.12 }}
+              className="w-max inline-flex items-center justify-between gap-1.5 h-[36px] pl-[9px] pr-[5px] whitespace-nowrap"
+            >
+              {children}
+              <NotchUsageRingButton
+                driverName={state.driverName}
+                modelName={state.modelTheme.name}
+                usedPercent={state.notchUsedPercent}
+                ringColor={state.notchRingColor}
+                isLight={isLight}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMode('usage');
+                }}
+              />
+            </motion.div>
+          ) : (
+            <motion.div
+              key="usage"
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.15 }}
+              className="w-full"
+            >
+              <NotchUsageCard state={state} isLight={isLight} onClose={() => setMode('idle')} />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </motion.div>
   );
 };
