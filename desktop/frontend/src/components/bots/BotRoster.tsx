@@ -1,5 +1,5 @@
 import React from 'react';
-import { Hash, Pause, Play, Plus, Search, SlidersHorizontal } from '../common/icons';
+import { Hash, Pause, Play, Plus, Search } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
 import { BotAvatar } from './BotAvatar';
 import { BotDigestRow, BotModel, BotRoomModel } from './types';
@@ -13,7 +13,6 @@ interface BotRosterProps {
   selectedRoomId: string | null;
   creating: boolean;
   creatingRoom: boolean;
-  showingSettings?: boolean;
   globalPaused?: boolean;
   setupDraft?: {
     active: boolean;
@@ -23,7 +22,6 @@ interface BotRosterProps {
   };
   search: string;
   onSearchChange: (q: string) => void;
-  onSelectSettings: () => void;
   onToggleGlobalPause?: () => void;
   onToggleBotEnabled?: (botId: string, enabled: boolean) => void;
   onSelectBot: (botId: string) => void;
@@ -41,12 +39,10 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   selectedRoomId,
   creating,
   creatingRoom,
-  showingSettings = false,
   globalPaused = false,
   setupDraft,
   search,
   onSearchChange,
-  onSelectSettings,
   onToggleGlobalPause,
   onToggleBotEnabled,
   onSelectBot,
@@ -94,13 +90,13 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           <button
             type="button"
             onClick={onToggleGlobalPause}
-            title={globalPaused ? 'Resume all bots' : 'Pause all bots'}
+            title={globalPaused ? 'All bots paused · Click to resume' : 'Pause all bots'}
             aria-label={globalPaused ? 'Resume all bots' : 'Pause all bots'}
             className={`w-[28px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
               globalPaused
                 ? isLight
                   ? 'bg-black/[0.1] text-black'
-                  : 'bg-white/[0.12] text-white'
+                  : 'bg-white/[0.14] text-white'
                 : isLight
                   ? 'text-black/55 hover:bg-black/[0.06]'
                   : 'text-white/55 hover:text-white hover:bg-white/[0.07]'
@@ -109,40 +105,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
             {globalPaused ? <Play size={12} /> : <Pause size={12} />}
           </button>
         )}
-        <button
-          type="button"
-          onClick={onSelectSettings}
-          title="Bots runtime & usage"
-          className={`w-[28px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
-            showingSettings
-              ? isLight
-                ? 'bg-black/[0.1] text-black'
-                : 'bg-white/[0.12] text-white'
-              : isLight
-                ? 'text-black/55 hover:bg-black/[0.06]'
-                : 'text-white/55 hover:text-white hover:bg-white/[0.07]'
-          }`}
-        >
-          <SlidersHorizontal size={13} />
-        </button>
       </div>
-
-      {globalPaused && (
-        <div className="px-4 pb-2 flex items-center justify-between text-[11px]">
-          <span className={muted}>All bots paused</span>
-          {onToggleGlobalPause && (
-            <button
-              type="button"
-              onClick={onToggleGlobalPause}
-              className={`font-medium cursor-pointer transition-colors ${
-                isLight ? 'text-black/75 hover:text-black' : 'text-white/75 hover:text-white'
-              }`}
-            >
-              Resume
-            </button>
-          )}
-        </div>
-      )}
 
       <ScrollArea className="flex-1 min-h-0 px-2 pb-14">
 

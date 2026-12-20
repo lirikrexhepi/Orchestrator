@@ -349,8 +349,9 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 				// Default unattended background Orchestrator bots to Helium executor to cut weekly drain.
 				execChoice = "helium"
 			}
+			startOptions = domain.ModelOptions{domain.OptionEffort: "medium"}
 			if execChoice != "" {
-				startOptions = domain.ModelOptions{domain.OptionExecutorModel: execChoice}
+				startOptions[domain.OptionExecutorModel] = execChoice
 			}
 		} else if !req.HumanRooted {
 			startOptions = domain.ModelOptions{domain.OptionEffort: "medium"}

@@ -6,17 +6,18 @@ import {
   ChevronRight,
   GitBranch,
   GitMerge,
-  SlidersHorizontal,
   Square,
   Trash2,
   X,
 } from '../common/icons';
+import type { session } from '../../../wailsjs/go/models';
+import { NotchUsageTrigger, UsageDriverName } from '../common/NotchUsageRing';
 import { ScrollArea } from '../common/ScrollArea';
 import { GlassInput } from '../layout/GlassInput';
 import { useAttachments } from '../common/useAttachments';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { openArtifact } from '../overlay/artifactStore';
-import { BotAvatar, ProviderLogo } from './BotAvatar';
+import { BotAvatar } from './BotAvatar';
 import { BotApprovalCard } from './BotApprovalCard';
 import { BotFileChips } from './BotFileChips';
 import { BotTaskPane } from './BotTaskPane';
@@ -81,6 +82,9 @@ interface BotStageProps {
   showSetupInspector: boolean;
   showBotInspector?: boolean;
   saving: boolean;
+  usageReport?: session.UsageReport | null;
+  usageError?: string | null;
+  onUsageOpenChange?: (open: boolean) => void;
   onSetupDriverChange: (driver: string) => void;
   onSetupModelChange: (model: string) => void;
   onSetupAccountChange: (account: string) => void;
@@ -198,8 +202,11 @@ export const BotStage: React.FC<BotStageProps> = ({
   setupAccount,
   setupProposal,
   showSetupInspector: _showSetupInspector,
-  showBotInspector = false,
+  showBotInspector: _showBotInspector = false,
   saving,
+  usageReport = null,
+  usageError = null,
+  onUsageOpenChange,
   onSetupDriverChange,
   onSetupModelChange,
   onSetupAccountChange,
@@ -221,7 +228,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   onToggleGlobalPause,
   onTriggerRun,
   onCancelRun,
-  onStopAllRuns,
+  onStopAllRuns: _onStopAllRuns,
   onResolveParked,
   onAlwaysAllowRule,
   onResolveOfflineNeedsInput,
@@ -409,118 +416,87 @@ export const BotStage: React.FC<BotStageProps> = ({
     <div className="flex-1 min-w-0 h-full flex overflow-hidden">
     <main className="flex-1 min-w-0 h-full flex flex-col relative">
       {selectedBot && !creating && (
-        <div className="shrink-0">
-          <div className="max-w-[720px] mx-auto px-7 pt-4 pb-2 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {selectedBot.allowBrowser && (
-                <div className="flex items-center gap-3 text-[12px]">
-                  <button
-                    type="button"
-                    onClick={() => setStageTab('runs')}
-                    className={`cursor-pointer transition-colors ${
-                      stageTab === 'runs'
-                        ? isLight
-                          ? 'text-black font-medium'
-                          : 'text-white font-medium'
-                        : isLight
-                          ? 'text-black/40 hover:text-black/70'
-                          : 'text-white/40 hover:text-white/70'
-                    }`}
-                  >
-                    Chat
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStageTab('browser')}
-                    className={`cursor-pointer transition-colors ${
-                      stageTab === 'browser'
-                        ? isLight
-                          ? 'text-black font-medium'
-                          : 'text-white font-medium'
-                        : isLight
-                          ? 'text-black/40 hover:text-black/70'
-                          : 'text-white/40 hover:text-white/70'
-                    }`}
-                  >
-                    Browser
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Centered floating bot pill (DuskBot ChatHeadPill style; clicks toggle details panel) */}
-            <button
-              type="button"
-              onClick={onToggleBotInspector}
-              className={`inline-flex items-center gap-2 pl-[8px] pr-[13.5px] py-[6.5px] rounded-full transition-colors cursor-pointer ${
-                isLight
-                  ? 'bg-black/[0.05] hover:bg-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.06)]'
-                  : 'bg-[#18181b]/95 hover:bg-[#202024] shadow-[0_4px_18px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.05)]'
-              }`}
-              title="Bot details"
+        <>
+          {selectedBot.allowBrowser && (
+            <div
+              className="absolute top-[19px] left-7 z-[70] flex items-center gap-3 text-[12px]"
+              style={{ ['--wails-draggable' as string]: 'no-drag' }}
             >
-              <BotAvatar
-                icon={selectedBot.icon}
-                seed={selectedBot.id}
-                size={22}
-                status={headerAvatarStatus}
-                showStateBadge
-              />
-              <span className={`text-[13.5px] font-medium truncate max-w-[200px] ${fg}`}>{selectedBot.name}</span>
-              <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={12} />
-            </button>
+              <button
+                type="button"
+                onClick={() => setStageTab('runs')}
+                className={`cursor-pointer transition-colors ${
+                  stageTab === 'runs'
+                    ? isLight
+                      ? 'text-black font-medium'
+                      : 'text-white font-medium'
+                    : isLight
+                      ? 'text-black/40 hover:text-black/70'
+                      : 'text-white/40 hover:text-white/70'
+                }`}
+              >
+                Chat
+              </button>
+              <button
+                type="button"
+                onClick={() => setStageTab('browser')}
+                className={`cursor-pointer transition-colors ${
+                  stageTab === 'browser'
+                    ? isLight
+                      ? 'text-black font-medium'
+                      : 'text-white font-medium'
+                    : isLight
+                      ? 'text-black/40 hover:text-black/70'
+                      : 'text-white/40 hover:text-white/70'
+                }`}
+              >
+                Browser
+              </button>
+            </div>
+          )}
 
-            <div className="flex items-center justify-end gap-3.5 shrink-0">
-              {anyActiveRun && onStopAllRuns && (
-                <button
-                  type="button"
-                  onClick={() => onStopAllRuns(selectedBot.id)}
-                  className={`text-[12px] cursor-pointer transition-colors ${muted} hover:text-white`}
-                >
-                  Stop
-                </button>
-              )}
-              {onToggleBotEnabled && (
-                <button
-                  type="button"
-                  onClick={() => onToggleBotEnabled(selectedBot.id, !selectedBot.enabled)}
-                  className={`text-[12px] cursor-pointer transition-colors ${
-                    !selectedBot.enabled
-                      ? isLight
-                        ? 'text-black font-medium'
-                        : 'text-white font-medium'
-                      : isLight
-                        ? 'text-black/45 hover:text-black/80'
-                        : 'text-white/40 hover:text-white/80'
-                  }`}
-                >
-                  {selectedBot.enabled ? 'Pause' : 'Resume'}
-                </button>
-              )}
-              {onToggleBotInspector && (
-                <button
-                  type="button"
-                  onClick={onToggleBotInspector}
-                  title="Settings"
-                  className={`cursor-pointer transition-colors ${
-                    showBotInspector
-                      ? isLight
-                        ? 'text-black'
-                        : 'text-white'
-                      : isLight
-                        ? 'text-black/40 hover:text-black/75'
-                        : 'text-white/40 hover:text-white/80'
-                  }`}
-                >
-                  <SlidersHorizontal size={14} />
-                </button>
-              )}
+          <div
+            className="absolute top-3 left-1/2 -translate-x-1/2 z-[70] pointer-events-auto"
+            style={{ ['--wails-draggable' as string]: 'no-drag' }}
+          >
+            <div
+              className={`h-[36px] pl-[9px] pr-[5px] rounded-full inline-flex items-center gap-1.5 transition-colors ${
+                isLight
+                  ? 'bg-white/90 hover:bg-white shadow-[0_6px_20px_rgba(0,0,0,0.08)]'
+                  : 'bg-[#18181b]/95 shadow-[0_6px_22px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)]'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={onToggleBotInspector}
+                title="Bot settings"
+                className="inline-flex items-center gap-2 pl-0.5 pr-1 h-[28px] rounded-full cursor-pointer min-w-0"
+              >
+                <BotAvatar
+                  icon={selectedBot.icon}
+                  seed={selectedBot.id}
+                  size={20}
+                  status={headerAvatarStatus}
+                  showStateBadge
+                />
+                <span className={`text-[13.5px] font-medium truncate max-w-[190px] ${fg}`}>
+                  {selectedBot.name}
+                </span>
+              </button>
+              <NotchUsageTrigger
+                isLight={isLight}
+                usageReport={usageReport}
+                usageError={usageError}
+                defaultDriver={(selectedBot.driver || 'antigravity') as UsageDriverName}
+                defaultAccount={selectedBot.accountIds?.[0] || selectedBot.account || 'default'}
+                onOpenChange={onUsageOpenChange}
+              />
             </div>
           </div>
-        </div>
+        </>
       )}
       <ScrollArea className="flex-1 min-h-0">
-        <div className={`max-w-[720px] mx-auto px-7 space-y-6 ${selectedBot && !creating ? 'pt-2 pb-6' : 'py-6'}`}>
+        <div className={`max-w-[720px] mx-auto px-7 space-y-6 ${selectedBot && !creating ? 'pt-[60px] pb-6' : 'pt-14 pb-6'}`}>
           {(errorMsg || worktreeError) && (
             <div className="flex items-center justify-between gap-2 text-[12px] text-white/85 bg-white/[0.06] px-3.5 py-2 rounded-[10px]">
               <span>{errorMsg || worktreeError}</span>

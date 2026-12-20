@@ -428,21 +428,6 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     }));
   };
 
-  const liveQuota = useMemo(() => {
-    const match = usageDrivers.find(
-      (d) => d.driver.toLowerCase() === (draft.driver || '').toLowerCase(),
-    );
-    const lim = match?.limits?.find((l) => typeof l.usedPercent === 'number');
-    if (!lim || typeof lim.usedPercent !== 'number') return null;
-    const resets = lim.resetsAt
-      ? new Date(lim.resetsAt > 1e12 ? lim.resetsAt : lim.resetsAt * 1000).toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      : '';
-    return { used: lim.usedPercent, resets };
-  }, [usageDrivers, draft.driver]);
-
   const activeQuotaLimits = useMemo(() => {
     const primaryAcc = selectedAccountIds[0] || 'default';
     const match =
@@ -696,7 +681,19 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
     return (
       <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
-        <div className="px-5 pt-5 pb-3 flex flex-col items-center text-center">
+        <div className="px-5 pt-[38px] pb-3 flex flex-col items-center text-center relative">
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close details"
+              className={`absolute top-[38px] right-4 p-1 rounded-[7px] cursor-pointer transition-colors ${muted} ${
+                isLight ? 'hover:text-black' : 'hover:text-white'
+              }`}
+            >
+              <X size={14} />
+            </button>
+          )}
           <div className="h-[44px] flex items-center justify-center mb-2">
             {memberBots.length > 0 ? (
               <div className="flex items-center -space-x-1.5">
@@ -880,7 +877,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
       : 1;
 
     return (
-      <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg} p-5 space-y-6 overflow-y-auto`}>
+      <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg} px-5 pt-[38px] pb-5 space-y-6 overflow-y-auto`}>
         <div className="flex items-center justify-between text-[12px]">
           <div className={fg}>Bots runtime</div>
           <ToggleSwitch
@@ -1098,13 +1095,13 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
   return (
     <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
-      <div className="px-5 pt-4 pb-3 flex flex-col items-center text-center relative">
+      <div className="px-5 pt-[38px] pb-3 flex flex-col items-center text-center relative">
         {onClose && (
           <button
             type="button"
             onClick={onClose}
             title="Close details"
-            className={`absolute top-3.5 right-3.5 p-1 rounded-[7px] cursor-pointer transition-colors ${muted} ${
+            className={`absolute top-[38px] right-4 p-1 rounded-[7px] cursor-pointer transition-colors ${muted} ${
               isLight ? 'hover:text-black' : 'hover:text-white'
             }`}
           >
@@ -1623,23 +1620,6 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               )}
             </div>
 
-            {/* Minimal Live Quota Bar */}
-            {liveQuota && (
-              <div className="pt-1 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className={muted}>
-                    Usage {liveQuota.resets ? `· resets ${liveQuota.resets}` : ''}
-                  </span>
-                  <span className={`tabular-nums ${fg}`}>{liveQuota.used}%</span>
-                </div>
-                <div className={`h-[3px] w-full rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
-                  <div
-                    className={`h-full rounded-full ${isLight ? 'bg-black/80' : 'bg-white/85'}`}
-                    style={{ width: `${Math.min(100, Math.max(0, liveQuota.used))}%` }}
-                  />
-                </div>
-              </div>
-            )}
             {selectedBot &&
               botUsageStats &&
               (() => {

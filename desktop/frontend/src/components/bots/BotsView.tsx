@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
+import type { session } from '../../../wailsjs/go/models';
 import { BotRoster } from './BotRoster';
 import { BotStage, SetupChatMessage } from './BotStage';
 import { BotRoomStage } from './BotRoomStage';
@@ -83,9 +84,19 @@ export interface BotsViewProps {
   isLight: boolean;
   active?: boolean;
   defaultProjectPath?: string;
+  usageReport?: session.UsageReport | null;
+  usageError?: string | null;
+  onUsageOpenChange?: (open: boolean) => void;
 }
 
-export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defaultProjectPath = '' }) => {
+export const BotsView: React.FC<BotsViewProps> = ({
+  isLight,
+  active = true,
+  defaultProjectPath = '',
+  usageReport = null,
+  usageError = null,
+  onUsageOpenChange,
+}) => {
   const activeRef = React.useRef(active);
   activeRef.current = active;
   const dirtyWhileHiddenRef = React.useRef(false);
@@ -113,7 +124,6 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
-  const [showingSettings, setShowingSettings] = useState(false);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [roomDraft, setRoomDraft] = useState<BotRoomModel>({
     id: '',
@@ -476,12 +486,11 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
       !selectedRoomId &&
       !creating &&
       !creatingRoom &&
-      !showingSettings &&
       overview.bots.length > 0
     ) {
       setSelectedBotId(overview.bots[0].id);
     }
-  }, [selectedBotId, selectedRoomId, creating, creatingRoom, showingSettings, overview.bots]);
+  }, [selectedBotId, selectedRoomId, creating, creatingRoom, overview.bots]);
 
   useEffect(() => {
     if (selectedRoom && !creatingRoom) {
@@ -532,7 +541,6 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
   );
 
   const handleCreateBot = () => {
-    setShowingSettings(false);
     if (hasSetupDraft) {
       if (setupMessages.length === 0) {
         setSetupMessages([INITIAL_SETUP_GREETING]);
@@ -779,7 +787,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
   }, [overview.globalPaused, refreshGlobal]);
 
   return (
-    <div className="flex-1 min-h-0 flex pt-[34px] overflow-hidden font-(family-name:--app-font)">
+    <div className="flex-1 min-h-0 flex overflow-hidden font-(family-name:--app-font)">
       <BotRoster
         isLight={isLight}
         bots={overview.bots}
@@ -789,7 +797,6 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         selectedRoomId={selectedRoomId}
         creating={creating}
         creatingRoom={creatingRoom}
-        showingSettings={showingSettings}
         globalPaused={overview.globalPaused}
         setupDraft={{
           active: hasSetupDraft,
@@ -799,18 +806,9 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         }}
         search={search}
         onSearchChange={setSearch}
-        onSelectSettings={() => {
-          setCreating(false);
-          setCreatingRoom(false);
-          setPendingTemplate(null);
-          setSelectedBotId(null);
-          setSelectedRoomId(null);
-          setShowingSettings(true);
-        }}
         onToggleGlobalPause={() => void handleToggleGlobalPause()}
         onToggleBotEnabled={(id, enabled) => void handleToggleBotEnabled(id, enabled)}
         onSelectBot={(id) => {
-          setShowingSettings(false);
           setCreating(false);
           setCreatingRoom(false);
           setPendingTemplate(null);
@@ -818,7 +816,6 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           setSelectedBotId(id);
         }}
         onSelectRoom={(id) => {
-          setShowingSettings(false);
           setCreating(false);
           setCreatingRoom(false);
           setShowRoomInspector(false);
@@ -827,7 +824,6 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           setSelectedRoomId(id);
         }}
         onCreateRoom={() => {
-          setShowingSettings(false);
           setCreating(false);
           setSelectedBotId(null);
           setSelectedRoomId(null);
@@ -857,6 +853,9 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           liveEventsByRun={liveEventsByRun}
           showInspector={creatingRoom || showRoomInspector}
           onToggleInspector={() => setShowRoomInspector((v) => !v)}
+          usageReport={usageReport}
+          usageError={usageError}
+          onUsageOpenChange={onUsageOpenChange}
           onSendMessage={async (roomId, text, files) => {
             const api = botsApi();
             if (files && files.length > 0 && api?.PostBotRoomMessageWithFiles) {
@@ -887,6 +886,9 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           showSetupInspector={showSetupInspector}
           showBotInspector={showBotInspector}
           saving={saving}
+          usageReport={usageReport}
+          usageError={usageError}
+          onUsageOpenChange={onUsageOpenChange}
           onSetupDriverChange={setSetupDriver}
           onSetupModelChange={setSetupModel}
           onSetupAccountChange={setSetupAccount}
@@ -904,7 +906,6 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           onDismissError={() => setErrorMsg(null)}
           onPromptInputChange={setPromptInput}
           onSelectBot={(id) => {
-            setShowingSettings(false);
             setCreating(false);
             setSelectedBotId(id);
           }}
@@ -931,9 +932,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         />
       )}
 
-      {((!creating && !selectedBot && !creatingRoom && !selectedRoom) ||
-        showingSettings ||
-        creatingRoom ||
+      {(creatingRoom ||
         (Boolean(selectedRoom) && showRoomInspector) ||
         (creating && showSetupInspector) ||
         (Boolean(selectedBot) && !creating && showBotInspector)) && (

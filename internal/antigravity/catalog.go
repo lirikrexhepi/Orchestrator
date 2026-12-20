@@ -319,15 +319,27 @@ func ResolveOrchestratorPlannerSlug(model string, options domain.ModelOptions) s
 	if !ok {
 		return ""
 	}
+	effort := strings.ToLower(strings.TrimSpace(options.String(domain.OptionEffort)))
+	tier := "high"
+	switch effort {
+	case "low", "medium", "high", "xhigh":
+		tier = effort
+	}
 	switch resolved {
 	case "gemini-pro-orchestrator-neon":
-		return "gemini-4-neon-high"
+		return "gemini-4-neon-" + tier
 	case "gemini-pro-orchestrator-argon":
-		return "gemini-4-argon-high"
+		return "gemini-4-argon-" + tier
 	case "gemini-pro-orchestrator-opus":
-		return "claude-opus-5-5-high"
+		if tier == "xhigh" {
+			tier = "high"
+		}
+		return "claude-opus-5-5-" + tier
 	default:
-		return "gemini-4-carbon-high"
+		if tier == "xhigh" {
+			tier = "high"
+		}
+		return "gemini-4-carbon-" + tier
 	}
 }
 

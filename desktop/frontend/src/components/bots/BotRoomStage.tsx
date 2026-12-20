@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Hash, SlidersHorizontal, Square } from '../common/icons';
+import { Hash, Square } from '../common/icons';
+import type { session } from '../../../wailsjs/go/models';
+import { NotchUsageTrigger, UsageDriverName } from '../common/NotchUsageRing';
 import { ScrollArea } from '../common/ScrollArea';
 import { GlassInput, GlassMentionOption } from '../layout/GlassInput';
 import { useAttachments } from '../common/useAttachments';
@@ -27,6 +29,9 @@ interface BotRoomStageProps {
   liveEventsByRun: Record<string, RunEventModel[]>;
   showInspector: boolean;
   onToggleInspector: () => void;
+  usageReport?: session.UsageReport | null;
+  usageError?: string | null;
+  onUsageOpenChange?: (open: boolean) => void;
   onSendMessage: (roomId: string, text: string, files?: BotFileRef[]) => Promise<void>;
   onCancelRun: (runId: string) => void;
 }
@@ -53,8 +58,11 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   messages,
   roomRuns,
   liveEventsByRun,
-  showInspector,
+  showInspector: _showInspector,
   onToggleInspector,
+  usageReport = null,
+  usageError = null,
+  onUsageOpenChange,
   onSendMessage,
   onCancelRun,
 }) => {
@@ -130,10 +138,23 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
 
   return (
     <main className="flex-1 min-w-0 h-full flex flex-col relative">
-      {/* Sticky/fixed borderless header matching BotStage */}
-      <div className="shrink-0">
-        <div className="max-w-[720px] mx-auto px-7 pt-5 pb-3 flex items-center justify-between gap-4">
-          <div className="min-w-0 flex items-center gap-3">
+      <div
+        className="absolute top-3 left-1/2 -translate-x-1/2 z-[70] pointer-events-auto"
+        style={{ ['--wails-draggable' as string]: 'no-drag' }}
+      >
+        <div
+          className={`h-[36px] pl-[9px] pr-[5px] rounded-full inline-flex items-center gap-1.5 transition-colors ${
+            isLight
+              ? 'bg-white/90 hover:bg-white shadow-[0_6px_20px_rgba(0,0,0,0.08)]'
+              : 'bg-[#18181b]/95 shadow-[0_6px_22px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)]'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={onToggleInspector}
+            title="Room settings"
+            className="inline-flex items-center gap-2 pl-0.5 pr-1 h-[28px] rounded-full cursor-pointer min-w-0"
+          >
             {memberBots.length > 0 ? (
               <div className="flex items-center -space-x-1.5 shrink-0">
                 {memberBots.slice(0, 3).map((b) => (
@@ -141,55 +162,31 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                     key={b.id}
                     icon={b.icon}
                     seed={b.id}
-                    size={22}
+                    size={20}
                     status={activeBotIds.has(b.id) ? 'running' : undefined}
                   />
                 ))}
               </div>
             ) : (
-              <Hash size={18} className={muted} />
+              <Hash size={15} className={muted} />
             )}
-            <div className="min-w-0 flex items-center gap-2">
-              <span className={`text-[15px] font-medium truncate ${fg}`}>{room.name}</span>
-              {memberBots.length > 0 && (
-                <span className={`text-[12px] truncate ${muted}`}>
-                  · {memberBots.map((b) => b.name).join(', ')}
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="flex items-center gap-4 shrink-0">
-            {activeRuns.length > 0 && (
-              <button
-                type="button"
-                onClick={() => activeRuns.forEach((r) => onCancelRun(r.id))}
-                className={`text-[12px] cursor-pointer transition-colors ${muted} hover:text-white`}
-              >
-                Stop
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onToggleInspector}
-              title="Room settings"
-              className={`cursor-pointer transition-colors ${
-                showInspector
-                  ? isLight
-                    ? 'text-black'
-                    : 'text-white'
-                  : isLight
-                    ? 'text-black/40 hover:text-black/75'
-                    : 'text-white/40 hover:text-white/80'
-              }`}
-            >
-              <SlidersHorizontal size={14} />
-            </button>
-          </div>
+            <span className={`text-[13.5px] font-medium truncate max-w-[190px] ${fg}`}>
+              {room.name}
+            </span>
+          </button>
+          <NotchUsageTrigger
+            isLight={isLight}
+            usageReport={usageReport}
+            usageError={usageError}
+            defaultDriver={(memberBots[0]?.driver || 'antigravity') as UsageDriverName}
+            defaultAccount={memberBots[0]?.accountIds?.[0] || memberBots[0]?.account || 'default'}
+            onOpenChange={onUsageOpenChange}
+          />
         </div>
       </div>
 
       <ScrollArea className="flex-1 min-h-0">
-        <div className="max-w-[720px] mx-auto px-7 pt-2 pb-6 space-y-6">
+        <div className="max-w-[720px] mx-auto px-7 pt-[60px] pb-6 space-y-6">
 
           {/* Messaging-style room conversation */}
           <div className="space-y-4">

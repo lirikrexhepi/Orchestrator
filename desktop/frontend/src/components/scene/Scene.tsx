@@ -123,6 +123,7 @@ export const Scene: React.FC<SceneProps> = () => {
   const [isSkillsOpen, setIsSkillsOpen] = useState(false);
   const [isMcpOpen, setIsMcpOpen] = useState(false);
   const [isIslandUsageOpen, setIsIslandUsageOpen] = useState(false);
+  const [isBotUsageOpen, setIsBotUsageOpen] = useState(false);
   const [projectsTrigger, setProjectsTrigger] = useState(0);
   const [historyTrigger, setHistoryTrigger] = useState(0);
   const isSubagentViewOpen = useOrchestratorStore((s) => s.isSubagentViewOpen);
@@ -132,7 +133,7 @@ export const Scene: React.FC<SceneProps> = () => {
   const defaultModels = useDefaultModels(isSettingsOpen);
   const appUpdate = useAppUpdate();
   const history = useHistory(true);
-  const usage = useUsage(isIslandUsageOpen || isSettingsOpen);
+  const usage = useUsage(isIslandUsageOpen || isBotUsageOpen || isSettingsOpen);
   const runningServers = useServers(true);
   const git = useGit(true);
   const claudeImport = useClaudeImport();
@@ -1140,13 +1141,20 @@ export const Scene: React.FC<SceneProps> = () => {
             <div
               className={
                 appMode === 'bots'
-                  ? 'absolute inset-0 z-20 flex flex-col overflow-hidden'
+                  ? 'absolute inset-0 flex flex-col overflow-hidden'
                   : 'hidden'
               }
             >
               <BotsErrorBoundary isLight={isLight} onExitBots={() => setAppMode('agents')}>
                 <Suspense fallback={null}>
-                  <BotsView isLight={isLight} active={appMode === 'bots'} defaultProjectPath={projects.active?.path} />
+                  <BotsView
+                    isLight={isLight}
+                    active={appMode === 'bots'}
+                    defaultProjectPath={projects.active?.path}
+                    usageReport={usage.report}
+                    usageError={usage.error}
+                    onUsageOpenChange={setIsBotUsageOpen}
+                  />
                 </Suspense>
               </BotsErrorBoundary>
             </div>

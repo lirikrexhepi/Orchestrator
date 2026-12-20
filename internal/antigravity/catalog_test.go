@@ -332,3 +332,18 @@ func TestIsolatedACPLaunchSpec(t *testing.T) {
 		t.Fatalf("isolated spec missing file token storage env: %+v", isoEnv)
 	}
 }
+
+func TestResolveOrchestratorPlannerSlugEffort(t *testing.T) {
+	if got := ResolveOrchestratorPlannerSlug("gemini-pro-orchestrator-neon", domain.ModelOptions{domain.OptionEffort: "medium"}); got != "gemini-4-neon-medium" {
+		t.Fatalf("expected gemini-4-neon-medium, got %q", got)
+	}
+	if got := LookupModelEnum("gemini-4-neon-medium"); got != "MODEL_PLACEHOLDER_M533" {
+		t.Fatalf("expected MODEL_PLACEHOLDER_M533 for gemini-4-neon-medium, got %q", got)
+	}
+	if got := ResolveOrchestratorPlannerSlug("gemini-pro-orchestrator-neon", nil); got != "gemini-4-neon-high" {
+		t.Fatalf("expected default gemini-4-neon-high, got %q", got)
+	}
+	if got := ResolveOrchestratorPlannerSlug("gemini-pro-orchestrator", domain.ModelOptions{domain.OptionEffort: "xhigh"}); got != "gemini-4-carbon-high" {
+		t.Fatalf("expected carbon xhigh clamped to gemini-4-carbon-high, got %q", got)
+	}
+}

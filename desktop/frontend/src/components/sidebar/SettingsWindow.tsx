@@ -1,23 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, SlidersHorizontal, Cpu, Palette, Smartphone, ScrollText } from '../common/icons';
+import { X, SlidersHorizontal, Cpu, Palette, Smartphone, ScrollText, Bot } from '../common/icons';
 import { WallpaperState } from './useWallpaper';
 import { DefaultModels } from './useDefaultModels';
 import { useTheme } from '../../themes';
 import { ProvidersSection } from './ProvidersSection';
 import { RemoteAccessSection } from './RemoteAccessSection';
 import { InstructionsSection } from './InstructionsSection';
+import { BotsSettingsSection } from './BotsSettingsSection';
 import { useClaudeUpdate } from '../orchestrator/useClaudeUpdate';
 import { ScrollArea } from '../common/ScrollArea';
 import { AppIconPicker, FontPicker, GeneralSettings, SectionLabel, ThemePicker, WallpaperPicker } from './SettingsParts';
 import { AppUpdateState } from './useAppUpdate';
 import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
 
-type SectionId = 'general' | 'providers' | 'instructions' | 'appearance' | 'remote';
+type SectionId = 'general' | 'providers' | 'bots' | 'instructions' | 'appearance' | 'remote';
 
 const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SlidersHorizontal size={15} strokeWidth={1.9} /> },
   { id: 'providers', label: 'Providers', icon: <Cpu size={15} strokeWidth={1.9} /> },
+  { id: 'bots', label: 'Bots', icon: <Bot size={15} strokeWidth={1.9} /> },
   { id: 'instructions', label: 'Instructions & memory', icon: <ScrollText size={15} strokeWidth={1.9} /> },
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} strokeWidth={1.9} /> },
   { id: 'remote', label: 'Phone access', icon: <Smartphone size={15} strokeWidth={1.9} /> },
@@ -154,6 +156,7 @@ export function SettingsWindow({
                       <WallpaperPicker wallpaper={wallpaper} isLight={isLight} columns={4} />
                     </>
                   )}
+                  {section === 'bots' && <BotsSettingsSection isLight={isLight} />}
                   {section === 'instructions' && <InstructionsSection isLight={isLight} />}
                   {section === 'remote' && <RemoteAccessSection />}
                 </div>
