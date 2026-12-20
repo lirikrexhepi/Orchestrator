@@ -1275,8 +1275,18 @@ func (wt *webview2Tab) attachListeners() {
 		releaseCOMCallback(newWin)
 	}
 
-	// CDP event streams for ConsoleLogs parity
-	for _, evName := range []string{"Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Network.loadingFailed"} {
+	// CDP event streams for ConsoleLogs, Network diagnostics, and load-state parity
+	for _, evName := range []string{
+		"Runtime.consoleAPICalled",
+		"Runtime.exceptionThrown",
+		"Network.requestWillBeSent",
+		"Network.responseReceived",
+		"Network.loadingFinished",
+		"Network.loadingFailed",
+		"Page.domContentEventFired",
+		"Page.loadEventFired",
+		"Page.frameStoppedLoading",
+	} {
 		name := evName
 		evU16, err := windows.UTF16PtrFromString(name)
 		if err != nil {

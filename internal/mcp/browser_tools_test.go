@@ -20,6 +20,15 @@ type fakeBrowserBackend struct {
 	initRunNow   bool
 	removed      string
 	marksClear   bool
+	logsOpts     browser.LogsOptions
+	waitOpts     browser.WaitOptions
+	uploadOpts   browser.UploadOptions
+	uploadCwd    string
+	runCode      string
+	runTimeout   int
+	typeAppend   bool
+	typeLocator  *browser.LocatorOptions
+	clickOpts    browser.ClickOptions
 }
 
 func (f *fakeBrowserBackend) BrowserOpen(context.Context, string, string, int, int) (browser.SessionInfo, error) {
@@ -42,7 +51,8 @@ func (f *fakeBrowserBackend) BrowserScreenshot(_ context.Context, _, _ string, o
 func (f *fakeBrowserBackend) BrowserSnapshot(context.Context, string, string) (browser.SnapshotResult, error) {
 	return browser.SnapshotResult{}, nil
 }
-func (f *fakeBrowserBackend) BrowserClick(context.Context, string, string, browser.ClickOptions) (BrowserPointResult, error) {
+func (f *fakeBrowserBackend) BrowserClick(_ context.Context, _, _ string, opts browser.ClickOptions) (BrowserPointResult, error) {
+	f.clickOpts = opts
 	return BrowserPointResult{}, nil
 }
 func (f *fakeBrowserBackend) BrowserDrag(context.Context, string, string, browser.DragOptions) ([]browser.ConsoleEntry, error) {
@@ -89,6 +99,35 @@ func (f *fakeBrowserBackend) BrowserRemoveInitScript(_ context.Context, _, _, id
 func (f *fakeBrowserBackend) BrowserMarks(_ context.Context, _, _ string, clear bool) ([]browser.MarkTarget, error) {
 	f.marksClear = clear
 	return []browser.MarkTarget{{UserMark: browser.UserMark{Kind: "pin", X: 10, Y: 20, Index: 1}, TargetX: 10, TargetY: 20}}, nil
+}
+
+func (f *fakeBrowserBackend) BrowserLogs(_ context.Context, _, _ string, opts browser.LogsOptions) (browser.LogsResult, error) {
+	f.logsOpts = opts
+	return browser.LogsResult{TabID: "t1"}, nil
+}
+
+func (f *fakeBrowserBackend) BrowserWait(_ context.Context, _, _ string, opts browser.WaitOptions) (browser.WaitResult, error) {
+	f.waitOpts = opts
+	return browser.WaitResult{TabID: "t1", Matched: true}, nil
+}
+
+func (f *fakeBrowserBackend) BrowserUpload(_ context.Context, _, cwd, _ string, opts browser.UploadOptions) (browser.UploadResult, error) {
+	f.uploadCwd = cwd
+	f.uploadOpts = opts
+	return browser.UploadResult{TabID: "t1", Files: opts.Paths, Count: len(opts.Paths)}, nil
+}
+
+func (f *fakeBrowserBackend) BrowserRun(_ context.Context, _, cwd, _, code string, timeoutMs int) (browser.RunResult, error) {
+	f.uploadCwd = cwd
+	f.runCode = code
+	f.runTimeout = timeoutMs
+	return browser.RunResult{TabID: "t1", Value: "ok"}, nil
+}
+
+func (f *fakeBrowserBackend) BrowserTypeWithLocator(_ context.Context, _, _, _, _, _ string, locator *browser.LocatorOptions, appendMode bool) ([]browser.ConsoleEntry, error) {
+	f.typeLocator = locator
+	f.typeAppend = appendMode
+	return nil, nil
 }
 
 func runBrowserTool(t *testing.T, fb *fakeBrowserBackend, name, args string) CallToolResult {
@@ -231,5 +270,51 @@ func TestBrowserMarksTool(t *testing.T) {
 	}
 	if !strings.Contains(res.Content[0].Text, `"targetX":10`) || !strings.Contains(res.Content[0].Text, `"count":1`) {
 		t.Fatalf("unexpected marks payload: %s", res.Content[0].Text)
+	}
+}
+
+func TestBrowserAutomationParityTools(t *testing.T) {
+	fb := &fakeBrowserBackend{}
+
+	if res := runBrowserTool(t, fb, "browser_click", `{"locator":{"kind":"role","role":"button","name":"Save"}}`); res.IsError {
+		t.Fatalf("browser_click locator failed: %+v", res)
+	}
+	if fb.clickOpts.Locator == nil || fb.clickOpts.Locator.Kind != "role" || fb.clickOpts.Locator.Name != "Save" {
+		t.Fatalf("locator not forwarded: %+v", fb.clickOpts.Locator)
+	}
+
+	if res := runBrowserTool(t, fb, "browser_type", `{"locator":{"kind":"label","text":"Email"},"text":"a@b.com","append":false}`); res.IsError {
+		t.Fatalf("browser_type locator failed: %+v", res)
+	}
+	if fb.typeLocator == nil || fb.typeLocator.Kind != "label" || fb.typeAppend {
+		t.Fatalf("expected label locator with append=false, got %+v append=%v", fb.typeLocator, fb.typeAppend)
+	}
+
+	if res := runBrowserTool(t, fb, "browser_logs", `{"includeConsole":false,"includeNetwork":true,"limit":50,"clear":true}`); res.IsError {
+		t.Fatalf("browser_logs failed: %+v", res)
+	}
+	if fb.logsOpts.IncludeConsole == nil || *fb.logsOpts.IncludeConsole || fb.logsOpts.Limit != 50 || !fb.logsOpts.Clear {
+		t.Fatalf("unexpected logsOpts: %+v", fb.logsOpts)
+	}
+
+	if res := runBrowserTool(t, fb, "browser_wait", `{"mode":"all","conditions":[{"kind":"load","state":"networkidle"}]}`); res.IsError {
+		t.Fatalf("browser_wait failed: %+v", res)
+	}
+	if fb.waitOpts.Mode != "all" || len(fb.waitOpts.Conditions) != 1 || fb.waitOpts.Conditions[0].Kind != "load" {
+		t.Fatalf("unexpected waitOpts: %+v", fb.waitOpts)
+	}
+
+	if res := runBrowserTool(t, fb, "browser_upload", `{"selector":"input[type=file]","paths":["a.png"]}`); res.IsError {
+		t.Fatalf("browser_upload failed: %+v", res)
+	}
+	if fb.uploadOpts.Selector != "input[type=file]" || len(fb.uploadOpts.Paths) != 1 {
+		t.Fatalf("unexpected uploadOpts: %+v", fb.uploadOpts)
+	}
+
+	if res := runBrowserTool(t, fb, "browser_run", `{"code":"return page.url();","timeoutMs":5000}`); res.IsError {
+		t.Fatalf("browser_run failed: %+v", res)
+	}
+	if fb.runCode != "return page.url();" || fb.runTimeout != 5000 {
+		t.Fatalf("unexpected run args: code=%q timeout=%d", fb.runCode, fb.runTimeout)
 	}
 }

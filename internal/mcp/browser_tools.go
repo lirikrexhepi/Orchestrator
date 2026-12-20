@@ -85,6 +85,16 @@ type BrowserBackend interface {
 	BrowserMarks(ctx context.Context, threadID, tabID string, clear bool) ([]browser.MarkTarget, error)
 }
 
+// BrowserAutomationBackend extends BrowserBackend with Synara-grade observability,
+// semantic waits, workspace-scoped uploads, and sandboxed scripted flows.
+type BrowserAutomationBackend interface {
+	BrowserLogs(ctx context.Context, threadID, tabID string, opts browser.LogsOptions) (browser.LogsResult, error)
+	BrowserWait(ctx context.Context, threadID, tabID string, opts browser.WaitOptions) (browser.WaitResult, error)
+	BrowserUpload(ctx context.Context, threadID, workspaceRoot, tabID string, opts browser.UploadOptions) (browser.UploadResult, error)
+	BrowserRun(ctx context.Context, threadID, workspaceRoot, tabID, code string, timeoutMs int) (browser.RunResult, error)
+	BrowserTypeWithLocator(ctx context.Context, threadID, tabID, text, ref, selector string, locator *browser.LocatorOptions, appendMode bool) ([]browser.ConsoleEntry, error)
+}
+
 var browserTools = []Tool{
 	{
 		Name:        "browser_open",
@@ -149,7 +159,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_click",
-		Description: "Click an element by ref (from browser_snapshot), CSS selector, or (x, y). Set screenshot:true to also return the updated viewport image.",
+		Description: "Click an element by ref (from browser_snapshot), CSS selector, semantic locator ({kind:'role'|'text'|'label'|'placeholder'|'testId',...}), or (x, y). Set screenshot:true to also return the updated viewport image.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -157,6 +167,7 @@ var browserTools = []Tool{
 				"y":          {Type: "number"},
 				"ref":        {Type: "string"},
 				"selector":   {Type: "string"},
+				"locator":    {Type: "object"},
 				"button":     {Type: "string", Enum: []string{"left", "middle", "right"}},
 				"clickCount": {Type: "integer"},
 				"modifiers":  {Type: "array", Items: &PropertySchema{Type: "string", Enum: []string{"ctrl", "shift", "alt", "meta"}}},
@@ -227,13 +238,15 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_type",
-		Description: "Type text into the focused element, or click ref/selector first and type.",
+		Description: "Type text into the focused element, or click ref/selector/locator first and type. Set append:false to clear first.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
 				"text":       {Type: "string"},
 				"ref":        {Type: "string"},
 				"selector":   {Type: "string"},
+				"locator":    {Type: "object"},
+				"append":     {Type: "boolean"},
 				"screenshot": {Type: "boolean"},
 				"tabId":      {Type: "string"},
 			},
@@ -332,6 +345,62 @@ var browserTools = []Tool{
 			Required: []string{"width", "height"},
 		},
 	},
+	{
+		Name:        "browser_logs",
+		Description: "Read console logs, exceptions, and network request/response/failure timings (query secrets redacted).",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"includeConsole": {Type: "boolean"},
+				"includeNetwork": {Type: "boolean"},
+				"limit":          {Type: "integer"},
+				"clear":          {Type: "boolean"},
+				"tabId":          {Type: "string"},
+			},
+		},
+	},
+	{
+		Name:        "browser_wait",
+		Description: "Wait for conditions (all/any): target/selector/locator state, text present/absent, url exact/glob, load (domcontentloaded/load/networkidle), or delay.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"mode":       {Type: "string", Enum: []string{"all", "any"}},
+				"conditions": {Type: "array", Items: &PropertySchema{Type: "object"}},
+				"timeoutMs":  {Type: "integer"},
+				"tabId":      {Type: "string"},
+			},
+			Required: []string{"conditions"},
+		},
+	},
+	{
+		Name:        "browser_upload",
+		Description: "Upload workspace files to an <input type=\"file\"> targeted by ref, selector, or locator.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"ref":      {Type: "string"},
+				"selector": {Type: "string"},
+				"locator":  {Type: "object"},
+				"paths":    {Type: "array", Items: &PropertySchema{Type: "string"}},
+				"tabId":    {Type: "string"},
+			},
+			Required: []string{"paths"},
+		},
+	},
+	{
+		Name:        "browser_run",
+		Description: "Run a multi-step scripted JS flow with page (goto, locator, getByRole/Text/Label/Placeholder/TestId, waitFor*, evaluate, logs) and snapshot().",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"code":      {Type: "string"},
+				"timeoutMs": {Type: "integer"},
+				"tabId":     {Type: "string"},
+			},
+			Required: []string{"code"},
+		},
+	},
 }
 
 var browserToolAcceptedKeys = map[string][]string{
@@ -340,11 +409,11 @@ var browserToolAcceptedKeys = map[string][]string{
 	"browser_navigate":    {"tabId", "url"},
 	"browser_screenshot":  {"format", "frames", "grid", "height", "intervalMs", "marks", "scale", "tabId", "width", "x", "y"},
 	"browser_snapshot":    {"tabId"},
-	"browser_click":       {"button", "clickCount", "grid", "modifiers", "ref", "screenshot", "selector", "tabId", "x", "y"},
+	"browser_click":       {"button", "clickCount", "grid", "locator", "modifiers", "ref", "screenshot", "selector", "tabId", "x", "y"},
 	"browser_drag":        {"button", "durationMs", "fromX", "fromY", "grid", "modifiers", "screenshot", "steps", "tabId", "toX", "toY"},
 	"browser_move":        {"button", "down", "durationMs", "grid", "modifiers", "screenshot", "steps", "tabId", "toX", "toY", "up", "x", "y"},
 	"browser_wheel":       {"deltaX", "deltaY", "modifiers", "tabId", "x", "y"},
-	"browser_type":        {"ref", "screenshot", "selector", "tabId", "text"},
+	"browser_type":        {"append", "locator", "ref", "screenshot", "selector", "tabId", "text"},
 	"browser_press":       {"key", "modifiers", "screenshot", "tabId"},
 	"browser_batch":       {"grid", "screenshot", "snapshot", "steps", "tabId", "timeoutMs"},
 	"browser_eval":        {"expression", "tabId", "timeoutMs", "until"},
@@ -352,6 +421,10 @@ var browserToolAcceptedKeys = map[string][]string{
 	"browser_marks":       {"clear", "tabId"},
 	"browser_console":     {"clear", "tabId"},
 	"browser_resize":      {"height", "tabId", "width"},
+	"browser_logs":        {"clear", "includeConsole", "includeNetwork", "limit", "tabId"},
+	"browser_wait":        {"conditions", "mode", "tabId", "timeoutMs"},
+	"browser_upload":      {"locator", "paths", "ref", "selector", "tabId"},
+	"browser_run":         {"code", "tabId", "timeoutMs"},
 }
 
 func isBrowserTool(name string) bool {
@@ -498,16 +571,17 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 
 	case "browser_click":
 		var args struct {
-			X          *float64 `json:"x"`
-			Y          *float64 `json:"y"`
-			Ref        string   `json:"ref"`
-			Selector   string   `json:"selector"`
-			Button     string   `json:"button"`
-			ClickCount int      `json:"clickCount"`
-			Modifiers  []string `json:"modifiers"`
-			Screenshot bool     `json:"screenshot"`
-			Grid       bool     `json:"grid"`
-			TabID      string   `json:"tabId"`
+			X          *float64                `json:"x"`
+			Y          *float64                `json:"y"`
+			Ref        string                  `json:"ref"`
+			Selector   string                  `json:"selector"`
+			Locator    *browser.LocatorOptions `json:"locator"`
+			Button     string                  `json:"button"`
+			ClickCount int                     `json:"clickCount"`
+			Modifiers  []string                `json:"modifiers"`
+			Screenshot bool                    `json:"screenshot"`
+			Grid       bool                    `json:"grid"`
+			TabID      string                  `json:"tabId"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -519,6 +593,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			Y:          args.Y,
 			Ref:        args.Ref,
 			Selector:   args.Selector,
+			Locator:    args.Locator,
 			Button:     args.Button,
 			ClickCount: args.ClickCount,
 			Modifiers:  args.Modifiers,
@@ -617,16 +692,29 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 
 	case "browser_type":
 		var args struct {
-			Text       string `json:"text"`
-			Ref        string `json:"ref"`
-			Selector   string `json:"selector"`
-			Screenshot bool   `json:"screenshot"`
-			TabID      string `json:"tabId"`
+			Text       string                  `json:"text"`
+			Ref        string                  `json:"ref"`
+			Selector   string                  `json:"selector"`
+			Locator    *browser.LocatorOptions `json:"locator"`
+			Append     *bool                   `json:"append"`
+			Screenshot bool                    `json:"screenshot"`
+			TabID      string                  `json:"tabId"`
 		}
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return toolError(fmt.Sprintf("invalid arguments: %v", err))
 		}
-		errs, err := bb.BrowserType(ctx, scope.ThreadID, args.TabID, args.Text, args.Ref, args.Selector)
+		appendMode := args.Append == nil || *args.Append
+		var errs []browser.ConsoleEntry
+		var err error
+		if args.Locator != nil || !appendMode {
+			if ab, ok := bb.(BrowserAutomationBackend); ok {
+				errs, err = ab.BrowserTypeWithLocator(ctx, scope.ThreadID, args.TabID, args.Text, args.Ref, args.Selector, args.Locator, appendMode)
+			} else {
+				errs, err = bb.BrowserType(ctx, scope.ThreadID, args.TabID, args.Text, args.Ref, args.Selector)
+			}
+		} else {
+			errs, err = bb.BrowserType(ctx, scope.ThreadID, args.TabID, args.Text, args.Ref, args.Selector)
+		}
 		if err != nil {
 			return toolError(err.Error())
 		}
@@ -775,6 +863,103 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			return toolError(err.Error())
 		}
 		return toolSuccess(info)
+
+	case "browser_logs":
+		ab, ok := bb.(BrowserAutomationBackend)
+		if !ok {
+			return toolError("browser_logs is not supported by this backend")
+		}
+		var args struct {
+			IncludeConsole *bool  `json:"includeConsole"`
+			IncludeNetwork *bool  `json:"includeNetwork"`
+			Limit          int    `json:"limit"`
+			Clear          bool   `json:"clear"`
+			TabID          string `json:"tabId"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		res, err := ab.BrowserLogs(ctx, scope.ThreadID, args.TabID, browser.LogsOptions{
+			IncludeConsole: args.IncludeConsole,
+			IncludeNetwork: args.IncludeNetwork,
+			Limit:          args.Limit,
+			Clear:          args.Clear,
+		})
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
+
+	case "browser_wait":
+		ab, ok := bb.(BrowserAutomationBackend)
+		if !ok {
+			return toolError("browser_wait is not supported by this backend")
+		}
+		var args struct {
+			Mode       string                  `json:"mode"`
+			Conditions []browser.WaitCondition `json:"conditions"`
+			TimeoutMs  int                     `json:"timeoutMs"`
+			TabID      string                  `json:"tabId"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return toolError(fmt.Sprintf("invalid arguments: %v", err))
+		}
+		res, err := ab.BrowserWait(ctx, scope.ThreadID, args.TabID, browser.WaitOptions{
+			Mode:       args.Mode,
+			Conditions: args.Conditions,
+			TimeoutMs:  args.TimeoutMs,
+		})
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
+
+	case "browser_upload":
+		ab, ok := bb.(BrowserAutomationBackend)
+		if !ok {
+			return toolError("browser_upload is not supported by this backend")
+		}
+		var args struct {
+			Ref      string                  `json:"ref"`
+			Selector string                  `json:"selector"`
+			Locator  *browser.LocatorOptions `json:"locator"`
+			Paths    []string                `json:"paths"`
+			TabID    string                  `json:"tabId"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return toolError(fmt.Sprintf("invalid arguments: %v", err))
+		}
+		res, err := ab.BrowserUpload(ctx, scope.ThreadID, scope.Cwd, args.TabID, browser.UploadOptions{
+			Ref:      args.Ref,
+			Selector: args.Selector,
+			Locator:  args.Locator,
+			Paths:    args.Paths,
+		})
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
+
+	case "browser_run":
+		ab, ok := bb.(BrowserAutomationBackend)
+		if !ok {
+			return toolError("browser_run is not supported by this backend")
+		}
+		var args struct {
+			Code      string `json:"code"`
+			TimeoutMs int    `json:"timeoutMs"`
+			TabID     string `json:"tabId"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return toolError(fmt.Sprintf("invalid arguments: %v", err))
+		}
+		res, err := ab.BrowserRun(ctx, scope.ThreadID, scope.Cwd, args.TabID, args.Code, args.TimeoutMs)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
 
 	default:
 		return toolError(fmt.Sprintf("unknown browser tool %q", name))
