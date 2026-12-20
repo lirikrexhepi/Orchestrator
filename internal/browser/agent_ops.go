@@ -23,6 +23,7 @@ func (t *tab) appendConsole(entry ConsoleEntry) {
 	if len(t.consoleLogs) > maxConsoleEntries {
 		trim := len(t.consoleLogs) - maxConsoleEntries
 		t.consoleLogs = t.consoleLogs[trim:]
+		t.droppedConsole += trim
 		t.consoleCursor -= trim
 		if t.consoleCursor < 0 {
 			t.consoleCursor = 0
@@ -230,15 +231,18 @@ func (m *Manager) Evaluate(ctx context.Context, id, expression string) (any, err
 
 // SnapshotElement describes a visible interactive DOM element or canvas with its ref ID and center coordinates.
 type SnapshotElement struct {
-	Ref    string  `json:"ref"`
-	Tag    string  `json:"tag"`
-	Role   string  `json:"role,omitempty"`
-	Text   string  `json:"text,omitempty"`
-	Value  string  `json:"value,omitempty"`
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	Width  float64 `json:"width"`
-	Height float64 `json:"height"`
+	Ref         string  `json:"ref"`
+	Tag         string  `json:"tag"`
+	Role        string  `json:"role,omitempty"`
+	Text        string  `json:"text,omitempty"`
+	Value       string  `json:"value,omitempty"`
+	Placeholder string  `json:"placeholder,omitempty"`
+	TestID      string  `json:"testId,omitempty"`
+	Disabled    bool    `json:"disabled,omitempty"`
+	X           float64 `json:"x"`
+	Y           float64 `json:"y"`
+	Width       float64 `json:"width"`
+	Height      float64 `json:"height"`
 }
 
 // SnapshotResult summarizes the current page DOM for an agent.
@@ -269,20 +273,45 @@ const snapshotJS = `(() => {
 		return true;
 	};
 
+	const collectDeep = (root, out = []) => {
+		if (!root) return out;
+		const walk = (node) => {
+			if (!node) return;
+			if (node.nodeType === 1) {
+				out.push(node);
+				if (node.shadowRoot) walk(node.shadowRoot);
+			}
+			const children = node.children || node.childNodes;
+			if (children) {
+				for (let i = 0; i < children.length; i++) {
+					if (children[i].nodeType === 1) walk(children[i]);
+				}
+			}
+		};
+		walk(root);
+		return out;
+	};
+
 	const labelFor = (el) => {
-		const raw =
-			el.getAttribute('aria-label') ||
-			el.getAttribute('title') ||
-			el.getAttribute('placeholder') ||
-			el.innerText ||
-			el.textContent ||
-			'';
+		let raw = el.getAttribute('aria-label') || '';
+		if (!raw && el.id) {
+			const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+			if (lbl) raw = lbl.innerText || lbl.textContent || '';
+		}
+		if (!raw && el.closest) {
+			const parentLbl = el.closest('label');
+			if (parentLbl) raw = parentLbl.innerText || parentLbl.textContent || '';
+		}
+		if (!raw) {
+			raw = el.getAttribute('title') || el.getAttribute('placeholder') || el.innerText || el.textContent || '';
+		}
 		return raw.replace(/\s+/g, ' ').trim().slice(0, 80);
 	};
 
+	const allDeep = collectDeep(document.documentElement);
 	const canvases = [];
-	for (const c of document.querySelectorAll('canvas')) {
-		if (!isVisible(c)) continue;
+	for (const c of allDeep) {
+		if (c.tagName.toLowerCase() !== 'canvas' || !isVisible(c)) continue;
 		const r = c.getBoundingClientRect();
 		const ref = 'c' + (++seq);
 		refs[ref] = c;
@@ -297,21 +326,30 @@ const snapshotJS = `(() => {
 		});
 	}
 
-	const selector = 'a[href], button, input, select, textarea, [role="button"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="slider"], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+	const interactiveSelector = 'a[href], button, input, select, textarea, [role="button"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="slider"], [role="link"], [role="textbox"], [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
 	const elements = [];
 	const seen = new Set();
-	for (const el of document.querySelectorAll(selector)) {
+	for (const el of allDeep) {
 		if (elements.length >= 160) break;
-		if (seen.has(el) || !isVisible(el)) continue;
+		if (seen.has(el)) continue;
+		let isInteractive = false;
+		try { isInteractive = el.matches(interactiveSelector); } catch (_) {}
+		if (!isInteractive || !isVisible(el)) continue;
 		seen.add(el);
 		const r = el.getBoundingClientRect();
 		const ref = 'e' + (++seq);
 		refs[ref] = el;
+		const placeholder = el.getAttribute('placeholder') || '';
+		const testId = el.getAttribute('data-testid') || '';
+		const disabled = Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true';
 		const item = {
 			ref,
 			tag: el.tagName.toLowerCase(),
 			role: el.getAttribute('role') || el.getAttribute('type') || undefined,
 			text: labelFor(el) || undefined,
+			placeholder: placeholder ? placeholder.slice(0, 60) : undefined,
+			testId: testId ? testId.slice(0, 60) : undefined,
+			disabled: disabled || undefined,
 			x: Math.round(r.left + r.width / 2),
 			y: Math.round(r.top + r.height / 2),
 			width: Math.round(r.width),
@@ -459,6 +497,7 @@ type ClickOptions struct {
 	Y          *float64
 	Ref        string
 	Selector   string
+	Locator    *LocatorOptions
 	Button     string
 	ClickCount int
 	Modifiers  []string
@@ -475,16 +514,16 @@ func (m *Manager) Click(ctx context.Context, id string, opts ClickOptions) (floa
 
 	var x, y float64
 	label := ""
-	if opts.Ref != "" || opts.Selector != "" {
+	if opts.Ref != "" || opts.Selector != "" || opts.Locator != nil {
 		var err error
-		x, y, label, err = m.resolveElementCenter(ctx, id, opts.Ref, opts.Selector)
+		x, y, label, err = m.resolveTargetCenter(ctx, id, opts.Ref, opts.Selector, opts.Locator)
 		if err != nil {
 			return 0, 0, err
 		}
 	} else if opts.X != nil && opts.Y != nil {
 		x, y = *opts.X, *opts.Y
 	} else {
-		return 0, 0, fmt.Errorf("click requires either (x, y), ref, or selector")
+		return 0, 0, fmt.Errorf("click requires either (x, y), ref, selector, or locator")
 	}
 
 	btn, btnMask := buttonBit(opts.Button)
@@ -922,6 +961,11 @@ func (m *Manager) Move(ctx context.Context, id string, opts MoveOptions) (MoveRe
 
 // TypeText optionally clicks a target ref/selector, then inserts text.
 func (m *Manager) TypeText(ctx context.Context, id, text, ref, selector string) error {
+	return m.TypeWithLocator(ctx, id, text, ref, selector, nil, true)
+}
+
+// TypeWithLocator clicks a ref, CSS selector, or semantic locator, optionally replaces existing value, and inserts text.
+func (m *Manager) TypeWithLocator(ctx context.Context, id, text, ref, selector string, locator *LocatorOptions, appendMode bool) error {
 	m.mu.Lock()
 	t, ok := m.tabs[id]
 	m.mu.Unlock()
@@ -929,13 +973,25 @@ func (m *Manager) TypeText(ctx context.Context, id, text, ref, selector string) 
 		return ErrTabNotFound
 	}
 	var x, y float64
-	if ref != "" || selector != "" {
+	if ref != "" || selector != "" || locator != nil {
 		var err error
-		x, y, err = m.Click(ctx, id, ClickOptions{Ref: ref, Selector: selector})
+		x, y, err = m.Click(ctx, id, ClickOptions{Ref: ref, Selector: selector, Locator: locator})
 		if err != nil {
 			return err
 		}
 		time.Sleep(30 * time.Millisecond)
+	}
+	if !appendMode {
+		_, _ = m.Evaluate(ctx, id, `(() => {
+			const el = document.activeElement;
+			if (!el) return;
+			if ('value' in el) {
+				el.value = '';
+				el.dispatchEvent(new Event('input', { bubbles: true }));
+			} else if (el.isContentEditable) {
+				el.textContent = '';
+			}
+		})()`)
 	}
 	preview := text
 	if len(preview) > 24 {
@@ -1343,9 +1399,10 @@ type BatchStep struct {
 	Up         bool     `json:"up,omitempty"`
 	DeltaX     float64  `json:"deltaX,omitempty"`
 	DeltaY     float64  `json:"deltaY,omitempty"`
-	Ref        string   `json:"ref,omitempty"`
-	Selector   string   `json:"selector,omitempty"`
-	Button     string   `json:"button,omitempty"`
+	Ref        string          `json:"ref,omitempty"`
+	Selector   string          `json:"selector,omitempty"`
+	Locator    *LocatorOptions `json:"locator,omitempty"`
+	Button     string          `json:"button,omitempty"`
 	ClickCount int      `json:"clickCount,omitempty"`
 	Modifiers  []string `json:"modifiers,omitempty"`
 	Steps      int      `json:"steps,omitempty"`
@@ -1387,6 +1444,7 @@ func (m *Manager) Batch(ctx context.Context, id string, steps []BatchStep) Batch
 				Y:          st.Y,
 				Ref:        st.Ref,
 				Selector:   st.Selector,
+				Locator:    st.Locator,
 				Button:     st.Button,
 				ClickCount: st.ClickCount,
 				Modifiers:  st.Modifiers,
@@ -1445,7 +1503,9 @@ func (m *Manager) Batch(ctx context.Context, id string, steps []BatchStep) Batch
 			}
 			stepErr = m.Wheel(ctx, id, wx, wy, st.DeltaX, st.DeltaY, st.Modifiers)
 		case "type":
-			stepErr = m.TypeText(ctx, id, st.Text, st.Ref, st.Selector)
+			stepErr = m.TypeWithLocator(ctx, id, st.Text, st.Ref, st.Selector, st.Locator, true)
+		case "fill":
+			stepErr = m.TypeWithLocator(ctx, id, st.Text, st.Ref, st.Selector, st.Locator, false)
 		case "press":
 			stepErr = m.PressKey(ctx, id, st.Key, st.Modifiers)
 		case "navigate":

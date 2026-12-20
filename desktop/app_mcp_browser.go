@@ -416,3 +416,67 @@ func (b *appMCPBackend) BrowserMarks(ctx context.Context, threadID, tabID string
 	}
 	return marks, nil
 }
+
+func (b *appMCPBackend) BrowserLogs(ctx context.Context, threadID, tabID string, opts browser.LogsOptions) (browser.LogsResult, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return browser.LogsResult{}, err
+	}
+	return mgr.Logs(id, opts)
+}
+
+func (b *appMCPBackend) BrowserWait(ctx context.Context, threadID, tabID string, opts browser.WaitOptions) (browser.WaitResult, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return browser.WaitResult{}, err
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, clampTimeout(opts.TimeoutMs, 10000, 35000))
+	defer cancel()
+	return mgr.Wait(waitCtx, id, opts)
+}
+
+func (b *appMCPBackend) BrowserUpload(ctx context.Context, threadID, workspaceRoot, tabID string, opts browser.UploadOptions) (browser.UploadResult, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return browser.UploadResult{}, err
+	}
+	upCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if info, ok := mgr.GetTabInfo(id); ok {
+		b.emitBrowserTabOpened(threadID, info)
+	}
+	return mgr.UploadFiles(upCtx, id, workspaceRoot, opts)
+}
+
+func (b *appMCPBackend) BrowserRun(ctx context.Context, threadID, workspaceRoot, tabID, code string, timeoutMs int) (browser.RunResult, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return browser.RunResult{}, err
+	}
+	runCtx, cancel := context.WithTimeout(ctx, clampTimeout(timeoutMs, 15000, 35000))
+	defer cancel()
+	if info, ok := mgr.GetTabInfo(id); ok {
+		b.emitBrowserTabOpened(threadID, info)
+	}
+	return mgr.RunScript(runCtx, id, workspaceRoot, code, timeoutMs)
+}
+
+func (b *appMCPBackend) BrowserTypeWithLocator(ctx context.Context, threadID, tabID, text, ref, selector string, locator *browser.LocatorOptions, appendMode bool) ([]browser.ConsoleEntry, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasPrefix(threadID, "bot-") && b.app != nil && b.app.bots != nil {
+		resolved, err := b.app.bots.ResolveBrowserTextForThread(threadID, text)
+		if err != nil {
+			return nil, err
+		}
+		text = resolved
+	}
+	typeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := mgr.TypeWithLocator(typeCtx, id, text, ref, selector, locator, appendMode); err != nil {
+		return nil, err
+	}
+	return mgr.DrainNewErrors(id), nil
+}

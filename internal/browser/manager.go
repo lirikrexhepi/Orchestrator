@@ -181,9 +181,16 @@ type tab struct {
 	dpr            float64
 	paused         bool
 	lastFrame      []byte
-	consoleLogs    []ConsoleEntry
-	consoleCursor  int
-	subscribers    map[chan tabEvent]struct{}
+	consoleLogs         []ConsoleEntry
+	consoleCursor       int
+	droppedConsole      int
+	networkLogs         []NetworkLogEntry
+	droppedNetwork      int
+	inflightRequests    map[string]trackedRequest
+	lastNetworkActivity time.Time
+	domReady            bool
+	loadComplete        bool
+	subscribers         map[chan tabEvent]struct{}
 	native         nativeTabBackend
 	lastAgentPing  time.Time
 	mu             sync.RWMutex
@@ -876,12 +883,21 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 	case "Page.frameStartedLoading":
 		t.mu.Lock()
 		t.loading = true
+		t.domReady = false
+		t.loadComplete = false
 		t.mu.Unlock()
 		m.broadcastState(t)
+
+	case "Page.domContentEventFired":
+		t.mu.Lock()
+		t.domReady = true
+		t.mu.Unlock()
 
 	case "Page.frameStoppedLoading":
 		t.mu.Lock()
 		t.loading = false
+		t.domReady = true
+		t.loadComplete = true
 		needFallback := len(t.lastFrame) == 0 && !t.paused && len(t.subscribers) > 0
 		t.mu.Unlock()
 		m.refreshNavHistory(t)
@@ -892,9 +908,11 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 		}
 
 	case "Page.loadEventFired":
-		t.mu.RLock()
+		t.mu.Lock()
+		t.domReady = true
+		t.loadComplete = true
 		needFallback := len(t.lastFrame) == 0 && !t.paused && len(t.subscribers) > 0
-		t.mu.RUnlock()
+		t.mu.Unlock()
 		m.refreshNavHistory(t)
 		m.broadcastState(t)
 		go m.refreshTabFavicon(t)
@@ -970,18 +988,49 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 			}
 		}
 
+	case "Network.requestWillBeSent":
+		var ev struct {
+			RequestID string `json:"requestId"`
+			Type      string `json:"type"`
+			Request   struct {
+				URL    string `json:"url"`
+				Method string `json:"method"`
+			} `json:"request"`
+		}
+		if err := json.Unmarshal(params, &ev); err == nil {
+			t.recordNetworkRequest(ev.RequestID, ev.Request.Method, ev.Request.URL, ev.Type)
+		}
+
+	case "Network.responseReceived":
+		var ev struct {
+			RequestID string `json:"requestId"`
+			Type      string `json:"type"`
+			Response  struct {
+				URL    string `json:"url"`
+				Status int    `json:"status"`
+			} `json:"response"`
+		}
+		if err := json.Unmarshal(params, &ev); err == nil {
+			t.recordNetworkResponse(ev.RequestID, ev.Response.Status, ev.Response.URL, ev.Type)
+		}
+
+	case "Network.loadingFinished":
+		var ev struct {
+			RequestID string `json:"requestId"`
+		}
+		if err := json.Unmarshal(params, &ev); err == nil {
+			t.recordNetworkFinished(ev.RequestID)
+		}
+
 	case "Network.loadingFailed":
 		var ev struct {
+			RequestID string `json:"requestId"`
 			ErrorText string `json:"errorText"`
 			Canceled  bool   `json:"canceled"`
 			Type      string `json:"type"`
 		}
-		if err := json.Unmarshal(params, &ev); err == nil && !ev.Canceled && ev.ErrorText != "" {
-			t.appendConsole(ConsoleEntry{
-				Level:     "network",
-				Text:      fmt.Sprintf("[%s] %s", ev.Type, ev.ErrorText),
-				Timestamp: time.Now().UnixMilli(),
-			})
+		if err := json.Unmarshal(params, &ev); err == nil {
+			t.recordNetworkFailed(ev.RequestID, ev.Type, ev.ErrorText, ev.Canceled)
 		}
 	}
 }
