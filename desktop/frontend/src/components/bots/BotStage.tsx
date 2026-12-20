@@ -10,7 +10,7 @@ import {
   Square,
   Trash2,
   X,
-} from 'lucide-react';
+} from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
 import { GlassInput } from '../layout/GlassInput';
 import { useAttachments } from '../common/useAttachments';

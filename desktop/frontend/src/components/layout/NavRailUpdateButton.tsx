@@ -173,13 +173,13 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
-      {/* 28x28 Nav Rail Action Button */}
+      {/* 34x34 Nav Rail Action Button */}
       <button
         ref={buttonRef}
         type="button"
         onClick={handleButtonClick}
         aria-label={version ? `Update to v${version}` : 'Update available'}
-        className={`w-[28px] h-[28px] rounded-[7px] flex items-center justify-center transition-all duration-150 relative cursor-pointer active:scale-90 text-[#0A84FF] hover:text-[#0077ED] ${
+        className={`w-[34px] h-[34px] rounded-[10px] flex items-center justify-center transition-all duration-150 relative cursor-pointer active:scale-90 text-[#0A84FF] hover:text-[#0077ED] ${
           isLight ? 'hover:bg-black/[0.04]' : 'hover:bg-white/[0.04]'
         }`}
       >
@@ -215,8 +215,8 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
           <>
             {/* Modern Download / Update Icon */}
             <svg
-              width="15"
-              height="15"
+              width="18"
+              height="18"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"

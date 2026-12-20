@@ -90,14 +90,10 @@ export function NewChat({ openDrawer, go }: NewChatProps) {
       setError(checking ? 'Detecting agent CLIs on your PC, please wait a moment...' : 'No agent CLI is available on your PC. Check Settings on the desktop.')
       return false
     }
-    if (!cwd) {
-      setError('Pick a project first.')
-      return false
-    }
     setError(null)
     try {
-      const { threadId } = await api.newAgent({ prompt, cwd, choice, autoApprove, files })
-      remember({ cwd, choice, autoApprove })
+      const { threadId } = await api.newAgent({ prompt, cwd: cwd || '', choice, autoApprove, files })
+      remember({ cwd: cwd || '', choice, autoApprove })
       void refreshSummaries()
       go(threadId)
       return true
@@ -121,8 +117,8 @@ export function NewChat({ openDrawer, go }: NewChatProps) {
       <ChatFrame header={header} dock={<Composer placeholder="Enter your text here...." onCreate={create} />} floating={<HistoryScrubber chats={summaries} onPick={go} />}>
         {error && !isUnreachable(error) ? <StatusCard className="start-error">{error}</StatusCard> : null}
         <StartOptions
-          projectName={project?.name ?? (projects.length ? undefined : 'None')}
-          projectId={project?.id}
+          projectName={cwd ? project?.name ?? 'None' : 'No project'}
+          projectId={cwd ? project?.id : undefined}
           onProject={() => setSheet('project')}
           autoApprove={autoApprove}
           onAutoApprove={setAutoApprove}

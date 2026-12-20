@@ -87,6 +87,7 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   onError,
   onAgentActivity,
   userMarks,
+  previewOnly = false,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -116,6 +117,8 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   const fadeTimerRef = useRef<number | null>(null);
 
   const wantsSnapshotOverlay = Boolean(selectMode || snapshotMode);
+  const previewRefreshTimerRef = useRef<number | null>(null);
+  const lastPreviewCaptureAtRef = useRef<number>(0);
   const sessionThreadKey = existingSessionId || `${threadId}:${tabId}`;
 
   const captureScreenshot = useCallback(async (): Promise<string | null> => {
@@ -155,6 +158,10 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     const id = sessionRef.current?.id;
     const el = containerRef.current;
     if (!id || !el) return;
+    if (previewOnly) {
+      sendViewport(id, [0, 0, 1, 1, 0, 0, 0, 0], false, []);
+      return;
+    }
 
     const now = performance.now();
     if (now - clipAncestorsRef.current.at > 1000) {
@@ -254,7 +261,7 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     }
 
     sendViewport(id, [x, y, w, h, cx, cy, cw, ch], visible, holes);
-  }, [paused, wantsSnapshotOverlay, overlaySuppressed, errorMessage, sendViewport, captureScreenshot]);
+  }, [paused, previewOnly, wantsSnapshotOverlay, overlaySuppressed, errorMessage, sendViewport, captureScreenshot]);
 
   const hideNative = useCallback((id: string) => {
     lastSentRef.current = '';
@@ -285,8 +292,27 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   }, [wantsSnapshotOverlay, sessionId, captureScreenshot, syncBounds]);
 
   useEffect(() => {
-    syncUserMarks(sessionId, userMarks);
-  }, [sessionId, userMarks]);
+    if (!previewOnly || !sessionId || paused) return;
+    let active = true;
+    const refresh = () => {
+      const now = performance.now();
+      if (now - lastPreviewCaptureAtRef.current < 240) return;
+      lastPreviewCaptureAtRef.current = now;
+      void captureScreenshot().then((url) => {
+        if (active && url) setStillDataUrl(url);
+      });
+    };
+    refresh();
+    const interval = window.setInterval(refresh, 1200);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      if (previewRefreshTimerRef.current !== null) {
+        window.clearTimeout(previewRefreshTimerRef.current);
+        previewRefreshTimerRef.current = null;
+      }
+    };
+  }, [previewOnly, sessionId, paused, captureScreenshot]);
 
   const syncBoundsRef = useRef(syncBounds);
   syncBoundsRef.current = syncBounds;
@@ -309,7 +335,11 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
   }, [sessionId, hideNative]);
 
   useEffect(() => {
-    if (!sessionId || paused || overlaySuppressed || wantsSnapshotOverlay || errorMessage) return;
+    syncUserMarks(sessionId, userMarks);
+  }, [sessionId, userMarks]);
+
+  useEffect(() => {
+    if (!sessionId || paused || previewOnly || overlaySuppressed || wantsSnapshotOverlay || errorMessage) return;
 
     let syncFrame = 0;
     const scheduleSync = () => {
@@ -489,8 +519,26 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
                 canGoBack: Boolean(s.canGoBack),
                 canGoForward: Boolean(s.canGoForward),
               });
+              if (previewOnly) {
+                const now = performance.now();
+                if (now - lastPreviewCaptureAtRef.current >= 240) {
+                  lastPreviewCaptureAtRef.current = now;
+                  void captureScreenshot().then((img) => {
+                    if (!unmounted && img) setStillDataUrl(img);
+                  });
+                }
+              }
             } else if (payload.type === 'agent_action' && payload.action) {
               onAgentActivityRef.current?.();
+              if (previewOnly) {
+                const now = performance.now();
+                if (now - lastPreviewCaptureAtRef.current >= 240) {
+                  lastPreviewCaptureAtRef.current = now;
+                  void captureScreenshot().then((img) => {
+                    if (!unmounted && img) setStillDataUrl(img);
+                  });
+                }
+              }
               if ((payload.action as AgentActionPayload).kind === 'active') return;
               setAgentCursor(payload.action as AgentActionPayload);
               if (fadeTimerRef.current !== null) window.clearTimeout(fadeTimerRef.current);
@@ -580,7 +628,9 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
           src={stillDataUrl}
           alt=""
           draggable={false}
-          className="absolute inset-0 w-full h-full object-fill select-none pointer-events-none"
+          className={`absolute inset-0 w-full h-full select-none pointer-events-none ${
+            previewOnly ? 'object-contain' : 'object-fill'
+          }`}
         />
       )}
 

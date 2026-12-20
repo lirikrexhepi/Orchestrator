@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, ShieldCheck, X } from 'lucide-react';
+import { Check, ShieldCheck, X } from '../common/icons';
 import type { ParkedInputModel } from './types';
 import { readableCommand } from './stepWords';
 

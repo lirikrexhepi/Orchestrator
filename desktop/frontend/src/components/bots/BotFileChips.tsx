@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileText, X } from 'lucide-react';
+import { FileText, X } from '../common/icons';
 import { PreviewAttachment } from '../../../wailsjs/go/main/App';
 import { BotFileRef } from './types';
 

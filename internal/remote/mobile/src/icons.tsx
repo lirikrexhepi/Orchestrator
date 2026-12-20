@@ -51,6 +51,7 @@ import {
   FolderGitIcon,
   FolderOpenIcon,
   FolderRemoveIcon,
+  FullScreenIcon,
   GitBranchIcon,
   GitCommitIcon,
   GitCompareIcon,
@@ -73,8 +74,10 @@ import {
   MessageMultiple01Icon,
   MessageQuestionIcon,
   Mic01Icon,
+  MinimizeScreenIcon,
   MinusSignIcon,
   Moon02Icon,
+  MoreHorizontalIcon,
   Note01Icon,
   Notification01Icon,
   Notification03Icon,
@@ -161,15 +164,18 @@ export const House = make(Home01Icon);
 export const Layers = make(Layers01Icon);
 export const LayoutGrid = make(DashboardSquare01Icon);
 export const Loader2 = make(Loading03Icon);
+export const Maximize = make(FullScreenIcon);
 export const Menu = make(Menu01Icon);
 export const MessageCirclePlus = make(MessageAdd01Icon);
 export const MessageCircleQuestion = make(MessageQuestionIcon);
 export const MessageSquarePlus = make(MessageAdd02Icon);
 export const Mic = make(Mic01Icon);
+export const Minimize = make(MinimizeScreenIcon);
 export const Minus = make(MinusSignIcon);
 export const Monitor = make(ComputerIcon);
 export const MonitorOff = make(ComputerRemoveIcon);
 export const Moon = make(Moon02Icon);
+export const MoreHorizontal = make(MoreHorizontalIcon);
 export const Palette = make(PaintBoardIcon);
 export const Paperclip = make(Attachment01Icon);
 export const Play = make(PlayIcon);

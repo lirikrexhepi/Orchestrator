@@ -150,7 +150,7 @@ export default function Drawer({ current, project, go, openProject }: DrawerProp
         {loaded && groups.length === 0 && claudeChats.length === 0 ? <div className="dw-empty">No chats yet. Start one and it shows up here.</div> : null}
       </div>
       <div className="dw-foot">
-        <GlassPill as="button" width={100} height={44} fill="#00417F" className="dw-new" onClick={() => go(null)}>
+        <GlassPill as="button" width={100} height={44} fill="rgba(var(--ink), 0.14)" className="dw-new" onClick={() => go(null)}>
           <MessageCirclePlus size={24} strokeWidth={ICON_STROKE} aria-hidden />
           <span>Chat</span>
         </GlassPill>

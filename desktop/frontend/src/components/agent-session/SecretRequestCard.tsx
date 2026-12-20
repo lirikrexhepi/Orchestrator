@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Eye, EyeOff, KeyRound, X } from 'lucide-react';
+import { Check, Eye, EyeOff, KeyRound, X } from '../common/icons';
 
 export interface SecretRequestCardProps {
   requestId: string;

@@ -7,7 +7,10 @@ import {
   Copy,
   Globe,
   MaterialIcon,
+  Minimize,
   Monitor,
+  MoreHorizontal,
+  Pin,
   Plus,
   RefreshCw,
   Send,
@@ -85,6 +88,7 @@ export interface AgentBrowserViewProps {
   onEnterImmersive?: () => void;
   isSplit?: boolean;
   onToggleSplit?: () => void;
+  onFloatBrowser?: (info: { sessionId?: string; url: string; title?: string }) => void;
   onCloseBrowser?: () => void;
   onAttachImage?: (dataUrl: string, filename: string) => void | Promise<void>;
   className?: string;
@@ -318,6 +322,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
   onFocusCard,
   isSplit = false,
   onToggleSplit,
+  onFloatBrowser,
   onCloseBrowser,
   onAttachImage,
   className = '',
@@ -891,114 +896,149 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
 
   return (
     <div
-      className={`flex flex-col h-full w-full min-h-0 select-none bg-[#0A0A0A] pt-[52px] ${className}`}
+      className={`flex flex-col h-full w-full min-h-0 select-none bg-[#0A0A0A] ${
+        isSplit ? 'pt-[44px]' : 'pt-[52px]'
+      } ${className}`}
     >
-      {/* Top Row: Multi-Tab Bar + Claude Desktop Top-Right Browser Controls */}
-      <div className="h-[36px] shrink-0 px-2.5 flex items-center justify-between gap-2 border-b border-white/[0.06]">
-        <div
-          role="tablist"
-          aria-label="Browser tabs"
-          className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar py-1"
-        >
-          {tabs.map((tab) => {
-            const isActive = tab.id === activeTab?.id;
-            const tabBlank = !tab.url || tab.url === 'about:blank';
-            const tabLocal = tab.url.includes('localhost') || tab.url.includes('127.0.0.1');
-            return (
-              <div
-                key={tab.id}
-                role="tab"
-                aria-selected={isActive}
-                className={`group flex items-center gap-1 rounded-[8px] pr-1 transition-all duration-150 shrink-0 max-w-[190px] ${
-                  isActive
-                    ? 'bg-white/[0.1] text-white'
-                    : 'text-white/50 hover:text-white/85 hover:bg-white/[0.04]'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setActiveTabId(tab.id)}
-                  title={tab.url === 'about:blank' ? 'New Tab' : `${tab.title} — ${tab.url}`}
-                  className="flex items-center gap-1.5 pl-2.5 pr-1 py-1 text-[11.5px] font-medium min-w-0 flex-1 text-left cursor-pointer"
-                >
-                  {agentLogo && agentActiveTabs.has(tab.id) ? (
-                    <img
-                      src={agentLogo}
-                      alt=""
-                      title="Agent is using this tab"
-                      draggable={false}
-                      className="w-3.5 h-3.5 object-contain shrink-0"
-                    />
-                  ) : tab.loading ? (
-                    <span className="w-3 h-3 rounded-full border border-white/60 border-t-transparent animate-spin shrink-0" />
-                  ) : tab.favicon && !tabBlank && !tabLocal ? (
-                    <img
-                      src={tab.favicon}
-                      alt=""
-                      className="w-3.5 h-3.5 rounded-xs object-contain shrink-0"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLElement).style.display = 'none';
-                      }}
-                    />
-                  ) : tabLocal ? (
-                    <Monitor size={12} className="text-emerald-400/80 shrink-0" />
-                  ) : (
-                    <Globe size={12} className="text-white/45 shrink-0" />
-                  )}
-                  <span className="truncate">{tab.title || 'New Tab'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => handleCloseTab(e, tab.id)}
-                  aria-label={`Close ${tab.title || 'tab'}`}
-                  title="Close tab"
-                  className="w-4 h-4 rounded-full flex items-center justify-center opacity-40 group-hover:opacity-100 hover:bg-white/15 transition-opacity cursor-pointer shrink-0"
-                >
-                  <X size={10} strokeWidth={2.2} />
-                </button>
-              </div>
-            );
-          })}
-
-          <button
-            type="button"
-            onClick={handleNewTab}
-            title="New tab"
-            aria-label="New tab"
-            className="w-[26px] h-[26px] rounded-[7px] flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.06] transition-all cursor-pointer shrink-0"
-          >
-            <Plus size={13} strokeWidth={2} />
-          </button>
+      {/* Top Row: Synara-style Navigation + Address Bar + Browser Controls */}
+      <div className="h-[38px] shrink-0 px-2.5 flex items-center gap-1.5 border-b border-white/[0.06]">
+        <div className="flex items-center gap-0.5 shrink-0">
+          {[
+            {
+              title: 'Back',
+              icon: 'arrow_back',
+              enabled: Boolean(activeTab?.canGoBack) && !isBlank,
+              run: handleBack,
+              spin: false,
+            },
+            {
+              title: 'Forward',
+              icon: 'arrow_forward',
+              enabled: Boolean(activeTab?.canGoForward) && !isBlank,
+              run: handleForward,
+              spin: false,
+            },
+            {
+              title: 'Reload',
+              icon: 'refresh',
+              enabled: !isBlank,
+              run: handleReload,
+              spin: Boolean(activeTab?.loading),
+            },
+          ].map((action) => (
+            <button
+              key={action.title}
+              type="button"
+              title={action.title}
+              aria-label={action.title}
+              disabled={!action.enabled}
+              onClick={action.run}
+              className={`w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-all duration-150 ${
+                action.enabled
+                  ? 'text-white/75 hover:text-white hover:bg-white/[0.08] active:scale-90 cursor-pointer'
+                  : 'text-white/20 cursor-default'
+              }`}
+            >
+              <MaterialIcon name={action.icon} size={14} className={action.spin ? 'animate-spin' : ''} />
+            </button>
+          ))}
         </div>
 
-        {/* Top-Right Browser Controls: Split with Chat, ... Overflow Menu, Close Browser */}
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex-1 min-w-[100px]">
+          <div className="w-full h-[28px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.09] focus-within:bg-white/[0.11] focus-within:ring-1 focus-within:ring-white/25 flex items-center gap-1.5 transition-all duration-150">
+            <MaterialIcon
+              name={isLocalhost ? 'computer' : currentUrl.startsWith('https') ? 'lock' : 'search'}
+              size={12}
+              className="text-white/45 shrink-0"
+            />
+            <input
+              type="text"
+              value={inputUrl}
+              placeholder="Search or enter URL…"
+              onChange={(e) => setInputUrl(e.target.value)}
+              onKeyDown={handleInputKeyDown}
+              onFocus={(e) => {
+                isInputEditingRef.current = true;
+                e.target.select();
+              }}
+              onBlur={() => {
+                isInputEditingRef.current = false;
+              }}
+              className="w-full bg-transparent text-[12px] font-medium font-(family-name:--app-font) text-white/90 placeholder:text-white/35 focus:outline-none tracking-tight select-text"
+            />
+            {activeTab?.loading && (
+              <span className="w-2.5 h-2.5 rounded-full border border-white/60 border-t-transparent animate-spin shrink-0" />
+            )}
+            {!isBlank && (
+              <button
+                type="button"
+                title={isCurrentBookmarked ? 'Edit bookmark for this page' : 'Bookmark this page'}
+                onClick={handleStarClick}
+                className={`p-0.5 rounded-full hover:bg-white/10 transition-colors shrink-0 cursor-pointer ${
+                  isCurrentBookmarked ? 'text-white/90' : 'text-white/35 hover:text-white/80'
+                }`}
+              >
+                <MaterialIcon name={isCurrentBookmarked ? 'star' : 'star_border'} size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-0.5 shrink-0">
           {!isBlank && (
             <button
               type="button"
-              onClick={() => setTool((t) => (t === 'interact' || t === 'select' ? 'pin' : 'interact'))}
-              title={tool === 'interact' || tool === 'select' ? 'Mark the page for the agent' : 'Back to the live page'}
-              aria-label="Mark the page"
+              onClick={() => setTool((t) => (t === 'interact' ? 'pin' : 'interact'))}
+              title={tool === 'interact' ? 'Annotate page for agent' : 'Return to live page'}
+              aria-label="Annotate page"
               className={`w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
-                tool !== 'interact' && tool !== 'select' ? 'text-white' : 'text-white/45 hover:text-white/80'
+                tool !== 'interact'
+                  ? 'bg-white/[0.14] text-white'
+                  : 'text-white/55 hover:text-white hover:bg-white/[0.08]'
               }`}
             >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M8 14.5s4.5-4.1 4.5-7.6A4.5 4.5 0 0 0 3.5 6.9c0 3.5 4.5 7.6 4.5 7.6z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-                <circle cx="8" cy="6.9" r="1.6" fill="currentColor" />
-              </svg>
+              <Pin size={13} strokeWidth={1.85} />
             </button>
           )}
+
+          <button
+            type="button"
+            title="Open in external browser"
+            aria-label="Open in external browser"
+            onClick={handleOpenExternal}
+            className="w-[26px] h-[26px] rounded-[7px] flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+          >
+            <MaterialIcon name="open_in_new" size={13} />
+          </button>
+
+          {onFloatBrowser && (
+            <button
+              type="button"
+              onClick={() =>
+                onFloatBrowser({
+                  sessionId: activeTab?.sessionId || activeTab?.id,
+                  url: currentUrl,
+                  title: activeTab?.title,
+                })
+              }
+              title="Minimize to floating preview"
+              aria-label="Minimize to floating preview"
+              className="w-[26px] h-[26px] rounded-[7px] flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+            >
+              <Minimize size={13} strokeWidth={1.85} />
+            </button>
+          )}
+
           {onToggleSplit && (
             <button
               type="button"
               onClick={onToggleSplit}
               title={isSplit ? 'Expand browser full width' : 'Split with chat'}
               aria-label={isSplit ? 'Expand browser full width' : 'Split with chat'}
-              className={`h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11px] font-medium transition-all cursor-pointer border ${
+              className={`h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11px] font-medium transition-all cursor-pointer ${
                 isSplit
-                  ? 'bg-white/[0.14] text-white border-white/20'
-                  : 'bg-white/[0.04] hover:bg-white/[0.1] text-white/65 hover:text-white border-white/[0.08]'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-white/60 hover:text-white hover:bg-white/[0.08]'
               }`}
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -1022,11 +1062,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   : 'text-white/60 hover:text-white hover:bg-white/[0.08]'
               }`}
             >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <circle cx="3.2" cy="8" r="1.25" />
-                <circle cx="8" cy="8" r="1.25" />
-                <circle cx="12.8" cy="8" r="1.25" />
-              </svg>
+              <MoreHorizontal size={14} strokeWidth={1.9} />
             </button>
 
             {overflowOpen && (
@@ -1051,7 +1087,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] hover:bg-white/[0.08] disabled:opacity-40 text-left cursor-pointer"
                 >
-                  {copiedUrl ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} className="text-white/55" />}
+                  {copiedUrl ? <Check size={13} className="text-white" /> : <Copy size={13} className="text-white/55" />}
                   <span>{copiedUrl ? 'Copied URL' : 'Copy URL'}</span>
                 </button>
                 <button
@@ -1065,6 +1101,23 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   <MaterialIcon name="open_in_new" size={13} className="text-white/55" />
                   <span>Open in External Browser</span>
                 </button>
+                {onFloatBrowser && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      onFloatBrowser({
+                        sessionId: activeTab?.sessionId || activeTab?.id,
+                        url: currentUrl,
+                        title: activeTab?.title,
+                      });
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] hover:bg-white/[0.08] text-left cursor-pointer"
+                  >
+                    <Minimize size={13} className="text-white/55" />
+                    <span>Float Mini Preview</span>
+                  </button>
+                )}
                 {activeSurfaceAction?.openDevTools && (
                   <button
                     type="button"
@@ -1105,7 +1158,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       <span className="text-white/50">{preset.icon}</span>
                       <span>{preset.label}</span>
                     </span>
-                    {viewportPreset === preset.id && <Check size={12} className="text-blue-400" />}
+                    {viewportPreset === preset.id && <Check size={12} className="text-white/90" />}
                   </button>
                 ))}
               </div>
@@ -1126,87 +1179,82 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
         </div>
       </div>
 
-      {/* Second Row: Address Bar + Dev Server Chips + External Button */}
-      <div className="h-[40px] shrink-0 px-2.5 flex items-center gap-2 border-b border-white/[0.06]">
-        <div className="flex items-center gap-0.5 shrink-0">
-          {[
-            {
-              title: 'Back',
-              icon: 'arrow_back',
-              enabled: Boolean(activeTab?.canGoBack) && !isBlank,
-              run: handleBack,
-              spin: false,
-            },
-            {
-              title: 'Forward',
-              icon: 'arrow_forward',
-              enabled: Boolean(activeTab?.canGoForward) && !isBlank,
-              run: handleForward,
-              spin: false,
-            },
-            {
-              title: 'Reload',
-              icon: 'refresh',
-              enabled: !isBlank,
-              run: handleReload,
-              spin: Boolean(activeTab?.loading),
-            },
-          ].map((action) => (
-            <button
-              key={action.title}
-              type="button"
-              title={action.title}
-              aria-label={action.title}
-              disabled={!action.enabled}
-              onClick={action.run}
-              className={`w-[26px] h-[26px] rounded-full flex items-center justify-center transition-all duration-150 ${
-                action.enabled
-                  ? 'text-white/70 hover:text-white hover:bg-white/[0.1] active:scale-90 cursor-pointer'
-                  : 'text-white/20 cursor-default'
-              }`}
-            >
-              <MaterialIcon name={action.icon} className={`text-[15px] ${action.spin ? 'animate-spin' : ''}`} />
-            </button>
-          ))}
-        </div>
-
-        <div className="flex-1 min-w-[120px]">
-          <div className="w-full h-[28px] px-2.5 rounded-full bg-white/[0.07] hover:bg-white/[0.1] focus-within:bg-white/[0.13] focus-within:ring-1 focus-within:ring-blue-400/50 flex items-center gap-1.5 transition-all duration-150">
-            <MaterialIcon
-              name={isLocalhost ? 'computer' : currentUrl.startsWith('https') ? 'lock' : 'search'}
-              className="text-[12px] text-white/45 shrink-0"
-            />
-            <input
-              type="text"
-              value={inputUrl}
-              placeholder="Search or enter URL…"
-              onChange={(e) => setInputUrl(e.target.value)}
-              onKeyDown={handleInputKeyDown}
-              onFocus={(e) => {
-                isInputEditingRef.current = true;
-                e.target.select();
-              }}
-              onBlur={() => {
-                isInputEditingRef.current = false;
-              }}
-              className="w-full bg-transparent text-[12px] font-medium font-(family-name:--app-font) text-white/90 placeholder:text-white/35 focus:outline-none tracking-tight select-text"
-            />
-            {activeTab?.loading && (
-              <span className="w-2.5 h-2.5 rounded-full border border-white/60 border-t-transparent animate-spin shrink-0" />
-            )}
-            {!isBlank && (
-              <button
-                type="button"
-                title={isCurrentBookmarked ? 'Edit bookmark for this page' : 'Bookmark this page'}
-                onClick={handleStarClick}
-                className={`p-0.5 rounded-full hover:bg-white/10 transition-colors shrink-0 cursor-pointer ${
-                  isCurrentBookmarked ? 'text-amber-400' : 'text-white/35 hover:text-white/80'
+      {/* Second Row: Compact Tab Strip */}
+      <div className="h-[34px] shrink-0 px-2.5 flex items-center justify-between gap-2 border-b border-white/[0.06]">
+        <div
+          role="tablist"
+          aria-label="Browser tabs"
+          className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar py-1"
+        >
+          {tabs.map((tab) => {
+            const isActive = tab.id === activeTab?.id;
+            const tabBlank = !tab.url || tab.url === 'about:blank';
+            const tabLocal = tab.url.includes('localhost') || tab.url.includes('127.0.0.1');
+            return (
+              <div
+                key={tab.id}
+                role="tab"
+                aria-selected={isActive}
+                className={`group flex items-center gap-1 rounded-[7px] pr-1 transition-all duration-150 shrink-0 max-w-[190px] ${
+                  isActive
+                    ? 'bg-white/[0.1] text-white'
+                    : 'text-white/50 hover:text-white/85 hover:bg-white/[0.04]'
                 }`}
               >
-                <MaterialIcon name={isCurrentBookmarked ? 'star' : 'star_border'} className="text-[14px]" />
-              </button>
-            )}
-          </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTabId(tab.id)}
+                  title={tab.url === 'about:blank' ? 'New Tab' : `${tab.title} — ${tab.url}`}
+                  className="flex items-center gap-1.5 pl-2 pr-1 py-0.5 text-[11.5px] font-medium min-w-0 flex-1 text-left cursor-pointer"
+                >
+                  {agentLogo && agentActiveTabs.has(tab.id) ? (
+                    <img
+                      src={agentLogo}
+                      alt=""
+                      title="Agent is using this tab"
+                      draggable={false}
+                      className="w-3.5 h-3.5 object-contain shrink-0"
+                    />
+                  ) : tab.loading ? (
+                    <span className="w-3 h-3 rounded-full border border-white/60 border-t-transparent animate-spin shrink-0" />
+                  ) : tab.favicon && !tabBlank && !tabLocal ? (
+                    <img
+                      src={tab.favicon}
+                      alt=""
+                      className="w-3.5 h-3.5 rounded-xs object-contain shrink-0"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLElement).style.display = 'none';
+                      }}
+                    />
+                  ) : tabLocal ? (
+                    <Monitor size={12} className="text-white/65 shrink-0" />
+                  ) : (
+                    <Globe size={12} className="text-white/45 shrink-0" />
+                  )}
+                  <span className="truncate">{tab.title || 'New Tab'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleCloseTab(e, tab.id)}
+                  aria-label={`Close ${tab.title || 'tab'}`}
+                  title="Close tab"
+                  className="w-4 h-4 rounded-full flex items-center justify-center opacity-40 group-hover:opacity-100 hover:bg-white/15 transition-opacity cursor-pointer shrink-0"
+                >
+                  <X size={10} strokeWidth={2.2} />
+                </button>
+              </div>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={handleNewTab}
+            title="New tab"
+            aria-label="New tab"
+            className="w-[24px] h-[24px] rounded-[6px] flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.06] transition-all cursor-pointer shrink-0"
+          >
+            <Plus size={13} strokeWidth={2} />
+          </button>
         </div>
 
         {viewportPreset !== 'responsive' && (
@@ -1214,21 +1262,11 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
             type="button"
             onClick={() => setViewportPreset('responsive')}
             title="Reset viewport preset to Responsive"
-            className="h-[24px] px-2 rounded-full bg-blue-500/15 border border-blue-500/30 text-blue-300 text-[10.5px] font-mono cursor-pointer shrink-0"
+            className="h-[22px] px-2 rounded-full bg-white/[0.08] text-white/80 text-[10.5px] font-mono cursor-pointer shrink-0"
           >
             {viewportPreset}px ×
           </button>
         )}
-
-        <button
-          type="button"
-          title="Open in external browser"
-          aria-label="Open in external browser"
-          onClick={handleOpenExternal}
-          className="w-[26px] h-[26px] rounded-full flex items-center justify-center text-white/65 hover:text-white hover:bg-white/10 active:scale-90 transition-all duration-150 cursor-pointer shrink-0"
-        >
-          <MaterialIcon name="open_in_new" className="text-[13px]" />
-        </button>
       </div>
 
       {/* Main Viewport Stage */}
@@ -1367,9 +1405,9 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       onClick={() =>
                         activeTab && navigateTab(activeTab.id, `http://localhost:${srv.port}`)
                       }
-                      className="px-3.5 py-1.5 rounded-[10px] bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-[12px] font-mono flex items-center gap-2 active:scale-95 transition-all cursor-pointer"
+                      className="px-3.5 py-1.5 rounded-[10px] bg-white/[0.06] hover:bg-white/[0.11] text-white/85 text-[12px] font-mono flex items-center gap-2 active:scale-95 transition-all cursor-pointer"
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-white/80 animate-pulse" />
                       <span>localhost:{srv.port}</span>
                     </button>
                   ))}
@@ -1490,11 +1528,11 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
             </div>
           )}
 
-          {/* Floating Bottom Annotation & Selection Toolbar (compact icon-only pill) */}
-          {!isBlank && !activeTab?.error && (
+          {/* Annotation & Selection Toolbar (shown only when annotating or marks exist) */}
+          {!isBlank && !activeTab?.error && (tool !== 'interact' || hasAnnotations) && (
             <div
               data-browser-underlay={tool === 'interact' ? '' : undefined}
-              className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[#16171a]/92 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[#16171a]/92 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
             >
               <button
                 type="button"
@@ -1502,7 +1540,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                 title={tool === 'select' ? 'Exit element selection' : 'Select element to send to chat'}
                 aria-label="Select element"
                 className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  tool === 'select' ? 'bg-white/15 text-[#60a5fa]' : 'text-white/65 hover:text-white hover:bg-white/10'
+                  tool === 'select' ? 'bg-white/15 text-white' : 'text-white/65 hover:text-white hover:bg-white/10'
                 }`}
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
