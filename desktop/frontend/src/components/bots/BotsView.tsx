@@ -720,6 +720,34 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
     [creating],
   );
 
+  const handleToggleBotEnabled = useCallback(
+    async (botId: string, enabled: boolean) => {
+      const api = botsApi();
+      if (!api?.SetBotEnabled) return;
+      try {
+        await api.SetBotEnabled(botId, enabled);
+        if (selectedBotId === botId) {
+          setDraft((prev) => ({ ...prev, enabled }));
+        }
+        await refreshGlobal();
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [refreshGlobal, selectedBotId],
+  );
+
+  const handleToggleGlobalPause = useCallback(async () => {
+    const api = botsApi();
+    if (!api?.SetBotsGlobalPaused) return;
+    try {
+      await api.SetBotsGlobalPaused(!overview.globalPaused);
+      await refreshGlobal();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }, [overview.globalPaused, refreshGlobal]);
+
   return (
     <div className="flex-1 min-h-0 flex pt-[34px] overflow-hidden font-(family-name:--app-font)">
       <BotRoster
@@ -732,6 +760,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         creating={creating}
         creatingRoom={creatingRoom}
         showingSettings={showingSettings}
+        globalPaused={overview.globalPaused}
         setupDraft={{
           active: hasSetupDraft,
           name: setupDraft.name,
@@ -748,6 +777,8 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           setSelectedRoomId(null);
           setShowingSettings(true);
         }}
+        onToggleGlobalPause={() => void handleToggleGlobalPause()}
+        onToggleBotEnabled={(id, enabled) => void handleToggleBotEnabled(id, enabled)}
         onSelectBot={(id) => {
           setShowingSettings(false);
           setCreating(false);
@@ -839,6 +870,8 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
             setCreating(false);
             setSelectedBotId(id);
           }}
+          onToggleBotEnabled={(id, enabled) => void handleToggleBotEnabled(id, enabled)}
+          onToggleGlobalPause={() => void handleToggleGlobalPause()}
           onTriggerRun={(id, prompt, files) => void handleTriggerRun(id, prompt, files)}
           onCancelRun={(runId) => void botsApi()?.CancelBotRun?.(runId).then(refreshAll)}
           onStopAllRuns={(botId) => void botsApi()?.StopAllBotRuns?.(botId).then(refreshAll)}

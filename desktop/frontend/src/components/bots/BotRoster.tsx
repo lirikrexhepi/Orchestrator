@@ -1,5 +1,5 @@
 import React from 'react';
-import { Hash, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { Hash, Pause, Play, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { ScrollArea } from '../common/ScrollArea';
 import { BotAvatar } from './BotAvatar';
 import { BotDigestRow, BotModel, BotRoomModel } from './types';
@@ -14,6 +14,7 @@ interface BotRosterProps {
   creating: boolean;
   creatingRoom: boolean;
   showingSettings?: boolean;
+  globalPaused?: boolean;
   setupDraft?: {
     active: boolean;
     name: string;
@@ -23,6 +24,8 @@ interface BotRosterProps {
   search: string;
   onSearchChange: (q: string) => void;
   onSelectSettings: () => void;
+  onToggleGlobalPause?: () => void;
+  onToggleBotEnabled?: (botId: string, enabled: boolean) => void;
   onSelectBot: (botId: string) => void;
   onSelectRoom: (roomId: string) => void;
   onCreateRoom: () => void;
@@ -39,10 +42,13 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   creating,
   creatingRoom,
   showingSettings = false,
+  globalPaused = false,
   setupDraft,
   search,
   onSearchChange,
   onSelectSettings,
+  onToggleGlobalPause,
+  onToggleBotEnabled,
   onSelectBot,
   onSelectRoom,
   onCreateRoom,
@@ -84,6 +90,25 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         >
           <Plus size={15} />
         </button>
+        {onToggleGlobalPause && (
+          <button
+            type="button"
+            onClick={onToggleGlobalPause}
+            title={globalPaused ? 'Resume all bots' : 'Pause all bots'}
+            aria-label={globalPaused ? 'Resume all bots' : 'Pause all bots'}
+            className={`w-[28px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
+              globalPaused
+                ? isLight
+                  ? 'bg-black/[0.1] text-black'
+                  : 'bg-white/[0.12] text-white'
+                : isLight
+                  ? 'text-black/55 hover:bg-black/[0.06]'
+                  : 'text-white/55 hover:text-white hover:bg-white/[0.07]'
+            }`}
+          >
+            {globalPaused ? <Play size={12} /> : <Pause size={12} />}
+          </button>
+        )}
         <button
           type="button"
           onClick={onSelectSettings}
@@ -101,6 +126,23 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           <SlidersHorizontal size={13} />
         </button>
       </div>
+
+      {globalPaused && (
+        <div className="px-4 pb-2 flex items-center justify-between text-[11px]">
+          <span className={muted}>All bots paused</span>
+          {onToggleGlobalPause && (
+            <button
+              type="button"
+              onClick={onToggleGlobalPause}
+              className={`font-medium cursor-pointer transition-colors ${
+                isLight ? 'text-black/75 hover:text-black' : 'text-white/75 hover:text-white'
+              }`}
+            >
+              Resume
+            </button>
+          )}
+        </div>
+      )}
 
       <ScrollArea className="flex-1 min-h-0 px-2 pb-14">
 
@@ -152,12 +194,19 @@ export const BotRoster: React.FC<BotRosterProps> = ({
 
         {digest.map((row) => {
           const active = selectedBotId === row.botId && !creating && !selectedRoomId && !creatingRoom;
+          const isPaused = !row.enabled || row.status === 'paused';
+          const subtitle =
+            row.status === 'needs_input'
+              ? `Waiting: ${row.needsYou}`
+              : row.status === 'running' && (!row.lastDid || row.lastDid === 'running' || row.lastDid === 'queued' || row.lastDid === 'Up next')
+                ? 'Working…'
+                : !row.enabled
+                  ? 'Paused'
+                  : row.lastDid;
           return (
-            <button
+            <div
               key={row.botId}
-              type="button"
-              onClick={() => onSelectBot(row.botId)}
-              className={`w-full px-2.5 py-2 rounded-[10px] flex items-center gap-2.5 text-left transition-colors cursor-pointer mb-0.5 ${
+              className={`group w-full px-2.5 py-2 rounded-[10px] flex items-center gap-1.5 transition-colors mb-0.5 ${
                 active
                   ? isLight
                     ? 'bg-black/[0.07] text-black'
@@ -167,41 +216,63 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                     : 'text-white/70 hover:bg-white/[0.04]'
               }`}
             >
-              <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
-                <BotAvatar icon={row.botIcon} seed={row.botId} size={22} status={row.status} showStateBadge />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-medium truncate">{row.botName}</span>
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      row.status === 'running'
-                        ? isLight
-                          ? 'bg-black status-dot-working'
-                          : 'bg-white status-dot-working'
-                        : row.status === 'needs_input'
+              <button
+                type="button"
+                onClick={() => onSelectBot(row.botId)}
+                className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+              >
+                <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
+                  <BotAvatar icon={row.botIcon} seed={row.botId} size={22} status={row.status} showStateBadge />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-medium truncate">{row.botName}</span>
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        row.status === 'running'
                           ? isLight
-                            ? 'bg-black/75'
-                            : 'bg-white/80'
-                          : row.enabled
+                            ? 'bg-black status-dot-working'
+                            : 'bg-white status-dot-working'
+                          : row.status === 'needs_input'
                             ? isLight
-                              ? 'bg-black/20'
-                              : 'bg-white/25'
-                            : isLight
-                              ? 'bg-black/10'
-                              : 'bg-white/10'
-                    }`}
-                  />
+                              ? 'bg-black/75'
+                              : 'bg-white/80'
+                            : !isPaused
+                              ? isLight
+                                ? 'bg-black/20'
+                                : 'bg-white/25'
+                              : isLight
+                                ? 'bg-black/10'
+                                : 'bg-white/10'
+                      }`}
+                    />
+                  </div>
+                  <div className={`text-[11px] truncate ${muted}`}>{subtitle}</div>
                 </div>
-                <div className={`text-[11px] truncate ${muted}`}>
-                  {row.status === 'needs_input'
-                    ? `Waiting: ${row.needsYou}`
-                    : row.status === 'running' && (!row.lastDid || row.lastDid === 'running' || row.lastDid === 'queued' || row.lastDid === 'Up next')
-                      ? 'Working…'
-                      : row.lastDid}
-                </div>
-              </div>
-            </button>
+              </button>
+              {onToggleBotEnabled && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleBotEnabled(row.botId, !row.enabled);
+                  }}
+                  title={row.enabled ? 'Pause bot' : 'Resume bot'}
+                  aria-label={row.enabled ? `Pause ${row.botName}` : `Resume ${row.botName}`}
+                  className={`w-[22px] h-[22px] rounded-[6px] shrink-0 flex items-center justify-center cursor-pointer transition-opacity ${
+                    !row.enabled
+                      ? isLight
+                        ? 'opacity-70 hover:opacity-100 text-black'
+                        : 'opacity-75 hover:opacity-100 text-white'
+                      : isLight
+                        ? 'opacity-0 group-hover:opacity-100 text-black/45 hover:text-black'
+                        : 'opacity-0 group-hover:opacity-100 text-white/40 hover:text-white'
+                  }`}
+                >
+                  {row.enabled ? <Pause size={11} /> : <Play size={11} />}
+                </button>
+              )}
+            </div>
           );
         })}
 

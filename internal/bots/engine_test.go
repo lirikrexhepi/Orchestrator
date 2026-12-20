@@ -3,6 +3,7 @@ package bots
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1851,5 +1852,136 @@ func TestEngine_SelectOrderedAccountForDriver(t *testing.T) {
 	primary, backups = eng.SelectOrderedAccountForDriver("antigravity", []string{"work", "personal"})
 	if primary != "personal" || len(backups) != 0 {
 		t.Fatalf("expected fallback to 'personal' with no backups when 'work' exhausted, got %q %v", primary, backups)
+	}
+}
+
+func TestEngine_GlobalPauseMarksOverviewPausedAndDelegationTypedErrorAndProgress(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db.Raw())
+	ctx := context.Background()
+
+	var mu sync.Mutex
+	var events []RunEvent
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			if req.ParentRunID != "" {
+				if req.OnEvent != nil {
+					req.OnEvent(RunEvent{Kind: "tool", ToolName: "read_file", ToolTarget: "main.go"})
+				}
+				return RunResult{
+					ThreadID: "bot-" + req.RunID,
+					Err:      fmt.Errorf("Individual quota reached. Resets in 2h"),
+				}
+			}
+			// Parent delegates to worker bot, then waits for child completion.
+			return RunResult{ThreadID: "bot-" + req.RunID, Summary: "parent done"}
+		},
+	}
+
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+		OnRunEvent: func(ev RunEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+
+	parent, err := eng.CreateOrUpdateBot(ctx, Bot{Name: "Parent", Driver: "claude", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := eng.CreateOrUpdateBot(ctx, Bot{Name: "Worker", Driver: "claude", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify GlobalPaused reflects in Overview digest status.
+	eng.SetGlobalPaused(true)
+	ov, err := eng.Overview(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ov.GlobalPaused {
+		t.Fatal("expected Overview.GlobalPaused = true")
+	}
+	for _, row := range ov.Digest {
+		if row.Status != "paused" {
+			t.Fatalf("expected paused status under GlobalPaused, got %+v", row)
+		}
+	}
+	eng.SetGlobalPaused(false)
+
+	// Run parent manually, register thread context, and delegate to child.
+	parentRun := BotRun{
+		ID:        "run-parent-del",
+		BotID:     parent.ID,
+		Origin:    OriginPerson,
+		Status:    StatusRunning,
+		ThreadID:  "bot-run-parent-del",
+		CreatedAt: time.Now(),
+	}
+	if err := store.SaveRun(ctx, parentRun); err != nil {
+		t.Fatal(err)
+	}
+	eng.mu.Lock()
+	eng.runBot[parentRun.ID] = parent.ID
+	eng.threadCtx[parentRun.ThreadID] = ThreadContext{
+		RunID:       parentRun.ID,
+		BotID:       parent.ID,
+		BotName:     parent.Name,
+		Mode:        ModeDirect,
+		HumanRooted: true,
+		Depth:       0,
+		Chain:       []string{parent.ID},
+	}
+	eng.mu.Unlock()
+
+	del, err := eng.DelegateToBot(ctx, parentRun.ThreadID, child.ID, "investigate quota failure")
+	if err != nil {
+		t.Fatalf("DelegateToBot: %v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	var settled BotDelegation
+	for time.Now().Before(deadline) {
+		d, ok, _ := store.GetDelegationByChildRun(ctx, del.ChildRunID)
+		if ok && d.State != DelegationRunning {
+			settled = d
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if settled.State != DelegationFailed || settled.Error == nil {
+		t.Fatalf("expected failed delegation with typed Error, got %+v", settled)
+	}
+	if settled.Error.Code != "quota_limit" || !settled.Error.Retryable {
+		t.Fatalf("expected retryable quota_limit error, got %+v", settled.Error)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	sawProgress := false
+	sawSettled := false
+	for _, ev := range events {
+		if ev.RunID == parentRun.ID && ev.Kind == "delegation_progress" && strings.Contains(ev.Text, "read_file: main.go") {
+			sawProgress = true
+		}
+		if ev.RunID == parentRun.ID && ev.Kind == "delegation_settled" && strings.Contains(ev.Text, "quota_limit") {
+			sawSettled = true
+		}
+	}
+	if !sawProgress {
+		t.Fatalf("expected delegation_progress event on parent run, got %+v", events)
+	}
+	if !sawSettled {
+		t.Fatalf("expected delegation_settled event on parent run, got %+v", events)
 	}
 }

@@ -1241,15 +1241,16 @@ export const Scene: React.FC<SceneProps> = () => {
         {appMode === 'agents' && (cardMode !== 'browser' || (activeView === 'chat' && isBrowserSplit)) && cardMode !== 'terminal' && !isSubagentViewOpen && (
           <div
             className="absolute bottom-6 left-1/2 -translate-x-1/2 w-full max-w-[640px] px-4 z-40 pointer-events-auto"
-            style={
-              activeView === 'chat' &&
+            style={{
+              transition: 'left 260ms cubic-bezier(0.32, 0.72, 0, 1), max-width 260ms cubic-bezier(0.32, 0.72, 0, 1)',
+              ...(activeView === 'chat' &&
               ((cardMode === 'browser' && isBrowserSplit) || (cardMode === 'chat' && Boolean(artifactTarget)))
                 ? {
                     left: `${browserSplitRatio * 50}%`,
                     maxWidth: `min(640px, calc(${browserSplitRatio * 100}% - 24px))`,
                   }
-                : undefined
-            }
+                : {}),
+            }}
           >
             {/* Interactive "Resume at reset" banner when current chat hits a usage limit */}
             {activeView === 'chat' &&

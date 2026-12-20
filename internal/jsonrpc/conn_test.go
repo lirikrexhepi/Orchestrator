@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -249,5 +250,54 @@ func TestCloseCancelsHandlerContextAndNonBlockingDispatch(t *testing.T) {
 	case <-handlerCancelled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close() did not cancel handler context")
+	}
+}
+
+func TestLargeLineOver32MBDoesNotKillConn(t *testing.T) {
+	clientR, peerW := io.Pipe()
+	peerR, clientW := io.Pipe()
+	defer peerW.Close()
+	defer clientW.Close()
+
+	go func() { _, _ = io.Copy(io.Discard, peerR) }()
+
+	gotLarge := make(chan int, 1)
+	gotAfter := make(chan bool, 1)
+	clientConn := NewConn(clientR, clientW, func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		switch method {
+		case "big/update":
+			var p struct {
+				Data string `json:"data"`
+			}
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+			gotLarge <- len(p.Data)
+		case "after/update":
+			gotAfter <- true
+		}
+		return nil, nil
+	})
+	defer clientConn.Close(nil)
+
+	const bigLen = 33*1024*1024 + 1024
+	go func() {
+		_, _ = peerW.Write([]byte(`{"jsonrpc":"2.0","method":"big/update","params":{"data":"` + strings.Repeat("a", bigLen) + `"}}` + "\n"))
+		_, _ = peerW.Write([]byte(`{"jsonrpc":"2.0","method":"after/update","params":{}}` + "\n"))
+	}()
+
+	select {
+	case n := <-gotLarge:
+		if n != bigLen {
+			t.Fatalf("got bigLen=%d, want %d", n, bigLen)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for >32MB notification")
+	}
+
+	select {
+	case <-gotAfter:
+	case <-time.After(2 * time.Second):
+		t.Fatal("connection died after >32MB line")
 	}
 }

@@ -447,10 +447,10 @@ export const ArtifactViewer: React.FC = () => {
           }}
         >
           <motion.div
-            initial={{ x: 24, opacity: 0 }}
+            initial={{ x: 48, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
-            exit={{ x: 20, opacity: 0, transition: { duration: 0.12 } }}
-            transition={{ type: 'spring', stiffness: 400, damping: 34, mass: 0.9 }}
+            exit={{ x: 32, opacity: 0, transition: { duration: 0.16, ease: [0.23, 1, 0.32, 1] } }}
+            transition={{ duration: 0.26, ease: [0.32, 0.72, 0, 1] }}
             className={`w-[min(820px,calc(100vw-88px))] h-[calc(100vh-32px)] rounded-[20px] overflow-hidden border ${
               isLight ? 'border-black/10' : 'border-white/[0.08]'
             }`}
