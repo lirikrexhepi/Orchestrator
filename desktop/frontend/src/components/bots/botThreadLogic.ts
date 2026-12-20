@@ -22,6 +22,8 @@ export interface BotThreadTurn {
   childTasks: BotRunModel[];
   delegations: BotDelegationModel[];
   allEvents: RunEventModel[];
+  reactions: string[];
+  lastEventAt: number;
 }
 
 const SEPARATOR_GAP_MS = 15 * 60 * 1000;
@@ -244,6 +246,25 @@ export function buildBotThreadTurns(input: {
       (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
     );
 
+    const reactions: string[] = [];
+    const seenReactions = new Set<string>();
+    let lastEventAt = 0;
+    for (const ev of events) {
+      if (typeof ev.at === 'number' && ev.at > lastEventAt) {
+        lastEventAt = ev.at;
+      }
+      if (ev.kind === 'reaction') {
+        const val = (ev.text || '').trim();
+        if (val && !seenReactions.has(val)) {
+          seenReactions.add(val);
+          reactions.push(val);
+        }
+      }
+    }
+    if (!lastEventAt) {
+      lastEventAt = Date.parse(run.startedAt || run.createdAt) || createdMs;
+    }
+
     return {
       run,
       showDateSeparator,
@@ -259,6 +280,8 @@ export function buildBotThreadTurns(input: {
       childTasks,
       delegations: delegationsByParent.get(run.id) || [],
       allEvents: events,
+      reactions,
+      lastEventAt,
     };
   });
 }

@@ -35,8 +35,12 @@ func TestParseModelsConsolidatesOrchestratorVariants(t *testing.T) {
 	if orch.DisplayName != "Orchestrator" {
 		t.Fatalf("DisplayName = %q, want Orchestrator", orch.DisplayName)
 	}
-	if len(orch.Options) != 1 || orch.Options[0].ID != domain.OptionPlannerModel {
-		t.Fatalf("expected single plannerModel option on Orchestrator, got %+v", orch.Options)
+	if len(orch.Options) != 2 || orch.Options[0].ID != domain.OptionPlannerModel || orch.Options[1].ID != domain.OptionExecutorModel {
+		t.Fatalf("expected plannerModel and executorModel options on Orchestrator, got %+v", orch.Options)
+	}
+	execChoices := orch.Options[1].Choices
+	if len(execChoices) == 0 || execChoices[0].ID != "hydrogen" || !execChoices[0].Default {
+		t.Fatalf("expected hydrogen default executor choice, got %+v", execChoices)
 	}
 	choices := orch.Options[0].Choices
 	if len(choices) != 3 {

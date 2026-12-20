@@ -82,6 +82,8 @@ type session struct {
 	permission      domain.PermissionMode
 	skills          *domain.SkillPolicy
 	sessionID       string
+	geminiDir       string
+	lowPriority     bool
 	contextWindow   int64
 	contextUsed     int64
 	thoughtConfigID string
@@ -242,6 +244,9 @@ func prepareProcessSpec(settings domain.ProviderSettings, in domain.SessionStart
 	if in.Permission == domain.PermissionBypass {
 		args = append(args, "--dangerously-skip-permissions")
 	}
+	if in.SkipDefaultCustomizations {
+		args = append(args, "--include-default-customizations=false")
+	}
 	args = append(args, shell.TokenizeArgs(settings.LaunchArgs)...)
 
 	authMethod = "oauth-personal"
@@ -250,7 +255,36 @@ func prepareProcessSpec(settings domain.ProviderSettings, in domain.SessionStart
 	} else {
 		env = provider.Without(env, "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "ANTIGRAVITY_API_KEY")
 	}
+
+	// Pass AGY_ACP_DEFAULT_MODEL only when verified in this account's cached catalog
+	// so agy starts directly on the intended model without risking an unknown-model error.
+	if resolvedModel, _ := SplitModelSelection(firstNonEmpty(in.Model, settings.Model), in.Options); resolvedModel != "" {
+		mode := "keyring"
+		if authMethod == "gemini-api-key" {
+			mode = "api_key"
+		}
+		if modelSlugInCatalog(CachedAccountModels(normAccount, mode), resolvedModel) {
+			env["AGY_ACP_DEFAULT_MODEL"] = resolvedModel
+		}
+	}
 	return args, env, authMethod, normAccount
+}
+
+func modelSlugInCatalog(models []domain.Model, slug string) bool {
+	slugLow := strings.ToLower(strings.TrimSpace(slug))
+	if slugLow == "" || len(models) == 0 {
+		return false
+	}
+	for _, m := range models {
+		idLow := strings.ToLower(strings.TrimSpace(m.ID))
+		if idLow == slugLow {
+			return true
+		}
+		if idLow == "gemini-pro-orchestrator" && strings.HasPrefix(slugLow, "gemini-pro-orchestrator-") {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput) (domain.Session, error) {
@@ -261,6 +295,14 @@ func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput)
 	in.Cwd = cwd
 
 	args, env, authMethod, normAccount := prepareProcessSpec(a.settings, in)
+	geminiDir := firstNonEmpty(env["ANTIGRAVITY_GEMINI_DIR"], env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"])
+	model := firstNonEmpty(in.Model, a.settings.Model)
+	if plannerSlug := ResolveOrchestratorPlannerSlug(model, in.Options); plannerSlug != "" {
+		executorSlug := ResolveOrchestratorExecutorSlug(in.Options)
+		if err := SyncOrchestratorSettings(geminiDir, plannerSlug, executorSlug); err != nil {
+			logger.Warnf("Antigravity", "sync orchestrator settings failed for %s: %v", normAccount, err)
+		}
+	}
 	if _, ok := shell.LookPath(a.binary(), env); !ok {
 		return domain.Session{}, fmt.Errorf("%w: %s", process.ErrNotFound, a.binary())
 	}
@@ -280,12 +322,13 @@ func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput)
 		return domain.Session{}, fmt.Errorf("start %s: %w", a.binary(), err)
 	}
 
-	model := firstNonEmpty(in.Model, a.settings.Model)
 	s := &session{
 		threadID:        in.ThreadID,
 		account:         normAccount,
 		authMethod:      authMethod,
 		cwd:             cwd,
+		geminiDir:       geminiDir,
+		lowPriority:     in.LowPriority,
 		model:           model,
 		options:         in.Options,
 		permission:      in.Permission,
@@ -368,6 +411,9 @@ func (a *Adapter) initSession(ctx context.Context, s *session, in domain.Session
 	if provider.RuntimeInstructions != "" {
 		appendParts = append(appendParts, provider.RuntimeInstructions)
 	}
+	if strings.TrimSpace(in.SystemAppend) != "" {
+		appendParts = append(appendParts, strings.TrimSpace(in.SystemAppend))
+	}
 	if in.Skills != nil {
 		if inst := in.Skills.Instruction(); inst != "" {
 			appendParts = append(appendParts, inst)
@@ -447,16 +493,24 @@ func (a *Adapter) initSession(ctx context.Context, s *session, in domain.Session
 	defer cancelCfg()
 
 	if s.model != "" {
-		a.applyModelAndEffort(cfgCtx, s, in.ThreadID, s.sessionID, s.model, in.Options)
+		if err := a.applyModelAndEffort(cfgCtx, s, in.ThreadID, s.sessionID, s.model, in.Options); err != nil {
+			return fmt.Errorf("confirm model %q on %s: %w", s.model, a.binary(), err)
+		}
 	}
 
 	if mode, ok := resolveSessionMode(permissionMode(in.Permission), sessRes.Modes); ok {
+		var modeRes struct {
+			ConfigOptions []acpConfigOption `json:"configOptions"`
+		}
 		if err := s.conn.Call(cfgCtx, "session/set_config_option", sessionSetConfigParams{
 			SessionID: s.sessionID,
 			ConfigID:  "mode",
 			Value:     mode,
-		}, nil); err != nil {
-			logger.Warnf("Antigravity", "set initial mode %q on thread %s: %v", mode, in.ThreadID, err)
+		}, &modeRes); err != nil {
+			return fmt.Errorf("set initial mode %q on %s: %w", mode, a.binary(), err)
+		}
+		if err := confirmConfigOption(modeRes.ConfigOptions, "mode", mode); err != nil {
+			return fmt.Errorf("confirm initial mode %q: %w", mode, err)
 		}
 	}
 
@@ -1097,7 +1151,11 @@ func (a *Adapter) SendTurn(ctx context.Context, in domain.SendTurnInput) error {
 	turnID := in.TurnID
 	s.mu.Unlock()
 
-	promptBlocks := buildPromptBlocks(in.Text, in.Files)
+	promptText := in.Text
+	if s.lowPriority {
+		promptText = neutralizeAntigravitySlashCommands(promptText)
+	}
+	promptBlocks := buildPromptBlocks(promptText, in.Files)
 
 	a.emit.Emit(domain.RuntimeEvent{
 		Kind:     domain.EventTurnStarted,
@@ -1515,18 +1573,84 @@ func (a *Adapter) UpdateModel(threadID, model string, options domain.ModelOption
 	currentModel := s.model
 	currentOpts := s.options
 	sessionID := s.sessionID
-	thoughtID := s.thoughtConfigID
-	if thoughtID == "" && !s.hasConfigOpts {
-		thoughtID = "thought_level"
-	}
+	geminiDir := s.geminiDir
 	s.mu.Unlock()
+
+	if plannerSlug := ResolveOrchestratorPlannerSlug(currentModel, currentOpts); plannerSlug != "" {
+		if executorSlug := ResolveOrchestratorExecutorSlug(currentOpts); executorSlug != "" {
+			if err := SyncOrchestratorSettings(geminiDir, plannerSlug, executorSlug); err != nil {
+				logger.Warnf("Antigravity", "sync orchestrator settings on update failed: %v", err)
+			}
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return a.applyModelAndEffort(ctx, s, threadID, sessionID, currentModel, currentOpts)
+	if err := a.applyModelAndEffort(ctx, s, threadID, sessionID, currentModel, currentOpts); err != nil {
+		logger.Warnf("Antigravity", "UpdateModel failed on thread %s: %v", threadID, err)
+		return false
+	}
+	return true
 }
 
-func (a *Adapter) applyModelAndEffort(ctx context.Context, s *session, threadID, sessionID, currentModel string, currentOpts domain.ModelOptions) bool {
+func confirmConfigOption(opts []acpConfigOption, configID, wantValue string) error {
+	if len(opts) == 0 || wantValue == "" {
+		return nil
+	}
+	for _, opt := range opts {
+		if opt.ID == configID {
+			if opt.CurrentValue != "" && !strings.EqualFold(opt.CurrentValue, wantValue) {
+				return fmt.Errorf("config %q remained %q (wanted %q)", configID, opt.CurrentValue, wantValue)
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+func neutralizeAntigravitySlashCommands(text string) string {
+	// Antigravity CLI 1.5+ parses slash commands mid-sentence inside user prompts;
+	// inserting a zero-width space only inside plain prose prevents accidental triggers.
+	if !strings.Contains(text, "/") {
+		return text
+	}
+	cmds := []string{"/plan", "/learn", "/compact", "/goal", "/grill-me", "/teamwork", "/boost", "/swarm", "/schedule"}
+	lines := strings.Split(text, "\n")
+	inFence := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		for _, cmd := range cmds {
+			idx := 0
+			for {
+				pos := strings.Index(strings.ToLower(line[idx:]), cmd)
+				if pos < 0 {
+					break
+				}
+				abs := idx + pos
+				end := abs + len(cmd)
+				prevOK := abs == 0 || line[abs-1] == ' ' || line[abs-1] == '\t' || line[abs-1] == '('
+				nextOK := end == len(line) || line[end] == ' ' || line[end] == '\t' || line[end] == ',' || line[end] == '.' || line[end] == ')'
+				if prevOK && nextOK {
+					line = line[:abs+1] + "\u200b" + line[abs+1:]
+					idx = end + 1
+				} else {
+					idx = end
+				}
+			}
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a *Adapter) applyModelAndEffort(ctx context.Context, s *session, threadID, sessionID, currentModel string, currentOpts domain.ModelOptions) error {
 	base, effort := SplitModelSelection(currentModel, currentOpts)
 	if base != "" {
 		var cfgRes struct {
@@ -1538,7 +1662,11 @@ func (a *Adapter) applyModelAndEffort(ctx context.Context, s *session, threadID,
 			Value:     base,
 		}, &cfgRes); err != nil {
 			logger.Warnf("Antigravity", "set/update model %q failed on thread %s: %v", base, threadID, err)
-			return false
+			return err
+		}
+		if err := confirmConfigOption(cfgRes.ConfigOptions, "model", base); err != nil {
+			logger.Warnf("Antigravity", "model mismatch on thread %s: %v", threadID, err)
+			return err
 		}
 		if len(cfgRes.ConfigOptions) > 0 {
 			newThoughtID, hasCfg := resolveThoughtConfigID(cfgRes.ConfigOptions)
@@ -1555,16 +1683,23 @@ func (a *Adapter) applyModelAndEffort(ctx context.Context, s *session, threadID,
 	}
 	s.mu.Unlock()
 	if effort != "" && thoughtID != "" {
+		var effRes struct {
+			ConfigOptions []acpConfigOption `json:"configOptions"`
+		}
 		if err := s.conn.Call(ctx, "session/set_config_option", sessionSetConfigParams{
 			SessionID: sessionID,
 			ConfigID:  thoughtID,
 			Value:     effort,
-		}, nil); err != nil {
+		}, &effRes); err != nil {
 			logger.Warnf("Antigravity", "set/update %s %q failed on thread %s: %v", thoughtID, effort, threadID, err)
-			return false
+			return err
+		}
+		if err := confirmConfigOption(effRes.ConfigOptions, thoughtID, effort); err != nil {
+			logger.Warnf("Antigravity", "effort mismatch on thread %s: %v", threadID, err)
+			return err
 		}
 	}
-	return true
+	return nil
 }
 
 func (a *Adapter) Session(threadID string) (domain.Session, bool) {

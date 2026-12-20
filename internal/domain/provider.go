@@ -154,6 +154,7 @@ const (
 	OptionFastMode      = "fastMode"
 	OptionContextWindow = "contextWindow"
 	OptionPlannerModel  = "plannerModel"
+	OptionExecutorModel = "executorModel"
 )
 
 type PermissionMode string
@@ -185,9 +186,17 @@ type SessionStartInput struct {
 	// than works, and without this it explores the repo instead of answering.
 	PlanOnly   bool         `json:"planOnly,omitempty"`
 	Skills     *SkillPolicy `json:"skills,omitempty"`
-	MCP         *MCPConfig   `json:"-"`
-	IsSubagent  bool         `json:"isSubagent,omitempty"`
-	LowPriority bool         `json:"lowPriority,omitempty"`
+	MCP        *MCPConfig   `json:"-"`
+	IsSubagent bool         `json:"isSubagent,omitempty"`
+	// LowPriority marks background/bot runs so providers can apply lighter defaults.
+	LowPriority bool `json:"lowPriority,omitempty"`
+	// SystemAppend injects cache-stable system instructions into provider session init
+	// (e.g. Antigravity `_meta.antigravity.systemPrompt.append`) instead of repeating them
+	// in every user prompt.
+	SystemAppend string `json:"-"`
+	// SkipDefaultCustomizations passes `--include-default-customizations=false` to
+	// Antigravity ACP so background bots avoid ~15k tokens of built-in CLI workflow overhead.
+	SkipDefaultCustomizations bool `json:"skipDefaultCustomizations,omitempty"`
 }
 
 type SkillMode string

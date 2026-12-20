@@ -107,8 +107,54 @@ interface BotStageProps {
   onAlwaysAllowRule?: (runId: string, requestId: string) => Promise<void> | void;
   onResolveOfflineNeedsInput: (runId: string, approve: boolean) => void;
   onCancelQuotaResume: (id: string) => void;
+  onSteerQueuedRun?: (runId: string) => void;
+  onCompactSession?: (botId: string) => void;
+  onResetSession?: (botId: string) => void;
   onRefresh: () => void;
 }
+
+const SmoothedShimmerStatus: React.FC<{
+  label: string;
+  lastEventAt?: number;
+  isLight: boolean;
+  className?: string;
+}> = ({ label, lastEventAt, isLight, className }) => {
+  const [displayed, setDisplayed] = useState(label);
+  const shownAtRef = useRef(Date.now());
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    if (label === displayed) return;
+    const elapsed = Date.now() - shownAtRef.current;
+    const remaining = Math.max(0, 2500 - elapsed);
+    const timer = window.setTimeout(() => {
+      setDisplayed(label);
+      shownAtRef.current = Date.now();
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [label, displayed]);
+
+  useEffect(() => {
+    if (!lastEventAt) return;
+    const id = window.setInterval(() => setTick((t) => t + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, [lastEventAt]);
+
+  const quietMins =
+    lastEventAt && Date.now() - lastEventAt > 60_000
+      ? Math.floor((Date.now() - lastEventAt) / 60_000)
+      : 0;
+  const muted = isLight ? 'text-black/45' : 'text-white/40';
+
+  return (
+    <span className={`inline-flex items-center text-[12px] min-w-0 ${muted} ${className || ''}`}>
+      <span className="truncate bot-shimmer-text">{displayed}</span>
+      {quietMins > 0 && (
+        <span className="shrink-0 opacity-75"> · quiet {quietMins}m</span>
+      )}
+    </span>
+  );
+};
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E'];
 
@@ -180,9 +226,13 @@ export const BotStage: React.FC<BotStageProps> = ({
   onAlwaysAllowRule,
   onResolveOfflineNeedsInput,
   onCancelQuotaResume,
+  onSteerQueuedRun,
+  onCompactSession,
+  onResetSession,
   onRefresh,
 }) => {
   const [inspectedRunId, setInspectedRunId] = useState<string | null>(null);
+  const [parkedIdx, setParkedIdx] = useState(0);
   const [openEarlierByRun, setOpenEarlierByRun] = useState<Record<string, boolean>>({});
   const [openArtifactsByRun, setOpenArtifactsByRun] = useState<Record<string, boolean>>({});
   const [loadedTranscripts, setLoadedTranscripts] = useState<Record<string, RunEventModel[]>>({});
@@ -192,10 +242,24 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [stageTab, setStageTab] = useState<'runs' | 'browser'>('runs');
   const setupScrollEndRef = useRef<HTMLDivElement>(null);
   const threadScrollEndRef = useRef<HTMLDivElement>(null);
+  const composerWrapRef = useRef<HTMLDivElement>(null);
+
+  const handleResolveParked = (
+    runId: string,
+    requestId: string,
+    decision: string,
+    answers: string[],
+  ) => {
+    onResolveParked(runId, requestId, decision, answers);
+    setTimeout(() => {
+      composerWrapRef.current?.querySelector('textarea')?.focus();
+    }, 0);
+  };
 
   useEffect(() => {
     setStageTab('runs');
     setInspectedRunId(null);
+    setParkedIdx(0);
   }, [selectedBot?.id, creating]);
 
   // Preload recent settled run transcripts so messaging bubbles & folded interim updates render cleanly.
@@ -311,6 +375,16 @@ export const BotStage: React.FC<BotStageProps> = ({
   const botParked = selectedBot
     ? parkedInputs.filter((p) => p.botId === selectedBot.id)
     : parkedInputs;
+  const dockedParked = selectedBot
+    ? botParked.filter((p) => p.runId !== inspectedRunId)
+    : [];
+  const safeParkedIdx =
+    dockedParked.length > 0 ? Math.min(parkedIdx, dockedParked.length - 1) : 0;
+  const activeDockedParked = dockedParked[safeParkedIdx] ?? null;
+  const queuedPersonRuns = runs
+    .filter((r) => r.status === 'queued' && r.origin === 'person')
+    .slice()
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 
   const threadTurns = React.useMemo(() => {
     if (!selectedBot) return [];
@@ -793,14 +867,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                             {streamingDisplay ? (
                               <MarkdownText content={streamingDisplay} />
                             ) : (
-                              <span className={`inline-flex items-center gap-2 text-[12px] ${muted}`}>
-                                <span className="inline-flex items-center gap-1">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:150ms]" />
-                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
-                                </span>
-                                <span>{setupStatus || (setupStreamingText ? 'Preparing bot…' : 'Thinking…')}</span>
-                              </span>
+                              <SmoothedShimmerStatus
+                                label={setupStatus || (setupStreamingText ? 'Preparing bot…' : 'Thinking…')}
+                                isLight={isLight}
+                              />
                             )}
                           </div>
                         </div>
@@ -870,6 +940,20 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   {turn.userPrompt}
                                 </div>
                               )}
+                              {turn.reactions && turn.reactions.length > 0 && (
+                                <div className="flex items-center gap-1 -mt-0.5 px-1">
+                                  {turn.reactions.map((emoji, rIdx) => (
+                                    <span
+                                      key={`${emoji}-${rIdx}`}
+                                      className={`text-[12px] leading-none px-1.5 py-0.5 rounded-full ${
+                                        isLight ? 'bg-black/[0.06]' : 'bg-white/[0.06]'
+                                      }`}
+                                    >
+                                      {emoji}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           ) : null}
 
@@ -927,10 +1011,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   {run.errorText || run.summary || 'Run ended unexpectedly'}
                                 </div>
                               )}
-                              {(run.status === 'queued' || run.status === 'cancelled' || run.status === 'waiting_quota' || turn.toolCount > 0) && (
+                              {(run.status === 'queued' || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || turn.toolCount > 0) && (
                                 <div
                                   className={`flex items-center gap-2.5 px-1 text-[10.5px] transition-opacity ${muted} ${
-                                    run.status === 'queued' || run.status === 'waiting_quota' || inspectedRunId === run.id
+                                    run.status === 'queued' || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || inspectedRunId === run.id
                                       ? 'opacity-100'
                                       : 'opacity-0 group-hover:opacity-100'
                                   }`}
@@ -938,11 +1022,27 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   {run.status === 'queued' && <span>Up next</span>}
                                   {run.status === 'cancelled' && <span>Stopped</span>}
                                   {run.status === 'waiting_quota' && <span>Paused at quota limit</span>}
+                                  {(run.status === 'cancelled' || run.status === 'failed') &&
+                                    (turn.userPrompt || run.promptSnapshot || '').trim() && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onTriggerRun(selectedBot.id, (turn.userPrompt || run.promptSnapshot).trim())
+                                        }
+                                        className={`cursor-pointer transition-colors ${
+                                          isLight ? 'hover:text-black' : 'hover:text-white'
+                                        }`}
+                                      >
+                                        Retry
+                                      </button>
+                                    )}
                                   {turn.toolCount > 0 && (
                                     <button
                                       type="button"
                                       onClick={() => inspectRun(run.id)}
-                                      className="cursor-pointer hover:text-white transition-colors"
+                                      className={`cursor-pointer transition-colors ${
+                                        isLight ? 'hover:text-black' : 'hover:text-white'
+                                      }`}
                                     >
                                       {inspectedRunId === run.id ? 'Hide details' : 'Details'}
                                     </button>
@@ -952,19 +1052,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                             </div>
                           )}
 
-                          {/* Live Typing Row with plain-English step words */}
+                          {/* Live Typing Row with smoothed shimmer status */}
                           {turn.isLive && !botParked.some((p) => p.runId === run.id) && (
                             <div className="flex items-center justify-between gap-3 px-1">
-                              <div className={`flex items-center gap-2 text-[12px] ${muted}`}>
-                                <span className="inline-flex items-center gap-1">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:150ms]" />
-                                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
-                                </span>
-                                <span className="truncate">
-                                  {turn.liveStep ? `${turn.liveStep}…` : 'Thinking…'}
-                                </span>
-                              </div>
+                              <SmoothedShimmerStatus
+                                label={turn.liveStep ? `${turn.liveStep}…` : 'Thinking…'}
+                                lastEventAt={turn.lastEventAt}
+                                isLight={isLight}
+                              />
                               <button
                                 type="button"
                                 onClick={() => onCancelRun(run.id)}
@@ -1229,20 +1324,6 @@ export const BotStage: React.FC<BotStageProps> = ({
                     })
                   )}
 
-                  {/* Inline Pending Approvals / Questions at the end of the bot's chat */}
-                  {botParked
-                    .filter((p) => p.runId !== inspectedRunId)
-                    .map((p) => (
-                      <div key={p.requestId} className="max-w-[88%]">
-                        <BotApprovalCard
-                          isLight={isLight}
-                          botName={selectedBot.name}
-                          input={p}
-                          onRespond={onResolveParked}
-                          onAlwaysAllowRule={onAlwaysAllowRule}
-                        />
-                      </div>
-                    ))}
                   <div ref={threadScrollEndRef} />
                 </div>
                 )}
@@ -1282,27 +1363,137 @@ export const BotStage: React.FC<BotStageProps> = ({
 
       {/* Bottom Bot Chat Composer (always open for mid-chat quick questions without interrupting active work) */}
       {selectedBot && !creating && (
-        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
-          <GlassInput
-            isLight={isLight}
-            compact
-            isBusy={false}
-            activeChatKey={`bot:${selectedBot.id}`}
-            hideModelPicker
-            attachments={botAttachments}
-            placeholder={anyActiveRun ? `Ask ${selectedBot.name} while it works…` : `Message ${selectedBot.name}…`}
-            onSubmit={(prompt) => {
-              const text = prompt.trim();
-              const files = botAttachments.items.map((a) => ({
-                path: a.path,
-                mime: a.mime,
-                name: a.name,
-              }));
-              if (!text && files.length === 0) return;
-              if (files.length > 0) botAttachments.release();
-              onTriggerRun(selectedBot.id, text, files.length > 0 ? files : undefined);
-            }}
-          />
+        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+          {activeDockedParked && (
+            <div className="space-y-1">
+              {dockedParked.length > 1 && (
+                <div className={`flex items-center justify-end gap-2 px-1 text-[11px] tabular-nums ${muted}`}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setParkedIdx((i) => (i - 1 + dockedParked.length) % dockedParked.length)
+                    }
+                    className={`cursor-pointer transition-colors px-1 ${
+                      isLight ? 'hover:text-black' : 'hover:text-white'
+                    }`}
+                    aria-label="Previous approval"
+                  >
+                    ‹
+                  </button>
+                  <span>
+                    {safeParkedIdx + 1} / {dockedParked.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setParkedIdx((i) => (i + 1) % dockedParked.length)}
+                    className={`cursor-pointer transition-colors px-1 ${
+                      isLight ? 'hover:text-black' : 'hover:text-white'
+                    }`}
+                    aria-label="Next approval"
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
+              <BotApprovalCard
+                key={activeDockedParked.requestId}
+                isLight={isLight}
+                botName={selectedBot.name}
+                input={activeDockedParked}
+                onRespond={handleResolveParked}
+                onAlwaysAllowRule={onAlwaysAllowRule}
+              />
+            </div>
+          )}
+
+          {queuedPersonRuns.length > 0 && (
+            <div className="space-y-1 px-1">
+              {queuedPersonRuns.map((r) => (
+                <div
+                  key={r.id}
+                  className={`flex items-center justify-between gap-3 py-0.5 text-[11.5px] ${muted}`}
+                >
+                  <span className={`truncate min-w-0 ${subtle}`}>{r.promptSnapshot}</span>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {onSteerQueuedRun && (
+                      <button
+                        type="button"
+                        onClick={() => onSteerQueuedRun(r.id)}
+                        className={`cursor-pointer transition-colors ${
+                          isLight ? 'hover:text-black' : 'hover:text-white'
+                        }`}
+                      >
+                        Steer
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCancelRun(r.id);
+                        window.dispatchEvent(
+                          new CustomEvent('orchestrator:insert-composer-text', {
+                            detail: { text: r.promptSnapshot },
+                          }),
+                        );
+                      }}
+                      className={`cursor-pointer transition-colors ${
+                        isLight ? 'hover:text-black' : 'hover:text-white'
+                      }`}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCancelRun(r.id)}
+                      aria-label="Remove queued message"
+                      className={`cursor-pointer transition-colors text-[13px] leading-none ${
+                        isLight ? 'hover:text-black' : 'hover:text-white'
+                      }`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div ref={composerWrapRef}>
+            <GlassInput
+              isLight={isLight}
+              compact
+              isBusy={false}
+              activeChatKey={`bot:${selectedBot.id}`}
+              hideModelPicker
+              attachments={botAttachments}
+              placeholder={
+                dockedParked.length > 0
+                  ? 'Answer the question above…'
+                  : anyActiveRun
+                    ? `Ask ${selectedBot.name} while it works…`
+                    : `Message ${selectedBot.name}…`
+              }
+              onSubmit={(prompt) => {
+                const text = prompt.trim();
+                const files = botAttachments.items.map((a) => ({
+                  path: a.path,
+                  mime: a.mime,
+                  name: a.name,
+                }));
+                if (!text && files.length === 0) return;
+                if (text === '/compact' && files.length === 0) {
+                  onCompactSession?.(selectedBot.id);
+                  return;
+                }
+                if (text === '/new' && files.length === 0) {
+                  onResetSession?.(selectedBot.id);
+                  return;
+                }
+                if (files.length > 0) botAttachments.release();
+                onTriggerRun(selectedBot.id, text, files.length > 0 ? files : undefined);
+              }}
+            />
+          </div>
         </div>
       )}
     </main>
@@ -1320,7 +1511,7 @@ export const BotStage: React.FC<BotStageProps> = ({
         onCancelRun={onCancelRun}
         onMerge={(r, push) => void handleMerge(r, push)}
         onDiscard={(r) => void handleDiscard(r)}
-        onRespondParked={onResolveParked}
+        onRespondParked={handleResolveParked}
         onAlwaysAllowRule={onAlwaysAllowRule}
       />
     )}

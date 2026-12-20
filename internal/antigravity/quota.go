@@ -550,6 +550,7 @@ type quotaSummaryResponse struct {
 type availableModelsResponse struct {
 	Models map[string]struct {
 		DisplayName     string       `json:"displayName"`
+		Model           string       `json:"model"`
 		ModelProvider   string       `json:"modelProvider"`
 		QuotaInfo       *quotaAmount `json:"quotaInfo"`
 		WeeklyQuotaInfo *quotaAmount `json:"weeklyQuotaInfo"`
@@ -975,6 +976,9 @@ func fetchModelsFromAPIWithBinary(ctx context.Context, binary, accountID, gemini
 		sort.Strings(keys)
 		for _, id := range keys {
 			m := payload.Models[id]
+			if m.Model != "" {
+				RecordModelEnum(id, m.Model)
+			}
 			entries = append(entries, rawModelEntry{id: id, display: m.DisplayName})
 		}
 		if models := consolidateModelEntries(entries); len(models) > 0 {

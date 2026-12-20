@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"composer/internal/bots/voice"
 )
 
 const defaultMaxRunDuration = 30 * time.Minute
@@ -51,9 +53,14 @@ type RunResult struct {
 	Summary       string
 	NeedsInput    string
 	Artifacts     []string
-	TurnCount     int
-	TokensUsed    int64
-	QuotaHit      bool
+	TurnCount       int
+	TokensUsed      int64
+	InputTokens     int64
+	OutputTokens    int64
+	CacheReadTokens int64
+	ContextTokens   int64
+	ModelUsed       string
+	QuotaHit        bool
 	QuotaResetsAt time.Time
 	Err           error
 }
@@ -496,7 +503,7 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 		bot.CreatedAt = now
 	}
 	if bot.CompactionThreshold <= 0 {
-		bot.CompactionThreshold = 60000
+		bot.CompactionThreshold = DefaultCompactionThreshold
 	}
 	bot.UpdatedAt = now
 	if bot.Kind == "" {
@@ -675,6 +682,7 @@ func (e *Engine) CompactBotSession(ctx context.Context, botID string) (string, e
 	res := e.runner.ExecuteBotRun(cCtx, RunRequest{
 		Bot:             bot,
 		RunID:           compactRunID,
+		Mode:            ModeQuickReply,
 		Cwd:             workDir,
 		MemoryPath:      memPath,
 		Prompt:          compactPrompt,
@@ -698,7 +706,7 @@ func (e *Engine) CompactBotSession(ctx context.Context, botID string) (string, e
 	return summary, nil
 }
 
-func (e *Engine) recordBotSessionUsage(ctx context.Context, bot Bot, sessionID, driver string, tokensUsed int64) {
+func (e *Engine) recordBotSessionUsage(ctx context.Context, bot Bot, sessionID, driver string, tokensUsed, contextTokens int64) {
 	if e == nil || e.store == nil {
 		return
 	}
@@ -711,7 +719,14 @@ func (e *Engine) recordBotSessionUsage(ctx context.Context, bot Bot, sessionID, 
 		nextSess = strings.TrimSpace(sessionID)
 		nextDriver = driver
 	}
+	// Drive auto-compaction from real context window fill when reported, so cached
+	// multi-tool bursts don't prematurely trigger expensive compaction passes.
 	nextTokens := bot.SessionTokens + tokensUsed
+	effectiveFill := nextTokens
+	if contextTokens > 0 {
+		nextTokens = contextTokens
+		effectiveFill = contextTokens
+	}
 	// Once a fresh session starts, the previous one-shot compaction summary has been consumed.
 	nextSummary := bot.CompactionSummary
 	if bot.SessionID == "" && nextSess != "" {
@@ -721,14 +736,14 @@ func (e *Engine) recordBotSessionUsage(ctx context.Context, bot Bot, sessionID, 
 
 	threshold := bot.CompactionThreshold
 	if threshold <= 0 {
-		threshold = 120000
+		threshold = DefaultCompactionThreshold
 	}
-	if nextSess != "" && nextTokens >= threshold {
+	if nextSess != "" && effectiveFill >= threshold {
 		if _, err := e.CompactBotSession(ctx, bot.ID); err == nil {
 			e.appendRunEvent(RunEvent{
 				BotID: bot.ID,
 				Kind:  "status",
-				Text:  fmt.Sprintf("Auto-compacted session at %d tokens and rotated to a fresh thread", nextTokens),
+				Text:  fmt.Sprintf("Auto-compacted session at %d context tokens and rotated to a fresh thread", effectiveFill),
 			})
 		}
 	}
@@ -968,6 +983,47 @@ func (e *Engine) RespondParkedInput(ctx context.Context, runID, requestID, decis
 	if requestID != "" && p.RequestID != requestID {
 		return fmt.Errorf("stale input handle for run %s", runID)
 	}
+	if strings.HasPrefix(p.RequestID, "ask-") {
+		e.mu.Lock()
+		if cur, exists := e.parked[runID]; exists && cur.RequestID == p.RequestID {
+			delete(e.parked, runID)
+		}
+		e.mu.Unlock()
+
+		now := e.now()
+		if decision == "deny" {
+			if run, found, _ := e.store.GetRun(ctx, runID); found {
+				run.Status = StatusCancelled
+				run.Outcome = "rejected"
+				run.NeedsInputMsg = ""
+				run.FinishedAt = &now
+				_ = e.store.SaveRun(ctx, run)
+			}
+			e.notify()
+			return nil
+		}
+
+		if run, found, _ := e.store.GetRun(ctx, runID); found {
+			run.Status = StatusCompleted
+			run.Outcome = "done"
+			run.NeedsInputMsg = ""
+			run.FinishedAt = &now
+			_ = e.store.SaveRun(ctx, run)
+		}
+		e.notify()
+
+		ans := strings.TrimSpace(strings.Join(answers, ", "))
+		if ans == "" {
+			ans = "Proceed."
+		}
+		followUpPrompt := ans
+		if bot, found, _ := e.GetBot(ctx, p.BotID); found && bot.SessionID == "" && strings.TrimSpace(p.Title) != "" {
+			followUpPrompt = fmt.Sprintf("Re: %s — %s", p.Title, ans)
+		}
+		_, err := e.TriggerRun(ctx, p.BotID, OriginPerson, followUpPrompt)
+		return err
+	}
+
 	if e.runner == nil {
 		return fmt.Errorf("bot runner unavailable")
 	}
@@ -1756,7 +1812,9 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			delete(e.activeRuns, run.ID)
 			delete(e.runBot, run.ID)
 			delete(e.childParents, run.ID)
-			delete(e.parked, run.ID)
+			if p, hasParked := e.parked[run.ID]; !hasParked || !strings.HasPrefix(p.RequestID, "ask-") || run.Status != StatusNeedsInput {
+				delete(e.parked, run.ID)
+			}
 			if isWorker || isQuickReply {
 				if e.activeWorkers[bot.ID] > 1 {
 					e.activeWorkers[bot.ID]--
@@ -2060,9 +2118,9 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			}
 		}
 
-		// Persist native provider session ID & trigger auto-compaction if token threshold exceeded.
+		// Persist native provider session ID & trigger auto-compaction if context threshold exceeded.
 		if bot.Kind != KindRepo && !isQuickReply && res.Err == nil && !res.QuotaHit && !usedFallback {
-			e.recordBotSessionUsage(context.Background(), bot, res.SessionID, usedDriver, res.TokensUsed)
+			e.recordBotSessionUsage(context.Background(), bot, res.SessionID, usedDriver, res.TokensUsed, res.ContextTokens)
 		}
 
 		finished := e.now()
@@ -2075,8 +2133,8 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		queueFollowup := false
 		if isQuickReply && strings.Contains(summaryText, "[QUEUE_FOLLOWUP]") {
 			queueFollowup = true
-			summaryText = strings.TrimSpace(strings.ReplaceAll(summaryText, "[QUEUE_FOLLOWUP]", ""))
 		}
+		summaryText = voice.CleanBotVoice(summaryText, bot.Name)
 		run.Summary = summaryText
 		run.Artifacts = res.Artifacts
 		if run.Artifacts == nil {
@@ -2084,6 +2142,26 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		}
 		run.TurnCount = res.TurnCount
 		run.TokensUsed = res.TokensUsed
+		run.InputTokens = res.InputTokens
+		run.OutputTokens = res.OutputTokens
+		run.CacheReadTokens = res.CacheReadTokens
+		run.ContextTokens = res.ContextTokens
+		run.ModelUsed = res.ModelUsed
+
+		parsedNeedsInput := ""
+		if res.NeedsInput == "" && res.Err == nil && !res.QuotaHit {
+			if q, def, ok := ParseNeedsInput(summaryText); ok {
+				parsedNeedsInput = q
+				if def != "" {
+					parsedNeedsInput = q + " (Default: " + def + ")"
+				}
+			}
+		}
+
+		e.mu.Lock()
+		parkedAsk, hasParkedAsk := e.parked[run.ID]
+		hasSyntheticAsk := hasParkedAsk && strings.HasPrefix(parkedAsk.RequestID, "ask-")
+		e.mu.Unlock()
 
 		switch {
 		case res.QuotaHit:
@@ -2115,6 +2193,14 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			run.Status = StatusNeedsInput
 			run.Outcome = "needs_input"
 			run.NeedsInputMsg = res.NeedsInput
+		case parsedNeedsInput != "":
+			run.Status = StatusNeedsInput
+			run.Outcome = "needs_input"
+			run.NeedsInputMsg = parsedNeedsInput
+		case hasSyntheticAsk && res.Err == nil:
+			run.Status = StatusNeedsInput
+			run.Outcome = "needs_input"
+			run.NeedsInputMsg = parkedAsk.Title
 		case res.Err != nil:
 			if runCtx.Err() == context.Canceled && !timedOut.Load() {
 				if e.stopping.Load() {
@@ -2266,6 +2352,7 @@ func (e *Engine) settleCompletedRepoWorktree(ctx context.Context, bot Bot, run *
 func (e *Engine) CancelRun(ctx context.Context, runID string) error {
 	e.mu.Lock()
 	cancel, ok := e.activeRuns[runID]
+	delete(e.parked, runID)
 	e.mu.Unlock()
 	if ok {
 		cancel()

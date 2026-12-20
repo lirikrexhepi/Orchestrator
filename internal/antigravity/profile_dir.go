@@ -5,10 +5,28 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"composer/internal/domain"
 )
+
+var (
+	tokenFileMu    sync.Mutex
+	tokenFileLocks = make(map[string]*sync.Mutex)
+)
+
+func lockTokenDir(geminiDir string) *sync.Mutex {
+	key := strings.ToLower(filepath.Clean(geminiDir))
+	tokenFileMu.Lock()
+	defer tokenFileMu.Unlock()
+	m, ok := tokenFileLocks[key]
+	if !ok {
+		m = &sync.Mutex{}
+		tokenFileLocks[key] = m
+	}
+	return m
+}
 
 const (
 	acpAppDataDirName     = "antigravity-acp"
@@ -54,9 +72,24 @@ func accountTokenPaths(geminiDir string) []string {
 }
 
 func readExistingTokenFile(geminiDir string) ([]byte, string) {
+	mu := lockTokenDir(geminiDir)
+	mu.Lock()
+	defer mu.Unlock()
 	for _, p := range accountTokenPaths(geminiDir) {
 		data, err := os.ReadFile(p)
 		if err == nil && len(strings.TrimSpace(string(data))) > 0 {
+			// Keep a quiet shadow backup so concurrent probes/refreshes cannot strand a profile empty.
+			keepPath := p + ".keep"
+			if _, statErr := os.Stat(keepPath); statErr != nil {
+				_ = os.WriteFile(keepPath, data, 0o600)
+			}
+			return data, p
+		}
+	}
+	for _, p := range accountTokenPaths(geminiDir) {
+		keepPath := p + ".keep"
+		if data, err := os.ReadFile(keepPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+			_ = os.WriteFile(p, data, 0o600)
 			return data, p
 		}
 	}

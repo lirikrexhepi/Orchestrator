@@ -6,7 +6,7 @@ import { useAttachments } from '../common/useAttachments';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { BotAvatar } from './BotAvatar';
 import { BotFileChips } from './BotFileChips';
-import { formatSeparatorTime } from './botThreadLogic';
+import { formatSeparatorTime, splitConversationalBubbles } from './botThreadLogic';
 import { latestLiveStep } from './stepWords';
 import {
   BotFileRef,
@@ -31,7 +31,7 @@ interface BotRoomStageProps {
   onCancelRun: (runId: string) => void;
 }
 
-const SEPARATOR_GAP_MS = 60 * 60 * 1000;
+const SEPARATOR_GAP_MS = 15 * 60 * 1000;
 
 function formatShortTime(iso?: string): string {
   if (!iso) return '';
@@ -67,6 +67,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   const botBubbleBg = isLight ? 'bg-black/[0.045] text-black/90' : 'bg-white/[0.04] text-white/90';
 
   const activeRuns = roomRuns.filter((r) => r.status === 'running' || r.status === 'needs_input');
+  const activeBotIds = new Set(activeRuns.map((r) => r.botId));
 
   useEffect(() => {
     if (room && !creatingRoom) {
@@ -136,7 +137,13 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
             {memberBots.length > 0 ? (
               <div className="flex items-center -space-x-1.5 shrink-0">
                 {memberBots.slice(0, 3).map((b) => (
-                  <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={22} />
+                  <BotAvatar
+                    key={b.id}
+                    icon={b.icon}
+                    seed={b.id}
+                    size={22}
+                    status={activeBotIds.has(b.id) ? 'running' : undefined}
+                  />
                 ))}
               </div>
             ) : (
@@ -225,32 +232,49 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                       </div>
                     ) : m.senderKind === 'system' ? (
                       <div className={`text-[12px] px-1 select-text ${muted}`}>{m.text}</div>
-                    ) : (
-                      <div className="flex justify-start">
-                        <div className="max-w-[84%] space-y-1.5 min-w-0">
-                          <div className="flex items-center gap-2 px-1">
-                            <BotAvatar
-                              icon={senderBot?.icon || 'bot'}
-                              seed={senderBot?.id || m.senderId}
-                              size={16}
-                            />
-                            <span className={`text-[11.5px] font-medium leading-none ${subtle}`}>
-                              {m.senderName}
-                            </span>
-                          </div>
-                          <div
-                            className={`px-3.5 py-2.5 rounded-[16px] rounded-bl-[5px] text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
-                          >
-                            <MarkdownText content={m.text} />
-                          </div>
-                          {timeLabel && (
-                            <div className={`text-[10.5px] px-1 tabular-nums ${muted}`}>
-                              {timeLabel}
+                    ) : (() => {
+                      const bubbles = splitConversationalBubbles({
+                        key: m.id,
+                        text: m.text,
+                        at: createdMs,
+                      });
+                      if (bubbles.length === 0) return null;
+                      return (
+                        <div className="flex justify-start">
+                          <div className="max-w-[84%] space-y-1.5 min-w-0">
+                            <div className="flex items-center gap-2 px-1">
+                              <BotAvatar
+                                icon={senderBot?.icon || 'bot'}
+                                seed={senderBot?.id || m.senderId}
+                                size={16}
+                              />
+                              <span className={`text-[11.5px] font-medium leading-none ${subtle}`}>
+                                {m.senderName}
+                              </span>
                             </div>
-                          )}
+                            <div className="flex flex-col items-start gap-1">
+                              {bubbles.map((seg, bIdx) => {
+                                const isLast = bIdx === bubbles.length - 1;
+                                const cornerClass = isLast ? 'rounded-[18px] rounded-bl-[6px]' : 'rounded-[18px]';
+                                return (
+                                  <div
+                                    key={seg.key}
+                                    className={`px-3.5 py-[7px] ${cornerClass} text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
+                                  >
+                                    <MarkdownText content={seg.text} />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                            {timeLabel && (
+                              <div className={`text-[10.5px] px-1 tabular-nums ${muted}`}>
+                                {timeLabel}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 );
               })
@@ -264,12 +288,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                 <div key={run.id} className="flex items-center justify-between gap-3 px-1">
                   <div className={`flex items-center gap-2 text-[12px] min-w-0 ${muted}`}>
                     {bot && <BotAvatar icon={bot.icon} seed={bot.id} size={16} status="running" />}
-                    <span className="inline-flex items-center gap-1 shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:150ms]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
-                    </span>
-                    <span className="truncate">
+                    <span className="truncate bot-shimmer-text">
                       {bot?.name || 'Bot'}: {step ? `${step}…` : 'Thinking…'}
                     </span>
                   </div>

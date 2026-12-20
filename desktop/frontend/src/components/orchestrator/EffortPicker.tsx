@@ -139,8 +139,8 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
                           ? 'text-black font-medium'
                           : 'text-white font-medium'
                         : isLight
-                          ? 'text-black/40 hover:text-black/70'
-                          : 'text-white/40 hover:text-white/70'
+                          ? 'text-black/40 hover:text-black/75'
+                          : 'text-white/40 hover:text-white/75'
                     }`}
                   >
                     {choice.label}
@@ -154,7 +154,7 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
 
       {/* Effort Level 2x2 Grid with Physical Sliding Glass Indicator */}
       {effortLevels.length > 0 && (
-        <div className="relative grid grid-cols-2 gap-2 my-2.5">
+        <div className="relative grid grid-cols-2 gap-1.5 my-2.5">
           {effortLevels.map((lvl) => {
             const isSelected = settings.effort === lvl;
 
@@ -166,16 +166,22 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
                   e.stopPropagation();
                   handleSelectEffort(lvl);
                 }}
-                className={`relative z-10 h-[30px] rounded-[8px] text-[12px] font-(family-name:--app-font) flex items-center justify-center cursor-pointer active:scale-95 border transition-all ${
+                className={`relative z-10 h-[30px] rounded-[8px] text-[12px] font-(family-name:--app-font) flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
                   isSelected
-                    ? 'text-white font-medium border-transparent'
-                    : 'text-white/70 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.06]'
+                    ? isLight
+                      ? 'text-black font-medium'
+                      : 'text-white font-medium'
+                    : isLight
+                      ? 'text-black/40 hover:text-black/75 hover:bg-black/[0.04]'
+                      : 'text-white/40 hover:text-white/75 hover:bg-white/[0.04]'
                 }`}
               >
                 {isSelected && (
                   <motion.div
                     layoutId="effort-level-highlight"
-                    className="absolute inset-0 rounded-[8px] bg-white/[0.12] border border-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] pointer-events-none"
+                    className={`absolute inset-0 rounded-[8px] pointer-events-none ${
+                      isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'
+                    }`}
                     transition={{
                       type: 'spring',
                       stiffness: 440,
@@ -194,8 +200,8 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
       {/* Thinking Mode Segmented Control with Physical Sliding Glass Indicator */}
       {supportsThinking && (
         <>
-          <div className="h-[1px] bg-white/[0.08] my-2 mx-0.5" />
-          <div className="h-[32px] rounded-[9px] bg-white/[0.04] border border-white/[0.08] p-0.5 relative flex items-center">
+          <div className={`h-[1px] my-2 mx-0.5 ${isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`} />
+          <div className="h-[30px] relative flex items-center gap-1">
             <button
               type="button"
               onClick={(e) => {
@@ -204,14 +210,20 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
               }}
               className={`relative z-10 flex-1 h-full rounded-[7px] text-[12px] font-(family-name:--app-font) flex items-center justify-center transition-colors duration-150 cursor-pointer ${
                 settings.mode === 'normal'
-                  ? 'text-white font-medium'
-                  : 'text-white/60 hover:text-white/80 font-normal'
+                  ? isLight
+                    ? 'text-black font-medium'
+                    : 'text-white font-medium'
+                  : isLight
+                    ? 'text-black/40 hover:text-black/75 font-normal'
+                    : 'text-white/40 hover:text-white/75 font-normal'
               }`}
             >
               {settings.mode === 'normal' && (
                 <motion.div
                   layoutId="thinking-mode-highlight"
-                  className="absolute inset-0 rounded-[7px] bg-white/[0.12] border border-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] pointer-events-none"
+                  className={`absolute inset-0 rounded-[7px] pointer-events-none ${
+                    isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'
+                  }`}
                   transition={{
                     type: 'spring',
                     stiffness: 440,
@@ -230,14 +242,20 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
               }}
               className={`relative z-10 flex-1 h-full rounded-[7px] text-[12px] font-(family-name:--app-font) flex items-center justify-center transition-colors duration-150 cursor-pointer ${
                 settings.mode === 'thinking'
-                  ? 'text-white font-medium'
-                  : 'text-white/60 hover:text-white/80 font-normal'
+                  ? isLight
+                    ? 'text-black font-medium'
+                    : 'text-white font-medium'
+                  : isLight
+                    ? 'text-black/40 hover:text-black/75 font-normal'
+                    : 'text-white/40 hover:text-white/75 font-normal'
               }`}
             >
               {settings.mode === 'thinking' && (
                 <motion.div
                   layoutId="thinking-mode-highlight"
-                  className="absolute inset-0 rounded-[7px] bg-white/[0.12] border border-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] pointer-events-none"
+                  className={`absolute inset-0 rounded-[7px] pointer-events-none ${
+                    isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'
+                  }`}
                   transition={{
                     type: 'spring',
                     stiffness: 440,

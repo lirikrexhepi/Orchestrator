@@ -122,11 +122,15 @@ type BotDelegation struct {
 	SettledAt     *time.Time       `json:"settledAt,omitempty"`
 }
 
+const DefaultCompactionThreshold int64 = 60000
+
 type Bot struct {
 	ID                   string         `json:"id"`
 	Name                 string         `json:"name"`
+	Role                 string         `json:"role,omitempty"`
 	Description          string         `json:"description"`
 	Icon                 string         `json:"icon"`
+	TalkingStyle         string         `json:"talkingStyle,omitempty"`
 	SystemPrompt         string         `json:"systemPrompt"`
 	Kind                 BotKind        `json:"kind"`
 	Cwd                  string         `json:"cwd"`
@@ -134,6 +138,7 @@ type Bot struct {
 	Account              string         `json:"account"`
 	AccountIDs           []string       `json:"accountIds,omitempty"`
 	Model                string         `json:"model"`
+	ExecutorModel        string         `json:"executorModel,omitempty"`
 	FallbackDriver       string         `json:"fallbackDriver"`
 	FallbackAccount      string         `json:"fallbackAccount"`
 	FallbackModel        string         `json:"fallbackModel"`
@@ -203,7 +208,12 @@ type BotRun struct {
 	Artifacts      []string     `json:"artifacts"`
 	Files          []BotFileRef `json:"files,omitempty"`
 	TurnCount      int          `json:"turnCount"`
-	TokensUsed     int64      `json:"tokensUsed"`
+	TokensUsed      int64      `json:"tokensUsed"`
+	InputTokens     int64      `json:"inputTokens,omitempty"`
+	OutputTokens    int64      `json:"outputTokens,omitempty"`
+	CacheReadTokens int64      `json:"cacheReadTokens,omitempty"`
+	ContextTokens   int64      `json:"contextTokens,omitempty"`
+	ModelUsed       string     `json:"modelUsed,omitempty"`
 	ErrorText      string     `json:"errorText"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	StartedAt      *time.Time `json:"startedAt,omitempty"`
@@ -253,12 +263,15 @@ type DigestRow struct {
 }
 
 type BotRoom struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Description  string    `json:"description"`
-	MemberBotIDs []string  `json:"memberBotIds"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description"`
+	MemberBotIDs  []string  `json:"memberBotIds"`
+	ResponderMode string    `json:"responderMode,omitempty"` // auto | lead | everyone | mentions
+	LeadBotID     string    `json:"leadBotId,omitempty"`
+	Instructions  string    `json:"instructions,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 type BotRoomMessage struct {
@@ -274,16 +287,20 @@ type BotRoomMessage struct {
 }
 
 type BotUsageEntry struct {
-	BotID       string     `json:"botId"`
-	BotName     string     `json:"botName"`
-	BotIcon     string     `json:"botIcon"`
-	RunsToday   int        `json:"runsToday"`
-	Runs7d      int        `json:"runs7d"`
-	RunsTotal   int        `json:"runsTotal"`
-	TokensToday int64      `json:"tokensToday"`
-	Tokens7d    int64      `json:"tokens7d"`
-	TokensTotal int64      `json:"tokensTotal"`
-	LastRunAt   *time.Time `json:"lastRunAt,omitempty"`
+	BotID          string     `json:"botId"`
+	BotName        string     `json:"botName"`
+	BotIcon        string     `json:"botIcon"`
+	RunsToday      int        `json:"runsToday"`
+	Runs7d         int        `json:"runs7d"`
+	RunsTotal      int        `json:"runsTotal"`
+	TokensToday    int64      `json:"tokensToday"`
+	Tokens7d       int64      `json:"tokens7d"`
+	TokensTotal    int64      `json:"tokensTotal"`
+	InputTokens7d  int64      `json:"inputTokens7d,omitempty"`
+	CacheRead7d    int64      `json:"cacheRead7d,omitempty"`
+	InputTokensAll int64      `json:"inputTokensAll,omitempty"`
+	CacheReadTotal int64      `json:"cacheReadTotal,omitempty"`
+	LastRunAt      *time.Time `json:"lastRunAt,omitempty"`
 }
 
 type AccountUsageEntry struct {
@@ -295,14 +312,18 @@ type AccountUsageEntry struct {
 }
 
 type BotUsageSummary struct {
-	TotalTokensToday int64               `json:"totalTokensToday"`
-	TotalTokens7d    int64               `json:"totalTokens7d"`
-	TotalTokensAll   int64               `json:"totalTokensAll"`
-	TotalRunsToday   int                 `json:"totalRunsToday"`
-	TotalRuns7d      int                 `json:"totalRuns7d"`
-	TotalRunsAll     int                 `json:"totalRunsAll"`
-	Bots             []BotUsageEntry     `json:"bots"`
-	Accounts         []AccountUsageEntry `json:"accounts"`
+	TotalTokensToday    int64               `json:"totalTokensToday"`
+	TotalTokens7d       int64               `json:"totalTokens7d"`
+	TotalTokensAll      int64               `json:"totalTokensAll"`
+	TotalInputTokens7d  int64               `json:"totalInputTokens7d,omitempty"`
+	TotalCacheRead7d    int64               `json:"totalCacheRead7d,omitempty"`
+	TotalInputTokensAll int64               `json:"totalInputTokensAll,omitempty"`
+	TotalCacheReadAll   int64               `json:"totalCacheReadAll,omitempty"`
+	TotalRunsToday      int                 `json:"totalRunsToday"`
+	TotalRuns7d         int                 `json:"totalRuns7d"`
+	TotalRunsAll        int                 `json:"totalRunsAll"`
+	Bots                []BotUsageEntry     `json:"bots"`
+	Accounts            []AccountUsageEntry `json:"accounts"`
 }
 
 type Overview struct {
@@ -334,7 +355,7 @@ type RunEvent struct {
 	RunID        string `json:"runId"`
 	BotID        string `json:"botId"`
 	RoomID       string `json:"roomId,omitempty"`
-	Kind         string `json:"kind"` // "message" | "thought" | "tool_call" | "tool_result" | "needs_input" | "rule_allowed" | "task_spawned" | "delegation" | "rollup" | "status" | "error"
+	Kind         string `json:"kind"` // "message" | "thought" | "tool_call" | "tool_result" | "needs_input" | "rule_allowed" | "task_spawned" | "delegation" | "rollup" | "reaction" | "status" | "error"
 	Text         string `json:"text,omitempty"`
 	ToolName     string `json:"toolName,omitempty"`
 	ToolTarget   string `json:"toolTarget,omitempty"`

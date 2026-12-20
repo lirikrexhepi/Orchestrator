@@ -49,6 +49,8 @@ export interface BotUsageEntry {
   tokensToday: number;
   tokens7d: number;
   tokensTotal: number;
+  cacheReadTokens7d?: number;
+  inputTokens7d?: number;
   lastRunAt?: string;
 }
 
@@ -64,6 +66,8 @@ export interface BotUsageSummary {
   totalTokensToday: number;
   totalTokens7d: number;
   totalTokensAll: number;
+  totalCacheReadTokens7d?: number;
+  totalInputTokens7d?: number;
   totalRunsToday: number;
   totalRuns7d: number;
   totalRunsAll: number;
@@ -76,6 +80,8 @@ export interface BotModel {
   name: string;
   description: string;
   icon: string;
+  role?: string;
+  talkingStyle?: 'warm' | 'casual' | 'crisp' | 'native' | '';
   systemPrompt: string;
   kind: 'repo' | 'workspace' | 'general';
   cwd: string;
@@ -83,6 +89,7 @@ export interface BotModel {
   account: string;
   accountIds?: string[];
   model: string;
+  executorModel?: string;
   fallbackDriver: string;
   fallbackAccount?: string;
   fallbackModel: string;
@@ -148,6 +155,11 @@ export interface BotRunModel {
   files?: BotFileRef[];
   turnCount: number;
   tokensUsed: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  contextTokens?: number;
+  modelUsed?: string;
   errorText: string;
   createdAt: string;
   startedAt?: string;
@@ -196,6 +208,7 @@ export interface RunEventModel {
     | 'delegation'
     | 'rollup'
     | 'status'
+    | 'reaction'
     | 'error';
   text?: string;
   toolName?: string;
@@ -248,6 +261,9 @@ export interface BotRoomModel {
   name: string;
   description: string;
   memberBotIds: string[];
+  responderMode?: 'auto' | 'lead' | 'everyone' | 'mentions' | '';
+  leadBotId?: string;
+  instructions?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -371,6 +387,11 @@ export interface BotsBindings {
   UsageReport?: () => Promise<{ drivers?: UsageDriverSnapshot[] }>;
   BotSetupChatTurn?: (setupId: string, driver: string, model: string, account: string, cwd: string, userMessage: string) => Promise<BotSetupTurnResult>;
   StopBotSetupChat?: (setupId: string) => Promise<void>;
+  GetBotAboutMe?: () => Promise<string>;
+  SaveBotAboutMe?: (content: string) => Promise<void>;
+  DuplicateBot?: (botID: string) => Promise<BotModel>;
+  ClearBotRuns?: (botID: string) => Promise<void>;
+  SteerQueuedBotRun?: (runID: string) => Promise<void>;
 }
 
 export function botsApi(): BotsBindings | undefined {
@@ -398,7 +419,7 @@ export function normalizeBotsOverview(raw: Partial<BotsOverviewModel> | null | u
           maxParallelTasks: typeof b.maxParallelTasks === 'number' && b.maxParallelTasks > 0 ? b.maxParallelTasks : 4,
           allowBrowser: Boolean(b.allowBrowser),
           sessionTokens: typeof b.sessionTokens === 'number' ? b.sessionTokens : 0,
-          compactionThreshold: typeof b.compactionThreshold === 'number' && b.compactionThreshold > 0 ? b.compactionThreshold : 120000,
+          compactionThreshold: typeof b.compactionThreshold === 'number' && b.compactionThreshold > 0 ? b.compactionThreshold : 60000,
           maxRunsPerDay: typeof b.maxRunsPerDay === 'number' && b.maxRunsPerDay >= 0 ? b.maxRunsPerDay : 0,
         }))
       : [],

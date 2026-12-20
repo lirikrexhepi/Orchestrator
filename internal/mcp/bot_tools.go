@@ -40,6 +40,10 @@ type BotBackend interface {
 	GetBotConfig(ctx context.Context, scope CallerScope, botID string) (any, error)
 	UpdateBotConfig(ctx context.Context, scope CallerScope, patch map[string]any) (any, error)
 	CreateBot(ctx context.Context, scope CallerScope, spec map[string]any) (any, error)
+	SendBotMessage(ctx context.Context, scope CallerScope, text string) error
+	SetBotStatus(ctx context.Context, scope CallerScope, status string) error
+	ReactBotMessage(ctx context.Context, scope CallerScope, emoji string) error
+	AskBotUser(ctx context.Context, scope CallerScope, question string, options []string, defaultOption string) (any, error)
 }
 
 var botTools = []Tool{
@@ -126,12 +130,15 @@ var botTools = []Tool{
 			Properties: map[string]PropertySchema{
 				"botId":                {Type: "string", Description: "Bot ID or name (required for interactive agents; omitted by bots)"},
 				"name":                 {Type: "string"},
+				"role":                 {Type: "string", Description: "Short role/title subtitle (e.g. 'Repo engineer')"},
 				"description":          {Type: "string"},
 				"icon":                 {Type: "string"},
+				"talkingStyle":         {Type: "string", Description: "Texting voice preset: warm, casual, crisp, or native"},
 				"kind":                 {Type: "string", Description: "Isolation mode: repo, workspace, or general"},
 				"enabled":              {Type: "boolean"},
 				"driver":               {Type: "string"},
 				"model":                {Type: "string"},
+				"executorModel":        {Type: "string", Description: "Executor model for Orchestrator planner/executor pairing (hydrogen, helium, neon, sonnet)"},
 				"fallbackDriver":       {Type: "string", Description: "Fallback provider (can be the same driver as primary when using fallbackAccount, or '' to wait for reset)"},
 				"fallbackAccount":      {Type: "string", Description: "Specific fallback account ID to fail over to on quota exhaustion"},
 				"fallbackModel":        {Type: "string"},
@@ -177,12 +184,15 @@ var botTools = []Tool{
 			Type: "object",
 			Properties: map[string]PropertySchema{
 				"name":                 {Type: "string", Description: "Bot name"},
+				"role":                 {Type: "string", Description: "Short role/title subtitle"},
 				"description":          {Type: "string"},
 				"icon":                 {Type: "string", Description: "Mascot icon: cat, blob, star, ghost, crab, owl, sprout, spark"},
+				"talkingStyle":         {Type: "string", Description: "Texting voice preset: warm, casual, crisp, or native"},
 				"kind":                 {Type: "string", Description: "Isolation mode: repo, workspace, or general"},
 				"enabled":              {Type: "boolean"},
 				"driver":               {Type: "string"},
 				"model":                {Type: "string"},
+				"executorModel":        {Type: "string", Description: "Executor model for Orchestrator planner/executor pairing"},
 				"accountIds":           {Type: "array", Items: &PropertySchema{Type: "string"}},
 				"fallbackDriver":       {Type: "string"},
 				"fallbackAccount":      {Type: "string"},
@@ -214,6 +224,52 @@ var botTools = []Tool{
 			Required: []string{"name"},
 		},
 	},
+	{
+		Name:        "bot_send_message",
+		Description: "Send the person one short chat bubble immediately mid-turn (e.g. a quick ack, a milestone, or one part of the result). Do not repeat what you send here in your final reply.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"text": {Type: "string", Description: "Plain short message text"},
+			},
+			Required: []string{"text"},
+		},
+	},
+	{
+		Name:        "bot_set_status",
+		Description: "Update your live status line while you work (2 to 6 word gerund phrase, e.g. 'checking recent test failures', no ellipsis). Never mention this tool to the user.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"status": {Type: "string", Description: "Short gerund phrase describing current step"},
+			},
+			Required: []string{"status"},
+		},
+	},
+	{
+		Name:        "bot_react",
+		Description: "React with one emoji to the user's latest message (e.g. '👍', '❤️', '🔥'). Use sparingly when it fits; can stand alone if you reply (pass).",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"emoji": {Type: "string", Description: "Single emoji"},
+			},
+			Required: []string{"emoji"},
+		},
+	},
+	{
+		Name:        "bot_ask_user",
+		Description: "Ask the person only what you cannot settle yourself (personal choices, credentials, or before irreversible/external actions). Decide everything else yourself and state what you chose.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"question":      {Type: "string", Description: "Clear single question"},
+				"options":       {Type: "array", Items: &PropertySchema{Type: "string"}, Description: "Concrete short answer choices"},
+				"defaultOption": {Type: "string", Description: "Recommended default choice"},
+			},
+			Required: []string{"question"},
+		},
+	},
 }
 
 var botToolAcceptedKeys = map[string][]string{
@@ -224,8 +280,12 @@ var botToolAcceptedKeys = map[string][]string{
 	"bot_exec_with_secrets": {"command", "cwd"},
 	"bot_remember":          {"key", "note"},
 	"bot_get_config":        {"botId"},
-	"bot_update_config":     {"botId", "name", "description", "icon", "kind", "enabled", "driver", "model", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "subagentDriver", "subagentModel", "subagentAccounts", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxRunsPerDay", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
-	"bot_create":            {"name", "description", "icon", "kind", "enabled", "driver", "model", "accountIds", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "subagentDriver", "subagentModel", "subagentAccounts", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxRunsPerDay", "maxConsecutiveFails", "maxParallelTasks", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers"},
+	"bot_update_config":     {"botId", "name", "role", "description", "icon", "talkingStyle", "kind", "enabled", "driver", "model", "executorModel", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "subagentDriver", "subagentModel", "subagentAccounts", "accountIds", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxRunsPerDay", "maxConsecutiveFails", "maxParallelTasks", "compactionThreshold", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers", "deleteTriggerIds", "removeApprovalRules", "memoryFile", "deleteMemoryKeys", "compactSession", "resetSession", "presenceEnabled"},
+	"bot_create":            {"name", "role", "description", "icon", "talkingStyle", "kind", "enabled", "driver", "model", "executorModel", "accountIds", "fallbackDriver", "fallbackAccount", "fallbackModel", "fallbackInstructions", "subagentDriver", "subagentModel", "subagentAccounts", "approvalMode", "allowBrowser", "controlWithoutAsking", "cwd", "scopePaths", "maxTurnsPerRun", "maxRunsPerHour", "maxRunsPerDay", "maxConsecutiveFails", "maxParallelTasks", "systemPrompt", "smartIdle", "intervalMinutes", "onBoot", "onQuotaReset", "yieldToInteractive", "quotaReservePct", "useItOrLoseItMins", "triggers"},
+	"bot_send_message":      {"text"},
+	"bot_set_status":        {"status"},
+	"bot_react":             {"emoji"},
+	"bot_ask_user":          {"question", "options", "defaultOption"},
 }
 
 func isBotTool(name string) bool {
@@ -252,7 +312,7 @@ func botToolAllowedForScope(name string, scope CallerScope) bool {
 		return scope.BotMode != "worker" && scope.HumanRooted
 	case "bot_exec_with_secrets":
 		return scope.HasAllowedSecrets
-	case "bot_list_peers", "bot_list_tasks", "bot_remember", "bot_get_config":
+	case "bot_list_peers", "bot_list_tasks", "bot_remember", "bot_get_config", "bot_send_message", "bot_set_status", "bot_react", "bot_ask_user":
 		return true
 	default:
 		return false
@@ -434,6 +494,77 @@ func executeBotTool(ctx context.Context, backend Backend, scope CallerScope, nam
 			return toolError("name is required")
 		}
 		res, err := bb.CreateBot(ctx, scope, spec)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
+
+	case "bot_send_message":
+		var args struct {
+			Text string `json:"text"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		if strings.TrimSpace(args.Text) == "" {
+			return toolError("text is required")
+		}
+		if err := bb.SendBotMessage(ctx, scope, strings.TrimSpace(args.Text)); err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(map[string]any{"sent": true, "note": "Shown in chat now. Do not repeat it in your final reply."})
+
+	case "bot_set_status":
+		var args struct {
+			Status string `json:"status"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		if strings.TrimSpace(args.Status) == "" {
+			return toolError("status is required")
+		}
+		if err := bb.SetBotStatus(ctx, scope, strings.TrimSpace(args.Status)); err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(map[string]any{"ok": true})
+
+	case "bot_react":
+		var args struct {
+			Emoji string `json:"emoji"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		if strings.TrimSpace(args.Emoji) == "" {
+			return toolError("emoji is required")
+		}
+		if err := bb.ReactBotMessage(ctx, scope, strings.TrimSpace(args.Emoji)); err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(map[string]any{"ok": true})
+
+	case "bot_ask_user":
+		var args struct {
+			Question      string   `json:"question"`
+			Options       []string `json:"options"`
+			DefaultOption string   `json:"defaultOption"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		if strings.TrimSpace(args.Question) == "" {
+			return toolError("question is required")
+		}
+		res, err := bb.AskBotUser(ctx, scope, strings.TrimSpace(args.Question), args.Options, strings.TrimSpace(args.DefaultOption))
 		if err != nil {
 			return toolError(err.Error())
 		}

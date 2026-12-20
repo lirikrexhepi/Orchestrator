@@ -2058,3 +2058,115 @@ func TestEngine_WeeklyQuotaAndDeduplication(t *testing.T) {
 		t.Fatalf("expected exactly 1 waiting quota_resume_queue item, got %d", len(items))
 	}
 }
+
+func TestParkBotQuestionAndRespond(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, time.UTC)
+	store := NewStore(db.Raw())
+	ctx := context.Background()
+
+	var eng *Engine
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			if strings.Contains(req.Prompt, "ask me") {
+				if _, err := eng.ParkBotQuestion(ctx, req.RunID, req.Bot.ID, "t-ask", "Which DB?", []string{"Use SQLite", "Use Postgres"}, "Use SQLite"); err != nil {
+					return RunResult{Err: err}
+				}
+				return RunResult{Summary: "Waiting on your choice.", SessionID: "sess-ask"}
+			}
+			return RunResult{Summary: "Got it: " + req.Prompt, SessionID: "sess-ask"}
+		},
+	}
+
+	eng = NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+		Now:      func() time.Time { return now },
+	})
+
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:    "AskBot",
+		Kind:    KindGeneral,
+		Driver:  "antigravity",
+		Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Trigger a run that parks a synthetic ask-* question and exits cleanly.
+	r1, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "ask me first")
+	if err != nil {
+		t.Fatalf("trigger r1: %v", err)
+	}
+	eng.runWG.Wait()
+
+	gotR1, ok, _ := store.GetRun(ctx, r1.ID)
+	if !ok || gotR1.Status != StatusNeedsInput {
+		t.Fatalf("expected r1 StatusNeedsInput, got ok=%v status=%s", ok, gotR1.Status)
+	}
+	parked, hasParked := eng.GetParkedInput(r1.ID)
+	if !hasParked || !strings.HasPrefix(parked.RequestID, "ask-") {
+		t.Fatalf("expected synthetic ask-* parked input preserved, got %+v ok=%v", parked, hasParked)
+	}
+
+	// 2. Answering with allow resolves without calling runner.RespondQuestion, completes r1, and triggers follow-up.
+	if err := eng.RespondParkedInput(ctx, r1.ID, parked.RequestID, "allow", []string{"Use SQLite"}); err != nil {
+		t.Fatalf("respond allow: %v", err)
+	}
+	eng.runWG.Wait()
+
+	runner.mu.Lock()
+	qCalls := len(runner.questions)
+	callCount := len(runner.calls)
+	lastPrompt := ""
+	if callCount > 0 {
+		lastPrompt = runner.calls[callCount-1].Prompt
+	}
+	runner.mu.Unlock()
+	if qCalls != 0 {
+		t.Fatalf("expected 0 runner.RespondQuestion calls for synthetic ask-*, got %d", qCalls)
+	}
+	if callCount != 2 || !strings.Contains(lastPrompt, "Use SQLite") {
+		t.Fatalf("expected follow-up run with answer 'Use SQLite', got calls=%d lastPrompt=%q", callCount, lastPrompt)
+	}
+	if _, stillParked := eng.GetParkedInput(r1.ID); stillParked {
+		t.Fatalf("expected parked input cleared after allow")
+	}
+	gotR1After, _, _ := store.GetRun(ctx, r1.ID)
+	if gotR1After.Status != StatusCompleted {
+		t.Fatalf("expected r1 completed after answer, got %s", gotR1After.Status)
+	}
+
+	// 3. Denying a synthetic ask-* question cancels it without triggering a follow-up run.
+	r2, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "ask me again")
+	if err != nil {
+		t.Fatalf("trigger r2: %v", err)
+	}
+	eng.runWG.Wait()
+	parked2, ok := eng.GetParkedInput(r2.ID)
+	if !ok {
+		t.Fatalf("expected r2 parked input")
+	}
+	if err := eng.RespondParkedInput(ctx, r2.ID, parked2.RequestID, "deny", nil); err != nil {
+		t.Fatalf("respond deny: %v", err)
+	}
+	eng.runWG.Wait()
+
+	gotR2After, _, _ := store.GetRun(ctx, r2.ID)
+	if gotR2After.Status != StatusCancelled || gotR2After.Outcome != "rejected" {
+		t.Fatalf("expected r2 cancelled/rejected, got %s/%s", gotR2After.Status, gotR2After.Outcome)
+	}
+	runner.mu.Lock()
+	afterDenyCalls := len(runner.calls)
+	runner.mu.Unlock()
+	if afterDenyCalls != 3 {
+		t.Fatalf("expected no follow-up run after deny (total 3 calls), got %d", afterDenyCalls)
+	}
+}

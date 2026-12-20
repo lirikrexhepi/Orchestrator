@@ -1082,11 +1082,17 @@ func (b *appMCPBackend) saveBotWithPatch(ctx context.Context, scope mcp.CallerSc
 	if v, ok := strVal("name"); ok && v != "" {
 		bot.Name = v
 	}
+	if v, ok := strVal("role"); ok {
+		bot.Role = v
+	}
 	if v, ok := strVal("description"); ok {
 		bot.Description = v
 	}
 	if v, ok := strVal("icon"); ok {
 		bot.Icon = v
+	}
+	if v, ok := strVal("talkingStyle"); ok && v != "" {
+		bot.TalkingStyle = v
 	}
 	if v, ok := strVal("kind"); ok && (v == "repo" || v == "workspace" || v == "general") {
 		bot.Kind = bots.BotKind(v)
@@ -1099,6 +1105,9 @@ func (b *appMCPBackend) saveBotWithPatch(ctx context.Context, scope mcp.CallerSc
 	}
 	if v, ok := strVal("model"); ok {
 		bot.Model = v
+	}
+	if v, ok := strVal("executorModel"); ok {
+		bot.ExecutorModel = v
 	}
 	if v, ok := strVal("fallbackDriver"); ok {
 		bot.FallbackDriver = v
@@ -1300,6 +1309,60 @@ func (b *appMCPBackend) saveBotWithPatch(ctx context.Context, scope mcp.CallerSc
 	return map[string]any{
 		"bot":      updated,
 		"triggers": latestTriggers,
+	}, nil
+}
+
+func (b *appMCPBackend) SendBotMessage(ctx context.Context, scope mcp.CallerScope, text string) error {
+	_ = ctx
+	if b.app == nil || b.app.bots == nil {
+		return fmt.Errorf("bots engine unavailable")
+	}
+	if !scope.IsBot || scope.BotRunID == "" {
+		return fmt.Errorf("bot_send_message is only available inside an active bot run")
+	}
+	b.app.bots.EmitLiveBotEvent(scope.BotRunID, scope.BotID, "message", text)
+	return nil
+}
+
+func (b *appMCPBackend) SetBotStatus(ctx context.Context, scope mcp.CallerScope, status string) error {
+	_ = ctx
+	if b.app == nil || b.app.bots == nil {
+		return fmt.Errorf("bots engine unavailable")
+	}
+	if !scope.IsBot || scope.BotRunID == "" {
+		return fmt.Errorf("bot_set_status is only available inside an active bot run")
+	}
+	b.app.bots.EmitLiveBotEvent(scope.BotRunID, scope.BotID, "status", status)
+	return nil
+}
+
+func (b *appMCPBackend) ReactBotMessage(ctx context.Context, scope mcp.CallerScope, emoji string) error {
+	_ = ctx
+	if b.app == nil || b.app.bots == nil {
+		return fmt.Errorf("bots engine unavailable")
+	}
+	if !scope.IsBot || scope.BotRunID == "" {
+		return fmt.Errorf("bot_react is only available inside an active bot run")
+	}
+	b.app.bots.EmitLiveBotEvent(scope.BotRunID, scope.BotID, "reaction", emoji)
+	return nil
+}
+
+func (b *appMCPBackend) AskBotUser(ctx context.Context, scope mcp.CallerScope, question string, options []string, defaultOption string) (any, error) {
+	if b.app == nil || b.app.bots == nil {
+		return nil, fmt.Errorf("bots engine unavailable")
+	}
+	if !scope.IsBot || scope.BotRunID == "" {
+		return nil, fmt.Errorf("bot_ask_user is only available inside an active bot run")
+	}
+	reqID, err := b.app.bots.ParkBotQuestion(ctx, scope.BotRunID, scope.BotID, scope.ThreadID, question, options, defaultOption)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"requestId": reqID,
+		"parked":    true,
+		"note":      "Question card shown to the user. End this turn now and wait for their reply.",
 	}, nil
 }
 

@@ -109,12 +109,21 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
   const [botUsageStats, setBotUsageStats] = useState<BotUsageSummary | null>(null);
   const [parkedInputs, setParkedInputs] = useState<ParkedInputModel[]>([]);
   const [secretNames, setSecretNames] = useState<string[]>([]);
+  const [aboutMe, setAboutMe] = useState('');
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [showingSettings, setShowingSettings] = useState(false);
   const [creatingRoom, setCreatingRoom] = useState(false);
-  const [roomDraft, setRoomDraft] = useState<BotRoomModel>({ id: '', name: '', description: '', memberBotIds: [] });
+  const [roomDraft, setRoomDraft] = useState<BotRoomModel>({
+    id: '',
+    name: '',
+    description: '',
+    memberBotIds: [],
+    responderMode: 'auto',
+    leadBotId: '',
+    instructions: '',
+  });
   const [roomMessages, setRoomMessages] = useState<BotRoomMessageModel[]>([]);
   const [roomRuns, setRoomRuns] = useState<BotRunModel[]>([]);
   const [runs, setRuns] = useState<BotRunModel[]>([]);
@@ -213,7 +222,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
     const api = botsApi();
     if (!api) return;
     try {
-      const [ov, pr, slots, parked, secrets, provs, allowedDrv, usage, botUsage] = await Promise.all([
+      const [ov, pr, slots, parked, secrets, provs, allowedDrv, usage, botUsage, about] = await Promise.all([
         api.GetBotsOverview?.(),
         api.GetPresenceStatus?.(),
         api.GetPresenceSlots?.(),
@@ -223,6 +232,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         api.GetBotAllowedDrivers?.(),
         api.UsageReport?.(),
         api.GetBotUsageStats?.(),
+        api.GetBotAboutMe?.(),
       ]);
       if (ov) setOverview(normalizeBotsOverview(ov));
       if (pr) setPresence(pr);
@@ -231,6 +241,7 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
       if (Array.isArray(secrets)) setSecretNames(secrets);
       if (Array.isArray(allowedDrv)) setAllowedDrivers(allowedDrv.map((d) => d.toLowerCase()));
       if (botUsage) setBotUsageStats(botUsage);
+      if (typeof about === 'string') setAboutMe(about);
       if (Array.isArray(provs)) {
         const expandModels = (
           list?: Array<{
@@ -750,6 +761,12 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
     [refreshGlobal, selectedBotId],
   );
 
+  const handleSaveAboutMe = useCallback(async (content: string) => {
+    const api = botsApi();
+    await api?.SaveBotAboutMe?.(content);
+    setAboutMe(content);
+  }, []);
+
   const handleToggleGlobalPause = useCallback(async () => {
     const api = botsApi();
     if (!api?.SetBotsGlobalPaused) return;
@@ -816,7 +833,15 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
           setSelectedRoomId(null);
           setCreatingRoom(true);
           setShowRoomInspector(true);
-          setRoomDraft({ id: '', name: '', description: '', memberBotIds: overview.bots.slice(0, 2).map((b) => b.id) });
+          setRoomDraft({
+            id: '',
+            name: '',
+            description: '',
+            memberBotIds: overview.bots.slice(0, 2).map((b) => b.id),
+            responderMode: 'auto',
+            leadBotId: '',
+            instructions: '',
+          });
         }}
         onCreateBot={handleCreateBot}
       />
@@ -899,6 +924,9 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
             void botsApi()?.ResolveBotNeedsInput?.(runId, approve, '').then(refreshAll)
           }
           onCancelQuotaResume={(id) => void botsApi()?.CancelQuotaResume?.(id).then(refreshGlobal)}
+          onSteerQueuedRun={(runId) => void botsApi()?.SteerQueuedBotRun?.(runId).then(refreshAll)}
+          onCompactSession={(botId) => void botsApi()?.CompactBotSession?.(botId).then(refreshAll)}
+          onResetSession={(botId) => void botsApi()?.ResetBotSession?.(botId).then(refreshAll)}
           onRefresh={refreshAll}
         />
       )}
@@ -964,6 +992,22 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
               return refreshGlobal();
             })
         }
+        aboutMe={aboutMe}
+        onSaveAboutMe={handleSaveAboutMe}
+        onDuplicateBot={async (botId) => {
+          const cloned = await botsApi()?.DuplicateBot?.(botId);
+          await refreshGlobal();
+          if (cloned?.id) {
+            setCreating(false);
+            setSelectedRoomId(null);
+            setSelectedBotId(cloned.id);
+          }
+        }}
+        onClearBotRuns={async (botId) => {
+          await botsApi()?.ClearBotRuns?.(botId);
+          refreshAll();
+        }}
+        roomMessages={roomMessages}
         onRefresh={refreshAll}
       />
       )}

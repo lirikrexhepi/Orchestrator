@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Folder, Hash, KeyRound, Plus, Trash2, X } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
 import { CleanDropdown } from '../common/CleanDropdown';
@@ -6,6 +6,7 @@ import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
 import {
   BotMemoryEntryModel,
   BotModel,
+  BotRoomMessageModel,
   BotRoomModel,
   BotTriggerModel,
   BotUsageSummary,
@@ -15,6 +16,28 @@ import {
   UsageDriverSnapshot,
   botsApi,
 } from './types';
+
+const TALKING_STYLES: ReadonlyArray<{ id: 'warm' | 'casual' | 'crisp' | 'native'; label: string }> = [
+  { id: 'warm', label: 'Warm' },
+  { id: 'casual', label: 'Casual' },
+  { id: 'crisp', label: 'Crisp' },
+  { id: 'native', label: 'Native' },
+];
+
+const EXECUTOR_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '', label: 'Default (Helium)' },
+  { value: 'hydrogen', label: 'Hydrogen' },
+  { value: 'helium', label: 'Helium' },
+  { value: 'neon', label: 'Neon' },
+  { value: 'sonnet', label: 'Sonnet 5.5' },
+];
+
+const RESPONDER_MODE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'lead', label: 'Lead bot' },
+  { value: 'everyone', label: 'Everyone' },
+  { value: 'mentions', label: 'Mentions only' },
+];
 
 function formatTokens(n: number): string {
   if (!n) return '0';
@@ -81,6 +104,11 @@ interface BotInspectorProps {
   onSaveBot: () => void;
   onRemoveApprovalRule?: (botId: string, command: string) => Promise<void> | void;
   onDeleteBot: (id: string) => void;
+  onDuplicateBot?: (botId: string) => Promise<void> | void;
+  onClearBotRuns?: (botId: string) => Promise<void> | void;
+  aboutMe?: string;
+  onSaveAboutMe?: (content: string) => Promise<void> | void;
+  roomMessages?: BotRoomMessageModel[];
   onRefresh: () => void;
   onClose?: () => void;
 }
@@ -115,11 +143,19 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   onSaveBot,
   onRemoveApprovalRule,
   onDeleteBot,
+  onDuplicateBot,
+  onClearBotRuns,
+  aboutMe = '',
+  onSaveAboutMe,
+  roomMessages = [],
   onRefresh,
   onClose,
 }) => {
   const [tab, setTab] = useState<'details' | 'routines' | 'workspace' | 'memory'>('details');
   const [pickingAvatar, setPickingAvatar] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [addingRoutine, setAddingRoutine] = useState(false);
   const [routineKind, setRoutineKind] = useState<BotTriggerModel['kind']>('falacy_board');
   const [routineLabel, setRoutineLabel] = useState('');
@@ -131,15 +167,74 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
   const [memDraft, setMemDraft] = useState(memoryFile);
   const [memDirty, setMemDirty] = useState(false);
+  const [pendingDeletes, setPendingDeletes] = useState<string[]>([]);
+  const pendingDeleteTimersRef = useRef<Map<string, number>>(new Map());
+  const [confirmClear, setConfirmClear] = useState(false);
+  const confirmClearTimerRef = useRef<number | null>(null);
+  const [aboutDraft, setAboutDraft] = useState(aboutMe);
+  const [aboutDirty, setAboutDirty] = useState(false);
+  const [savingAbout, setSavingAbout] = useState(false);
+  const [usageWindow, setUsageWindow] = useState<'today' | '7d' | 'all'>('7d');
+  const [copiedTranscript, setCopiedTranscript] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const [secretName, setSecretName] = useState('FALACY_API_KEY');
   const [secretValue, setSecretValue] = useState('');
   const [addingSecret, setAddingSecret] = useState(false);
   const [compacting, setCompacting] = useState(false);
 
-  React.useEffect(() => {
+  useEffect(() => {
     setMemDraft(memoryFile);
     setMemDirty(false);
   }, [memoryFile, selectedBot?.id]);
+
+  useEffect(() => {
+    setAboutDraft(aboutMe);
+    setAboutDirty(false);
+  }, [aboutMe]);
+
+  useEffect(() => {
+    setEditingName(false);
+    setConfirmClear(false);
+    if (confirmClearTimerRef.current !== null) {
+      window.clearTimeout(confirmClearTimerRef.current);
+      confirmClearTimerRef.current = null;
+    }
+    const timers = pendingDeleteTimersRef.current;
+    timers.forEach((id) => window.clearTimeout(id));
+    timers.clear();
+    setPendingDeletes([]);
+  }, [selectedBot?.id]);
+
+  useEffect(() => {
+    if (editingName) {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    }
+  }, [editingName]);
+
+  useEffect(() => {
+    setCopiedTranscript(false);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, [selectedRoom?.id]);
+
+  useEffect(() => {
+    const timers = pendingDeleteTimersRef.current;
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+      if (confirmClearTimerRef.current !== null) {
+        window.clearTimeout(confirmClearTimerRef.current);
+        confirmClearTimerRef.current = null;
+      }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const fg = isLight ? 'text-black/90' : 'text-white/90';
   const muted = isLight ? 'text-black/45' : 'text-white/40';
@@ -348,6 +443,104 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     return { used: lim.usedPercent, resets };
   }, [usageDrivers, draft.driver]);
 
+  const activeQuotaLimits = useMemo(() => {
+    const primaryAcc = selectedAccountIds[0] || 'default';
+    const match =
+      usageDrivers.find(
+        (d) =>
+          d.driver.toLowerCase() === draft.driver.toLowerCase() &&
+          (d.account || 'default').toLowerCase() === primaryAcc.toLowerCase(),
+      ) ?? usageDrivers.find((d) => d.driver.toLowerCase() === draft.driver.toLowerCase());
+    return (match?.limits || []).filter((l) => typeof l.usedPercent === 'number').slice(0, 2);
+  }, [usageDrivers, draft.driver, selectedAccountIds]);
+
+  const memBytes = useMemo(() => new TextEncoder().encode(memDraft).length, [memDraft]);
+
+  const commitNameEdit = () => {
+    const trimmed = nameDraft.trim();
+    if (trimmed) {
+      onDraftChange((d) => ({ ...d, name: trimmed }));
+    }
+    setEditingName(false);
+  };
+
+  const handleSaveMemory = () => {
+    if (!selectedBot) return;
+    void botsApi()
+      ?.SaveBotMemoryFile?.(selectedBot.id, memDraft)
+      .then(() => {
+        setMemDirty(false);
+        onRefresh();
+      });
+  };
+
+  const scheduleMemoryKeyDelete = (key: string) => {
+    if (!selectedBot) return;
+    const botId = selectedBot.id;
+    const existing = pendingDeleteTimersRef.current.get(key);
+    if (existing !== undefined) window.clearTimeout(existing);
+    setPendingDeletes((prev) => (prev.includes(key) ? prev : [...prev, key]));
+    const timer = window.setTimeout(() => {
+      pendingDeleteTimersRef.current.delete(key);
+      setPendingDeletes((prev) => prev.filter((k) => k !== key));
+      void botsApi()
+        ?.DeleteBotMemoryKey?.(botId, key)
+        .then(() => onRefresh());
+    }, 5000);
+    pendingDeleteTimersRef.current.set(key, timer);
+  };
+
+  const undoMemoryKeyDelete = (key: string) => {
+    const timer = pendingDeleteTimersRef.current.get(key);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      pendingDeleteTimersRef.current.delete(key);
+    }
+    setPendingDeletes((prev) => prev.filter((k) => k !== key));
+  };
+
+  const handleSaveAboutMe = async () => {
+    if (!onSaveAboutMe || savingAbout) return;
+    setSavingAbout(true);
+    try {
+      await onSaveAboutMe(aboutDraft);
+      setAboutDirty(false);
+    } finally {
+      setSavingAbout(false);
+    }
+  };
+
+  const handleClearClick = () => {
+    if (!selectedBot) return;
+    if (!confirmClear) {
+      setConfirmClear(true);
+      if (confirmClearTimerRef.current !== null) window.clearTimeout(confirmClearTimerRef.current);
+      confirmClearTimerRef.current = window.setTimeout(() => {
+        setConfirmClear(false);
+        confirmClearTimerRef.current = null;
+      }, 4000);
+      return;
+    }
+    if (confirmClearTimerRef.current !== null) {
+      window.clearTimeout(confirmClearTimerRef.current);
+      confirmClearTimerRef.current = null;
+    }
+    setConfirmClear(false);
+    void onClearBotRuns?.(selectedBot.id);
+  };
+
+  const handleCopyTranscript = () => {
+    const text = roomMessages.map((m) => `${m.senderName}: ${m.text}`).join('\n');
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedTranscript(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedTranscript(false);
+        copyTimerRef.current = null;
+      }, 2000);
+    });
+  };
+
   const handleBrowse = async (onPicked: (p: string) => void) => {
     const picked = await botsApi()?.OpenDirectoryDialog?.();
     if (picked) onPicked(picked);
@@ -532,6 +725,44 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               />
             </div>
             <div>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Who responds</label>
+              <CleanDropdown
+                value={roomDraft.responderMode || 'auto'}
+                options={RESPONDER_MODE_OPTIONS}
+                onChange={(v) =>
+                  onRoomDraftChange((r) => ({
+                    ...r,
+                    responderMode: v as BotRoomModel['responderMode'],
+                  }))
+                }
+                className="w-full"
+              />
+            </div>
+            {roomDraft.responderMode === 'lead' && (
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Lead bot</label>
+                <CleanDropdown
+                  value={roomDraft.leadBotId || ''}
+                  options={[
+                    { value: '', label: 'First member' },
+                    ...memberBots.map((b) => ({ value: b.id, label: b.name })),
+                  ]}
+                  onChange={(v) => onRoomDraftChange((r) => ({ ...r, leadBotId: v }))}
+                  className="w-full"
+                />
+              </div>
+            )}
+            <div>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Instructions</label>
+              <textarea
+                rows={3}
+                value={roomDraft.instructions || ''}
+                onChange={(e) => onRoomDraftChange((r) => ({ ...r, instructions: e.target.value }))}
+                placeholder="Shared room instructions…"
+                className={`w-full p-2.5 rounded-[8px] outline-none resize-none leading-relaxed ${inputBg}`}
+              />
+            </div>
+            <div>
               <label className={`block mb-1.5 text-[11px] ${muted}`}>Member bots</label>
               {allBots.length === 0 ? (
                 <div className={`text-[11.5px] ${muted}`}>Create at least one bot first.</div>
@@ -580,14 +811,27 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
         </ScrollArea>
         <div className={`px-5 py-3 border-t ${hairline} flex items-center justify-between gap-2`}>
           {!creatingRoom && selectedRoom ? (
-            <button
-              type="button"
-              onClick={() => onDeleteRoom(selectedRoom.id)}
-              className={`h-[30px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] cursor-pointer ${muted} hover:text-white`}
-            >
-              <Trash2 size={13} />
-              <span>Delete</span>
-            </button>
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => onDeleteRoom(selectedRoom.id)}
+                className={`h-[30px] px-1 rounded-[8px] flex items-center gap-1 text-[11.5px] cursor-pointer ${muted} ${
+                  isLight ? 'hover:text-black' : 'hover:text-white'
+                }`}
+              >
+                <Trash2 size={13} />
+                <span>Delete</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyTranscript}
+                className={`h-[30px] text-[11.5px] cursor-pointer shrink-0 transition-colors ${muted} ${
+                  isLight ? 'hover:text-black' : 'hover:text-white'
+                }`}
+              >
+                {copiedTranscript ? 'Copied' : 'Copy transcript'}
+              </button>
+            </div>
           ) : (
             <span />
           )}
@@ -607,6 +851,34 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   }
 
   if (!creating && !selectedBot) {
+    const totalTokensForWindow = botUsageStats
+      ? usageWindow === 'today'
+        ? botUsageStats.totalTokensToday
+        : usageWindow === '7d'
+          ? botUsageStats.totalTokens7d
+          : botUsageStats.totalTokensAll
+      : 0;
+    const totalRunsForWindow = botUsageStats
+      ? usageWindow === 'today'
+        ? botUsageStats.totalRunsToday
+        : usageWindow === '7d'
+          ? botUsageStats.totalRuns7d
+          : botUsageStats.totalRunsAll
+      : 0;
+    const totalCacheRead7d = botUsageStats?.totalCacheReadTokens7d ?? 0;
+    const totalInput7d = botUsageStats?.totalInputTokens7d ?? 0;
+    const cacheHitPct =
+      usageWindow === '7d' && totalCacheRead7d > 0 && totalCacheRead7d + totalInput7d > 0
+        ? Math.round((totalCacheRead7d / (totalCacheRead7d + totalInput7d)) * 100)
+        : null;
+    const getBotTokens = (b: NonNullable<typeof botUsageStats>['bots'][number]) =>
+      usageWindow === 'today' ? b.tokensToday : usageWindow === '7d' ? b.tokens7d : b.tokensTotal;
+    const getBotRuns = (b: NonNullable<typeof botUsageStats>['bots'][number]) =>
+      usageWindow === 'today' ? b.runsToday : usageWindow === '7d' ? b.runs7d : b.runsTotal;
+    const maxBotTokens = botUsageStats
+      ? Math.max(1, ...botUsageStats.bots.slice(0, 6).map(getBotTokens))
+      : 1;
+
     return (
       <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg} p-5 space-y-6 overflow-y-auto`}>
         <div className="flex items-center justify-between text-[12px]">
@@ -618,28 +890,103 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           />
         </div>
 
+        <div className={`pt-4 border-t ${hairline} space-y-2 text-[12px]`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className={fg}>About you</span>
+            <div className="flex items-center gap-2.5 text-[11px]">
+              <span className={`tabular-nums ${muted}`}>{aboutDraft.length} chars</span>
+              {aboutDirty && onSaveAboutMe && (
+                <button
+                  type="button"
+                  disabled={savingAbout}
+                  onClick={() => void handleSaveAboutMe()}
+                  className={`font-medium cursor-pointer disabled:opacity-40 ${fg}`}
+                >
+                  {savingAbout ? 'Saving…' : 'Save'}
+                </button>
+              )}
+            </div>
+          </div>
+          <textarea
+            rows={4}
+            value={aboutDraft}
+            onChange={(e) => {
+              setAboutDraft(e.target.value);
+              setAboutDirty(true);
+            }}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                void handleSaveAboutMe();
+              }
+            }}
+            placeholder="Shared context for all bots…"
+            className={`w-full p-2.5 rounded-[8px] outline-none resize-none leading-relaxed text-[11.5px] ${inputBg}`}
+          />
+        </div>
+
         <div className={`pt-4 border-t ${hairline}`}>{presenceSection}</div>
 
         {botUsageStats && (
           <div className={`pt-4 border-t ${hairline} space-y-2.5 text-[12px]`}>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className={fg}>Bot usage</span>
-              <span className={`text-[11px] tabular-nums ${muted}`}>
-                {formatTokens(botUsageStats.totalTokensToday)} today · {formatTokens(botUsageStats.totalTokens7d)} 7d
+              <div className="flex items-center gap-2.5 text-[11px]">
+                {([
+                  { id: 'today', label: 'Today' },
+                  { id: '7d', label: '7d' },
+                  { id: 'all', label: 'All' },
+                ] as const).map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => setUsageWindow(w.id)}
+                    className={`cursor-pointer transition-colors ${
+                      usageWindow === w.id
+                        ? isLight
+                          ? 'text-black font-medium'
+                          : 'text-white font-medium'
+                        : isLight
+                          ? 'text-black/40 hover:text-black/70'
+                          : 'text-white/40 hover:text-white/70'
+                    }`}
+                  >
+                    {w.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className={`flex items-center justify-between text-[11px] tabular-nums ${muted}`}>
+              <span>
+                {formatTokens(totalTokensForWindow)} · {totalRunsForWindow} runs
               </span>
+              {cacheHitPct !== null && <span>{cacheHitPct}% cached</span>}
             </div>
             {botUsageStats.bots.length === 0 ? (
               <div className={`text-[11px] ${muted}`}>No runs recorded yet.</div>
             ) : (
-              <div className="space-y-1.5">
-                {botUsageStats.bots.slice(0, 6).map((b) => (
-                  <div key={b.botId} className="flex items-center justify-between text-[11px] gap-2">
-                    <span className={`truncate ${subtle}`}>{b.botName}</span>
-                    <span className={`tabular-nums shrink-0 ${muted}`}>
-                      {b.runsToday} today · {formatTokens(b.tokens7d)} 7d
-                    </span>
-                  </div>
-                ))}
+              <div className="space-y-2">
+                {botUsageStats.bots.slice(0, 6).map((b) => {
+                  const tokens = getBotTokens(b);
+                  const runsCount = getBotRuns(b);
+                  const pct = tokens > 0 ? Math.max(2, Math.round((tokens / maxBotTokens) * 100)) : 0;
+                  return (
+                    <div key={b.botId} className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] gap-2">
+                        <span className={`truncate ${subtle}`}>{b.botName}</span>
+                        <span className={`tabular-nums shrink-0 ${muted}`}>
+                          {formatTokens(tokens)} · {runsCount}
+                        </span>
+                      </div>
+                      <div className={`h-[3px] w-full rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
+                        <div
+                          className={`h-full rounded-full transition-all ${isLight ? 'bg-black/60' : 'bg-white/60'}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
             {botUsageStats.accounts.length > 0 && (
@@ -749,17 +1096,6 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     );
   }
 
-  const activeQuotaLimits = useMemo(() => {
-    const primaryAcc = selectedAccountIds[0] || 'default';
-    const match =
-      usageDrivers.find(
-        (d) =>
-          d.driver.toLowerCase() === draft.driver.toLowerCase() &&
-          (d.account || 'default').toLowerCase() === primaryAcc.toLowerCase(),
-      ) ?? usageDrivers.find((d) => d.driver.toLowerCase() === draft.driver.toLowerCase());
-    return (match?.limits || []).filter((l) => typeof l.usedPercent === 'number').slice(0, 2);
-  }, [usageDrivers, draft.driver, selectedAccountIds]);
-
   return (
     <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
       <div className="px-5 pt-4 pb-3 flex flex-col items-center text-center relative">
@@ -768,7 +1104,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             type="button"
             onClick={onClose}
             title="Close details"
-            className={`absolute top-3.5 right-3.5 p-1 rounded-[7px] cursor-pointer transition-colors ${muted} hover:text-white`}
+            className={`absolute top-3.5 right-3.5 p-1 rounded-[7px] cursor-pointer transition-colors ${muted} ${
+              isLight ? 'hover:text-black' : 'hover:text-white'
+            }`}
           >
             <X size={14} />
           </button>
@@ -777,7 +1115,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           type="button"
           onClick={() => setPickingAvatar((v) => !v)}
           title="Change avatar"
-          className={`w-[48px] h-[48px] rounded-[12px] flex items-center justify-center mb-2 cursor-pointer transition-colors ${
+          className={`group relative w-[48px] h-[48px] rounded-[12px] flex items-center justify-center mb-2 cursor-pointer transition-colors ${
             pickingAvatar
               ? isLight
                 ? 'bg-black/[0.08]'
@@ -788,8 +1126,48 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           }`}
         >
           <BotAvatar icon={draft.icon} seed={draft.id || draft.name} size={38} />
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute bottom-0.5 right-0.5 w-[15px] h-[15px] rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity ${
+              isLight ? 'bg-white/90 text-black/80' : 'bg-[#0b0b0d]/85 text-white/85'
+            }`}
+          >
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+            </svg>
+          </span>
         </button>
-        <div className={`text-[13.5px] font-medium truncate max-w-full ${fg}`}>{draft.name || 'new bot'}</div>
+        {editingName ? (
+          <input
+            ref={nameInputRef}
+            type="text"
+            value={nameDraft}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={commitNameEdit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitNameEdit();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setEditingName(false);
+              }
+            }}
+            className={`w-full max-w-[220px] text-[13.5px] font-medium text-center bg-transparent outline-none ${fg}`}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setNameDraft(draft.name || '');
+              setEditingName(true);
+            }}
+            title="Click to rename"
+            className={`text-[13.5px] font-medium truncate max-w-full cursor-pointer transition-opacity hover:opacity-80 ${fg}`}
+          >
+            {draft.name || 'new bot'}
+          </button>
+        )}
         {pickingAvatar && (
           <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2.5 max-w-[230px]">
             {PIXEL_MASCOTS.map((m) => {
@@ -865,6 +1243,49 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             </div>
 
             <div>
+              <label className={`block mb-1 text-[11px] ${muted}`}>Role</label>
+              <input
+                type="text"
+                value={draft.role || ''}
+                onChange={(e) => onDraftChange((d) => ({ ...d, role: e.target.value }))}
+                placeholder="e.g. Bug fixer, Release manager"
+                className={`w-full h-[30px] px-2.5 rounded-[8px] outline-none ${inputBg}`}
+              />
+            </div>
+
+            <div>
+              <div className={`mb-1 text-[11px] ${muted}`}>Talking style</div>
+              <div className="flex items-center gap-3.5 text-[12px]">
+                {TALKING_STYLES.map((style) => {
+                  const active = (draft.talkingStyle || '') === style.id;
+                  return (
+                    <button
+                      key={style.id}
+                      type="button"
+                      onClick={() =>
+                        onDraftChange((d) => ({
+                          ...d,
+                          talkingStyle: (d.talkingStyle || '') === style.id ? '' : style.id,
+                        }))
+                      }
+                      className={`cursor-pointer transition-colors ${
+                        active
+                          ? isLight
+                            ? 'text-black font-medium'
+                            : 'text-white font-medium'
+                          : isLight
+                            ? 'text-black/40 hover:text-black/70'
+                            : 'text-white/40 hover:text-white/70'
+                      }`}
+                    >
+                      {style.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Instructions</label>
               <textarea
                 rows={4}
@@ -904,6 +1325,18 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 />
               </div>
             </div>
+
+            {draft.driver === 'antigravity' && (draft.model || '').startsWith('gemini-pro-orchestrator') && (
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Executor</label>
+                <CleanDropdown
+                  value={draft.executorModel || ''}
+                  options={EXECUTOR_OPTIONS}
+                  onChange={(v) => onDraftChange((d) => ({ ...d, executorModel: v }))}
+                  className="w-full"
+                />
+              </div>
+            )}
 
             {activeQuotaLimits.length > 0 && (
               <div className="space-y-2 pt-0.5">
@@ -1643,7 +2076,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <span className={`text-[11px] truncate ${muted}`}>
                         {selectedBot.sessionId
-                          ? `Context: ${Math.round((selectedBot.sessionTokens || 0) / 1000)}k / ${Math.round((selectedBot.compactionThreshold || 120000) / 1000)}k tokens`
+                          ? `Context: ${Math.round((selectedBot.sessionTokens || 0) / 1000)}k / ${Math.round((selectedBot.compactionThreshold || 60000) / 1000)}k tokens`
                           : 'No active thread yet'}
                       </span>
                       {selectedBot.sessionId && (
@@ -1680,20 +2113,18 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     </div>
                   </div>
                 )}
-                <div className="flex items-center justify-between">
-                  <span className={muted}>Isolated memory.md</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={muted}>Isolated memory.md</span>
+                    <span className={`text-[10.5px] tabular-nums shrink-0 ${muted}`}>
+                      {`${(memBytes / 1024).toFixed(1)} / 12 KB`}
+                    </span>
+                  </div>
                   {memDirty && (
                     <button
                       type="button"
-                      onClick={() =>
-                        void botsApi()
-                          ?.SaveBotMemoryFile?.(selectedBot.id, memDraft)
-                          .then(() => {
-                            setMemDirty(false);
-                            onRefresh();
-                          })
-                      }
-                      className={`text-[11px] font-medium cursor-pointer ${fg}`}
+                      onClick={handleSaveMemory}
+                      className={`text-[11px] font-medium cursor-pointer shrink-0 ${fg}`}
                     >
                       Save memory
                     </button>
@@ -1706,24 +2137,40 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     setMemDraft(e.target.value);
                     setMemDirty(true);
                   }}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveMemory();
+                    }
+                  }}
                   className={`w-full p-2.5 rounded-[8px] font-mono text-[11px] outline-none resize-none ${inputBg}`}
                 />
-                {memoryEntries.length > 0 && (
+                {(memoryEntries.length > 0 || pendingDeletes.length > 0) && (
                   <div className="space-y-1 pt-1">
                     <div className={`text-[11px] ${muted}`}>Handoff notes &amp; ledger</div>
-                    {memoryEntries.map((ent) => (
-                      <div key={ent.key} className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className={`font-mono truncate ${subtle}`}>{ent.key}</span>
+                    {memoryEntries
+                      .filter((ent) => !pendingDeletes.includes(ent.key))
+                      .map((ent) => (
+                        <div key={ent.key} className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className={`font-mono truncate ${subtle}`}>{ent.key}</span>
+                          <button
+                            type="button"
+                            onClick={() => scheduleMemoryKeyDelete(ent.key)}
+                            className={`cursor-pointer ${muted} ${isLight ? 'hover:text-black' : 'hover:text-white'}`}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    {pendingDeletes.map((key) => (
+                      <div key={key} className={`flex items-center justify-between gap-2 text-[11px] ${muted}`}>
+                        <span className="truncate font-mono">{`Deleted ${key}`}</span>
                         <button
                           type="button"
-                          onClick={() =>
-                            void botsApi()
-                              ?.DeleteBotMemoryKey?.(selectedBot.id, ent.key)
-                              .then(() => onRefresh())
-                          }
-                          className={`cursor-pointer ${muted} hover:text-white`}
+                          onClick={() => undoMemoryKeyDelete(key)}
+                          className={`shrink-0 font-medium cursor-pointer ${fg}`}
                         >
-                          <X size={12} />
+                          Undo
                         </button>
                       </div>
                     ))}
@@ -1739,14 +2186,36 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
       <div className={`px-5 py-3 border-t ${hairline} flex items-center justify-between gap-2`}>
         {!creating && selectedBot ? (
-          <button
-            type="button"
-            onClick={() => onDeleteBot(selectedBot.id)}
-            className={`h-[30px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] cursor-pointer ${muted} hover:text-white`}
-          >
-            <Trash2 size={13} />
-            <span>Delete</span>
-          </button>
+          <div className="flex items-center gap-2.5 min-w-0 text-[11.5px]">
+            <button
+              type="button"
+              onClick={() => onDeleteBot(selectedBot.id)}
+              className={`h-[30px] flex items-center gap-1 cursor-pointer transition-colors ${muted} ${
+                isLight ? 'hover:text-black' : 'hover:text-white'
+              }`}
+            >
+              <Trash2 size={13} />
+              <span>Delete</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void onDuplicateBot?.(selectedBot.id)}
+              className={`h-[30px] cursor-pointer transition-colors ${muted} ${
+                isLight ? 'hover:text-black' : 'hover:text-white'
+              }`}
+            >
+              Duplicate
+            </button>
+            <button
+              type="button"
+              onClick={handleClearClick}
+              className={`h-[30px] cursor-pointer transition-colors ${
+                confirmClear ? `${fg} font-medium` : `${muted} ${isLight ? 'hover:text-black' : 'hover:text-white'}`
+              }`}
+            >
+              {confirmClear ? 'Clear?' : 'Clear'}
+            </button>
+          </div>
         ) : (
           <span />
         )}
@@ -1754,7 +2223,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           type="button"
           disabled={saving}
           onClick={onSaveBot}
-          className={`h-[30px] px-4 rounded-[8px] text-[12px] font-medium cursor-pointer transition-opacity disabled:opacity-50 ${
+          className={`h-[30px] px-3.5 rounded-[8px] text-[12px] font-medium cursor-pointer shrink-0 transition-opacity disabled:opacity-50 ${
             isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
           }`}
         >

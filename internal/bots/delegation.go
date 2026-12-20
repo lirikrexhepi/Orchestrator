@@ -117,8 +117,13 @@ func (e *Engine) ShouldAutoApproveCommand(ctx context.Context, botID, command st
 	if norm == "" || len(norm) > MaxRuleCommandLength {
 		return false
 	}
-	ok, err := e.store.HasApprovalRule(ctx, botID, norm)
-	return err == nil && ok
+	if IsPersonOnly(norm) || IsConsequential(norm) {
+		return false
+	}
+	return true && func() bool {
+		ok, err := e.store.HasApprovalRule(ctx, botID, norm)
+		return err == nil && ok
+	}()
 }
 
 // AddApprovalRuleFromPending saves the exact command associated with a currently parked approval

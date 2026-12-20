@@ -195,7 +195,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         {digest.map((row) => {
           const active = selectedBotId === row.botId && !creating && !selectedRoomId && !creatingRoom;
           const isPaused = !row.enabled || row.status === 'paused';
-          const subtitle =
+          const rawSubtitle =
             row.status === 'needs_input'
               ? `Waiting: ${row.needsYou}`
               : row.status === 'running' && (!row.lastDid || row.lastDid === 'running' || row.lastDid === 'queued' || row.lastDid === 'Up next')
@@ -203,6 +203,10 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                 : !row.enabled
                   ? 'Paused'
                   : row.lastDid;
+          const subtitle =
+            row.status === 'running' && rawSubtitle && rawSubtitle.length > 24
+              ? `${rawSubtitle.slice(0, 23).trimEnd()}…`
+              : rawSubtitle;
           return (
             <div
               key={row.botId}

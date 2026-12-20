@@ -362,6 +362,23 @@ ALTER TABLE bot_room_messages ADD COLUMN files_json TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE bot_delegations ADD COLUMN error_json TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		version: 14,
+		name:    "bots_v2_dusk_parity",
+		sql: `
+ALTER TABLE bots ADD COLUMN role TEXT NOT NULL DEFAULT '';
+ALTER TABLE bots ADD COLUMN talking_style TEXT NOT NULL DEFAULT 'warm';
+ALTER TABLE bots ADD COLUMN executor_model TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_rooms ADD COLUMN responder_mode TEXT NOT NULL DEFAULT 'auto';
+ALTER TABLE bot_rooms ADD COLUMN lead_bot_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_rooms ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
+ALTER TABLE bot_runs ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bot_runs ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bot_runs ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bot_runs ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bot_runs ADD COLUMN model_used TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {

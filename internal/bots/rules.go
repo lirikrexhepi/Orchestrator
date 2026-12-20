@@ -78,6 +78,10 @@ func ExtractRuleCommand(req *domain.ApprovalRequest) (string, bool) {
 	if norm == "" || len(norm) > MaxRuleCommandLength {
 		return "", false
 	}
+	// Never mark destructive/external or credential/payment commands eligible for auto-allow rules.
+	if IsPersonOnly(norm) || IsConsequential(norm) {
+		return "", false
+	}
 	return norm, true
 }
 

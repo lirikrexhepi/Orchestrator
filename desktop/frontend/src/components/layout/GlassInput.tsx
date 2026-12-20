@@ -225,18 +225,22 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   const icon = provider ? providerIcon(provider, isLight) : undefined;
   const selectedSettings = selectedModel ? store.getCurrentModelSettings(selectedModel.id, provider) : undefined;
   const variantLabel = (() => {
-    const opt = selectedModel?.options?.find(
+    const opts = (selectedModel?.options ?? []).filter(
       (o) => o.id !== 'effort' && o.type === 'select' && (o.choices?.length ?? 0) > 1,
     );
-    if (!opt?.choices?.length) return '';
-    const chosenId = selectedSettings?.options?.[opt.id];
-    const choice =
-      (typeof chosenId === 'string'
-        ? opt.choices.find((c) => c.id === chosenId || c.label === chosenId)
-        : undefined) ??
-      opt.choices.find((c) => c.default) ??
-      opt.choices[0];
-    return choice?.label || '';
+    return opts
+      .map((opt) => {
+        const chosenId = selectedSettings?.options?.[opt.id];
+        const choice =
+          (typeof chosenId === 'string'
+            ? opt.choices!.find((c) => c.id === chosenId || c.label === chosenId)
+            : undefined) ??
+          opt.choices!.find((c) => c.default) ??
+          opt.choices![0];
+        return choice?.label || '';
+      })
+      .filter(Boolean)
+      .join(' / ');
   })();
   const accountName = useOrchestratorStore((state) => {
     const p = state.providers.find((item) => item.id === provider);
@@ -500,7 +504,11 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         <button
           type="button"
           onClick={onInterrupt}
-          className={`${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'} rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 bg-red-500/20 hover:bg-red-500/30 text-red-400 border border-red-500/40 shadow-[0_2px_8px_rgba(239,68,68,0.3)]`}
+          className={`${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'} rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
+            isLight
+              ? 'bg-black/10 hover:bg-black/15 text-black'
+              : 'bg-white/[0.14] hover:bg-white/[0.22] text-white'
+          }`}
           title="Stop agent"
           aria-label="Stop"
         >
@@ -511,15 +519,14 @@ export const GlassInput: React.FC<GlassInputProps> = ({
           type="button"
           disabled={!canSubmit}
           onClick={handleSend}
-          style={{
-            backgroundColor: '#132B40',
-            borderColor: canSubmit ? 'rgba(165, 191, 213, 0.45)' : 'rgba(165, 191, 213, 0.2)',
-            boxShadow: '0 2px 4px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
-          }}
-          className={`${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'} rounded-full border flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
+          className={`${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'} rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 ${
             canSubmit
-              ? 'opacity-100 hover:brightness-110 active:scale-95'
-              : 'opacity-70 cursor-pointer hover:opacity-85'
+              ? isLight
+                ? 'bg-black text-white hover:bg-black/85 cursor-pointer'
+                : 'bg-white text-[#0b0b0d] hover:bg-white/90 cursor-pointer'
+              : isLight
+                ? 'bg-black/[0.08] text-black/30 cursor-default'
+                : 'bg-white/[0.08] text-white/30 cursor-default'
           }`}
           title="Send task (Enter)"
           aria-label="Send"
@@ -529,7 +536,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
             height={compact ? 14 : 16}
             viewBox="0 0 24 24"
             fill="none"
-            stroke={canSubmit ? '#A5BFD5' : 'rgba(165, 191, 213, 0.5)'}
+            stroke="currentColor"
             strokeWidth="3.2"
             strokeLinecap="round"
             strokeLinejoin="round"

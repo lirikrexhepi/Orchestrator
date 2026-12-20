@@ -196,6 +196,14 @@ func consolidateModelEntries(entries []rawModelEntry) []domain.Model {
 				ID: domain.OptionPlannerModel, Label: "Planner", Type: domain.OptionSelect,
 				Choices: entry.planners, Default: defaultChoice(entry.planners),
 			})
+			execChoices := buildOrchestratorExecutorChoices(families)
+			if len(execChoices) > 0 {
+				ensureDefault(execChoices)
+				model.Options = append(model.Options, domain.OptionDescriptor{
+					ID: domain.OptionExecutorModel, Label: "Executor", Type: domain.OptionSelect,
+					Choices: execChoices, Default: defaultChoice(execChoices),
+				})
+			}
 		} else if len(entry.efforts) > 0 {
 			sortEfforts(entry.efforts)
 			ensureDefault(entry.efforts)
@@ -255,6 +263,72 @@ func sortEfforts(choices []domain.OptionChoice) {
 	sort.SliceStable(choices, func(i, j int) bool {
 		return effortRank[choices[i].ID] < effortRank[choices[j].ID]
 	})
+}
+
+func buildOrchestratorExecutorChoices(families map[string]*family) []domain.OptionChoice {
+	candidates := []struct {
+		familyID string
+		id       string
+		label    string
+		isDef    bool
+	}{
+		{"gemini-4-hydrogen", "hydrogen", "Hydrogen", true},
+		{"gemini-helium", "helium", "Helium", false},
+		{"gemini-4-neon", "neon", "Neon", false},
+		{"claude-sonnet-5-5", "sonnet", "Sonnet 5.5", false},
+	}
+	var out []domain.OptionChoice
+	for _, c := range candidates {
+		if _, ok := families[c.familyID]; ok {
+			out = append(out, domain.OptionChoice{ID: c.id, Label: c.label, Default: c.isDef})
+		}
+	}
+	if len(out) == 0 {
+		out = []domain.OptionChoice{
+			{ID: "hydrogen", Label: "Hydrogen", Default: true},
+			{ID: "helium", Label: "Helium"},
+		}
+	}
+	return out
+}
+
+// ResolveOrchestratorExecutorSlug maps a short executor choice (hydrogen/helium/neon/sonnet)
+// or concrete slug to the Antigravity model slug written to settings/config.
+func ResolveOrchestratorExecutorSlug(options domain.ModelOptions) string {
+	execChoice := strings.ToLower(strings.TrimSpace(options.String(domain.OptionExecutorModel)))
+	switch execChoice {
+	case "":
+		return ""
+	case "hydrogen":
+		return "gemini-4-hydrogen-medium"
+	case "helium":
+		return "gemini-helium-medium"
+	case "neon":
+		return "gemini-4-neon-medium"
+	case "sonnet":
+		return "claude-sonnet-5-5-medium"
+	default:
+		return execChoice
+	}
+}
+
+// ResolveOrchestratorPlannerSlug maps an Orchestrator selection + planner option to the
+// underlying planner model slug.
+func ResolveOrchestratorPlannerSlug(model string, options domain.ModelOptions) string {
+	resolved, ok := ResolveOrchestratorModel(model, options)
+	if !ok {
+		return ""
+	}
+	switch resolved {
+	case "gemini-pro-orchestrator-neon":
+		return "gemini-4-neon-high"
+	case "gemini-pro-orchestrator-argon":
+		return "gemini-4-argon-high"
+	case "gemini-pro-orchestrator-opus":
+		return "claude-opus-5-5-high"
+	default:
+		return "gemini-4-carbon-high"
+	}
 }
 
 // ResolveOrchestratorModel translates a consolidated `gemini-pro-orchestrator` selection
