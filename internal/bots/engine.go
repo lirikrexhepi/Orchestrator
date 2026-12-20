@@ -496,7 +496,7 @@ func (e *Engine) CreateOrUpdateBot(ctx context.Context, bot Bot) (Bot, error) {
 		bot.CreatedAt = now
 	}
 	if bot.CompactionThreshold <= 0 {
-		bot.CompactionThreshold = 120000
+		bot.CompactionThreshold = 60000
 	}
 	bot.UpdatedAt = now
 	if bot.Kind == "" {
@@ -1885,19 +1885,6 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		_ = e.store.SaveRun(context.Background(), run)
 		runMu.Unlock()
 		startText := "Started on " + driver
-		if isQuickReply {
-			quickNotice := fmt.Sprintf(
-				"You are currently busy running an active background task: %s.\n"+
-					"The user just messaged you in chat. Respond immediately and naturally like a human teammate (1-3 concise sentences): answer their question directly using your memory, context, and active task status, or confirm you got their update.\n"+
-					"Do NOT make code edits in this quick reply. If the user's message asks for code/workspace changes or follow-up work that should run once your active task finishes, append [QUEUE_FOLLOWUP] on a new line at the very end of your reply.",
-				run.TaskTitle,
-			)
-			if runtimeNotice != "" {
-				runtimeNotice += "\n\n" + quickNotice
-			} else {
-				runtimeNotice = quickNotice
-			}
-		}
 		if wasInterrupted {
 			startText = "Resuming interrupted run after restart on " + driver
 		}
@@ -1944,8 +1931,11 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			reqBot := bot
 			reqBot.Account = acc
 			maxTurns := bot.MaxTurnsPerRun
-			if isQuickReply && (maxTurns == 0 || maxTurns > 8) {
-				maxTurns = 8
+			if isQuickReply && (maxTurns == 0 || maxTurns > 3) {
+				maxTurns = 3
+			} else if !run.HumanRooted && maxTurns == 0 {
+				// Guard autonomous background runs from unbounded 90+ turn loops that drain weekly quota.
+				maxTurns = 40
 			}
 			return e.runner.ExecuteBotRun(runCtx, RunRequest{
 				Bot:                  reqBot,
@@ -2634,7 +2624,7 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 	digest := make([]DigestRow, 0, len(botsList))
 
 	for _, bot := range botsList {
-		runs, _ := e.store.ListRuns(ctx, bot.ID, 5)
+		runs, _ := e.store.ListRuns(ctx, bot.ID, 8)
 		row := DigestRow{
 			BotID:    bot.ID,
 			BotName:  bot.Name,
@@ -2647,12 +2637,25 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 		if !bot.Enabled || e.GlobalPaused() {
 			row.Status = "paused"
 		}
-		if len(runs) > 0 {
-			r := runs[0]
+		// Pick the latest meaningful run for the sidebar preview (skip cancelled/deduplicated housekeeping runs).
+		var picked *BotRun
+		for i := range runs {
+			if runs[i].Status == StatusCancelled && (runs[i].Outcome == "deduplicated" || strings.HasPrefix(runs[i].Summary, "Cleaned stacked")) {
+				continue
+			}
+			picked = &runs[i]
+			break
+		}
+		if picked == nil && len(runs) > 0 {
+			picked = &runs[0]
+		}
+		if picked != nil {
+			r := *picked
 			t := r.CreatedAt
 			row.LastRunAt = &t
-			if r.Summary != "" {
-				row.LastDid = r.Summary
+			cleanSummary := strings.TrimSpace(strings.ReplaceAll(r.Summary, "[QUEUE_FOLLOWUP]", ""))
+			if cleanSummary != "" {
+				row.LastDid = cleanSummary
 			} else if r.ErrorText != "" {
 				row.LastDid = r.ErrorText
 			} else {

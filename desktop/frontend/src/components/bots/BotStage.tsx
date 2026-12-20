@@ -184,6 +184,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 }) => {
   const [inspectedRunId, setInspectedRunId] = useState<string | null>(null);
   const [openEarlierByRun, setOpenEarlierByRun] = useState<Record<string, boolean>>({});
+  const [openArtifactsByRun, setOpenArtifactsByRun] = useState<Record<string, boolean>>({});
   const [loadedTranscripts, setLoadedTranscripts] = useState<Record<string, RunEventModel[]>>({});
   const [diffsByRun, setDiffsByRun] = useState<Record<string, WorktreeDiffModel>>({});
   const [worktreeActionBusy, setWorktreeActionBusy] = useState<string | null>(null);
@@ -373,25 +374,25 @@ export const BotStage: React.FC<BotStageProps> = ({
               )}
             </div>
 
-            {/* Centered floating bot pill (DuskBot-style DM header; clicks open details panel) */}
+            {/* Centered floating bot pill (DuskBot ChatHeadPill style; clicks toggle details panel) */}
             <button
               type="button"
               onClick={onToggleBotInspector}
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-2 pl-[8px] pr-[13.5px] py-[6.5px] rounded-full transition-colors cursor-pointer ${
                 isLight
-                  ? 'bg-black/[0.05] hover:bg-black/[0.08]'
-                  : 'bg-white/[0.06] hover:bg-white/[0.1]'
+                  ? 'bg-black/[0.05] hover:bg-black/[0.08] shadow-[0_2px_10px_rgba(0,0,0,0.06)]'
+                  : 'bg-[#18181b]/95 hover:bg-[#202024] shadow-[0_4px_18px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.05)]'
               }`}
               title="Bot details"
             >
               <BotAvatar
                 icon={selectedBot.icon}
                 seed={selectedBot.id}
-                size={20}
+                size={22}
                 status={headerAvatarStatus}
                 showStateBadge
               />
-              <span className={`text-[13px] font-medium truncate max-w-[200px] ${fg}`}>{selectedBot.name}</span>
+              <span className={`text-[13.5px] font-medium truncate max-w-[200px] ${fg}`}>{selectedBot.name}</span>
               <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={12} />
             </button>
 
@@ -847,11 +848,11 @@ export const BotStage: React.FC<BotStageProps> = ({
                         ? 'bg-black text-white'
                         : 'bg-white/[0.12] text-white/95';
                       const botBubbleBg = isLight
-                        ? 'bg-black/[0.05] text-black/90'
-                        : 'bg-[#1c1c1f] text-white/90';
+                        ? 'bg-black/[0.055] text-black/90'
+                        : 'bg-[#1c1c1f] text-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]';
 
                       return (
-                        <div key={run.id} className="space-y-2">
+                        <div key={run.id} className="space-y-3">
                           {turn.showDateSeparator && (
                             <div className={`text-center text-[11px] py-1.5 ${muted}`}>
                               {formatSeparatorTime(run.createdAt)}
@@ -864,7 +865,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                               <BotFileChips files={run.files} isLight={isLight} align="end" />
                               {turn.userPrompt && (
                                 <div
-                                  className={`max-w-[76%] px-3.5 py-2 rounded-[18px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                                  className={`max-w-[min(560px,78%)] px-3.5 py-2 rounded-[18px] text-[14px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
                                 >
                                   {turn.userPrompt}
                                 </div>
@@ -891,7 +892,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   {turn.earlierSegments.map((seg) => (
                                     <div key={seg.key} className="flex justify-start">
                                       <div
-                                        className={`max-w-[78%] px-3.5 py-2 rounded-[18px] text-[12.5px] leading-[1.42] select-text ${botBubbleBg} opacity-80`}
+                                        className={`max-w-[min(560px,78%)] px-3.5 py-2 rounded-[18px] text-[13px] leading-[1.42] select-text ${botBubbleBg} opacity-80`}
                                       >
                                         <MarkdownText content={seg.text} />
                                       </div>
@@ -906,20 +907,12 @@ export const BotStage: React.FC<BotStageProps> = ({
                           {(turn.visibleBubbles.length > 0 || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
                             <div className="group flex flex-col items-start gap-1">
                               {turn.visibleBubbles.map((seg, bIdx) => {
-                                const isFirst = bIdx === 0;
                                 const isLast = bIdx === turn.visibleBubbles.length - 1;
-                                const cornerClass =
-                                  turn.visibleBubbles.length === 1
-                                    ? 'rounded-[18px] rounded-bl-[5px]'
-                                    : isFirst
-                                      ? 'rounded-[18px] rounded-bl-[6px]'
-                                      : isLast
-                                        ? 'rounded-[18px] rounded-tl-[6px] rounded-bl-[5px]'
-                                        : 'rounded-[18px] rounded-l-[6px]';
+                                const cornerClass = isLast ? 'rounded-[18px] rounded-bl-[6px]' : 'rounded-[18px]';
                                 return (
                                   <div
                                     key={seg.key}
-                                    className={`max-w-[78%] px-3.5 py-2 ${cornerClass} text-[13px] leading-[1.45] select-text ${botBubbleBg}`}
+                                    className={`max-w-[min(560px,78%)] px-3.5 py-[7px] ${cornerClass} text-[14px] leading-[1.42] select-text ${botBubbleBg}`}
                                   >
                                     <MarkdownText content={seg.text} />
                                   </div>
@@ -927,7 +920,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                               })}
                               {run.status === 'failed' && (
                                 <div
-                                  className={`max-w-[78%] px-3.5 py-2 rounded-[14px] text-[12px] leading-snug select-text ${
+                                  className={`max-w-[min(560px,78%)] px-3.5 py-2 rounded-[14px] text-[12.5px] leading-snug select-text ${
                                     isLight ? 'bg-black/[0.06] text-black/80' : 'bg-white/[0.05] text-white/75'
                                   }`}
                                 >
@@ -935,7 +928,13 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 </div>
                               )}
                               {(run.status === 'queued' || run.status === 'cancelled' || run.status === 'waiting_quota' || turn.toolCount > 0) && (
-                                <div className={`flex items-center gap-2.5 px-1 text-[10.5px] ${muted}`}>
+                                <div
+                                  className={`flex items-center gap-2.5 px-1 text-[10.5px] transition-opacity ${muted} ${
+                                    run.status === 'queued' || run.status === 'waiting_quota' || inspectedRunId === run.id
+                                      ? 'opacity-100'
+                                      : 'opacity-0 group-hover:opacity-100'
+                                  }`}
+                                >
                                   {run.status === 'queued' && <span>Up next</span>}
                                   {run.status === 'cancelled' && <span>Stopped</span>}
                                   {run.status === 'waiting_quota' && <span>Paused at quota limit</span>}
@@ -1154,21 +1153,54 @@ export const BotStage: React.FC<BotStageProps> = ({
                             </div>
                           )}
 
-                          {/* Clickable Artifacts */}
-                          {run.artifacts && run.artifacts.length > 0 && (
-                            <div className="flex flex-wrap gap-2.5 px-1">
-                              {run.artifacts.map((art) => (
+                          {/* Touched Files (compact disclosure instead of a wall of inline links) */}
+                          {run.artifacts && run.artifacts.length > 0 && (() => {
+                            const artifactsOpen = Boolean(openArtifactsByRun[run.id]);
+                            if (run.artifacts.length <= 2) {
+                              return (
+                                <div className="flex flex-wrap gap-2 px-1">
+                                  {run.artifacts.map((art) => (
+                                    <button
+                                      key={art}
+                                      type="button"
+                                      onClick={() => openArtifact({ path: art })}
+                                      className={`text-[11.5px] cursor-pointer transition-colors ${muted} hover:text-white`}
+                                    >
+                                      {art.split(/[/\\]/).pop()}
+                                    </button>
+                                  ))}
+                                </div>
+                              );
+                            }
+                            return (
+                              <div className="px-1 space-y-1">
                                 <button
-                                  key={art}
                                   type="button"
-                                  onClick={() => openArtifact({ path: art })}
-                                  className={`text-[11.5px] underline underline-offset-2 cursor-pointer ${fg}`}
+                                  onClick={() =>
+                                    setOpenArtifactsByRun((prev) => ({ ...prev, [run.id]: !prev[run.id] }))
+                                  }
+                                  className={`inline-flex items-center gap-1 text-[11.5px] cursor-pointer transition-colors ${muted} hover:text-white`}
                                 >
-                                  {art.split(/[/\\]/).pop()}
+                                  {artifactsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                  <span>{run.artifacts.length} files edited</span>
                                 </button>
-                              ))}
-                            </div>
-                          )}
+                                {artifactsOpen && (
+                                  <div className="flex flex-wrap gap-x-2.5 gap-y-1 pl-4 max-w-[min(560px,80%)]">
+                                    {run.artifacts.map((art) => (
+                                      <button
+                                        key={art}
+                                        type="button"
+                                        onClick={() => openArtifact({ path: art })}
+                                        className={`text-[11px] font-mono cursor-pointer transition-colors ${muted} hover:text-white`}
+                                      >
+                                        {art.split(/[/\\]/).pop()}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           {/* Offline Needs-Input Approval */}
                           {run.status === 'needs_input' && !parkedInputs.some((p) => p.runId === run.id) && (

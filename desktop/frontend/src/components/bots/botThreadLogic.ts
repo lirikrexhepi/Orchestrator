@@ -24,29 +24,55 @@ export interface BotThreadTurn {
   allEvents: RunEventModel[];
 }
 
+const SEPARATOR_GAP_MS = 15 * 60 * 1000;
+
+export function stripBotControlMarkers(text: string): string {
+  return text
+    .replace(/\[QUEUE_FOLLOWUP\]/g, '')
+    .replace(/^\s*\(pass\)\s*$/gim, '')
+    .trim();
+}
+
 /**
- * Splits a casual multi-paragraph bot reply into distinct chat bubbles when it doesn't contain
- * fenced code blocks, markdown tables, headings, or bullet lists. This gives bots a natural
- * iMessage/DuskBot multi-bubble texting rhythm instead of a single agent wall of text.
+ * Splits a bot reply into distinct chat bubbles:
+ * 1. Explicit DuskBot-style `---` standalone separator lines always split bubbles.
+ * 2. Otherwise, casual multi-paragraph text (no code fences, headings, tables, or lists)
+ *    splits on blank lines so bots text in natural consecutive bubbles.
  */
 export function splitConversationalBubbles(seg: BotMessageSegment): BotMessageSegment[] {
-  const text = seg.text.trim();
-  if (!text) return [];
-  if (
-    text.includes('```') ||
-    /^#{1,6}\s/m.test(text) ||
-    /^\s*\|.+\|\s*$/m.test(text) ||
-    /^\s*[-*+]\s+/m.test(text) ||
-    /^\s*\d+[.)]\s+/m.test(text)
-  ) {
-    return [seg];
+  const cleaned = stripBotControlMarkers(seg.text);
+  if (!cleaned) return [];
+
+  // 1. Explicit `---` line splits (only outside fenced code blocks).
+  if (!cleaned.includes('```') && /\r?\n\s*---\s*\r?\n/.test(cleaned)) {
+    const explicit = cleaned
+      .split(/\r?\n\s*---\s*\r?\n/)
+      .map((p) => stripBotControlMarkers(p))
+      .filter(Boolean);
+    if (explicit.length > 1) {
+      return explicit.map((part, idx) => ({
+        key: `${seg.key}-hr${idx}`,
+        text: part,
+        at: seg.at,
+      }));
+    }
   }
-  const parts = text
+
+  if (
+    cleaned.includes('```') ||
+    /^#{1,6}\s/m.test(cleaned) ||
+    /^\s*\|.+\|\s*$/m.test(cleaned) ||
+    /^\s*[-*+]\s+/m.test(cleaned) ||
+    /^\s*\d+[.)]\s+/m.test(cleaned)
+  ) {
+    return [{ ...seg, text: cleaned }];
+  }
+  const parts = cleaned
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean);
   if (parts.length <= 1 || parts.length > 5) {
-    return [seg];
+    return [{ ...seg, text: cleaned }];
   }
   return parts.map((part, idx) => ({
     key: `${seg.key}-p${idx}`,
@@ -54,8 +80,6 @@ export function splitConversationalBubbles(seg: BotMessageSegment): BotMessageSe
     at: seg.at,
   }));
 }
-
-const SEPARATOR_GAP_MS = 60 * 60 * 1000;
 
 function localDayKey(ms: number): number {
   const d = new Date(ms);
@@ -127,6 +151,11 @@ export function buildBotThreadTurns(input: {
       const list = childrenByParent.get(r.parentRunId) || [];
       list.push(r);
       childrenByParent.set(r.parentRunId, list);
+    } else if (
+      r.status === 'cancelled' &&
+      (r.outcome === 'deduplicated' || (r.summary || '').startsWith('Cleaned stacked'))
+    ) {
+      continue;
     } else {
       topRuns.push(r);
     }
