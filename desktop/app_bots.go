@@ -25,6 +25,7 @@ const (
 	presencePrefKey       = "presence.tracking.enabled"
 	botsMCPEnabledKey     = "bots.mcp.enabled"
 	botsAllowedDriversKey = "bots.allowed_drivers"
+	botsGlobalPausedKey   = "bots.global.paused"
 )
 
 func (a *App) initBots() {
@@ -63,6 +64,9 @@ func (a *App) initBots() {
 		if err := json.Unmarshal([]byte(pref), &allowed); err == nil {
 			a.bots.SetAllowedDrivers(allowed)
 		}
+	}
+	if pref, err := a.GetUserPreference(botsGlobalPausedKey); err == nil && pref == "true" {
+		a.bots.SetGlobalPaused(true)
 	}
 	a.botsMCP = botsmcp.NewServer(a.bots)
 	a.botsMCP.SetDiscoveryPath(filepath.Join(configRoot(), "bots_mcp.json"))
@@ -835,6 +839,7 @@ func (a *App) SetBotsGlobalPaused(paused bool) bool {
 		return false
 	}
 	a.bots.SetGlobalPaused(paused)
+	_ = a.SetUserPreference(botsGlobalPausedKey, strconv.FormatBool(paused))
 	return a.bots.GlobalPaused()
 }
 

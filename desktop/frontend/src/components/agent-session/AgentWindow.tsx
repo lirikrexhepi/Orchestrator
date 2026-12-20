@@ -232,6 +232,13 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
   const immersive = isBrowserImmersive && isFullscreen && browserHeader;
   const isSplitBrowser = splitBrowser && activeMode === 'browser' && mode !== 'grid';
   const isSplitChat = isSplitBrowser || isSplitArtifact;
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const [splitAnimating, setSplitAnimating] = useState(false);
+  useEffect(() => {
+    setSplitAnimating(true);
+    const timer = window.setTimeout(() => setSplitAnimating(false), 280);
+    return () => window.clearTimeout(timer);
+  }, [activeMode, isSplitBrowser]);
 
   const driverProgression = useMemo(() => {
     const steps: Array<{ driver: string; model?: string }> = [];
@@ -459,6 +466,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
     e.stopPropagation();
     const container = bodyContainerRef.current;
     if (!container) return;
+    setIsDraggingSplit(true);
     const onMove = (ev: PointerEvent) => {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0) return;
@@ -466,6 +474,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
       setSplitRatio(ratio);
     };
     const onUp = () => {
+      setIsDraggingSplit(false);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -677,17 +686,27 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
   const getTabStyle = (modeKey: AgentCardMode): React.CSSProperties => {
     const diff = MODE_INDEX[modeKey] - MODE_INDEX[activeMode];
     const isActive = diff === 0;
+    if (reduceMotion) {
+      return {
+        transform: 'none',
+        opacity: isActive ? 1 : 0,
+        visibility: isActive ? 'visible' : 'hidden',
+        pointerEvents: isActive && !isGrid ? 'auto' : 'none',
+        zIndex: isActive ? 10 : 1,
+        transition: 'opacity 140ms cubic-bezier(0.23, 1, 0.32, 1)',
+      };
+    }
     return {
       transform: isActive
-        ? 'none'
-        : `translate3d(${diff > 0 ? '36px' : '-36px'}, 0, 0) scale(0.985)`,
+        ? 'translate3d(0, 0, 0) scale(1)'
+        : `translate3d(${diff > 0 ? '44px' : '-44px'}, 0, 0) scale(0.99)`,
       opacity: isActive ? 1 : 0,
       visibility: isActive ? 'visible' : 'hidden',
       pointerEvents: isActive && !isGrid ? 'auto' : 'none',
       zIndex: isActive ? 10 : 1,
       transition: isActive
-        ? 'opacity 280ms cubic-bezier(0.16, 1, 0.3, 1) 50ms'
-        : 'opacity 150ms cubic-bezier(0.4, 0, 1, 1)',
+        ? 'transform 260ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms cubic-bezier(0.23, 1, 0.32, 1), visibility 0ms linear 0ms'
+        : 'transform 180ms cubic-bezier(0.23, 1, 0.32, 1), opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), visibility 0ms linear 180ms',
       willChange: isActive ? 'auto' : 'transform, opacity',
     };
   };
@@ -1019,6 +1038,10 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                       visibility: 'visible' as const,
                       pointerEvents: 'auto' as const,
                       zIndex: 10,
+                      transition:
+                        isDraggingSplit || reduceMotion
+                          ? 'none'
+                          : 'width 260ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms cubic-bezier(0.23, 1, 0.32, 1)',
                     }
                   : insetForDock(getTabStyle('chat'))),
                 ...(isFullscreen
@@ -1108,10 +1131,18 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
               {isSplitArtifact && (
                 <motion.div
                   key="artifact-side-pane"
-                  initial={{ x: 24, opacity: 0 }}
+                  initial={reduceMotion ? { opacity: 0 } : { x: 48, opacity: 0 }}
                   animate={{ x: 0, opacity: 1 }}
-                  exit={{ x: 20, opacity: 0, transition: { duration: 0.14 } }}
-                  transition={{ type: 'spring', stiffness: 400, damping: 34, mass: 0.9 }}
+                  exit={
+                    reduceMotion
+                      ? { opacity: 0, transition: { duration: 0.12 } }
+                      : { x: 32, opacity: 0, transition: { duration: 0.16, ease: [0.23, 1, 0.32, 1] } }
+                  }
+                  transition={
+                    reduceMotion
+                      ? { duration: 0.14 }
+                      : { duration: 0.26, ease: [0.32, 0.72, 0, 1] }
+                  }
                   className="absolute top-0 bottom-0 right-0 flex flex-col pt-1 z-10 overflow-hidden"
                   style={{
                     left: 'auto',
@@ -1136,11 +1167,15 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                       right: 0,
                       left: 'auto',
                       width: `calc(${(1 - splitRatio) * 100}% - 1px)`,
-                      transform: 'none',
+                      transform: 'translate3d(0, 0, 0) scale(1)',
                       opacity: 1,
                       visibility: 'visible' as const,
                       pointerEvents: 'auto' as const,
                       zIndex: 10,
+                      transition:
+                        isDraggingSplit || reduceMotion
+                          ? 'none'
+                          : 'transform 260ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms cubic-bezier(0.23, 1, 0.32, 1), width 260ms cubic-bezier(0.32, 0.72, 0, 1)',
                     }
                   : insetForDock(getTabStyle('browser'))
               }
@@ -1150,7 +1185,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                   threadId={id}
                   detectedServers={detectedServers}
                   isFocused={isFocused && (activeMode === 'browser' || isSplitBrowser) && !isGrid}
-                  isAnimating={isAnimating}
+                  isAnimating={isAnimating || splitAnimating}
                   onFocusCard={onFocus}
                   immersive={immersive}
                   isSplit={isSplitBrowser}

@@ -98,6 +98,8 @@ interface BotStageProps {
   onDismissError: () => void;
   onPromptInputChange: (v: string) => void;
   onSelectBot: (botId: string) => void;
+  onToggleBotEnabled?: (botId: string, enabled: boolean) => void;
+  onToggleGlobalPause?: () => void;
   onTriggerRun: (botId: string, prompt: string, files?: BotFileRef[]) => void;
   onCancelRun: (runId: string) => void;
   onStopAllRuns?: (botId: string) => void;
@@ -169,6 +171,8 @@ export const BotStage: React.FC<BotStageProps> = ({
   onDismissError,
   onPromptInputChange,
   onSelectBot,
+  onToggleBotEnabled,
+  onToggleGlobalPause,
   onTriggerRun,
   onCancelRun,
   onStopAllRuns,
@@ -389,6 +393,23 @@ export const BotStage: React.FC<BotStageProps> = ({
                   Stop
                 </button>
               )}
+              {onToggleBotEnabled && (
+                <button
+                  type="button"
+                  onClick={() => onToggleBotEnabled(selectedBot.id, !selectedBot.enabled)}
+                  className={`text-[12px] cursor-pointer transition-colors ${
+                    !selectedBot.enabled
+                      ? isLight
+                        ? 'text-black font-medium'
+                        : 'text-white font-medium'
+                      : isLight
+                        ? 'text-black/45 hover:text-black/80'
+                        : 'text-white/40 hover:text-white/80'
+                  }`}
+                >
+                  {selectedBot.enabled ? 'Pause' : 'Resume'}
+                </button>
+              )}
               {onToggleBotInspector && (
                 <button
                   type="button"
@@ -450,10 +471,29 @@ export const BotStage: React.FC<BotStageProps> = ({
               {/* Minimal Digest Table (Bot | Did | Needs you) — only show headers once bots exist */}
               <div>
                 {overview.digest.length > 0 && (
-                  <div className={`grid grid-cols-[145px_1fr_130px] gap-4 pb-2 text-[11.5px] ${muted}`}>
+                  <div className={`grid grid-cols-[145px_1fr_110px_64px] gap-4 pb-2 text-[11.5px] items-center ${muted}`}>
                     <span>bot</span>
                     <span>did</span>
                     <span>needs you</span>
+                    <span className="text-right">
+                      {onToggleGlobalPause && (
+                        <button
+                          type="button"
+                          onClick={onToggleGlobalPause}
+                          className={`cursor-pointer transition-colors ${
+                            overview.globalPaused
+                              ? isLight
+                                ? 'text-black font-medium'
+                                : 'text-white font-medium'
+                              : isLight
+                                ? 'text-black/40 hover:text-black/75'
+                                : 'text-white/40 hover:text-white/75'
+                          }`}
+                        >
+                          {overview.globalPaused ? 'Resume all' : 'Pause all'}
+                        </button>
+                      )}
+                    </span>
                   </div>
                 )}
                 <div className={`divide-y ${isLight ? 'divide-black/[0.05]' : 'divide-white/[0.05]'}`}>
@@ -473,18 +513,53 @@ export const BotStage: React.FC<BotStageProps> = ({
                     </div>
                   ) : (
                     overview.digest.map((row) => (
-                      <button
+                      <div
                         key={row.botId}
-                        type="button"
-                        onClick={() => onSelectBot(row.botId)}
-                        className={`w-full grid grid-cols-[145px_1fr_130px] gap-4 py-2.5 text-left text-[12.5px] transition-colors cursor-pointer ${
+                        className={`group w-full grid grid-cols-[145px_1fr_110px_64px] gap-4 py-2.5 items-center text-left text-[12.5px] transition-colors ${
                           isLight ? 'hover:bg-black/[0.03]' : 'hover:bg-white/[0.03]'
                         }`}
                       >
-                        <span className={`font-medium truncate ${fg}`}>{row.botName}</span>
-                        <span className={`truncate ${subtle}`}>{row.lastDid}</span>
-                        <span className={`truncate ${row.needsYou !== 'No' ? fg : muted}`}>{row.needsYou}</span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => onSelectBot(row.botId)}
+                          className={`font-medium truncate text-left cursor-pointer ${fg}`}
+                        >
+                          {row.botName}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSelectBot(row.botId)}
+                          className={`truncate text-left cursor-pointer ${subtle}`}
+                        >
+                          {!row.enabled ? 'Paused' : row.lastDid}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSelectBot(row.botId)}
+                          className={`truncate text-left cursor-pointer ${row.needsYou !== 'No' ? fg : muted}`}
+                        >
+                          {row.needsYou}
+                        </button>
+                        <div className="text-right">
+                          {onToggleBotEnabled && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleBotEnabled(row.botId, !row.enabled)}
+                              className={`text-[11.5px] cursor-pointer transition-opacity ${
+                                !row.enabled
+                                  ? isLight
+                                    ? 'text-black font-medium opacity-100'
+                                    : 'text-white font-medium opacity-100'
+                                  : isLight
+                                    ? 'text-black/40 hover:text-black opacity-0 group-hover:opacity-100'
+                                    : 'text-white/40 hover:text-white opacity-0 group-hover:opacity-100'
+                              }`}
+                            >
+                              {row.enabled ? 'Pause' : 'Resume'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     ))
                   )}
                 </div>

@@ -276,6 +276,35 @@ func (s *KeyringStore) GetProfileSecret(accountID string) (string, error) {
 	return decodeGoKeyringSecret(secret), nil
 }
 
+// GetExplicitProfileSecret reads gemini:antigravity-profile-<accountID> without falling back to the active slot.
+func (s *KeyringStore) GetExplicitProfileSecret(accountID string) (string, error) {
+	accountID = domain.NormalizeAccount(accountID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keyring == nil {
+		return "", errors.New("keyring not available")
+	}
+	secret, err := s.keyring.Get(KeyringService, ProfileAccountPrefix+accountID)
+	if err != nil || secret == "" {
+		return "", ErrProfileNotFound
+	}
+	return decodeGoKeyringSecret(secret), nil
+}
+
+// SetProfileSecret writes secret to gemini:antigravity-profile-<accountID> without mutating the active slot.
+func (s *KeyringStore) SetProfileSecret(accountID, secret string) error {
+	accountID = domain.NormalizeAccount(accountID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keyring == nil {
+		return errors.New("keyring not available")
+	}
+	if strings.TrimSpace(secret) == "" {
+		return errors.New("empty secret")
+	}
+	return s.keyring.Set(KeyringService, ProfileAccountPrefix+accountID, secret)
+}
+
 // GetProfileEmail returns the email associated with the stored profile for accountID.
 func (s *KeyringStore) GetProfileEmail(accountID string) (string, error) {
 	secret, err := s.GetProfileSecret(accountID)

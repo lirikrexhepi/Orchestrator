@@ -120,9 +120,17 @@ type Engine struct {
 	parked          map[string]ParkedInput        // runID -> parked approval/question
 	pendingRuleCmds map[string]pendingRuleCmd     // runID+"\x00"+requestID -> verified command
 	transcripts     map[string][]RunEvent         // runID -> in-memory live events while running
+	childParents    map[string]childParentMeta    // childRunID -> parent delegation/worker info
 	allowedDrivers  map[string]bool               // empty = all installed CLIs allowed
 	accountCursor   map[string]int                // botID -> next rotation offset for multi-account
 	schedCancel     context.CancelFunc
+}
+
+type childParentMeta struct {
+	parentRunID    string
+	parentBotID    string
+	childLabel     string
+	lastProgressAt time.Time
 }
 
 func NewEngine(opts EngineOptions) *Engine {
@@ -157,6 +165,7 @@ func NewEngine(opts EngineOptions) *Engine {
 		parked:            make(map[string]ParkedInput),
 		pendingRuleCmds:   make(map[string]pendingRuleCmd),
 		transcripts:       make(map[string][]RunEvent),
+		childParents:      make(map[string]childParentMeta),
 		accountCursor:     make(map[string]int),
 	}
 }
@@ -1016,6 +1025,7 @@ func (e *Engine) appendRunEvent(ev RunEvent) {
 	}
 	ev.Text = e.redactSecrets(ev.Text)
 	ev.ToolTarget = e.redactSecrets(ev.ToolTarget)
+	var parentProgress *RunEvent
 	e.mu.Lock()
 	list := e.transcripts[ev.RunID]
 	if ev.Delta && len(list) > 0 && list[len(list)-1].Kind == ev.Kind && list[len(list)-1].Delta {
@@ -1027,10 +1037,37 @@ func (e *Engine) appendRunEvent(ev RunEvent) {
 			e.transcripts[ev.RunID] = append(list, ev)
 		}
 	}
+	if meta, hasParent := e.childParents[ev.RunID]; hasParent && (ev.Kind == "tool" || ev.Kind == "needs_input" || (ev.Kind == "status" && !strings.HasPrefix(ev.Text, "Started on "))) {
+		now := e.now()
+		if ev.Kind == "needs_input" || meta.lastProgressAt.IsZero() || now.Sub(meta.lastProgressAt) >= 3*time.Second {
+			step := strings.TrimSpace(ev.Text)
+			if ev.ToolName != "" {
+				step = ev.ToolName
+				if ev.ToolTarget != "" {
+					step += ": " + ev.ToolTarget
+				}
+			}
+			if step != "" {
+				meta.lastProgressAt = now
+				e.childParents[ev.RunID] = meta
+				parentProgress = &RunEvent{
+					RunID:      meta.parentRunID,
+					BotID:      meta.parentBotID,
+					Kind:       "delegation_progress",
+					Text:       fmt.Sprintf("%s: %s", meta.childLabel, step),
+					ChildRunID: ev.RunID,
+					At:         ev.At,
+				}
+			}
+		}
+	}
 	e.mu.Unlock()
 
 	if e.onRunEvent != nil {
 		e.onRunEvent(ev)
+	}
+	if parentProgress != nil {
+		e.appendRunEvent(*parentProgress)
 	}
 }
 
@@ -1661,6 +1698,26 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 	e.mu.Lock()
 	e.activeRuns[run.ID] = cancel
 	e.runBot[run.ID] = bot.ID
+	if run.ParentRunID != "" {
+		parentBotID := e.runBot[run.ParentRunID]
+		if parentBotID == "" && e.store != nil {
+			if pRun, ok, _ := e.store.GetRun(context.Background(), run.ParentRunID); ok {
+				parentBotID = pRun.BotID
+			}
+		}
+		label := bot.Name
+		if isWorker && strings.TrimSpace(run.TaskTitle) != "" {
+			label = strings.TrimSpace(run.TaskTitle)
+		}
+		if label == "" {
+			label = run.ID
+		}
+		e.childParents[run.ID] = childParentMeta{
+			parentRunID: run.ParentRunID,
+			parentBotID: parentBotID,
+			childLabel:  label,
+		}
+	}
 	if isWorker || isQuickReply {
 		e.activeWorkers[bot.ID]++
 	} else {
@@ -1680,6 +1737,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			e.mu.Lock()
 			delete(e.activeRuns, run.ID)
 			delete(e.runBot, run.ID)
+			delete(e.childParents, run.ID)
 			delete(e.parked, run.ID)
 			if isWorker || isQuickReply {
 				if e.activeWorkers[bot.ID] > 1 {
@@ -2542,7 +2600,7 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 			LastDid:  "No runs yet",
 			NeedsYou: "No",
 		}
-		if !bot.Enabled {
+		if !bot.Enabled || e.GlobalPaused() {
 			row.Status = "paused"
 		}
 		if len(runs) > 0 {

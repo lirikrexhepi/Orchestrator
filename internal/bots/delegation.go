@@ -445,6 +445,33 @@ func (e *Engine) DelegateToBot(ctx context.Context, callerThreadID, targetBotID,
 	return del, nil
 }
 
+// ClassifyDelegationError turns a raw child-run failure into a structured,
+// retry-aware error so parent bots and UI can distinguish transient vs fatal failures.
+func ClassifyDelegationError(errText string, status RunStatus) *DelegationError {
+	msg := strings.TrimSpace(errText)
+	if status == StatusCancelled {
+		if msg == "" {
+			msg = "Cancelled"
+		}
+		return &DelegationError{Code: "cancelled", Message: msg, Retryable: false}
+	}
+	lower := strings.ToLower(msg)
+	switch {
+	case IsQuotaError(msg):
+		return &DelegationError{Code: "quota_limit", Message: msg, Retryable: true}
+	case strings.Contains(lower, "timed out") || strings.Contains(lower, "deadline exceeded"):
+		return &DelegationError{Code: "timeout", Message: msg, Retryable: true}
+	case strings.Contains(lower, "paused"):
+		return &DelegationError{Code: "bot_paused", Message: msg, Retryable: false}
+	case strings.Contains(lower, "disabled") || strings.Contains(lower, "requires a repository") || strings.Contains(lower, "worktree"):
+		return &DelegationError{Code: "config_error", Message: msg, Retryable: false}
+	case msg != "":
+		return &DelegationError{Code: "provider_error", Message: msg, Retryable: true}
+	default:
+		return &DelegationError{Code: "unknown", Message: "Delegated run failed", Retryable: false}
+	}
+}
+
 // settleRunRelations updates any delegation linked to runID and posts a rollup event on ParentRunID
 // once all sibling worker tasks have reached a terminal state.
 func (e *Engine) settleRunRelations(ctx context.Context, runID string) {
@@ -463,10 +490,12 @@ func (e *Engine) settleRunRelations(ctx context.Context, runID string) {
 		case StatusCompleted:
 			del.State = DelegationCompleted
 			del.ResultSummary = run.Summary
+			del.Error = nil
 			del.SettledAt = &now
 		case StatusCancelled:
 			del.State = DelegationCancelled
 			del.ResultSummary = "Cancelled"
+			del.Error = ClassifyDelegationError("Cancelled", StatusCancelled)
 			del.SettledAt = &now
 		case StatusFailed:
 			del.State = DelegationFailed
@@ -475,9 +504,24 @@ func (e *Engine) settleRunRelations(ctx context.Context, runID string) {
 			} else {
 				del.ResultSummary = run.Summary
 			}
+			del.Error = ClassifyDelegationError(del.ResultSummary, StatusFailed)
 			del.SettledAt = &now
 		}
 		_ = e.store.SaveDelegation(ctx, del)
+		if del.ParentRunID != "" && del.SettledAt != nil {
+			detail := del.ResultSummary
+			if del.Error != nil {
+				detail = fmt.Sprintf("[%s, retryable=%v] %s", del.Error.Code, del.Error.Retryable, del.Error.Message)
+			}
+			e.appendRunEvent(RunEvent{
+				RunID:        del.ParentRunID,
+				BotID:        del.FromBotID,
+				Kind:         "delegation_settled",
+				Text:         detail,
+				DelegationID: del.ID,
+				ChildRunID:   run.ID,
+			})
+		}
 	}
 
 	// 2. Emit a concise rollup event on the parent run once all spawned sibling runs settle.

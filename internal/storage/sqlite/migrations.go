@@ -355,6 +355,13 @@ ALTER TABLE bot_runs ADD COLUMN files_json TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE bot_room_messages ADD COLUMN files_json TEXT NOT NULL DEFAULT '[]';
 `,
 	},
+	{
+		version: 13,
+		name:    "bot_delegations_typed_error",
+		sql: `
+ALTER TABLE bot_delegations ADD COLUMN error_json TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {

@@ -161,6 +161,16 @@ func (a *App) antigravityAccountStatus(id string) (provider.AccountStatus, error
 
 	geminiDir := antigravity.AccountGeminiDir(account)
 	_ = antigravity.MigrateLegacyKeyringToDir(account.ID, geminiDir)
+	if account.IsDefault() {
+		if explicitSec, err := antigravity.DefaultKeyringStore.GetExplicitProfileSecret(domain.DefaultAccountID); err == nil && explicitSec != "" {
+			profileEmail := strings.TrimSpace(antigravity.ExtractEmail(explicitSec))
+			if profileEmail != "" {
+				if signedIn, dirEmail := antigravity.AccountHasAuth(geminiDir); !signedIn || (dirEmail != "" && !strings.EqualFold(dirEmail, profileEmail)) {
+					return provider.AccountStatus{SignedIn: true, Known: true, Detail: profileEmail + " · Google Subscription"}, nil
+				}
+			}
+		}
+	}
 	if signedIn, email := antigravity.AccountHasAuth(geminiDir); signedIn {
 		if email != "" {
 			return provider.AccountStatus{SignedIn: true, Known: true, Detail: email + " · Google Subscription"}, nil
@@ -222,8 +232,12 @@ func (a *App) SignInAccount(driver, id string) error {
 	kind := domain.DriverKind(driver)
 	if kind == domain.DriverAntigravity {
 		antigravity.InvalidateAccountModels(id)
-		if account, ok := a.registry.Account(kind, id); ok && !account.IsDefault() {
-			_ = antigravity.MarkIsolatedAuth(antigravity.AccountGeminiDir(account))
+		if account, ok := a.registry.Account(kind, id); ok {
+			if account.IsDefault() {
+				_ = antigravity.DefaultKeyringStore.DeleteProfile(domain.DefaultAccountID)
+			} else {
+				_ = antigravity.MarkIsolatedAuth(antigravity.AccountGeminiDir(account))
+			}
 		}
 	}
 	command, err := a.registry.SignInCommand(kind, id)

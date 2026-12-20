@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -857,6 +858,12 @@ func (s *Store) SaveDelegation(ctx context.Context, d BotDelegation) error {
 		d.Chain = []string{}
 	}
 	chainJSON, _ := json.Marshal(d.Chain)
+	errorJSON := ""
+	if d.Error != nil {
+		if raw, err := json.Marshal(d.Error); err == nil {
+			errorJSON = string(raw)
+		}
+	}
 	humanInt := 0
 	if d.HumanRooted {
 		humanInt = 1
@@ -864,15 +871,16 @@ func (s *Store) SaveDelegation(ctx context.Context, d BotDelegation) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO bot_delegations (
 			id, parent_run_id, from_bot_id, to_bot_id, child_run_id, brief,
-			depth, chain_json, human_rooted, state, result_summary, created_at, settled_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			depth, chain_json, human_rooted, state, result_summary, error_json, created_at, settled_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			child_run_id = excluded.child_run_id,
 			state = excluded.state,
 			result_summary = excluded.result_summary,
+			error_json = excluded.error_json,
 			settled_at = excluded.settled_at`,
 		d.ID, d.ParentRunID, d.FromBotID, d.ToBotID, d.ChildRunID, d.Brief,
-		d.Depth, string(chainJSON), humanInt, string(d.State), d.ResultSummary,
+		d.Depth, string(chainJSON), humanInt, string(d.State), d.ResultSummary, errorJSON,
 		d.CreatedAt.UTC(), nullTime(d.SettledAt),
 	)
 	return err
@@ -884,7 +892,7 @@ func (s *Store) GetDelegationByChildRun(ctx context.Context, childRunID string) 
 	}
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, parent_run_id, from_bot_id, to_bot_id, child_run_id, brief,
-		       depth, chain_json, human_rooted, state, result_summary, created_at, settled_at
+		       depth, chain_json, human_rooted, state, result_summary, error_json, created_at, settled_at
 		FROM bot_delegations WHERE child_run_id = ? LIMIT 1`, childRunID)
 	d, err := scanDelegation(row)
 	if err == sql.ErrNoRows {
@@ -905,7 +913,7 @@ func (s *Store) ListDelegationsForBot(ctx context.Context, botID string, limit i
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, parent_run_id, from_bot_id, to_bot_id, child_run_id, brief,
-		       depth, chain_json, human_rooted, state, result_summary, created_at, settled_at
+		       depth, chain_json, human_rooted, state, result_summary, error_json, created_at, settled_at
 		FROM bot_delegations
 		WHERE from_bot_id = ? OR to_bot_id = ?
 		ORDER BY created_at DESC LIMIT ?`, botID, botID, limit)
@@ -935,12 +943,12 @@ func (s *Store) CountDelegationsByParentRun(ctx context.Context, parentRunID str
 
 func scanDelegation(r rowScanner) (BotDelegation, error) {
 	var d BotDelegation
-	var chainJSON, state string
+	var chainJSON, errorJSON, state string
 	var humanInt int
 	var settledAt sql.NullTime
 	if err := r.Scan(
 		&d.ID, &d.ParentRunID, &d.FromBotID, &d.ToBotID, &d.ChildRunID, &d.Brief,
-		&d.Depth, &chainJSON, &humanInt, &state, &d.ResultSummary, &d.CreatedAt, &settledAt,
+		&d.Depth, &chainJSON, &humanInt, &state, &d.ResultSummary, &errorJSON, &d.CreatedAt, &settledAt,
 	); err != nil {
 		return BotDelegation{}, err
 	}
@@ -948,6 +956,12 @@ func scanDelegation(r rowScanner) (BotDelegation, error) {
 	d.State = DelegationState(state)
 	d.Chain = make([]string, 0)
 	_ = json.Unmarshal([]byte(chainJSON), &d.Chain)
+	if strings.TrimSpace(errorJSON) != "" {
+		var parsedErr DelegationError
+		if json.Unmarshal([]byte(errorJSON), &parsedErr) == nil && parsedErr.Code != "" {
+			d.Error = &parsedErr
+		}
+	}
 	if settledAt.Valid {
 		t := settledAt.Time
 		d.SettledAt = &t

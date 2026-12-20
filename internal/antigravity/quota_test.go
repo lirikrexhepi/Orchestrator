@@ -462,3 +462,113 @@ func TestFetchQuotaExpiredRefreshableTokenUsesNonInteractiveACP(t *testing.T) {
 		t.Fatalf("unexpected limits: %+v", limits)
 	}
 }
+
+func TestFetchQuotaDefaultIgnoresContaminatedActiveSlotAndHomeDir(t *testing.T) {
+	now := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
+	home := t.TempDir()
+	defACP := AccountACPDir(filepath.Join(home, ".gemini"))
+	if err := os.MkdirAll(defACP, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Global ~/.gemini and active keyring slot were overwritten by the second account.
+	otherTok := `{"token":{"access_token":"other-tok","expiry":"2026-12-19T16:00:00Z"},"id_token_email":"other@example.com"}`
+	if err := os.WriteFile(filepath.Join(defACP, "antigravity-oauth-token"), []byte(otherTok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mock := newMockKeyring()
+	_ = mock.Set(KeyringService, KeyringAccount, otherTok)
+	_ = mock.Set(KeyringService, ProfileAccountPrefix+domain.DefaultAccountID, `{"token":{"access_token":"primary-tok","expiry":"2026-12-19T16:00:00Z"},"id_token_email":"primary@example.com"}`)
+	store := NewKeyringStore(mock)
+
+	dailySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer primary-tok":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"buckets": []any{map[string]any{"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.75}},
+			})
+		case "Bearer other-tok":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"buckets": []any{map[string]any{"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.0}},
+			})
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer dailySrv.Close()
+
+	withTestQuotaEnv(t, home, store, dailySrv.URL, "http://127.0.0.1:0", "", now)
+
+	limits, _, err := FetchQuota(context.Background(), domain.DefaultAccountID, nil)
+	if err != nil {
+		t.Fatalf("FetchQuota failed: %v", err)
+	}
+	if len(limits) != 1 || limits[0].UsedPercent == nil || *limits[0].UsedPercent != 25 {
+		t.Fatalf("expected primary account 25%% used, got %+v", limits)
+	}
+}
+
+func TestFetchQuotaDefaultRefreshesExpiredBackupInIsolatedTempDir(t *testing.T) {
+	now := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
+	home := t.TempDir()
+	defGeminiDir := filepath.Join(home, ".gemini")
+	defACP := AccountACPDir(defGeminiDir)
+	if err := os.MkdirAll(defACP, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	otherTok := `{"token":{"access_token":"other-tok","expiry":"2026-12-19T16:00:00Z"},"id_token_email":"other@example.com"}`
+	if err := os.WriteFile(filepath.Join(defACP, "antigravity-oauth-token"), []byte(otherTok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mock := newMockKeyring()
+	_ = mock.Set(KeyringService, KeyringAccount, otherTok)
+	_ = mock.Set(KeyringService, ProfileAccountPrefix+domain.DefaultAccountID, `{"token":{"access_token":"expired-primary","refresh_token":"rt-primary","expiry":"2026-12-08T12:00:00Z"},"id_token_email":"primary@example.com"}`)
+	store := NewKeyringStore(mock)
+
+	dailySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer refreshed-primary" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"buckets": []any{map[string]any{"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.6}},
+		})
+	}))
+	defer dailySrv.Close()
+
+	withTestQuotaEnv(t, home, store, dailySrv.URL, "http://127.0.0.1:0", "", now)
+
+	var refreshedDir string
+	refreshTokenViaACP = func(ctx context.Context, binary, accountID, geminiDir string) error {
+		refreshedDir = geminiDir
+		if filepath.Clean(geminiDir) == filepath.Clean(defGeminiDir) {
+			t.Fatalf("refreshTokenViaACP touched contaminated DefaultGeminiDir %q", geminiDir)
+		}
+		tokPath := filepath.Join(AccountACPDir(geminiDir), "antigravity-oauth-token")
+		raw, err := os.ReadFile(tokPath)
+		if err != nil || !strings.Contains(string(raw), "primary@example.com") {
+			t.Fatalf("expected staged primary credentials in %q, err=%v raw=%q", tokPath, err, string(raw))
+		}
+		fresh := `{"token":{"access_token":"refreshed-primary","refresh_token":"rt-primary","expiry":"2026-12-19T16:00:00Z"},"id_token_email":"primary@example.com"}`
+		return os.WriteFile(tokPath, []byte(fresh), 0o600)
+	}
+
+	limits, _, err := FetchQuota(context.Background(), domain.DefaultAccountID, nil)
+	if err != nil {
+		t.Fatalf("FetchQuota failed: %v", err)
+	}
+	if refreshedDir == "" {
+		t.Fatal("expected isolated ACP refresh to run")
+	}
+	if len(limits) != 1 || limits[0].UsedPercent == nil || *limits[0].UsedPercent != 40 {
+		t.Fatalf("expected primary account 40%% used, got %+v", limits)
+	}
+	// Verify contaminated default home and active slot were untouched, while backup profile updated.
+	if active, _ := mock.Get(KeyringService, KeyringAccount); active != otherTok {
+		t.Fatalf("active keyring slot mutated to %q", active)
+	}
+	if saved, _ := store.GetExplicitProfileSecret(domain.DefaultAccountID); !strings.Contains(saved, "refreshed-primary") {
+		t.Fatalf("expected backup profile updated with refreshed token, got %q", saved)
+	}
+}

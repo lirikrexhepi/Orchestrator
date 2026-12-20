@@ -81,10 +81,16 @@ func Start(ctx context.Context, spec Spec) (*Process, error) {
 	} else if spec.DieWithParent {
 		attachJob(p, true, spec.LowPriority)
 	}
+	pid := 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
+		registerLedgerProcess(pid, spec.Command)
+	}
 
 	go p.pumpStderr(stderr, spec.Stderr)
 	go func() {
 		err := cmd.Wait()
+		unregisterLedgerProcess(pid)
 		p.mu.Lock()
 		p.exitErr = err
 		p.mu.Unlock()

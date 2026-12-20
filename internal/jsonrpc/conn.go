@@ -2,6 +2,7 @@ package jsonrpc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+
+	"composer/internal/logger"
 )
 
 type Message struct {
@@ -87,27 +90,26 @@ func (c *Conn) Close(err error) {
 }
 
 func (c *Conn) read(r io.Reader) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 128*1024), 32*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
+	reader := bufio.NewReaderSize(r, 128*1024)
+	for {
+		line, err := reader.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 {
+			var msg Message
+			if jErr := json.Unmarshal(trimmed, &msg); jErr == nil {
+				c.dispatch(&msg)
+			}
 		}
-		payload := make([]byte, len(line))
-		copy(payload, line)
-
-		var msg Message
-		if err := json.Unmarshal(payload, &msg); err != nil {
-			continue
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				logger.Warnf("JSONRPC", "connection read stopped: %v", err)
+			} else {
+				err = io.EOF
+			}
+			c.Close(err)
+			return
 		}
-		c.dispatch(&msg)
 	}
-	err := scanner.Err()
-	if err == nil {
-		err = io.EOF
-	}
-	c.Close(err)
 }
 
 func (c *Conn) dispatch(msg *Message) {

@@ -97,22 +97,29 @@ const (
 	DelegationCancelled DelegationState = "cancelled"
 )
 
+type DelegationError struct {
+	Code      string `json:"code"` // quota_limit | timeout | cancelled | bot_paused | provider_error | unknown
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable"`
+}
+
 type BotDelegation struct {
-	ID            string          `json:"id"`
-	ParentRunID   string          `json:"parentRunId,omitempty"`
-	FromBotID     string          `json:"fromBotId"`
-	FromBotName   string          `json:"fromBotName,omitempty"`
-	ToBotID       string          `json:"toBotId"`
-	ToBotName     string          `json:"toBotName,omitempty"`
-	ChildRunID    string          `json:"childRunId,omitempty"`
-	Brief         string          `json:"brief"`
-	Depth         int             `json:"depth"`
-	Chain         []string        `json:"chain,omitempty"`
-	HumanRooted   bool            `json:"humanRooted"`
-	State         DelegationState `json:"state"`
-	ResultSummary string          `json:"resultSummary,omitempty"`
-	CreatedAt     time.Time       `json:"createdAt"`
-	SettledAt     *time.Time      `json:"settledAt,omitempty"`
+	ID            string           `json:"id"`
+	ParentRunID   string           `json:"parentRunId,omitempty"`
+	FromBotID     string           `json:"fromBotId"`
+	FromBotName   string           `json:"fromBotName,omitempty"`
+	ToBotID       string           `json:"toBotId"`
+	ToBotName     string           `json:"toBotName,omitempty"`
+	ChildRunID    string           `json:"childRunId,omitempty"`
+	Brief         string           `json:"brief"`
+	Depth         int              `json:"depth"`
+	Chain         []string         `json:"chain,omitempty"`
+	HumanRooted   bool             `json:"humanRooted"`
+	State         DelegationState  `json:"state"`
+	ResultSummary string           `json:"resultSummary,omitempty"`
+	Error         *DelegationError `json:"error,omitempty"`
+	CreatedAt     time.Time        `json:"createdAt"`
+	SettledAt     *time.Time       `json:"settledAt,omitempty"`
 }
 
 type Bot struct {

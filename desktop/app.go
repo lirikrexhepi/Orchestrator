@@ -27,6 +27,7 @@ import (
 	"composer/internal/memory"
 	"composer/internal/opencode"
 	"composer/internal/presence"
+	"composer/internal/process"
 	"composer/internal/projects"
 	"composer/internal/provider"
 	"composer/internal/remote"
@@ -286,6 +287,9 @@ func (a *App) startup(ctx context.Context) {
 // startCore brings up everything that does not need a window: stored history,
 // the phone gateway, and the event feed. The desktop and headless modes share it.
 func (a *App) startCore(ctx context.Context) {
+	if reaped := process.ReapOrphans(filepath.Join(configRoot(), "process_ledger.json")); reaped > 0 {
+		logger.Infof("Process", "Reaped %d orphaned CLI child process(es) from previous session", reaped)
+	}
 	a.enableManagedServers()
 	traceStartup("managed servers")
 	a.rehydrateFromHistory()
@@ -346,9 +350,19 @@ func (a *App) startCore(ctx context.Context) {
 	})
 
 	a.quota.OnUpdate(func() {
+		limits, fetchedAt, err := a.quota.Snapshot()
+		a.usage.SetLimits(domain.DriverClaude, limits, fetchedAt)
+		if err != nil {
+			a.usage.SetQuotaError(domain.DriverClaude, err.Error())
+		}
 		a.emit(quotaChangedChannel)
 	})
 	a.opencodeQuota.OnUpdate(func() {
+		goLimits, goFetchedAt, goErr := a.opencodeQuota.Snapshot()
+		a.usage.SetLimits(domain.DriverOpenCode, goLimits, goFetchedAt)
+		if goErr != nil && !errors.Is(goErr, opencode.ErrNoGoCredentials) {
+			a.usage.SetQuotaError(domain.DriverOpenCode, goErr.Error())
+		}
 		a.emit(quotaChangedChannel)
 	})
 	if a.antigravityQuota != nil {
@@ -374,6 +388,22 @@ func (a *App) startCore(ctx context.Context) {
 	go a.pumpEvents(ctx, events)
 	go a.prewarmAccountModels(ctx)
 	go a.watchAppUpdates(ctx)
+	go a.watchQuotaUpdates(ctx)
+}
+
+const quotaAutoRefreshInterval = 10 * time.Minute
+
+func (a *App) watchQuotaUpdates(ctx context.Context) {
+	ticker := time.NewTicker(quotaAutoRefreshInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.RefreshUsage()
+		}
+	}
 }
 
 func (a *App) prewarmAccountModels(ctx context.Context) {
