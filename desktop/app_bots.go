@@ -75,6 +75,8 @@ func (a *App) initBots() {
 }
 
 func (a *App) startBots() {
+	a.refreshQuota()
+	a.refreshAccountQuotas(false)
 	if a.presence != nil {
 		a.presence.Start(time.Minute)
 	}
@@ -235,6 +237,8 @@ func (a *App) botQuotaSnapshot(driver, account string) bots.QuotaSnapshot {
 	if a == nil || a.usage == nil {
 		return bots.QuotaSnapshot{Known: false}
 	}
+	a.refreshQuota()
+	a.refreshAccountQuotas(false)
 	reqAcc := strings.TrimSpace(account)
 	report := a.usage.Report()
 	for _, p := range report.Drivers {

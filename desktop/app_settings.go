@@ -30,16 +30,23 @@ func (a *App) UsageReport() session.UsageReport {
 // official usage endpoint with the key the CLI stores in auth.json. Antigravity's
 // comes from the Cloud Code quota summary endpoint using the active OAuth token.
 func (a *App) refreshQuota() {
-	limits, fetchedAt, err := a.quota.Snapshot()
-	a.usage.SetLimits(domain.DriverClaude, limits, fetchedAt)
-	if err != nil {
-		a.usage.SetQuotaError(domain.DriverClaude, err.Error())
+	if a == nil || a.usage == nil {
+		return
+	}
+	if a.quota != nil {
+		limits, fetchedAt, err := a.quota.Snapshot()
+		a.usage.SetLimits(domain.DriverClaude, limits, fetchedAt)
+		if err != nil {
+			a.usage.SetQuotaError(domain.DriverClaude, err.Error())
+		}
 	}
 
-	goLimits, goFetchedAt, goErr := a.opencodeQuota.Snapshot()
-	a.usage.SetLimits(domain.DriverOpenCode, goLimits, goFetchedAt)
-	if goErr != nil && !errors.Is(goErr, opencode.ErrNoGoCredentials) {
-		a.usage.SetQuotaError(domain.DriverOpenCode, goErr.Error())
+	if a.opencodeQuota != nil {
+		goLimits, goFetchedAt, goErr := a.opencodeQuota.Snapshot()
+		a.usage.SetLimits(domain.DriverOpenCode, goLimits, goFetchedAt)
+		if goErr != nil && !errors.Is(goErr, opencode.ErrNoGoCredentials) {
+			a.usage.SetQuotaError(domain.DriverOpenCode, goErr.Error())
+		}
 	}
 
 	if a.antigravityQuota != nil {

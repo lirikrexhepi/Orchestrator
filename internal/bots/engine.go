@@ -1238,8 +1238,10 @@ func (e *Engine) quotaAllowsStart(driver, account string, sched SchedulePolicy) 
 		return false, rAt
 	}
 	if !snap.ResetsAt.IsZero() && sched.UseItOrLoseItMins > 0 {
+		window := time.Duration(sched.UseItOrLoseItMins) * time.Minute
 		untilReset := snap.ResetsAt.Sub(e.now())
-		if untilReset > 0 && untilReset <= time.Duration(sched.UseItOrLoseItMins)*time.Minute {
+		weeklyExpiringSoon := !snap.WeeklyKnown || (!snap.WeeklyResetsAt.IsZero() && snap.WeeklyResetsAt.Sub(e.now()) <= window)
+		if untilReset > 0 && untilReset <= window && weeklyExpiringSoon {
 			return true, snap.ResetsAt
 		}
 	}

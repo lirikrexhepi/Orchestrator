@@ -2300,3 +2300,71 @@ func TestEngineUpdateDraining(t *testing.T) {
 		t.Fatalf("expected 3 total runner calls, got %d", len(runner.calls))
 	}
 }
+
+func TestQuotaAllowsStart_No5hUseItOrLoseItBypassWhenWeeklyActive(t *testing.T) {
+	now := time.Date(2026, 12, 20, 21, 0, 0, 0, time.UTC)
+	sched := SchedulePolicy{
+		QuotaReservePct:   25,
+		UseItOrLoseItMins: 90,
+	}
+
+	var snap QuotaSnapshot
+	eng := NewEngine(EngineOptions{
+		Now:   func() time.Time { return now },
+		Quota: func(driver, account string) QuotaSnapshot { return snap },
+	})
+
+	// 1. 5h remaining 15% (<25%), 5h resets in 30m, Weekly remaining 60% resets in 48h -> blocked.
+	snap = QuotaSnapshot{
+		Known:              true,
+		RemainingPct:       15,
+		ResetsAt:           now.Add(30 * time.Minute),
+		WeeklyKnown:        true,
+		WeeklyRemainingPct: 60,
+		WeeklyResetsAt:     now.Add(48 * time.Hour),
+	}
+	if allowed, _ := eng.quotaAllowsStart("antigravity", "default", sched); allowed {
+		t.Fatal("expected 5h reserve floor enforced when weekly window is not expiring soon")
+	}
+
+	// 2. 5h remaining 15%, 5h resets in 30m, Weekly remaining 60%, Weekly resets in 30m -> allowed.
+	snap = QuotaSnapshot{
+		Known:              true,
+		RemainingPct:       15,
+		ResetsAt:           now.Add(30 * time.Minute),
+		WeeklyKnown:        true,
+		WeeklyRemainingPct: 60,
+		WeeklyResetsAt:     now.Add(30 * time.Minute),
+	}
+	if allowed, _ := eng.quotaAllowsStart("antigravity", "default", sched); !allowed {
+		t.Fatal("expected use-it-or-lose-it override allowed when both 5h and weekly expire soon")
+	}
+
+	// 3. 5h remaining 15%, 5h resets in 30m, WeeklyKnown == false -> allowed.
+	snap = QuotaSnapshot{
+		Known:        true,
+		RemainingPct: 15,
+		ResetsAt:     now.Add(30 * time.Minute),
+	}
+	if allowed, _ := eng.quotaAllowsStart("antigravity", "default", sched); !allowed {
+		t.Fatal("expected use-it-or-lose-it override allowed when no weekly cap exists")
+	}
+
+	// 4. 5h remaining 60%, Weekly remaining 15% (<25%) -> blocked with WeeklyResetsAt.
+	weeklyReset := now.Add(48 * time.Hour)
+	snap = QuotaSnapshot{
+		Known:              true,
+		RemainingPct:       60,
+		ResetsAt:           now.Add(30 * time.Minute),
+		WeeklyKnown:        true,
+		WeeklyRemainingPct: 15,
+		WeeklyResetsAt:     weeklyReset,
+	}
+	allowed, resetAt := eng.quotaAllowsStart("antigravity", "default", sched)
+	if allowed {
+		t.Fatal("expected weekly reserve floor enforced even when 5h window is healthy")
+	}
+	if !resetAt.Equal(weeklyReset) {
+		t.Fatalf("expected resetAt=%v, got %v", weeklyReset, resetAt)
+	}
+}
