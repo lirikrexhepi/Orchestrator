@@ -12,6 +12,7 @@ export interface BotThreadTurn {
   showDateSeparator: boolean;
   userPrompt: string | null;
   earlierSegments: BotMessageSegment[];
+  visibleBubbles: BotMessageSegment[];
   finalSegment: BotMessageSegment | null;
   isLive: boolean;
   liveStep: string | null;
@@ -21,6 +22,37 @@ export interface BotThreadTurn {
   childTasks: BotRunModel[];
   delegations: BotDelegationModel[];
   allEvents: RunEventModel[];
+}
+
+/**
+ * Splits a casual multi-paragraph bot reply into distinct chat bubbles when it doesn't contain
+ * fenced code blocks, markdown tables, headings, or bullet lists. This gives bots a natural
+ * iMessage/DuskBot multi-bubble texting rhythm instead of a single agent wall of text.
+ */
+export function splitConversationalBubbles(seg: BotMessageSegment): BotMessageSegment[] {
+  const text = seg.text.trim();
+  if (!text) return [];
+  if (
+    text.includes('```') ||
+    /^#{1,6}\s/m.test(text) ||
+    /^\s*\|.+\|\s*$/m.test(text) ||
+    /^\s*[-*+]\s+/m.test(text) ||
+    /^\s*\d+[.)]\s+/m.test(text)
+  ) {
+    return [seg];
+  }
+  const parts = text
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length <= 1 || parts.length > 5) {
+    return [seg];
+  }
+  return parts.map((part, idx) => ({
+    key: `${seg.key}-p${idx}`,
+    text: part,
+    at: seg.at,
+  }));
 }
 
 const SEPARATOR_GAP_MS = 60 * 60 * 1000;
@@ -128,14 +160,20 @@ export function buildBotThreadTurns(input: {
     const rollupEv = [...events].reverse().find((e) => e.kind === 'rollup');
 
     let earlierSegments: BotMessageSegment[] = [];
+    let visibleBubbles: BotMessageSegment[] = [];
     let finalSegment: BotMessageSegment | null = null;
     if (segments.length > 0) {
-      if (segments.length > 1) {
-        earlierSegments = segments.slice(0, -1);
-        finalSegment = segments[segments.length - 1];
+      const expanded = segments.flatMap(splitConversationalBubbles);
+      // Keep up to 4 bubbles visible directly in the conversation (e.g. quick ack + short results),
+      // folding only excess intermediate chatter from long autonomous runs.
+      const MAX_VISIBLE_BUBBLES = 4;
+      if (expanded.length > MAX_VISIBLE_BUBBLES) {
+        earlierSegments = expanded.slice(0, expanded.length - MAX_VISIBLE_BUBBLES);
+        visibleBubbles = expanded.slice(expanded.length - MAX_VISIBLE_BUBBLES);
       } else {
-        finalSegment = segments[0];
+        visibleBubbles = expanded;
       }
+      finalSegment = visibleBubbles[visibleBubbles.length - 1] ?? null;
     } else if (!isLive) {
       const rawSummary = (run.summary || '').trim();
       const hidePlaceholderSummary =
@@ -150,11 +188,13 @@ export function buildBotThreadTurns(input: {
             ? ''
             : rawSummary || run.errorText;
       if (fallbackText) {
-        finalSegment = {
+        const baseSeg: BotMessageSegment = {
           key: `summary-${run.id}`,
           text: fallbackText,
           at: Date.parse(run.finishedAt || run.createdAt) || createdMs,
         };
+        visibleBubbles = splitConversationalBubbles(baseSeg);
+        finalSegment = visibleBubbles[visibleBubbles.length - 1] ?? baseSeg;
       }
     }
 
@@ -180,6 +220,7 @@ export function buildBotThreadTurns(input: {
       showDateSeparator,
       userPrompt: isCustomUserPrompt ? promptText : null,
       earlierSegments,
+      visibleBubbles,
       finalSegment,
       isLive,
       liveStep,

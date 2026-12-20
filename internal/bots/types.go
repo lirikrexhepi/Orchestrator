@@ -231,9 +231,12 @@ type QuotaResumeItem struct {
 
 // QuotaSnapshot describes live remaining capacity for a provider/account.
 type QuotaSnapshot struct {
-	Known        bool
-	RemainingPct float64   // 0..100
-	ResetsAt     time.Time // zero if unknown
+	Known              bool
+	RemainingPct       float64   // tightest remaining % across relevant windows (0..100)
+	ResetsAt           time.Time // reset time of the tightest window (zero if unknown)
+	WeeklyKnown        bool
+	WeeklyRemainingPct float64   // weekly remaining % when reported separately (0..100)
+	WeeklyResetsAt     time.Time // zero if unknown
 }
 
 // DigestRow summarizes a bot's latest activity for the minimal Bot Mode digest table.

@@ -335,21 +335,8 @@ export const BotStage: React.FC<BotStageProps> = ({
     <main className="flex-1 min-w-0 h-full flex flex-col relative">
       {selectedBot && !creating && (
         <div className="shrink-0">
-          <div className="max-w-[720px] mx-auto px-7 pt-5 pb-3 flex items-center justify-between gap-4">
-            <div className="min-w-0 flex items-center gap-3">
-              <BotAvatar
-                icon={selectedBot.icon}
-                seed={selectedBot.id}
-                size={26}
-                status={headerAvatarStatus}
-                showStateBadge
-              />
-              <div className="min-w-0 flex items-center gap-2">
-                <span className={`text-[15px] font-medium truncate ${fg}`}>{selectedBot.name}</span>
-                <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={13} />
-              </div>
-            </div>
-            <div className="flex items-center gap-4 shrink-0">
+          <div className="max-w-[720px] mx-auto px-7 pt-4 pb-2 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               {selectedBot.allowBrowser && (
                 <div className="flex items-center gap-3 text-[12px]">
                   <button
@@ -365,7 +352,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                           : 'text-white/40 hover:text-white/70'
                     }`}
                   >
-                    Runs
+                    Chat
                   </button>
                   <button
                     type="button"
@@ -384,6 +371,31 @@ export const BotStage: React.FC<BotStageProps> = ({
                   </button>
                 </div>
               )}
+            </div>
+
+            {/* Centered floating bot pill (DuskBot-style DM header; clicks open details panel) */}
+            <button
+              type="button"
+              onClick={onToggleBotInspector}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full transition-colors cursor-pointer ${
+                isLight
+                  ? 'bg-black/[0.05] hover:bg-black/[0.08]'
+                  : 'bg-white/[0.06] hover:bg-white/[0.1]'
+              }`}
+              title="Bot details"
+            >
+              <BotAvatar
+                icon={selectedBot.icon}
+                seed={selectedBot.id}
+                size={20}
+                status={headerAvatarStatus}
+                showStateBadge
+              />
+              <span className={`text-[13px] font-medium truncate max-w-[200px] ${fg}`}>{selectedBot.name}</span>
+              <ProviderLogo driver={selectedBot.driver} isLight={isLight} size={12} />
+            </button>
+
+            <div className="flex items-center justify-end gap-3.5 shrink-0">
               {anyActiveRun && onStopAllRuns && (
                 <button
                   type="button"
@@ -833,41 +845,36 @@ export const BotStage: React.FC<BotStageProps> = ({
                       const hasInterim = turn.earlierSegments.length > 0;
                       const userBubbleBg = isLight
                         ? 'bg-black text-white'
-                        : 'bg-white/[0.11] text-white/95';
+                        : 'bg-white/[0.12] text-white/95';
                       const botBubbleBg = isLight
-                        ? 'bg-black/[0.045] text-black/90'
-                        : 'bg-white/[0.04] text-white/90';
+                        ? 'bg-black/[0.05] text-black/90'
+                        : 'bg-[#1c1c1f] text-white/90';
 
                       return (
-                        <div key={run.id} className="space-y-2.5">
+                        <div key={run.id} className="space-y-2">
                           {turn.showDateSeparator && (
-                            <div className={`text-center text-[11px] py-1 ${muted}`}>
+                            <div className={`text-center text-[11px] py-1.5 ${muted}`}>
                               {formatSeparatorTime(run.createdAt)}
                             </div>
                           )}
 
                           {/* Right-aligned User Bubble */}
                           {(turn.userPrompt || (run.files && run.files.length > 0)) ? (
-                            <div className="flex flex-col items-end gap-1.5">
+                            <div className="group flex flex-col items-end gap-1">
                               <BotFileChips files={run.files} isLight={isLight} align="end" />
                               {turn.userPrompt && (
                                 <div
-                                  className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                                  className={`max-w-[76%] px-3.5 py-2 rounded-[18px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
                                 >
                                   {turn.userPrompt}
                                 </div>
                               )}
-                              {formatShortTime(run.createdAt) && (
-                                <span className={`text-[10px] px-1 tabular-nums ${muted}`}>
-                                  {formatShortTime(run.createdAt)}
-                                </span>
-                              )}
                             </div>
                           ) : null}
 
-                          {/* Interim updates folded behind a compact disclosure so background runs stay quiet */}
+                          {/* Folded overflow updates (only shown when a long run produced >4 bubbles) */}
                           {hasInterim && (
-                            <div className="space-y-1.5">
+                            <div className="space-y-1">
                               <button
                                 type="button"
                                 onClick={() => toggleEarlier(run.id)}
@@ -880,11 +887,11 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 </span>
                               </button>
                               {earlierOpen && (
-                                <div className="space-y-1.5 pl-2">
+                                <div className="space-y-1">
                                   {turn.earlierSegments.map((seg) => (
                                     <div key={seg.key} className="flex justify-start">
                                       <div
-                                        className={`max-w-[82%] px-3.5 py-2 rounded-[15px] text-[12px] leading-[1.42] select-text ${botBubbleBg} opacity-80`}
+                                        className={`max-w-[78%] px-3.5 py-2 rounded-[18px] text-[12.5px] leading-[1.42] select-text ${botBubbleBg} opacity-80`}
                                       >
                                         <MarkdownText content={seg.text} />
                                       </div>
@@ -895,40 +902,40 @@ export const BotStage: React.FC<BotStageProps> = ({
                             </div>
                           )}
 
-                          {/* Main Bot Reply Bubble (streamed immediately once text begins, or if failed/cancelled) */}
-                          {(turn.finalSegment || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
-                            <div className="flex justify-start">
-                              <div className="max-w-[84%] space-y-1.5">
-                                <div className="flex items-center gap-2 px-1">
-                                  <BotAvatar
-                                    icon={selectedBot.icon}
-                                    seed={selectedBot.id}
-                                    size={16}
-                                  />
-                                  <span className={`text-[11.5px] font-medium leading-none ${subtle}`}>
-                                    {selectedBot.name}
-                                  </span>
+                          {/* Stacked DuskBot-style Reply Bubbles */}
+                          {(turn.visibleBubbles.length > 0 || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
+                            <div className="group flex flex-col items-start gap-1">
+                              {turn.visibleBubbles.map((seg, bIdx) => {
+                                const isFirst = bIdx === 0;
+                                const isLast = bIdx === turn.visibleBubbles.length - 1;
+                                const cornerClass =
+                                  turn.visibleBubbles.length === 1
+                                    ? 'rounded-[18px] rounded-bl-[5px]'
+                                    : isFirst
+                                      ? 'rounded-[18px] rounded-bl-[6px]'
+                                      : isLast
+                                        ? 'rounded-[18px] rounded-tl-[6px] rounded-bl-[5px]'
+                                        : 'rounded-[18px] rounded-l-[6px]';
+                                return (
+                                  <div
+                                    key={seg.key}
+                                    className={`max-w-[78%] px-3.5 py-2 ${cornerClass} text-[13px] leading-[1.45] select-text ${botBubbleBg}`}
+                                  >
+                                    <MarkdownText content={seg.text} />
+                                  </div>
+                                );
+                              })}
+                              {run.status === 'failed' && (
+                                <div
+                                  className={`max-w-[78%] px-3.5 py-2 rounded-[14px] text-[12px] leading-snug select-text ${
+                                    isLight ? 'bg-black/[0.06] text-black/80' : 'bg-white/[0.05] text-white/75'
+                                  }`}
+                                >
+                                  {run.errorText || run.summary || 'Run ended unexpectedly'}
                                 </div>
-                                {turn.finalSegment && (
-                                  <div
-                                    className={`px-3.5 py-2.5 rounded-[16px] rounded-bl-[5px] text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
-                                  >
-                                    <MarkdownText content={turn.finalSegment.text} />
-                                  </div>
-                                )}
-                                {run.status === 'failed' && (
-                                  <div
-                                    className={`px-3 py-2 rounded-[12px] text-[12px] leading-snug select-text ${
-                                      isLight ? 'bg-black/[0.06] text-black/80' : 'bg-white/[0.05] text-white/75'
-                                    }`}
-                                  >
-                                    Failed: {run.errorText || run.summary || 'Run ended unexpectedly'}
-                                  </div>
-                                )}
+                              )}
+                              {(run.status === 'queued' || run.status === 'cancelled' || run.status === 'waiting_quota' || turn.toolCount > 0) && (
                                 <div className={`flex items-center gap-2.5 px-1 text-[10.5px] ${muted}`}>
-                                  {formatShortTime(run.finishedAt || run.createdAt) && (
-                                    <span className="tabular-nums">{formatShortTime(run.finishedAt || run.createdAt)}</span>
-                                  )}
                                   {run.status === 'queued' && <span>Up next</span>}
                                   {run.status === 'cancelled' && <span>Stopped</span>}
                                   {run.status === 'waiting_quota' && <span>Paused at quota limit</span>}
@@ -942,7 +949,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                     </button>
                                   )}
                                 </div>
-                              </div>
+                              )}
                             </div>
                           )}
 
@@ -1241,18 +1248,17 @@ export const BotStage: React.FC<BotStageProps> = ({
         </div>
       )}
 
-      {/* Bottom Bot Chat Composer (shared GlassInput) */}
+      {/* Bottom Bot Chat Composer (always open for mid-chat quick questions without interrupting active work) */}
       {selectedBot && !creating && (
         <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
           <GlassInput
             isLight={isLight}
             compact
-            isBusy={anyActiveRun}
-            onInterrupt={anyActiveRun && onStopAllRuns ? () => onStopAllRuns(selectedBot.id) : undefined}
+            isBusy={false}
             activeChatKey={`bot:${selectedBot.id}`}
             hideModelPicker
             attachments={botAttachments}
-            placeholder={`Message ${selectedBot.name}…`}
+            placeholder={anyActiveRun ? `Ask ${selectedBot.name} while it works…` : `Message ${selectedBot.name}…`}
             onSubmit={(prompt) => {
               const text = prompt.trim();
               const files = botAttachments.items.map((a) => ({

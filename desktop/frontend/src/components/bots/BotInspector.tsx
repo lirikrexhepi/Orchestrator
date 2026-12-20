@@ -82,6 +82,7 @@ interface BotInspectorProps {
   onRemoveApprovalRule?: (botId: string, command: string) => Promise<void> | void;
   onDeleteBot: (id: string) => void;
   onRefresh: () => void;
+  onClose?: () => void;
 }
 
 export const BotInspector: React.FC<BotInspectorProps> = ({
@@ -115,8 +116,10 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   onRemoveApprovalRule,
   onDeleteBot,
   onRefresh,
+  onClose,
 }) => {
   const [tab, setTab] = useState<'details' | 'routines' | 'workspace' | 'memory'>('details');
+  const [pickingAvatar, setPickingAvatar] = useState(false);
   const [addingRoutine, setAddingRoutine] = useState(false);
   const [routineKind, setRoutineKind] = useState<BotTriggerModel['kind']>('falacy_board');
   const [routineLabel, setRoutineLabel] = useState('');
@@ -746,35 +749,74 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     );
   }
 
+  const activeQuotaLimits = useMemo(() => {
+    const primaryAcc = selectedAccountIds[0] || 'default';
+    const match =
+      usageDrivers.find(
+        (d) =>
+          d.driver.toLowerCase() === draft.driver.toLowerCase() &&
+          (d.account || 'default').toLowerCase() === primaryAcc.toLowerCase(),
+      ) ?? usageDrivers.find((d) => d.driver.toLowerCase() === draft.driver.toLowerCase());
+    return (match?.limits || []).filter((l) => typeof l.usedPercent === 'number').slice(0, 2);
+  }, [usageDrivers, draft.driver, selectedAccountIds]);
+
   return (
     <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
-      <div className="px-5 pt-5 pb-3 flex flex-col items-center text-center">
-        <div className="w-[44px] h-[44px] flex items-center justify-center mb-2">
-          <BotAvatar icon={draft.icon} seed={draft.id || draft.name} size={36} />
-        </div>
+      <div className="px-5 pt-4 pb-3 flex flex-col items-center text-center relative">
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close details"
+            className={`absolute top-3.5 right-3.5 p-1 rounded-[7px] cursor-pointer transition-colors ${muted} hover:text-white`}
+          >
+            <X size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setPickingAvatar((v) => !v)}
+          title="Change avatar"
+          className={`w-[48px] h-[48px] rounded-[12px] flex items-center justify-center mb-2 cursor-pointer transition-colors ${
+            pickingAvatar
+              ? isLight
+                ? 'bg-black/[0.08]'
+                : 'bg-white/[0.1]'
+              : isLight
+                ? 'hover:bg-black/[0.05]'
+                : 'hover:bg-white/[0.06]'
+          }`}
+        >
+          <BotAvatar icon={draft.icon} seed={draft.id || draft.name} size={38} />
+        </button>
         <div className={`text-[13.5px] font-medium truncate max-w-full ${fg}`}>{draft.name || 'new bot'}</div>
-        <div className="flex items-center justify-center gap-1.5 mt-2">
-          {PIXEL_MASCOTS.map((m) => {
-            const active = draft.icon === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => onDraftChange((d) => ({ ...d, icon: m.id }))}
-                title={m.label}
-                className={`p-1 rounded-[7px] cursor-pointer transition-all ${
-                  active
-                    ? isLight
-                      ? 'bg-black/[0.09] scale-110'
-                      : 'bg-white/[0.11] scale-110'
-                    : 'opacity-50 hover:opacity-90'
-                }`}
-              >
-                <BotAvatar icon={m.id} size={16} />
-              </button>
-            );
-          })}
-        </div>
+        {pickingAvatar && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2.5 max-w-[230px]">
+            {PIXEL_MASCOTS.map((m) => {
+              const active = draft.icon === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    onDraftChange((d) => ({ ...d, icon: m.id }));
+                    setPickingAvatar(false);
+                  }}
+                  title={m.label}
+                  className={`p-1.5 rounded-[8px] cursor-pointer transition-all ${
+                    active
+                      ? isLight
+                        ? 'bg-black/[0.1] scale-105'
+                        : 'bg-white/[0.12] scale-105'
+                      : 'opacity-55 hover:opacity-100 hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <BotAvatar icon={m.id} size={18} />
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Typography-driven tabs (zero pill boxes or borders) */}
         <div className="flex items-center gap-4 mt-3.5 text-[12px]">
@@ -862,6 +904,28 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 />
               </div>
             </div>
+
+            {activeQuotaLimits.length > 0 && (
+              <div className="space-y-2 pt-0.5">
+                {activeQuotaLimits.map((lim) => {
+                  const used = Math.max(0, Math.min(100, Math.round(lim.usedPercent ?? 0)));
+                  return (
+                    <div key={lim.window} className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className={muted}>{lim.window}</span>
+                        <span className={`tabular-nums ${subtle}`}>{used}% used</span>
+                      </div>
+                      <div className={`h-[3px] rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
+                        <div
+                          className={`h-full rounded-full ${isLight ? 'bg-black/60' : 'bg-white/65'}`}
+                          style={{ width: `${used}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Single / Multi-account selector when provider has configured accounts */}
             {activeAccounts.length > 0 && (

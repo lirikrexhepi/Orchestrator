@@ -1128,13 +1128,21 @@ func (e *Engine) quotaAllowsStart(driver, account string, sched SchedulePolicy) 
 	if snap.RemainingPct <= 1 {
 		return false, snap.ResetsAt
 	}
+	floor := float64(sched.QuotaReservePct)
+	// Never let 5h "use it or lose it" burn past the weekly reserve floor.
+	if snap.WeeklyKnown && snap.WeeklyRemainingPct < floor {
+		rAt := snap.WeeklyResetsAt
+		if rAt.IsZero() {
+			rAt = snap.ResetsAt
+		}
+		return false, rAt
+	}
 	if !snap.ResetsAt.IsZero() && sched.UseItOrLoseItMins > 0 {
 		untilReset := snap.ResetsAt.Sub(e.now())
 		if untilReset > 0 && untilReset <= time.Duration(sched.UseItOrLoseItMins)*time.Minute {
 			return true, snap.ResetsAt
 		}
 	}
-	floor := float64(sched.QuotaReservePct)
 	if snap.RemainingPct < floor {
 		return false, snap.ResetsAt
 	}
@@ -1438,6 +1446,16 @@ func (e *Engine) TriggerRunWithFiles(ctx context.Context, botID string, origin R
 	}
 	if !okQuota {
 		releaseClaim()
+		// Avoid stacking duplicate waiting_quota runs and quota_resume_queue items for automated triggers.
+		if origin != OriginPerson {
+			if existing, listErr := e.store.ListRuns(ctx, bot.ID, 5); listErr == nil {
+				for _, r := range existing {
+					if r.Status == StatusWaitingQuota {
+						return r, nil
+					}
+				}
+			}
+		}
 		run.Status = StatusWaitingQuota
 		if !resetsAt.IsZero() {
 			run.ResumeAt = &resetsAt
@@ -2352,6 +2370,7 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 	now := e.now()
 
 	// 1. Process due quota-reset resumes (both interactive threads and bot runs).
+	resumedBotIDs := make(map[string]bool)
 	if items, err := e.store.ListWaitingQuotaResumes(ctx); err == nil {
 		for _, item := range items {
 			if now.Before(item.ResumeAt) {
@@ -2370,6 +2389,20 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 					continue
 				}
 				if run, ok, _ := e.store.GetRun(ctx, item.TargetID); ok {
+					// Deduplicate stacked waiting items for the same bot so it never fires
+					// multiple backlog runs back-to-back after a quota reset.
+					if resumedBotIDs[run.BotID] {
+						_ = e.store.UpdateQuotaResumeStatus(ctx, item.ID, "cancelled")
+						if run.Status == StatusWaitingQuota {
+							finished := now
+							run.Status = StatusCancelled
+							run.Outcome = "deduplicated"
+							run.Summary = "Merged into resumed run"
+							run.FinishedAt = &finished
+							_ = e.store.SaveRun(ctx, run)
+						}
+						continue
+					}
 					e.mu.Lock()
 					_, busy := e.botActive[run.BotID]
 					e.mu.Unlock()
@@ -2377,9 +2410,6 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 						continue
 					}
 					if bot, bok, _ := e.GetBot(ctx, run.BotID); bok && bot.Enabled {
-						_ = e.store.UpdateQuotaResumeStatus(ctx, item.ID, "resumed")
-						run.ResumeAt = nil
-						run.PromptSnapshot = appendQuotaResumePrompt(run.PromptSnapshot, item.Prompt, run.WorktreePath, run.BranchName)
 						drv := item.Driver
 						if drv == "" {
 							drv = bot.Driver
@@ -2389,6 +2419,13 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 						if acc == "" {
 							acc, backups, _, _ = e.selectAccountForDriver(bot, drv, OriginQuotaReset)
 						}
+						if okQuota, _ := e.quotaAllowsStart(drv, acc, bot.Schedule); !okQuota {
+							continue
+						}
+						resumedBotIDs[run.BotID] = true
+						_ = e.store.UpdateQuotaResumeStatus(ctx, item.ID, "resumed")
+						run.ResumeAt = nil
+						run.PromptSnapshot = appendQuotaResumePrompt(run.PromptSnapshot, item.Prompt, run.WorktreePath, run.BranchName)
 						mdl := bot.Model
 						if drv != "" && strings.EqualFold(drv, effectiveFallbackDriver(bot)) && (!strings.EqualFold(drv, bot.Driver) || (bot.FallbackAccount != "" && strings.EqualFold(acc, bot.FallbackAccount))) {
 							run.UsedFallback = true
@@ -2519,8 +2556,15 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 			if bot.Schedule.IntervalMinutes > 0 {
 				cooldown = time.Duration(bot.Schedule.IntervalMinutes) * time.Minute
 			}
-			runs, _ := e.store.ListRuns(ctx, bot.ID, 1)
-			due := len(runs) == 0 || now.Sub(runs[0].CreatedAt) >= cooldown
+			runs, _ := e.store.ListRuns(ctx, bot.ID, 3)
+			hasPending := false
+			for _, r := range runs {
+				if r.Status == StatusWaitingQuota || r.Status == StatusQueued || r.Status == StatusRunning || r.Status == StatusNeedsInput {
+					hasPending = true
+					break
+				}
+			}
+			due := !hasPending && (len(runs) == 0 || now.Sub(runs[0].CreatedAt) >= cooldown)
 			if due {
 				_, _ = e.TriggerRun(ctx, bot.ID, OriginSmartIdle, "")
 			}

@@ -214,6 +214,21 @@ func (a *App) popQuotaTurnMsg(threadID string) string {
 	return msg
 }
 
+func parseLimitResetTime(raw int64) time.Time {
+	if raw <= 0 {
+		return time.Time{}
+	}
+	if raw > 1e12 {
+		return time.UnixMilli(raw)
+	}
+	return time.Unix(raw, 0)
+}
+
+func isWeeklyLimitWindow(window string) bool {
+	low := strings.ToLower(strings.TrimSpace(window))
+	return strings.Contains(low, "weekly") || strings.Contains(low, "seven_day") || strings.Contains(low, "7d")
+}
+
 func (a *App) botQuotaSnapshot(driver, account string) bots.QuotaSnapshot {
 	if a == nil || a.usage == nil {
 		return bots.QuotaSnapshot{Known: false}
@@ -230,23 +245,47 @@ func (a *App) botQuotaSnapshot(driver, account string) bots.QuotaSnapshot {
 				continue
 			}
 		}
+		// For Antigravity, prefer Gemini buckets (5h + Weekly) over 3rd-party Claude/GPT buckets
+		// so Gemini bot runs are gated by Gemini's actual 5h AND Weekly remaining capacity.
+		hasGeminiBuckets := false
+		if strings.EqualFold(driver, string(domain.DriverAntigravity)) {
+			for _, lim := range p.Limits {
+				if lim.UsedPercent != nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(lim.Window)), "gemini") {
+					hasGeminiBuckets = true
+					break
+				}
+			}
+		}
+
+		snap := bots.QuotaSnapshot{}
 		for _, lim := range p.Limits {
 			if lim.UsedPercent == nil {
+				continue
+			}
+			winLow := strings.ToLower(strings.TrimSpace(lim.Window))
+			if hasGeminiBuckets && !strings.HasPrefix(winLow, "gemini") {
 				continue
 			}
 			rem := float64(100 - *lim.UsedPercent)
 			if rem < 0 {
 				rem = 0
 			}
-			var resetsAt time.Time
-			if lim.ResetsAt > 0 {
-				if lim.ResetsAt > 1e12 {
-					resetsAt = time.UnixMilli(lim.ResetsAt)
-				} else {
-					resetsAt = time.Unix(lim.ResetsAt, 0)
+			rAt := parseLimitResetTime(lim.ResetsAt)
+			if isWeeklyLimitWindow(lim.Window) {
+				if !snap.WeeklyKnown || rem < snap.WeeklyRemainingPct {
+					snap.WeeklyKnown = true
+					snap.WeeklyRemainingPct = rem
+					snap.WeeklyResetsAt = rAt
 				}
 			}
-			return bots.QuotaSnapshot{Known: true, RemainingPct: rem, ResetsAt: resetsAt}
+			if !snap.Known || rem < snap.RemainingPct {
+				snap.Known = true
+				snap.RemainingPct = rem
+				snap.ResetsAt = rAt
+			}
+		}
+		if snap.Known {
+			return snap
 		}
 	}
 	return bots.QuotaSnapshot{Known: false}
@@ -273,6 +312,19 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 	model := req.Model
 	if model == "" {
 		model = req.Bot.Model
+	}
+	var startOptions domain.ModelOptions
+	if req.Mode == bots.ModeQuickReply {
+		// Quick mid-chat replies should be instant and nearly free on quota instead of
+		// burning flagship/Carbon models just to answer "how's it going?".
+		switch driver {
+		case domain.DriverAntigravity:
+			model = "gemini-helium"
+			startOptions = domain.ModelOptions{domain.OptionEffort: "low"}
+		case domain.DriverClaude:
+			model = "claude-haiku-5-5"
+			startOptions = domain.ModelOptions{domain.OptionEffort: "low"}
+		}
 	}
 	// Asymmetric runtime permissions:
 	// - Isolated git-worktree workers and ApprovalAuto bots run with PermissionBypass.
@@ -301,6 +353,7 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 		ThreadID:    threadID,
 		Account:     account,
 		Model:       model,
+		Options:     startOptions,
 		Cwd:         req.Cwd,
 		Permission:  perm,
 		Resume:      req.ResumeSessionID,
@@ -337,10 +390,13 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 			}
 			roleLine += " in your own git worktree. Complete the task, keep changes clean, and end with a concise 1–3 line summary of what you changed and what you verified."
 		} else if req.Mode == bots.ModeQuickReply {
-			roleLine += "\nMessaging style: respond like a quick, direct human teammate (1–3 sentences max). Answer directly from your memory, context, and live active task status."
+			roleLine += "\nMessaging style: text like a real human teammate in a chat app — casual, natural, direct, 1–2 short sentences max. No markdown headers, no bullet lists, no robotic agent phrasing. Answer directly from your memory, context, and live active task status."
 		} else {
-			roleLine += "\nMessaging style: keep every reply super brief (1–3 short lines or tight bullets max). Lead directly with what you fixed or shipped; skip filler, narration, raw JSON, and tool logs unless asked." +
-				"\nHuman responsiveness: on direct user chat messages that require investigation or multi-step tool calls, send a brief 1-line natural acknowledgement first (e.g. 'Looking into that now.') before calling tools so the user gets immediate feedback; if a request is ambiguous, ask a concise clarifying question rather than guessing." +
+			roleLine += "\nMessaging style: you are texting the user like a real human teammate in iMessage/Slack — NOT writing an AI agent report." +
+				"\n- Keep each message short, casual, and conversational (1–2 sentences per bubble)." +
+				"\n- Split distinct thoughts or updates into separate short messages separated by a blank line (each paragraph renders as its own chat bubble)." +
+				"\n- Avoid markdown headings (`#`), tables, formal summaries, or walls of bullets unless the user explicitly asks for a structured report." +
+				"\n- On direct user messages that take more than a quick lookup, send a short casual 1-line heads-up first (e.g. 'on it, checking that now') before running tools, then send 1–3 short natural bubbles when done; if something is ambiguous, ask one quick question instead of guessing." +
 				"\nSelf-configuration: you can inspect your own settings and available accounts/providers with bot_get_config, update them with bot_update_config (including model, driver, fallbackDriver/Account/Model/Instructions, subagentDriver/Model/Accounts, accountIds, schedule, triggers, browser access, limits, instructions, icon), and create new bots with bot_create." +
 				"\nResource discipline: you run in the background — prefer targeted checks/tests for only the packages you changed (e.g. `go test -p 2 ./pkg/...`, `npx tsc --noEmit`) rather than full-repo rebuilds unless required." +
 				"\nParallel work & peers: for multi-part code edits in a git repo, spawn parallel isolated worktree tasks with bot_spawn_tasks (up to " + strconv.Itoa(bots.ClampMaxParallelTasks(req.Bot.MaxParallelTasks)) + " concurrent). Use bot_list_peers / bot_delegate when another bot owns that area." +

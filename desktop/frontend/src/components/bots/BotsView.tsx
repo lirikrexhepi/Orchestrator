@@ -232,33 +232,46 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
       if (Array.isArray(allowedDrv)) setAllowedDrivers(allowedDrv.map((d) => d.toLowerCase()));
       if (botUsage) setBotUsageStats(botUsage);
       if (Array.isArray(provs)) {
+        const expandModels = (
+          list?: Array<{
+            id: string;
+            label?: string;
+            displayName?: string;
+            options?: Array<{ id: string; choices?: Array<{ id: string; label?: string }> }>;
+          }>,
+        ): Array<{ id: string; label: string }> => {
+          if (!Array.isArray(list)) return [];
+          const out: Array<{ id: string; label: string }> = [];
+          for (const m of list) {
+            const plannerOpt = Array.isArray(m.options)
+              ? m.options.find((o) => o.id === 'plannerModel' && Array.isArray(o.choices) && o.choices.length > 0)
+              : undefined;
+            if (m.id === 'gemini-pro-orchestrator' && plannerOpt?.choices) {
+              for (const choice of plannerOpt.choices) {
+                const cid = choice.id === 'carbon' ? 'gemini-pro-orchestrator' : `gemini-pro-orchestrator-${choice.id}`;
+                const clabel = choice.label || choice.id;
+                out.push({ id: cid, label: `Orchestrator (${clabel})` });
+              }
+              continue;
+            }
+            out.push({ id: m.id, label: m.displayName || m.label || m.id });
+          }
+          return out;
+        };
         const mapped = provs.map((p) => {
           const rawProv = p as { displayName?: string };
           return {
             driver: p.driver,
             label: rawProv.displayName || p.label || p.driver,
             availability: p.availability,
-            models: Array.isArray(p.models)
-              ? p.models.map((m) => {
-                  const rawModel = m as { displayName?: string };
-                  return {
-                    id: m.id,
-                    label: rawModel.displayName || m.label || m.id,
-                  };
-                })
-              : [],
+            models: expandModels(p.models as Parameters<typeof expandModels>[0]),
             accounts: Array.isArray(p.accounts)
               ? p.accounts.map((acc) => {
-                  const rawAcc = acc as { id: string; name: string; models?: Array<{ id: string; label?: string; displayName?: string }> };
+                  const rawAcc = acc as { id: string; name: string; models?: Parameters<typeof expandModels>[0] };
                   return {
                     id: rawAcc.id,
                     name: rawAcc.name,
-                    models: Array.isArray(rawAcc.models)
-                      ? rawAcc.models.map((m) => ({
-                          id: m.id,
-                          label: m.displayName || m.label || m.id,
-                        }))
-                      : undefined,
+                    models: Array.isArray(rawAcc.models) ? expandModels(rawAcc.models) : undefined,
                   };
                 })
               : [],
@@ -900,6 +913,13 @@ export const BotsView: React.FC<BotsViewProps> = ({ isLight, active = true, defa
         isLight={isLight}
         creating={creating}
         selectedBot={selectedBot}
+        onClose={
+          selectedBot && !creating && showBotInspector
+            ? () => setShowBotInspector(false)
+            : selectedRoom && showRoomInspector
+              ? () => setShowRoomInspector(false)
+              : undefined
+        }
         draft={activeDraft}
         onDraftChange={handleActiveDraftChange}
         allBots={overview.bots}

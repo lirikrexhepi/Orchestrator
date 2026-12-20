@@ -1985,3 +1985,76 @@ func TestEngine_GlobalPauseMarksOverviewPausedAndDelegationTypedErrorAndProgress
 		t.Fatalf("expected delegation_settled event on parent run, got %+v", events)
 	}
 }
+
+func TestEngine_WeeklyQuotaAndDeduplication(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store := NewStore(db.Raw())
+	ctx := context.Background()
+
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   &fakeRunner{},
+		Now:      func() time.Time { return now },
+		Quota: func(driver, account string) QuotaSnapshot {
+			// 5h window is 30m from reset (inside UseItOrLoseItMins=90),
+			// but Weekly remaining is only 10% (below QuotaReservePct=25).
+			return QuotaSnapshot{
+				Known:              true,
+				RemainingPct:       10,
+				ResetsAt:           now.Add(30 * time.Minute),
+				WeeklyKnown:        true,
+				WeeklyRemainingPct: 10,
+				WeeklyResetsAt:     now.Add(48 * time.Hour),
+			}
+		},
+	})
+
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:    "QuotaBot",
+		Driver:  "antigravity",
+		Account: "lirikrexhepiii-neon",
+		Enabled: true,
+		Schedule: SchedulePolicy{
+			SmartIdle:         true,
+			OnQuotaReset:      true,
+			QuotaReservePct:   25,
+			UseItOrLoseItMins: 90,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// First smart_idle trigger should pause at waiting_quota (weekly floor beats UseItOrLoseItMins).
+	r1, err := eng.TriggerRun(ctx, bot.ID, OriginSmartIdle, "check")
+	if err != nil {
+		t.Fatalf("trigger 1: %v", err)
+	}
+	if r1.Status != StatusWaitingQuota {
+		t.Fatalf("expected StatusWaitingQuota when weekly < reserve, got %s", r1.Status)
+	}
+
+	// Second automated trigger while waiting_quota should deduplicate instead of stacking runs/queue items.
+	r2, err := eng.TriggerRun(ctx, bot.ID, OriginSmartIdle, "check")
+	if err != nil {
+		t.Fatalf("trigger 2: %v", err)
+	}
+	if r2.ID != r1.ID {
+		t.Fatalf("expected deduplicated waiting_quota run %s, got new run %s", r1.ID, r2.ID)
+	}
+
+	items, err := store.ListWaitingQuotaResumes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected exactly 1 waiting quota_resume_queue item, got %d", len(items))
+	}
+}
