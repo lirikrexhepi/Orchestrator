@@ -49,6 +49,7 @@ if ($noteLines.Count -eq 0) {
     throw "Release notes are required. Pass -Notes with a short list of fixes/changes."
 }
 $formattedNotes = ($noteLines -join "`n")
+& (Join-Path $PSScriptRoot "validate-release-notes.ps1") -Notes $formattedNotes
 
 $wailsPath = Join-Path $PSScriptRoot "..\desktop\wails.json"
 $cfg = Get-Content $wailsPath -Raw | ConvertFrom-Json

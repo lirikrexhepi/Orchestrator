@@ -108,18 +108,10 @@ func (a *App) keepRunningOnClose() bool {
 }
 
 func (a *App) hasActiveWork() bool {
-	if a.bots != nil && a.bots.HasActiveRuns() {
-		return true
-	}
-	if a.manager != nil {
-		for _, s := range a.manager.Sessions() {
-			if a.manager.TurnInProgress(s.ThreadID) {
-				return true
-			}
-		}
-	}
-	return false
+	return a.ActiveWorkStatus().HasActive
 }
+
+var hideWindow = runtime.WindowHide
 
 // beforeClose keeps the core resident when the user closes the window while
 // keep_running_on_close is enabled or an agent/bot turn is actively running,
@@ -129,9 +121,9 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	if bindingsBuild || a.headless || a.forceQuit.Load() || a.updatingForInstall() {
 		return false
 	}
-	if a.keepRunningOnClose() || a.hasActiveWork() {
+	if a.keepRunningOnClose() || a.hasActiveWork() || a.IsAppUpdateQueued() {
 		logger.Infof("App", "Hiding window on close; keeping background core and live agents/bots running")
-		runtime.WindowHide(ctx)
+		hideWindow(ctx)
 		return true
 	}
 	return false

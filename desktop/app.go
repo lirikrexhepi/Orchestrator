@@ -121,6 +121,7 @@ type App struct {
 	appUpdater      *appUpdaterState
 	warmingAgModels atomic.Bool
 	forceQuit       atomic.Bool
+	activeOps       atomic.Int32
 	quotaMsgMu      sync.Mutex
 	quotaTurnMsg    map[string]string
 	emitHook        func(name string, data ...interface{})
@@ -658,6 +659,17 @@ func (a *App) requireCwd(requested string) (string, error) {
 		return "", fmt.Errorf("working directory is unavailable: %s", cwd)
 	}
 	return cwd, nil
+}
+
+func (a *App) beginActiveOp() func() {
+	if a == nil {
+		return func() {}
+	}
+	a.activeOps.Add(1)
+	var once sync.Once
+	return func() {
+		once.Do(func() { a.activeOps.Add(-1) })
+	}
 }
 
 // generalChatDir returns an isolated scratch folder under configRoot for

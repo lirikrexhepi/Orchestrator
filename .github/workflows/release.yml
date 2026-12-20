@@ -90,6 +90,7 @@ jobs:
             throw "Release $tag is missing changelog notes. Push an annotated tag with a short list of fixes (e.g. git tag -a $tag -m `"- Fix ...`") or use scripts/release.ps1 -Notes."
           }
           $notesClean = ($meaningfulLines -join "`n").Trim()
+          & ./scripts/validate-release-notes.ps1 -Notes $notesClean
           $numericVer = ($ver -split '-')[0]
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append

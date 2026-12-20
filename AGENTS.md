@@ -6,6 +6,18 @@
 - **Always commit and push changes** without stopping to ask — GitHub can revert if needed.
 - To ship changes: commit and push to GitHub, then bump the version by pushing an annotated semver tag (`git tag -a vX.Y.Z -m "- Fix ...\n- Add ..."`) or running `scripts/release.ps1 X.Y.Z -Notes @(...)` / triggering [`.github/workflows/release.yml`](.github/workflows/release.yml). Release tags require a short bullet list of fixes/changes, which is published into `latest.json` and shown in the in-app Update Ready popover.
 
+### Release Notes Rules (Enforced by `scripts/release.ps1` and CI)
+- Write for a regular user skimming in 3 seconds, never a developer changelog.
+- 1–5 plain-English bullets, max 85 chars each, max 380 chars total, max 2 commas, no semicolons.
+- Never mention file names, function/tool/variable names, backticks, bracketed markers, internal architecture terms (`ACP`, `RPC`, `SQLite`, caching, worktrees, migrations, token numbers), or competitor names.
+- **Good**:
+  - `- Pick both Planner and Executor models for Orchestrator`
+  - `- Updates now wait automatically until running agents finish`
+  - `- Bots sound more natural and use less quota`
+- **Bad**:
+  - `- Prevented silent model slippage on Antigravity ACP sessions by verifying model, effort, and mode confirmations and preserving OAuth tokens`
+  - `- Port DuskBot voice & texting habits: explicit --- multi-bubble splits, no leaked [QUEUE_FOLLOWUP] markers`
+
 ## UI Design Guidelines & Personal Preferences
 - **No unnecessary borders, boxy backgrounds, or colored gradients**:
   - Do NOT wrap tabs, toggles, or widgets in pill boxes with borders or background fill cards unless explicitly requested.

@@ -1109,6 +1109,8 @@ func (a *App) GetBotRunDiff(runID string) (bots.WorktreeDiff, error) {
 }
 
 func (a *App) MergeBotRunWorktree(runID, commitMsg string, push bool) error {
+	done := a.beginActiveOp()
+	defer done()
 	if a.bots == nil {
 		return fmt.Errorf("bots engine unavailable")
 	}

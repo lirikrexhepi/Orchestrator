@@ -87,6 +87,8 @@ func (a *App) UpdateClaudeCode() (string, error) {
 // UpdateProviderCLI upgrades a provider CLI on explicit user action and re-probes
 // the provider registry afterwards so the new version and model catalog update immediately.
 func (a *App) UpdateProviderCLI(driver string) (cliupdate.UpdateResult, error) {
+	done := a.beginActiveOp()
+	defer done()
 	kind := domain.DriverKind(strings.ToLower(strings.TrimSpace(driver)))
 	env := shell.BaseEnvironment()
 

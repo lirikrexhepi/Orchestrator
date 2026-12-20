@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,12 +23,23 @@ const (
 
 	appUpdateCacheTTL      = 3 * time.Minute
 	appUpdateCheckInterval = 15 * time.Minute
+
+	defaultUpdateQueuePollInterval = 500 * time.Millisecond
+	defaultUpdateQueueIdleSettle   = 3 * time.Second
 )
 
 type ActiveWorkStatus struct {
-	HasActive    bool `json:"hasActive"`
-	ActiveBots   int  `json:"activeBots"`
-	ActiveAgents int  `json:"activeAgents"`
+	HasActive    bool   `json:"hasActive"`
+	ActiveBots   int    `json:"activeBots"`
+	ActiveAgents int    `json:"activeAgents"`
+	ActiveOps    int    `json:"activeOps"`
+	Summary      string `json:"summary,omitempty"`
+}
+
+type AppUpdateRequestResult struct {
+	State      string           `json:"state"` // "installing" | "queued"
+	Version    string           `json:"version,omitempty"`
+	ActiveWork ActiveWorkStatus `json:"activeWork,omitempty"`
 }
 
 type appUpdaterState struct {
@@ -37,7 +50,11 @@ type appUpdaterState struct {
 	installing    bool
 	exitingUpdate bool
 	queued        bool
-	watchingQueue bool
+	queueGen      uint64
+	queueCancel   context.CancelFunc
+	pollInterval  time.Duration
+	idleSettle    time.Duration
+	installFn     func() error
 }
 
 func newAppUpdater() *appUpdaterState {
@@ -101,24 +118,53 @@ func (a *App) checkAppUpdate(force bool) updater.Status {
 	return status
 }
 
-// ActiveWorkStatus reports how many bots and interactive agents are currently running.
+// ActiveWorkStatus reports how many bots, interactive agents, and bounded tasks are currently running.
 func (a *App) ActiveWorkStatus() ActiveWorkStatus {
 	var out ActiveWorkStatus
 	if a.bots != nil {
-		out.ActiveBots = a.bots.ActiveRunCount()
+		out.ActiveBots = a.bots.ActiveBotWorkCount()
 	}
 	if a.manager != nil {
-		for _, s := range a.manager.Sessions() {
-			if len(s.ThreadID) >= 4 && s.ThreadID[:4] == "bot-" {
+		for _, tid := range a.manager.ActiveThreadIDs() {
+			if a.bots != nil && a.bots.IsBotRunThread(tid) {
 				continue
 			}
-			if a.manager.TurnInProgress(s.ThreadID) {
-				out.ActiveAgents++
-			}
+			out.ActiveAgents++
 		}
 	}
-	out.HasActive = out.ActiveBots > 0 || out.ActiveAgents > 0
+	out.ActiveOps = int(a.activeOps.Load())
+	out.HasActive = out.ActiveBots > 0 || out.ActiveAgents > 0 || out.ActiveOps > 0
+	out.Summary = formatActiveWorkSummary(out)
 	return out
+}
+
+func formatActiveWorkSummary(work ActiveWorkStatus) string {
+	parts := make([]string, 0, 3)
+	if work.ActiveAgents == 1 {
+		parts = append(parts, "1 agent")
+	} else if work.ActiveAgents > 1 {
+		parts = append(parts, fmt.Sprintf("%d agents", work.ActiveAgents))
+	}
+	if work.ActiveBots == 1 {
+		parts = append(parts, "1 bot")
+	} else if work.ActiveBots > 1 {
+		parts = append(parts, fmt.Sprintf("%d bots", work.ActiveBots))
+	}
+	if work.ActiveOps == 1 {
+		parts = append(parts, "1 task")
+	} else if work.ActiveOps > 1 {
+		parts = append(parts, fmt.Sprintf("%d tasks", work.ActiveOps))
+	}
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
+	case 2:
+		return parts[0] + " and " + parts[1]
+	default:
+		return strings.Join(parts[:len(parts)-1], ", ") + ", and " + parts[len(parts)-1]
+	}
 }
 
 func (a *App) IsAppUpdateQueued() bool {
@@ -130,15 +176,16 @@ func (a *App) IsAppUpdateQueued() bool {
 	return a.appUpdater.queued
 }
 
-// QueueAppUpdate defers installing the available update until all active bots and agents finish.
-func (a *App) QueueAppUpdate() error {
+// RequestAppUpdate installs immediately when idle, or queues the update and pauses
+// automated bot triggers until active agents, bots, and tasks finish and settle.
+func (a *App) RequestAppUpdate() (AppUpdateRequestResult, error) {
 	if a.appUpdater == nil {
 		a.appUpdater = newAppUpdater()
 	}
 	a.appUpdater.mu.Lock()
 	if a.appUpdater.installing {
 		a.appUpdater.mu.Unlock()
-		return errors.New("an update is already in progress")
+		return AppUpdateRequestResult{}, errors.New("an update is already in progress")
 	}
 	status := a.appUpdater.lastStatus
 	client := a.appUpdater.client
@@ -149,37 +196,79 @@ func (a *App) QueueAppUpdate() error {
 		ctx = context.Background()
 	}
 	if !status.Available || status.DownloadURL == "" {
+		if status.IsDevBuild {
+			return AppUpdateRequestResult{}, updater.ErrDevBuild
+		}
 		status = client.Check(ctx)
 		a.appUpdater.mu.Lock()
 		a.appUpdater.lastStatus = status
 		a.appUpdater.checkedAt = time.Now()
 		a.appUpdater.mu.Unlock()
 	}
+	if status.IsDevBuild {
+		return AppUpdateRequestResult{}, updater.ErrDevBuild
+	}
+	if !status.Supported {
+		return AppUpdateRequestResult{}, updater.ErrUnsupportedOS
+	}
 	if !status.Available || status.DownloadURL == "" {
-		return updater.ErrNoUpdate
+		return AppUpdateRequestResult{}, updater.ErrNoUpdate
 	}
 
-	if !a.hasActiveWork() {
-		return a.InstallAppUpdate()
+	work := a.ActiveWorkStatus()
+	if !work.HasActive {
+		err := a.InstallAppUpdate()
+		return AppUpdateRequestResult{
+			State:   "installing",
+			Version: status.LatestVersion,
+		}, err
 	}
 
 	a.appUpdater.mu.Lock()
-	a.appUpdater.queued = true
-	shouldStartWatcher := !a.appUpdater.watchingQueue
-	if shouldStartWatcher {
-		a.appUpdater.watchingQueue = true
+	if a.appUpdater.installing {
+		a.appUpdater.mu.Unlock()
+		return AppUpdateRequestResult{}, errors.New("an update is already in progress")
 	}
+	if a.appUpdater.queued && a.appUpdater.queueCancel != nil {
+		a.appUpdater.mu.Unlock()
+		a.emit(appUpdateQueuedChannel, map[string]any{
+			"queued":     true,
+			"version":    status.LatestVersion,
+			"activeWork": work,
+		})
+		return AppUpdateRequestResult{
+			State:      "queued",
+			Version:    status.LatestVersion,
+			ActiveWork: work,
+		}, nil
+	}
+	a.appUpdater.queued = true
+	a.appUpdater.queueGen++
+	gen := a.appUpdater.queueGen
+	watchCtx, watchCancel := context.WithCancel(ctx)
+	a.appUpdater.queueCancel = watchCancel
 	a.appUpdater.mu.Unlock()
 
-	a.emit(appUpdateQueuedChannel, map[string]any{
-		"queued":  true,
-		"version": status.LatestVersion,
-	})
-
-	if shouldStartWatcher {
-		go a.waitAndInstallQueuedUpdate(ctx)
+	if a.bots != nil {
+		a.bots.SetUpdateDraining(true)
 	}
-	return nil
+	a.emit(appUpdateQueuedChannel, map[string]any{
+		"queued":     true,
+		"version":    status.LatestVersion,
+		"activeWork": work,
+	})
+	go a.waitAndInstallQueuedUpdate(watchCtx, gen)
+	return AppUpdateRequestResult{
+		State:      "queued",
+		Version:    status.LatestVersion,
+		ActiveWork: work,
+	}, nil
+}
+
+// QueueAppUpdate defers installing the available update until all active bots, agents, and tasks finish.
+func (a *App) QueueAppUpdate() error {
+	_, err := a.RequestAppUpdate()
+	return err
 }
 
 func (a *App) CancelQueuedAppUpdate() {
@@ -188,42 +277,113 @@ func (a *App) CancelQueuedAppUpdate() {
 	}
 	a.appUpdater.mu.Lock()
 	a.appUpdater.queued = false
+	a.appUpdater.queueGen++
+	cancel := a.appUpdater.queueCancel
+	a.appUpdater.queueCancel = nil
 	a.appUpdater.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if a.bots != nil {
+		a.bots.SetUpdateDraining(false)
+	}
 	a.emit(appUpdateQueuedChannel, map[string]any{"queued": false})
 }
 
-func (a *App) waitAndInstallQueuedUpdate(ctx context.Context) {
-	defer func() {
-		if a.appUpdater != nil {
-			a.appUpdater.mu.Lock()
-			a.appUpdater.watchingQueue = false
-			a.appUpdater.mu.Unlock()
-		}
-	}()
-	ticker := time.NewTicker(2 * time.Second)
+func (a *App) waitAndInstallQueuedUpdate(ctx context.Context, gen uint64) {
+	a.appUpdater.mu.Lock()
+	pollInterval := a.appUpdater.pollInterval
+	idleSettle := a.appUpdater.idleSettle
+	a.appUpdater.mu.Unlock()
+	if pollInterval <= 0 {
+		pollInterval = defaultUpdateQueuePollInterval
+	}
+	if idleSettle <= 0 {
+		idleSettle = defaultUpdateQueueIdleSettle
+	}
+
+	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
+
+	var idleSince time.Time
+	var lastWork ActiveWorkStatus
+	hasLastWork := false
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			a.appUpdater.mu.Lock()
-			queued := a.appUpdater.queued
-			installing := a.appUpdater.installing
+			active := a.appUpdater.queued && a.appUpdater.queueGen == gen && !a.appUpdater.installing
+			version := a.appUpdater.lastStatus.LatestVersion
 			a.appUpdater.mu.Unlock()
-			if !queued || installing {
+			if !active {
 				return
 			}
-			if !a.hasActiveWork() {
-				a.appUpdater.mu.Lock()
-				a.appUpdater.queued = false
-				a.appUpdater.mu.Unlock()
-				a.emit(appUpdateQueuedChannel, map[string]any{"queued": false})
-				if err := a.InstallAppUpdate(); err != nil {
-					logger.Warnf("Updater", "Queued update install failed: %v", err)
+
+			work := a.ActiveWorkStatus()
+			if work.HasActive {
+				idleSince = time.Time{}
+				if !hasLastWork || work != lastWork {
+					lastWork = work
+					hasLastWork = true
+					a.emit(appUpdateQueuedChannel, map[string]any{
+						"queued":     true,
+						"version":    version,
+						"activeWork": work,
+					})
 				}
+				continue
+			}
+
+			if idleSince.IsZero() {
+				idleSince = time.Now()
+				if hasLastWork && lastWork.HasActive {
+					lastWork = work
+					a.emit(appUpdateQueuedChannel, map[string]any{
+						"queued":     true,
+						"version":    version,
+						"activeWork": work,
+					})
+				}
+			}
+			if time.Since(idleSince) < idleSettle {
+				continue
+			}
+
+			recheck := a.ActiveWorkStatus()
+			if recheck.HasActive {
+				idleSince = time.Time{}
+				if !hasLastWork || recheck != lastWork {
+					lastWork = recheck
+					hasLastWork = true
+					a.emit(appUpdateQueuedChannel, map[string]any{
+						"queued":     true,
+						"version":    version,
+						"activeWork": recheck,
+					})
+				}
+				continue
+			}
+
+			a.appUpdater.mu.Lock()
+			if !a.appUpdater.queued || a.appUpdater.queueGen != gen || a.appUpdater.installing {
+				a.appUpdater.mu.Unlock()
 				return
 			}
+			a.appUpdater.queued = false
+			cancel := a.appUpdater.queueCancel
+			a.appUpdater.queueCancel = nil
+			a.appUpdater.mu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+			a.emit(appUpdateQueuedChannel, map[string]any{"queued": false})
+			if err := a.InstallAppUpdate(); err != nil {
+				logger.Warnf("Updater", "Queued update install failed: %v", err)
+			}
+			return
 		}
 	}
 }
@@ -242,16 +402,35 @@ func (a *App) InstallAppUpdate() error {
 	}
 	status := a.appUpdater.lastStatus
 	client := a.appUpdater.client
+	installFn := a.appUpdater.installFn
 	a.appUpdater.installing = true
 	a.appUpdater.queued = false
+	a.appUpdater.queueGen++
+	cancel := a.appUpdater.queueCancel
+	a.appUpdater.queueCancel = nil
 	a.appUpdater.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	a.emit(appUpdateQueuedChannel, map[string]any{"queued": false})
 
 	defer func() {
 		a.appUpdater.mu.Lock()
 		a.appUpdater.installing = false
+		exiting := a.appUpdater.exitingUpdate
 		a.appUpdater.mu.Unlock()
+		if !exiting && a.bots != nil {
+			a.bots.SetUpdateDraining(false)
+		}
 	}()
+
+	if installFn != nil {
+		err := installFn()
+		if err != nil {
+			a.emit(appUpdateProgressChannel, updater.Progress{Stage: "error", Error: err.Error()})
+		}
+		return err
+	}
 
 	ctx := a.ctx
 	if ctx == nil {

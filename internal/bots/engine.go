@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,6 +19,10 @@ import (
 )
 
 const defaultMaxRunDuration = 30 * time.Minute
+
+// ErrUpdateDraining is returned when an automated trigger attempts to start a run
+// while an app update is queued and waiting for active work to drain.
+var ErrUpdateDraining = errors.New("automated bot runs paused while app update is queued")
 
 // RunRequest is handed to the decoupled Runner to execute a single bot turn.
 type RunRequest struct {
@@ -111,10 +116,11 @@ type Engine struct {
 	now               func() time.Time
 	maxRunDuration    time.Duration
 
-	sentinel     *Sentinel
-	globalPaused atomic.Bool
-	stopping     atomic.Bool
-	runWG        sync.WaitGroup
+	sentinel       *Sentinel
+	globalPaused   atomic.Bool
+	updateDraining atomic.Bool
+	stopping       atomic.Bool
+	runWG          sync.WaitGroup
 
 	mu              sync.Mutex
 	mergeMu         sync.Mutex
@@ -286,6 +292,17 @@ func (e *Engine) SetGlobalPaused(paused bool) {
 	e.notify()
 }
 
+func (e *Engine) UpdateDraining() bool {
+	return e != nil && e.updateDraining.Load()
+}
+
+func (e *Engine) SetUpdateDraining(draining bool) {
+	if e == nil {
+		return
+	}
+	e.updateDraining.Store(draining)
+}
+
 // SetAllowedDrivers restricts which CLI providers bots are allowed to run or fail over to.
 // Passing an empty slice allows all installed providers.
 func (e *Engine) SetAllowedDrivers(drivers []string) {
@@ -341,6 +358,33 @@ func (e *Engine) HasActiveRuns() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return len(e.activeRuns) > 0
+}
+
+func (e *Engine) IsBotRunThread(threadID string) bool {
+	if e == nil || threadID == "" {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.threadBot[threadID]
+	return ok
+}
+
+func (e *Engine) ActiveBotWorkCount() int {
+	if e == nil {
+		return 0
+	}
+	e.mu.Lock()
+	count := len(e.activeRuns)
+	botIDs := make([]string, 0, len(e.botActive))
+	for botID := range e.botActive {
+		botIDs = append(botIDs, botID)
+	}
+	e.mu.Unlock()
+	if !e.GlobalPaused() && len(botIDs) > 0 && e.store != nil {
+		count += e.store.CountQueuedPersonRunsForBots(context.Background(), botIDs)
+	}
+	return count
 }
 
 func (e *Engine) registerThreadBot(threadID, botID string) {
@@ -1434,6 +1478,9 @@ func (e *Engine) TriggerRunWithFiles(ctx context.Context, botID string, origin R
 	if !ok {
 		return BotRun{}, fmt.Errorf("bot not found: %s", botID)
 	}
+	if origin != OriginPerson && e.UpdateDraining() {
+		return BotRun{}, ErrUpdateDraining
+	}
 	if origin != OriginPerson && (!bot.Enabled || e.GlobalPaused()) {
 		return BotRun{}, fmt.Errorf("bot %q is paused", bot.Name)
 	}
@@ -1633,6 +1680,9 @@ func (e *Engine) drainQueuedRun(botID string) {
 	ctx := context.Background()
 	nextRun, found, err := e.store.NextQueuedRun(ctx, botID)
 	if err != nil || !found {
+		return
+	}
+	if e.UpdateDraining() && nextRun.Origin != OriginPerson {
 		return
 	}
 	bot, ok, err := e.GetBot(ctx, botID)
@@ -2442,6 +2492,9 @@ func (e *Engine) ObserveToolError(runID, toolName, errText string) bool {
 // and bot-level schedule policies.
 func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 	if e == nil || e.store == nil {
+		return
+	}
+	if e.UpdateDraining() {
 		return
 	}
 	now := e.now()

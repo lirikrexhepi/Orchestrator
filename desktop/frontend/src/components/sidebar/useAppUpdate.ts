@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   CheckAppUpdate,
   CheckAppUpdateNow,
-  GetUserPreference,
   InstallAppUpdate,
 } from '../../../wailsjs/go/main/App';
 import { updater } from '../../../wailsjs/go/models';
@@ -12,6 +11,8 @@ export interface ActiveWorkInfo {
   hasActive: boolean;
   activeBots: number;
   activeAgents: number;
+  activeOps?: number;
+  summary?: string;
 }
 
 export interface AppUpdateProgress {
@@ -27,7 +28,6 @@ export interface AppUpdateState {
   checking: boolean;
   installing: boolean;
   queued: boolean;
-  busyPromptOpen: boolean;
   activeWork: ActiveWorkInfo | null;
   progress: AppUpdateProgress | null;
   error: string | null;
@@ -36,10 +36,10 @@ export interface AppUpdateState {
   installOrConfirm: () => Promise<void>;
   queueForLater: () => Promise<void>;
   cancelQueued: () => Promise<void>;
-  dismissBusyPrompt: () => void;
 }
 
 interface UpdateExtraApi {
+  RequestAppUpdate?: () => Promise<{ state: 'installing' | 'queued'; version?: string; activeWork?: ActiveWorkInfo }>;
   ActiveWorkStatus?: () => Promise<ActiveWorkInfo>;
   QueueAppUpdate?: () => Promise<void>;
   CancelQueuedAppUpdate?: () => Promise<void>;
@@ -55,7 +55,6 @@ export function useAppUpdate(): AppUpdateState {
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [queued, setQueued] = useState(false);
-  const [busyPromptOpen, setBusyPromptOpen] = useState(false);
   const [activeWork, setActiveWork] = useState<ActiveWorkInfo | null>(null);
   const [progress, setProgress] = useState<AppUpdateProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,8 +74,8 @@ export function useAppUpdate(): AppUpdateState {
   }, []);
 
   const install = useCallback(async () => {
-    setBusyPromptOpen(false);
     setQueued(false);
+    setActiveWork(null);
     setInstalling(true);
     setError(null);
     setProgress({ stage: 'downloading', percent: 0 });
@@ -90,7 +89,6 @@ export function useAppUpdate(): AppUpdateState {
   }, []);
 
   const queueForLater = useCallback(async () => {
-    setBusyPromptOpen(false);
     setError(null);
     const fn = updateExtraApi()?.QueueAppUpdate;
     if (!fn) {
@@ -107,33 +105,45 @@ export function useAppUpdate(): AppUpdateState {
 
   const cancelQueued = useCallback(async () => {
     setQueued(false);
-    setBusyPromptOpen(false);
+    setActiveWork(null);
     await updateExtraApi()?.CancelQueuedAppUpdate?.().catch(() => undefined);
   }, []);
 
   const installOrConfirm = useCallback(async () => {
     setError(null);
-    try {
-      const work = await updateExtraApi()?.ActiveWorkStatus?.().catch(() => null);
-      if (work?.hasActive) {
-        const autoQueue = await GetUserPreference('queue_updates_when_busy').catch(() => 'false');
-        if (autoQueue === 'true') {
-          await queueForLater();
-          return;
+    const api = updateExtraApi();
+    if (api?.RequestAppUpdate) {
+      try {
+        const res = await api.RequestAppUpdate();
+        if (res?.state === 'queued') {
+          setQueued(true);
+          setActiveWork(res.activeWork ?? null);
+          setInstalling(false);
+          setProgress(null);
+        } else if (res?.state === 'installing') {
+          setInstalling(true);
+          setQueued(false);
+          setActiveWork(null);
+          setProgress({ stage: 'downloading', percent: 0 });
         }
+      } catch (cause) {
+        setInstalling(false);
+        setQueued(false);
+        setProgress(null);
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+      return;
+    }
+    if (api?.QueueAppUpdate) {
+      const work = await api.ActiveWorkStatus?.().catch(() => null);
+      if (work?.hasActive) {
         setActiveWork(work);
-        setBusyPromptOpen(true);
+        await queueForLater();
         return;
       }
-    } catch {
-      // Fall through to direct install if status probe unavailable
     }
     await install();
   }, [install, queueForLater]);
-
-  const dismissBusyPrompt = useCallback(() => {
-    setBusyPromptOpen(false);
-  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -147,7 +157,16 @@ export function useAppUpdate(): AppUpdateState {
 
     updateExtraApi()?.IsAppUpdateQueued?.()
       .then((q) => {
-        if (alive) setQueued(Boolean(q));
+        if (!alive) return;
+        const isQ = Boolean(q);
+        setQueued(isQ);
+        if (isQ) {
+          updateExtraApi()?.ActiveWorkStatus?.()
+            .then((work) => {
+              if (alive && work) setActiveWork(work);
+            })
+            .catch(() => undefined);
+        }
       })
       .catch(() => undefined);
 
@@ -181,9 +200,14 @@ export function useAppUpdate(): AppUpdateState {
         setQueued(false);
       }
     });
-    const offQueued = EventsOn('app:update-queued', (payload: { queued?: boolean }) => {
-      if (alive && payload) setQueued(Boolean(payload.queued));
-    });
+    const offQueued = EventsOn(
+      'app:update-queued',
+      (payload: { queued?: boolean; version?: string; activeWork?: ActiveWorkInfo }) => {
+        if (!alive || !payload) return;
+        setQueued(Boolean(payload.queued));
+        setActiveWork(payload.queued ? (payload.activeWork ?? null) : null);
+      },
+    );
 
     return () => {
       alive = false;
@@ -201,7 +225,6 @@ export function useAppUpdate(): AppUpdateState {
     checking,
     installing,
     queued,
-    busyPromptOpen,
     activeWork,
     progress,
     error,
@@ -210,6 +233,5 @@ export function useAppUpdate(): AppUpdateState {
     installOrConfirm,
     queueForLater,
     cancelQueued,
-    dismissBusyPrompt,
   };
 }

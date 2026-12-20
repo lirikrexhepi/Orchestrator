@@ -567,6 +567,28 @@ func (s *Store) ListQueuedBotIDs(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
+// CountQueuedPersonRunsForBots counts FIFO queued person-initiated runs for the given bots.
+func (s *Store) CountQueuedPersonRunsForBots(ctx context.Context, botIDs []string) int {
+	if s == nil || s.db == nil || len(botIDs) == 0 {
+		return 0
+	}
+	placeholders := make([]string, len(botIDs))
+	args := make([]any, len(botIDs))
+	for i, id := range botIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := fmt.Sprintf(
+		`SELECT COUNT(*) FROM bot_runs WHERE status = 'queued' AND origin = 'person' AND room_id = '' AND parent_run_id = '' AND bot_id IN (%s)`,
+		strings.Join(placeholders, ","),
+	)
+	var count int
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		return 0
+	}
+	return count
+}
+
 func (s *Store) CountRecentRuns(ctx context.Context, botID string, since time.Time) (int, error) {
 	if s == nil || s.db == nil {
 		return 0, nil

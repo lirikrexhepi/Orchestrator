@@ -3,6 +3,7 @@ package bots
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -2168,5 +2169,134 @@ func TestParkBotQuestionAndRespond(t *testing.T) {
 	runner.mu.Unlock()
 	if afterDenyCalls != 3 {
 		t.Fatalf("expected no follow-up run after deny (total 3 calls), got %d", afterDenyCalls)
+	}
+}
+
+func TestEngineUpdateDraining(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "drain.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondDone := make(chan struct{})
+	var mu sync.Mutex
+	var prompts []string
+
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			mu.Lock()
+			prompts = append(prompts, req.Prompt)
+			n := len(prompts)
+			mu.Unlock()
+			if n == 1 {
+				close(firstStarted)
+				<-releaseFirst
+			} else if n == 2 {
+				close(secondDone)
+			}
+			return RunResult{Summary: "ok " + req.Prompt}
+		},
+	}
+
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+		Now:      func() time.Time { return now },
+	})
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:           "Drain Bot",
+		Kind:           KindGeneral,
+		SystemPrompt:   "work",
+		Enabled:        true,
+		MaxRunsPerHour: 20,
+		Schedule: SchedulePolicy{
+			IntervalMinutes: 5,
+		},
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	// Queue a waiting quota resume to verify Tick skips everything while draining.
+	if _, err := eng.QueueQuotaResume(ctx, QuotaResumeItem{
+		TargetKind: "interactive_thread",
+		TargetID:   "thread-drain",
+		Driver:     "claude",
+		ResumeAt:   now.Add(-time.Minute),
+		Prompt:     "continue",
+	}); err != nil {
+		t.Fatalf("queue resume: %v", err)
+	}
+
+	eng.SetUpdateDraining(true)
+	if !eng.UpdateDraining() {
+		t.Fatal("expected UpdateDraining=true")
+	}
+
+	// Automated trigger must return ErrUpdateDraining.
+	if _, err := eng.TriggerRun(ctx, bot.ID, OriginSmartIdle, "auto"); !errors.Is(err, ErrUpdateDraining) {
+		t.Fatalf("expected ErrUpdateDraining, got %v", err)
+	}
+
+	// Tick must not launch runs or process resumes while draining.
+	eng.Tick(ctx, false)
+	eng.runWG.Wait()
+	runner.mu.Lock()
+	if len(runner.calls) != 0 || len(runner.resumedThreads) != 0 {
+		runner.mu.Unlock()
+		t.Fatalf("expected Tick to do nothing while draining, calls=%d resumed=%d", len(runner.calls), len(runner.resumedThreads))
+	}
+	runner.mu.Unlock()
+
+	// Person-initiated run still works while draining.
+	if _, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "person-1"); err != nil {
+		t.Fatalf("person trigger while draining: %v", err)
+	}
+	<-firstStarted
+
+	// Queued person run while active bot is running is counted in ActiveBotWorkCount and drains afterwards.
+	r2, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "person-2")
+	if err != nil {
+		t.Fatalf("queued person trigger while draining: %v", err)
+	}
+	if r2.Status != StatusQueued {
+		t.Fatalf("expected person-2 status queued, got %s", r2.Status)
+	}
+	if got := eng.ActiveBotWorkCount(); got != 2 {
+		t.Fatalf("expected ActiveBotWorkCount=2 (1 active + 1 queued person), got %d", got)
+	}
+
+	close(releaseFirst)
+	select {
+	case <-secondDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for queued person run to drain while update draining")
+	}
+	eng.runWG.Wait()
+
+	mu.Lock()
+	gotPrompts := append([]string(nil), prompts...)
+	mu.Unlock()
+	if len(gotPrompts) != 2 || gotPrompts[0] != "person-1" || gotPrompts[1] != "person-2" {
+		t.Fatalf("expected [person-1 person-2], got %v", gotPrompts)
+	}
+
+	// Turning draining off restores normal automated triggering.
+	eng.SetUpdateDraining(false)
+	if eng.UpdateDraining() {
+		t.Fatal("expected UpdateDraining=false")
+	}
+	if _, err := eng.TriggerRun(ctx, bot.ID, OriginSmartIdle, "auto-after"); err != nil {
+		t.Fatalf("expected automated trigger to succeed after clearing drain, got %v", err)
+	}
+	eng.runWG.Wait()
+	if len(runner.calls) != 3 {
+		t.Fatalf("expected 3 total runner calls, got %d", len(runner.calls))
 	}
 }

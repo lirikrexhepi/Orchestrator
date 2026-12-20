@@ -132,6 +132,8 @@ func (a *App) ThreadHistory(threadID string) []domain.RuntimeEvent {
 // SpawnTasks starts one agent session per task, optionally isolating each in
 // its own git worktree.
 func (a *App) SpawnTasks(requests []session.SpawnRequest, opts session.SpawnOptions) (session.SpawnResult, error) {
+	done := a.beginActiveOp()
+	defer done()
 	var err error
 	if opts.Cwd, err = a.requireCwd(opts.Cwd); err != nil {
 		// A plan that explicitly names a folder may be launched without an active

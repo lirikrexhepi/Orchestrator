@@ -38,6 +38,10 @@ type Manager struct {
 	secretToolIDs map[string]bool
 	threadSecrets map[string][]string
 
+	inFlight       map[string]int
+	pendingTurn    map[string]time.Time
+	pendingTurnTTL time.Duration
+
 	accountFor AccountResolver
 	expandRefs RefExpander
 	mcp        MCPProvider
@@ -137,14 +141,17 @@ const historyLimit = 2000
 
 func NewManager(registry *provider.Registry) *Manager {
 	return &Manager{
-		registry:      registry,
-		bus:           NewBus(),
-		adapters:      make(map[adapterKey]provider.Adapter),
-		threads:       make(map[string]*record),
-		history:       make(map[string][]domain.RuntimeEvent),
-		handoffs:      make(map[string]string),
-		secretToolIDs: make(map[string]bool),
-		threadSecrets: make(map[string][]string),
+		registry:       registry,
+		bus:            NewBus(),
+		adapters:       make(map[adapterKey]provider.Adapter),
+		threads:        make(map[string]*record),
+		history:        make(map[string][]domain.RuntimeEvent),
+		handoffs:       make(map[string]string),
+		secretToolIDs:  make(map[string]bool),
+		threadSecrets:  make(map[string][]string),
+		inFlight:       make(map[string]int),
+		pendingTurn:    make(map[string]time.Time),
+		pendingTurnTTL: 15 * time.Second,
 	}
 }
 
@@ -302,6 +309,10 @@ func (m *Manager) record(event domain.RuntimeEvent) {
 			transcript = transcript[len(transcript)-historyLimit:]
 		}
 		m.history[published.ThreadID] = transcript
+		switch published.Kind {
+		case domain.EventTurnStarted, domain.EventTurnCompleted, domain.EventTurnFailed, domain.EventSessionStopped:
+			delete(m.pendingTurn, published.ThreadID)
+		}
 	}
 	recorder := m.recorder
 	m.mu.Unlock()
@@ -469,7 +480,20 @@ func (m *Manager) Start(ctx context.Context, kind domain.DriverKind, in domain.S
 		adapter: adapter,
 		input:   in,
 	}
+	if m.inFlight == nil {
+		m.inFlight = make(map[string]int)
+	}
+	m.inFlight[in.ThreadID]++
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		if n := m.inFlight[in.ThreadID] - 1; n > 0 {
+			m.inFlight[in.ThreadID] = n
+		} else {
+			delete(m.inFlight, in.ThreadID)
+		}
+		m.mu.Unlock()
+	}()
 
 	session, err := adapter.StartSession(ctx, in)
 	if err != nil {
@@ -543,6 +567,23 @@ func (m *Manager) refreshProviderSession(threadID string) {
 }
 
 func (m *Manager) Send(ctx context.Context, in domain.SendTurnInput) error {
+	if in.ThreadID != "" {
+		m.mu.Lock()
+		if m.inFlight == nil {
+			m.inFlight = make(map[string]int)
+		}
+		m.inFlight[in.ThreadID]++
+		m.mu.Unlock()
+		defer func() {
+			m.mu.Lock()
+			if n := m.inFlight[in.ThreadID] - 1; n > 0 {
+				m.inFlight[in.ThreadID] = n
+			} else {
+				delete(m.inFlight, in.ThreadID)
+			}
+			m.mu.Unlock()
+		}()
+	}
 	m.mu.RLock()
 	expand := m.expandRefs
 	m.mu.RUnlock()
@@ -576,7 +617,19 @@ func (m *Manager) Send(ctx context.Context, in domain.SendTurnInput) error {
 	if note := m.notes.take(in.ThreadID); note != "" {
 		in.Text += "\n\n" + note
 	}
-	return entry.adapter.SendTurn(ctx, in)
+	m.mu.Lock()
+	if m.pendingTurn == nil {
+		m.pendingTurn = make(map[string]time.Time)
+	}
+	m.pendingTurn[in.ThreadID] = time.Now()
+	m.mu.Unlock()
+	if err := entry.adapter.SendTurn(ctx, in); err != nil {
+		m.mu.Lock()
+		delete(m.pendingTurn, in.ThreadID)
+		m.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) revive(ctx context.Context, threadID string, entry *record) error {
@@ -831,11 +884,19 @@ func (m *Manager) ForgetTurn(threadID, turnID string) {
 	m.history[threadID] = kept
 }
 
-func (m *Manager) TurnInProgress(threadID string) bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+func (m *Manager) turnInProgressLocked(threadID string) bool {
+	if m.inFlight[threadID] > 0 {
+		return true
+	}
 	if _, live := m.threads[threadID]; !live {
 		return false
+	}
+	ttl := m.pendingTurnTTL
+	if ttl <= 0 {
+		ttl = 15 * time.Second
+	}
+	if at, ok := m.pendingTurn[threadID]; ok && time.Since(at) < ttl {
+		return true
 	}
 	transcript := m.history[threadID]
 	for i := len(transcript) - 1; i >= 0; i-- {
@@ -849,11 +910,41 @@ func (m *Manager) TurnInProgress(threadID string) bool {
 	return false
 }
 
+func (m *Manager) TurnInProgress(threadID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.turnInProgressLocked(threadID)
+}
+
+func (m *Manager) ActiveThreadIDs() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	seen := make(map[string]struct{}, len(m.threads)+len(m.inFlight))
+	for id := range m.threads {
+		seen[id] = struct{}{}
+	}
+	for id, n := range m.inFlight {
+		if n > 0 {
+			seen[id] = struct{}{}
+		}
+	}
+	var out []string
+	for id := range seen {
+		if m.turnInProgressLocked(id) {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (m *Manager) Stop(ctx context.Context, threadID string) error {
 	m.mu.Lock()
 	entry, ok := m.threads[threadID]
 	delete(m.threads, threadID)
 	delete(m.threadSecrets, threadID)
+	delete(m.pendingTurn, threadID)
+	delete(m.inFlight, threadID)
 	mcpProv := m.mcp
 	m.mu.Unlock()
 	if mcpProv != nil {
