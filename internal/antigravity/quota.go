@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -63,13 +62,7 @@ func defaultRefreshTokenViaACP(ctx context.Context, binary, accountID, geminiDir
 		binary = "agy"
 	}
 
-	launchID := normID
-	if launchID == domain.DefaultAccountID && strings.TrimSpace(geminiDir) != "" {
-		if defDir := DefaultGeminiDir(); defDir == "" || filepath.Clean(geminiDir) != filepath.Clean(defDir) {
-			launchID = "default-isolated"
-		}
-	}
-	args, env := isolatedACPLaunchSpec(launchID, "keyring", "", geminiDir)
+	args, env := isolatedACPLaunchSpec(normID, "keyring", "", geminiDir)
 	if _, ok := shell.LookPath(binary, env); !ok {
 		return errTokenExpired
 	}
@@ -223,75 +216,50 @@ func resolveCredentialsForDir(ctx context.Context, accountID, geminiDir string, 
 }
 
 type credCandidate struct {
-	raw        string
+	raw         string
 	fromKeyring bool
 }
 
-func collectCredentialCandidates(normID, geminiDir string) []credCandidate {
+func collectCredentialCandidates(normID, geminiDir, identity string) []credCandidate {
 	var candidates []credCandidate
 	seenRaw := make(map[string]bool)
+	belongs := func(raw string) bool {
+		if identity == "" {
+			return true
+		}
+		email := strings.TrimSpace(ExtractEmail(raw))
+		return email == "" || sameEmail(email, identity)
+	}
 	addRaw := func(raw string, fromKeyring bool) {
 		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || seenRaw[trimmed] {
+		if trimmed == "" || seenRaw[trimmed] || !belongs(trimmed) {
 			return
 		}
 		seenRaw[trimmed] = true
 		candidates = append(candidates, credCandidate{raw: raw, fromKeyring: fromKeyring})
 	}
-	addDirFiltered := func(dir string, allow func(string) bool) {
-		for _, p := range accountTokenPaths(dir) {
-			raw, err := os.ReadFile(p)
-			if err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-				if allow == nil || allow(string(raw)) {
-					addRaw(string(raw), false)
-				}
-			}
-		}
-	}
 
 	if geminiDir != "" {
-		_ = MigrateLegacyKeyringToDir(normID, geminiDir)
-		addDirFiltered(geminiDir, nil)
+		for _, p := range accountTokenPaths(geminiDir) {
+			if raw, err := os.ReadFile(p); err == nil {
+				addRaw(string(raw), false)
+			}
+		}
 	}
-
+	if quotaKeyringStore == nil {
+		return candidates
+	}
 	if normID == domain.DefaultAccountID {
-		var explicitDefaultSec, explicitEmail string
-		if quotaKeyringStore != nil {
-			if sec, err := quotaKeyringStore.GetExplicitProfileSecret(domain.DefaultAccountID); err == nil && sec != "" {
-				explicitDefaultSec = sec
-				explicitEmail = strings.TrimSpace(ExtractEmail(sec))
-			}
+		if sec, err := quotaKeyringStore.GetActiveSecret(); err == nil {
+			addRaw(sec, true)
 		}
-		matchesDefault := func(raw string) bool {
-			if explicitEmail == "" {
-				return true
-			}
-			email := strings.TrimSpace(ExtractEmail(raw))
-			return email == "" || strings.EqualFold(email, explicitEmail)
-		}
-
-		if defDir := DefaultGeminiDir(); defDir != "" && filepath.Clean(defDir) != filepath.Clean(geminiDir) {
-			addDirFiltered(defDir, matchesDefault)
-		}
-		if quotaKeyringStore != nil {
-			// Check the live active keyring slot before the static backup snapshot when they
-			// belong to the same account, but ignore contaminated credentials from other accounts.
-			if sec, err := quotaKeyringStore.GetActiveSecret(); err == nil && sec != "" && matchesDefault(sec) {
-				addRaw(sec, true)
-			}
-			if explicitDefaultSec != "" {
-				addRaw(explicitDefaultSec, true)
-			} else if sec, err := quotaKeyringStore.GetProfileSecret(domain.DefaultAccountID); err == nil && sec != "" {
-				addRaw(sec, true)
-			}
+		if sec, err := quotaKeyringStore.GetExplicitProfileSecret(domain.DefaultAccountID); err == nil {
+			addRaw(sec, true)
 		}
 		return candidates
 	}
-
-	// Non-default accounts may fall back only to their own legacy keyring profile when
-	// no dir was provided; never read DefaultGeminiDir or the global active keyring slot.
-	if geminiDir == "" && quotaKeyringStore != nil {
-		if sec, err := quotaKeyringStore.GetProfileSecret(normID); err == nil && sec != "" {
+	if geminiDir == "" {
+		if sec, err := quotaKeyringStore.GetProfileSecret(normID); err == nil {
 			addRaw(sec, true)
 		}
 	}
@@ -319,10 +287,19 @@ func normalizeCredError(err error) error {
 func resolveCredentialsForDirWithBinary(ctx context.Context, binary, accountID, geminiDir string, client *http.Client) (resolvedCreds, error) {
 	normID := domain.NormalizeAccount(accountID)
 	now := nowFunc()
-	geminiDir = strings.TrimSpace(geminiDir)
+	dir := ResolveAccountGeminiDir(normID, geminiDir)
+
+	identity := ""
+	if dir != "" {
+		email, err := EnsureAccountCredentials(normID, dir)
+		if err != nil {
+			return resolvedCreds{}, err
+		}
+		identity = email
+	}
 
 	evaluate := func(allowKeyringCLI bool) (resolvedCreds, bool, error) {
-		candidates := collectCredentialCandidates(normID, geminiDir)
+		candidates := collectCredentialCandidates(normID, dir, identity)
 		if len(candidates) == 0 {
 			return resolvedCreds{}, false, ErrNoCredentials
 		}
@@ -361,49 +338,14 @@ func resolveCredentialsForDirWithBinary(ctx context.Context, binary, accountID, 
 		return creds, nil
 	}
 
-	if sawRefreshable && refreshTokenViaACP != nil {
-		refreshDir := geminiDir
-		var stagedBackup bool
-		var cleanupDir string
-		if normID == domain.DefaultAccountID && refreshDir == "" {
-			refreshDir = DefaultGeminiDir()
-			if quotaKeyringStore != nil {
-				if explicitSec, secErr := quotaKeyringStore.GetExplicitProfileSecret(domain.DefaultAccountID); secErr == nil && explicitSec != "" {
-					explicitEmail := strings.TrimSpace(ExtractEmail(explicitSec))
-					_, defEmail := AccountHasAuth(refreshDir)
-					if explicitEmail != "" && (defEmail == "" || !strings.EqualFold(defEmail, explicitEmail)) {
-						if tmpDir, tmpErr := os.MkdirTemp("", "agy-default-quota-*"); tmpErr == nil {
-							acpDir := AccountACPDir(tmpDir)
-							if mkErr := os.MkdirAll(acpDir, 0o700); mkErr == nil {
-								tokenFile := filepath.Join(acpDir, "antigravity-oauth-token")
-								if wErr := os.WriteFile(tokenFile, []byte(decodeGoKeyringSecret(explicitSec)), 0o600); wErr == nil {
-									refreshDir = tmpDir
-									cleanupDir = tmpDir
-									stagedBackup = true
-								}
-							}
-							if !stagedBackup {
-								_ = os.RemoveAll(tmpDir)
-							}
-						}
-					}
-				}
+	if sawRefreshable && refreshTokenViaACP != nil && dir != "" && canAttemptCLIRefresh(normID, now) {
+		if refErr := refreshTokenViaACP(ctx, binary, normID, dir); refErr == nil {
+			clearTokenCache()
+			if _, ensureErr := EnsureAccountCredentials(normID, dir); ensureErr != nil {
+				return resolvedCreds{}, ensureErr
 			}
-		}
-		if cleanupDir != "" {
-			defer os.RemoveAll(cleanupDir)
-		}
-		if (normID == domain.DefaultAccountID || refreshDir != "") && canAttemptCLIRefresh(normID, now) {
-			if refErr := refreshTokenViaACP(ctx, binary, normID, refreshDir); refErr == nil {
-				if stagedBackup && quotaKeyringStore != nil {
-					if refreshed, _ := readExistingTokenFile(refreshDir); len(refreshed) > 0 {
-						_ = quotaKeyringStore.SetProfileSecret(domain.DefaultAccountID, string(refreshed))
-					}
-				}
-				clearTokenCache()
-				if freshCreds, _, fErr := evaluate(false); fErr == nil && freshCreds.accessToken != "" {
-					return freshCreds, nil
-				}
+			if freshCreds, _, fErr := evaluate(false); fErr == nil && freshCreds.accessToken != "" {
+				return freshCreds, nil
 			}
 		}
 	}

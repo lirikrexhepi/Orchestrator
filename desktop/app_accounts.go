@@ -160,32 +160,19 @@ func (a *App) antigravityAccountStatus(id string) (provider.AccountStatus, error
 	}
 
 	geminiDir := antigravity.AccountGeminiDir(account)
-	_ = antigravity.MigrateLegacyKeyringToDir(account.ID, geminiDir)
-	if account.IsDefault() {
-		if explicitSec, err := antigravity.DefaultKeyringStore.GetExplicitProfileSecret(domain.DefaultAccountID); err == nil && explicitSec != "" {
-			profileEmail := strings.TrimSpace(antigravity.ExtractEmail(explicitSec))
-			if profileEmail != "" {
-				if signedIn, dirEmail := antigravity.AccountHasAuth(geminiDir); !signedIn || (dirEmail != "" && !strings.EqualFold(dirEmail, profileEmail)) {
-					return provider.AccountStatus{SignedIn: true, Known: true, Detail: profileEmail + " · Google Subscription"}, nil
-				}
-			}
-		}
+	if geminiDir == "" {
+		return provider.AccountStatus{SignedIn: false, Known: true, Detail: "Not signed in"}, nil
 	}
-	if signedIn, email := antigravity.AccountHasAuth(geminiDir); signedIn {
+	email, err := antigravity.EnsureAccountCredentials(account.ID, geminiDir)
+	if err != nil {
+		return provider.AccountStatus{SignedIn: false, Known: true, Detail: err.Error()}, nil
+	}
+	if signedIn, _ := antigravity.AccountHasAuth(geminiDir); signedIn {
 		if email != "" {
 			return provider.AccountStatus{SignedIn: true, Known: true, Detail: email + " · Google Subscription"}, nil
 		}
 		return provider.AccountStatus{SignedIn: true, Known: true, Detail: "Active · Google Subscription"}, nil
 	}
-
-	if account.IsDefault() && antigravity.DefaultKeyringStore.HasProfile(domain.DefaultAccountID) {
-		email, _ := antigravity.DefaultKeyringStore.GetProfileEmail(domain.DefaultAccountID)
-		if email != "" {
-			return provider.AccountStatus{SignedIn: true, Known: true, Detail: email + " · Google Subscription"}, nil
-		}
-		return provider.AccountStatus{SignedIn: true, Known: true, Detail: "Active · Google Subscription"}, nil
-	}
-
 	return provider.AccountStatus{SignedIn: false, Known: true, Detail: "Not signed in"}, nil
 }
 
@@ -230,22 +217,33 @@ func (a *App) GetAccountModels(driver, id string) ([]domain.Model, error) {
 
 func (a *App) SignInAccount(driver, id string) error {
 	kind := domain.DriverKind(driver)
-	if kind == domain.DriverAntigravity {
-		antigravity.InvalidateAccountModels(id)
-		if account, ok := a.registry.Account(kind, id); ok {
-			if account.IsDefault() {
-				_ = antigravity.DefaultKeyringStore.DeleteProfile(domain.DefaultAccountID)
-			} else {
-				_ = antigravity.MarkIsolatedAuth(antigravity.AccountGeminiDir(account))
-			}
-		}
-	}
 	command, err := a.registry.SignInCommand(kind, id)
 	if err != nil {
 		return err
 	}
+	pendingDir := ""
+	if kind == domain.DriverAntigravity {
+		antigravity.InvalidateAccountModels(id)
+		if account, ok := a.registry.Account(kind, id); ok {
+			geminiDir := antigravity.AccountGeminiDir(account)
+			if !account.IsDefault() {
+				_ = antigravity.MarkIsolatedAuth(geminiDir)
+			}
+			if err := antigravity.BeginAccountSignIn(geminiDir); err != nil {
+				logger.Warnf("Accounts", "could not prepare Antigravity sign-in for %s: %v", id, err)
+			} else {
+				pendingDir = geminiDir
+			}
+		}
+	}
 	logger.Infof("Accounts", "Opening a sign-in terminal for %s account %s", driver, id)
-	return openTerminal(command)
+	if err := openTerminal(command); err != nil {
+		if pendingDir != "" {
+			antigravity.CancelAccountSignIn(pendingDir)
+		}
+		return err
+	}
+	return nil
 }
 
 func (a *App) SetProjectAccount(projectID, driver, account string) (*projects.Project, error) {

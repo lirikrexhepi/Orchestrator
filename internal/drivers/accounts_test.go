@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"composer/internal/antigravity"
 	"composer/internal/domain"
 	"composer/internal/provider"
 	"composer/internal/shell"
@@ -194,8 +195,12 @@ func TestAntigravitySupportsAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("default SignInCommand failed: %v", err)
 	}
-	if gotDefArgs := strings.Join(defSignIn.Args, " "); gotDefArgs != "acp --app-data-dir antigravity-acp --login" {
+	defDir := antigravity.DefaultGeminiDir()
+	if gotDefArgs := strings.Join(defSignIn.Args, " "); gotDefArgs != "acp --gemini-dir "+defDir+" --app-data-dir antigravity-acp --login" {
 		t.Fatalf("default SignInCommand Args = %q", gotDefArgs)
+	}
+	if defSignIn.Overrides["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "1" || defSignIn.Overrides["ANTIGRAVITY_GEMINI_DIR"] != defDir {
+		t.Fatalf("default sign-in must write the file token the default account launches with: %+v", defSignIn.Overrides)
 	}
 	for _, key := range []string{"ANTIGRAVITY_GEMINI_DIR", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "JETSKI_APP_DATA_DIR", "GEMINI_HOME"} {
 		if _, leaked := defSignIn.Env[key]; leaked {

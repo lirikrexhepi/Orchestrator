@@ -113,6 +113,8 @@ func TestAccountModelsCacheIsolationAndFreshness(t *testing.T) {
 		"default": {
 			Models:    []domain.Model{{ID: "gemini-4-hydrogen", DisplayName: "Gemini 4 Hydrogen"}},
 			FetchedAt: now,
+			Email:     "primary@example.com",
+			Version:   accountModelsCacheVersion,
 		},
 		"work": {
 			Models: []domain.Model{
@@ -120,6 +122,12 @@ func TestAccountModelsCacheIsolationAndFreshness(t *testing.T) {
 				{ID: "gemini-pro-orchestrator", DisplayName: "Orchestrator"},
 			},
 			FetchedAt: stale,
+			Email:     "work@example.com",
+			Version:   accountModelsCacheVersion,
+		},
+		"unverified": {
+			Models:    []domain.Model{{ID: "gemini-4-neon", DisplayName: "Gemini 4 Neon"}},
+			FetchedAt: now,
 		},
 		"api:default": {
 			Models:    []domain.Model{{ID: "gemini-2.5-pro", DisplayName: "Gemini 2.5 Pro"}},
@@ -153,6 +161,9 @@ func TestAccountModelsCacheIsolationAndFreshness(t *testing.T) {
 	}
 	if IsAccountModelsFresh("work", "keyring") {
 		t.Fatal("expected stale work cache to report not fresh")
+	}
+	if got := CachedAccountModels("unverified", "keyring"); len(got) != 0 {
+		t.Fatalf("cache entry without a verified account email must be dropped, got %+v", got)
 	}
 }
 
@@ -308,16 +319,24 @@ func TestMigrateLegacyKeyringRecoversCrossAccountContaminationAndRespectsMarker(
 }
 
 func TestIsolatedACPLaunchSpec(t *testing.T) {
-	t.Setenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+	home := t.TempDir()
+	origHome := userHomeDirFunc
+	userHomeDirFunc = func() (string, error) { return home, nil }
+	t.Cleanup(func() { userHomeDirFunc = origHome })
+
 	t.Setenv("ANTIGRAVITY_GEMINI_DIR", `C:\stale`)
 	t.Setenv("JETSKI_APP_DATA_DIR", `C:\stale-jetski`)
 	t.Setenv("GEMINI_HOME", `C:\stale-home`)
 
+	defDir := filepath.Join(home, ".gemini")
 	defArgs, defEnv := isolatedACPLaunchSpec(domain.DefaultAccountID, "keyring", "", "")
-	if strings.Contains(strings.Join(defArgs, " "), "--gemini-dir") {
-		t.Fatalf("default spec must not pass --gemini-dir: %v", defArgs)
+	if !strings.Contains(strings.Join(defArgs, " "), "--gemini-dir "+defDir+" --app-data-dir "+acpAppDataDirName) {
+		t.Fatalf("default spec must pin --gemini-dir %s: %v", defDir, defArgs)
 	}
-	for _, k := range []string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "ANTIGRAVITY_GEMINI_DIR", "JETSKI_APP_DATA_DIR", "GEMINI_HOME"} {
+	if defEnv["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "1" || defEnv["ANTIGRAVITY_GEMINI_DIR"] != defDir {
+		t.Fatalf("default spec must force file token storage in %s: %+v", defDir, defEnv)
+	}
+	for _, k := range []string{"JETSKI_APP_DATA_DIR", "GEMINI_HOME"} {
 		if defEnv[k] != "" {
 			t.Fatalf("ambient %s leaked into default catalog env: %q", k, defEnv[k])
 		}

@@ -42,13 +42,14 @@ func DefaultGeminiDir() string {
 	return filepath.Join(home, ".gemini")
 }
 
-// AccountGeminiDir returns the isolated Gemini directory for account.
-// Non-default accounts use their own ConfigDir; the default account uses ~/.gemini.
 func AccountGeminiDir(account domain.Account) string {
-	if !account.IsDefault() && strings.TrimSpace(account.ConfigDir) != "" {
-		return filepath.Clean(account.ConfigDir)
+	if account.IsDefault() {
+		return DefaultGeminiDir()
 	}
-	return DefaultGeminiDir()
+	if strings.TrimSpace(account.ConfigDir) == "" {
+		return ""
+	}
+	return filepath.Clean(account.ConfigDir)
 }
 
 // AccountACPDir returns the antigravity-acp app-data directory inside geminiDir.
@@ -78,18 +79,19 @@ func readExistingTokenFile(geminiDir string) ([]byte, string) {
 	for _, p := range accountTokenPaths(geminiDir) {
 		data, err := os.ReadFile(p)
 		if err == nil && len(strings.TrimSpace(string(data))) > 0 {
-			// Keep a quiet shadow backup so concurrent probes/refreshes cannot strand a profile empty.
-			keepPath := p + ".keep"
-			if _, statErr := os.Stat(keepPath); statErr != nil {
-				_ = os.WriteFile(keepPath, data, 0o600)
-			}
 			return data, p
 		}
 	}
+	pinned := PinnedAccountEmail(geminiDir)
+	if pinned == "" {
+		return nil, ""
+	}
 	for _, p := range accountTokenPaths(geminiDir) {
-		keepPath := p + ".keep"
-		if data, err := os.ReadFile(keepPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-			_ = os.WriteFile(p, data, 0o600)
+		data, err := os.ReadFile(p + keepSuffix)
+		if err != nil || len(strings.TrimSpace(string(data))) == 0 || !sameEmail(ExtractEmail(string(data)), pinned) {
+			continue
+		}
+		if writeFileAtomic(p, data) == nil {
 			return data, p
 		}
 	}

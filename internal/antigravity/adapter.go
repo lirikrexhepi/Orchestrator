@@ -229,18 +229,8 @@ func prepareProcessSpec(settings domain.ProviderSettings, in domain.SessionStart
 	normAccount = domain.NormalizeAccount(in.Account)
 	args = []string{"acp", "--stdio", "--add-dir", in.Cwd}
 
-	geminiDir := firstNonEmpty(env["ANTIGRAVITY_GEMINI_DIR"], env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"])
-	if normAccount != domain.DefaultAccountID && geminiDir != "" && filepath.IsAbs(geminiDir) {
-		_ = MigrateLegacyKeyringToDir(normAccount, geminiDir)
-		// Force agy to bypass the shared global OS keyring slot and read/write only this account's directory.
-		env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
-		env["ANTIGRAVITY_GEMINI_DIR"] = geminiDir
-		env["GEMINI_DIR"] = geminiDir
-		env["AGY_GEMINI_DIR"] = geminiDir
-		args = append(args, "--gemini-dir", geminiDir, "--app-data-dir", acpAppDataDirName)
-	} else {
-		args = append(args, "--app-data-dir", acpAppDataDirName)
-	}
+	geminiDir := ResolveAccountGeminiDir(normAccount, firstNonEmpty(env["ANTIGRAVITY_GEMINI_DIR"], env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"]))
+	args = applyAccountIsolation(args, env, geminiDir)
 	if in.Permission == domain.PermissionBypass {
 		args = append(args, "--dangerously-skip-permissions")
 	}
@@ -295,7 +285,15 @@ func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput)
 	in.Cwd = cwd
 
 	args, env, authMethod, normAccount := prepareProcessSpec(a.settings, in)
-	geminiDir := firstNonEmpty(env["ANTIGRAVITY_GEMINI_DIR"], env["GEMINI_DIR"], env["GEMINI_CONFIG_DIR"], env["AGY_GEMINI_DIR"])
+	geminiDir := env["ANTIGRAVITY_GEMINI_DIR"]
+	if authMethod != "gemini-api-key" {
+		if geminiDir == "" {
+			return domain.Session{}, fmt.Errorf("Antigravity account %q has no sign-in folder; add it again in Settings", normAccount)
+		}
+		if _, err := EnsureAccountCredentials(normAccount, geminiDir); err != nil {
+			return domain.Session{}, err
+		}
+	}
 	model := firstNonEmpty(in.Model, a.settings.Model)
 	if plannerSlug := ResolveOrchestratorPlannerSlug(model, in.Options); plannerSlug != "" {
 		executorSlug := ResolveOrchestratorExecutorSlug(in.Options)

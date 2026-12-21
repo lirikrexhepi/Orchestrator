@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -19,9 +20,9 @@ import (
 )
 
 type fakeIsolationAdapter struct {
-	driver   domain.DriverKind
-	mu       sync.Mutex
-	started  []domain.SessionStartInput
+	driver  domain.DriverKind
+	mu      sync.Mutex
+	started []domain.SessionStartInput
 }
 
 func (a *fakeIsolationAdapter) Driver() domain.DriverKind           { return a.driver }
@@ -39,8 +40,10 @@ func (a *fakeIsolationAdapter) StartSession(ctx context.Context, in domain.Sessi
 		Model:             in.Model,
 	}, nil
 }
-func (a *fakeIsolationAdapter) SendTurn(ctx context.Context, in domain.SendTurnInput) error { return nil }
-func (a *fakeIsolationAdapter) InterruptTurn(ctx context.Context, threadID string) error    { return nil }
+func (a *fakeIsolationAdapter) SendTurn(ctx context.Context, in domain.SendTurnInput) error {
+	return nil
+}
+func (a *fakeIsolationAdapter) InterruptTurn(ctx context.Context, threadID string) error { return nil }
 func (a *fakeIsolationAdapter) RespondToApproval(ctx context.Context, threadID, requestID string, decision domain.ApprovalDecision) error {
 	return nil
 }
@@ -92,6 +95,8 @@ func TestEnrichProviderSnapshotsPopulatesPerAccountCache(t *testing.T) {
 		"default": map[string]any{
 			"models":    []domain.Model{{ID: "gemini-4-hydrogen", DisplayName: "Gemini 4 Hydrogen"}},
 			"fetchedAt": now,
+			"email":     "primary@example.com",
+			"version":   2,
 		},
 		"neon-acc": map[string]any{
 			"models": []domain.Model{
@@ -99,6 +104,8 @@ func TestEnrichProviderSnapshotsPopulatesPerAccountCache(t *testing.T) {
 				{ID: "gemini-pro-orchestrator", DisplayName: "Orchestrator"},
 			},
 			"fetchedAt": now,
+			"email":     "neon@example.com",
+			"version":   2,
 		},
 	})
 	if err != nil {
@@ -239,13 +246,67 @@ func TestResumeHistoryThreadPreservesAccountAndWorkspaceCwd(t *testing.T) {
 	}
 }
 
+type memoryKeyring struct {
+	mu    sync.Mutex
+	items map[string]string
+}
+
+func (m *memoryKeyring) Get(service, account string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v, ok := m.items[service+"/"+account]; ok {
+		return v, nil
+	}
+	return "", errors.New("not found")
+}
+
+func (m *memoryKeyring) Set(service, account, secret string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.items[service+"/"+account] = secret
+	return nil
+}
+
+func (m *memoryKeyring) Delete(service, account string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.items, service+"/"+account)
+	return nil
+}
+
+func isolateAntigravityProfile(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	prev := antigravity.DefaultKeyringStore.SwapKeyring(&memoryKeyring{items: map[string]string{}})
+	t.Cleanup(func() { antigravity.DefaultKeyringStore.SwapKeyring(prev) })
+	return home
+}
+
+func writeAntigravityToken(t *testing.T, geminiDir, email string) {
+	t.Helper()
+	acpDir := antigravity.AccountACPDir(geminiDir)
+	if err := os.MkdirAll(acpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tok := `{"token":{"access_token":"tok","expiry":"2099-01-01T00:00:00Z"},"id_token_email":"` + email + `"}`
+	if err := os.WriteFile(filepath.Join(acpDir, "antigravity-oauth-token"), []byte(tok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMCPOptionalScopedCapabilitiesAndDelegateAccount(t *testing.T) {
+	home := isolateAntigravityProfile(t)
+	writeAntigravityToken(t, filepath.Join(home, ".gemini"), "primary@example.com")
 	cacheFile := filepath.Join(t.TempDir(), "account_models.json")
 	now := time.Now().UnixMilli()
 	seed, err := json.Marshal(map[string]any{
 		"default": map[string]any{
 			"models":    []domain.Model{{ID: "gemini-4-hydrogen", DisplayName: "Gemini 4 Hydrogen"}},
 			"fetchedAt": now,
+			"email":     "primary@example.com",
+			"version":   2,
 		},
 		"lirikrexhepiii": map[string]any{
 			"models": []domain.Model{
@@ -253,6 +314,8 @@ func TestMCPOptionalScopedCapabilitiesAndDelegateAccount(t *testing.T) {
 				{ID: "gemini-pro-orchestrator", DisplayName: "Orchestrator"},
 			},
 			"fetchedAt": now,
+			"email":     "neon@example.com",
+			"version":   2,
 		},
 	})
 	if err != nil {
@@ -275,6 +338,7 @@ func TestMCPOptionalScopedCapabilitiesAndDelegateAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	writeAntigravityToken(t, neonAcc.ConfigDir, "neon@example.com")
 	reg.UseAccounts(accounts)
 	if err := reg.SetSettings(domain.DriverAntigravity, domain.ProviderSettings{
 		Enabled: true,

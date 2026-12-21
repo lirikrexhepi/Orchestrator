@@ -9,16 +9,18 @@ import (
 	"strconv"
 	"strings"
 
+	"composer/internal/antigravity"
 	"composer/internal/domain"
 	"composer/internal/opencode"
 	"composer/internal/provider"
 )
 
 var (
-	_ provider.AccountDriver       = (*claudeDriver)(nil)
-	_ provider.AccountDriver       = (*openCodeDriver)(nil)
-	_ provider.AccountDriver       = (*antigravityDriver)(nil)
-	_ provider.AccountSignInDriver = (*antigravityDriver)(nil)
+	_ provider.AccountDriver          = (*claudeDriver)(nil)
+	_ provider.AccountDriver          = (*openCodeDriver)(nil)
+	_ provider.AccountDriver          = (*antigravityDriver)(nil)
+	_ provider.AccountSignInDriver    = (*antigravityDriver)(nil)
+	_ provider.AccountSignInEnvDriver = (*antigravityDriver)(nil)
 )
 
 func (d *claudeDriver) Binary(settings domain.ProviderSettings) string {
@@ -89,10 +91,19 @@ func (d *antigravityDriver) SignInArgs() []string {
 }
 
 func (d *antigravityDriver) AccountSignInArgs(account domain.Account) []string {
-	if !account.IsDefault() && strings.TrimSpace(account.ConfigDir) != "" {
-		return []string{"acp", "--gemini-dir", account.ConfigDir, "--app-data-dir", "antigravity-acp", "--login"}
+	dir := antigravity.AccountGeminiDir(account)
+	if dir == "" {
+		return d.SignInArgs()
 	}
-	return d.SignInArgs()
+	return []string{"acp", "--gemini-dir", dir, "--app-data-dir", "antigravity-acp", "--login"}
+}
+
+func (d *antigravityDriver) AccountSignInEnv(account domain.Account) map[string]string {
+	dir := antigravity.AccountGeminiDir(account)
+	if dir == "" {
+		return nil
+	}
+	return d.AccountEnv(dir)
 }
 
 func (d *antigravityDriver) StatusArgs() []string {

@@ -433,6 +433,21 @@ const accountModelsTTL = 10 * time.Minute
 type cachedAccountModels struct {
 	Models    []domain.Model `json:"models"`
 	FetchedAt int64          `json:"fetchedAt,omitempty"`
+	Email     string         `json:"email,omitempty"`
+	Version   int            `json:"version,omitempty"`
+}
+
+const accountModelsCacheVersion = 2
+
+func cacheEntryUsable(key string, entry cachedAccountModels) bool {
+	if len(entry.Models) == 0 {
+		return false
+	}
+	return strings.HasPrefix(key, "api:") || entry.Version >= accountModelsCacheVersion
+}
+
+func cacheEntryMatchesIdentity(entry cachedAccountModels, identity string) bool {
+	return strings.EqualFold(strings.TrimSpace(entry.Email), strings.TrimSpace(identity))
 }
 
 var (
@@ -441,9 +456,6 @@ var (
 	accountModelsFilePath string
 )
 
-// InitAccountModelsCache sets the file path to persist account models across app runs.
-// Supports both the timestamped format and the legacy map[string][]domain.Model format
-// (legacy entries load with FetchedAt=0 so they refresh automatically on next fetch).
 func InitAccountModelsCache(path string) {
 	accountModelsMu.Lock()
 	defer accountModelsMu.Unlock()
@@ -459,13 +471,8 @@ func InitAccountModelsCache(path string) {
 	loaded := make(map[string]cachedAccountModels, len(raw))
 	for k, v := range raw {
 		var entry cachedAccountModels
-		if json.Unmarshal(v, &entry) == nil && len(entry.Models) > 0 {
+		if json.Unmarshal(v, &entry) == nil && cacheEntryUsable(k, entry) {
 			loaded[k] = entry
-			continue
-		}
-		var legacy []domain.Model
-		if json.Unmarshal(v, &legacy) == nil && len(legacy) > 0 {
-			loaded[k] = cachedAccountModels{Models: legacy, FetchedAt: 0}
 		}
 	}
 	if len(loaded) > 0 {
@@ -552,15 +559,35 @@ func FetchAccountModels(ctx context.Context, binary string, accountID, authMode,
 	return FetchAccountModelsFresh(ctx, binary, accountID, authMode, apiKey, false, geminiDir...)
 }
 
-// FetchAccountModelsFresh retrieves available models for a specific Antigravity account.
-// When force is true, any cached entry is bypassed and models are queried live.
 func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, authMode, apiKey string, force bool, geminiDir ...string) ([]domain.Model, error) {
 	normID := domain.NormalizeAccount(accountID)
 	cacheKey := accountCacheKey(normID, authMode)
+	isAPIKey := authMode == "api_key" && strings.TrimSpace(apiKey) != ""
+	if strings.TrimSpace(binary) == "" {
+		binary = "agy"
+	}
+
+	dir := ""
+	if len(geminiDir) > 0 {
+		dir = geminiDir[0]
+	}
+	dir = ResolveAccountGeminiDir(normID, dir)
+
+	identity := ""
+	if !isAPIKey {
+		if dir == "" {
+			return nil, ErrNoCredentials
+		}
+		email, err := EnsureAccountCredentials(normID, dir)
+		if err != nil {
+			return nil, err
+		}
+		identity = email
+	}
 
 	var stale []domain.Model
 	accountModelsMu.Lock()
-	if cached, ok := accountModelsCache[cacheKey]; ok && len(cached.Models) > 0 {
+	if cached, ok := accountModelsCache[cacheKey]; ok && cacheEntryUsable(cacheKey, cached) && (isAPIKey || cacheEntryMatchesIdentity(cached, identity)) {
 		stale = cached.Models
 		if !force && cached.FetchedAt > 0 && time.Since(time.UnixMilli(cached.FetchedAt)) < accountModelsTTL {
 			accountModelsMu.Unlock()
@@ -569,71 +596,35 @@ func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, auth
 	}
 	accountModelsMu.Unlock()
 
-	if strings.TrimSpace(binary) == "" {
-		binary = "agy"
-	}
-
-	dir := ""
-	if len(geminiDir) > 0 {
-		dir = strings.TrimSpace(geminiDir[0])
-	}
-	if dir == "" && normID == domain.DefaultAccountID {
-		dir = DefaultGeminiDir()
-	}
-
-	isAPIKey := authMode == "api_key" && strings.TrimSpace(apiKey) != ""
-	hasAuth := isAPIKey
-	if !isAPIKey && dir != "" {
-		_ = MigrateLegacyKeyringToDir(normID, dir)
-		hasAuth, _ = AccountHasAuth(dir)
-	}
-	hasKeyringProfile := false
-	if !isAPIKey && !hasAuth && quotaKeyringStore != nil {
-		if normID == domain.DefaultAccountID {
-			hasAuth = quotaKeyringStore.HasProfile(domain.DefaultAccountID)
-		} else {
-			hasKeyringProfile = quotaKeyringStore.HasProfile(normID)
-		}
-	}
-
 	var models []domain.Model
 	var runErr error
 
-	// 1. Prefer isolated ACP discovery when credentials exist (or API key is supplied),
-	// so every account runs against its own --gemini-dir without mutating any global keyring.
-	if hasAuth {
+	if isAPIKey {
 		models, runErr = discoverModelsViaACP(ctx, binary, normID, authMode, apiKey, dir)
-	}
-
-	// 2. For OAuth/isolated profiles with credentials (including keyring-only lookups),
-	// try the cloudcode-pa HTTP endpoint as fallback (and refresh via binary if needed).
-	if len(models) == 0 && !isAPIKey && (hasAuth || hasKeyringProfile || normID == domain.DefaultAccountID) {
-		if apiModels, apiErr := fetchModelsFromAPIWithBinary(ctx, binary, normID, dir); apiErr == nil && len(apiModels) > 0 {
-			models = apiModels
-			runErr = nil
-		} else if runErr == nil && apiErr != nil {
-			runErr = apiErr
-		}
-	}
-
-	// 3. Only default profile or api_key mode can safely fall back to `agy models`, because `agy models`
-	// has no --gemini-dir flag and would otherwise read the default user's credentials.
-	if len(models) == 0 && (normID == domain.DefaultAccountID || isAPIKey) {
-		env := cleanAntigravityCatalogEnv(apiKey, isAPIKey)
-		res := provider.RunCommand(ctx, binary, []string{"models"}, env, "")
-		if res.Err == nil {
-			parsed := ParseModels(res.Stdout)
-			if len(parsed) > 0 {
-				models = parsed
-				runErr = nil
+		if len(models) == 0 {
+			res := provider.RunCommand(ctx, binary, []string{"models"}, cleanAntigravityCatalogEnv(apiKey, true), "")
+			if res.Err == nil {
+				if parsed := ParseModels(res.Stdout); len(parsed) > 0 {
+					models, runErr = parsed, nil
+				}
+			} else if runErr == nil {
+				runErr = res.Err
 			}
-		} else if runErr == nil {
-			runErr = res.Err
 		}
-	}
-
-	if !hasAuth && !hasKeyringProfile && len(models) == 0 && normID != domain.DefaultAccountID {
-		runErr = ErrNoCredentials
+	} else {
+		hasAuth, _ := AccountHasAuth(dir)
+		if hasAuth {
+			models, runErr = discoverModelsViaACP(ctx, binary, normID, authMode, apiKey, dir)
+		} else {
+			runErr = ErrNoCredentials
+		}
+		if len(models) == 0 && (hasAuth || identity != "") {
+			if apiModels, apiErr := fetchModelsFromAPIWithBinary(ctx, binary, normID, dir); apiErr == nil && len(apiModels) > 0 {
+				models, runErr = apiModels, nil
+			} else if runErr == nil && apiErr != nil {
+				runErr = apiErr
+			}
+		}
 	}
 
 	if len(models) > 0 {
@@ -641,6 +632,8 @@ func FetchAccountModelsFresh(ctx context.Context, binary string, accountID, auth
 		accountModelsCache[cacheKey] = cachedAccountModels{
 			Models:    models,
 			FetchedAt: time.Now().UnixMilli(),
+			Email:     identity,
+			Version:   accountModelsCacheVersion,
 		}
 		saveAccountModelsLocked()
 		accountModelsMu.Unlock()
@@ -682,21 +675,7 @@ func cleanAntigravityCatalogEnv(apiKey string, includeAPIKey bool) map[string]st
 func isolatedACPLaunchSpec(normID, authMode, apiKey, geminiDir string) ([]string, map[string]string) {
 	isAPIKey := authMode == "api_key" && strings.TrimSpace(apiKey) != ""
 	env := cleanAntigravityCatalogEnv(apiKey, isAPIKey)
-	if normID != domain.DefaultAccountID && geminiDir != "" && !filepath.IsAbs(geminiDir) {
-		if abs, err := filepath.Abs(geminiDir); err == nil {
-			geminiDir = abs
-		}
-	}
-	args := []string{"acp", "--stdio"}
-	if normID != domain.DefaultAccountID && geminiDir != "" {
-		env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
-		env["ANTIGRAVITY_GEMINI_DIR"] = geminiDir
-		env["GEMINI_DIR"] = geminiDir
-		env["AGY_GEMINI_DIR"] = geminiDir
-		args = append(args, "--gemini-dir", geminiDir, "--app-data-dir", acpAppDataDirName)
-	} else {
-		args = append(args, "--app-data-dir", acpAppDataDirName)
-	}
+	args := applyAccountIsolation([]string{"acp", "--stdio"}, env, ResolveAccountGeminiDir(normID, geminiDir))
 	return args, env
 }
 

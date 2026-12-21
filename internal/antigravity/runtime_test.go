@@ -1068,9 +1068,14 @@ func TestLoadingHistoryDoesNotTriggerWakeup(t *testing.T) {
 }
 
 func TestPrepareProcessSpecIncludesAppDataDirForAllAccounts(t *testing.T) {
+	home := t.TempDir()
+	origHome := userHomeDirFunc
+	userHomeDirFunc = func() (string, error) { return home, nil }
+	t.Cleanup(func() { userHomeDirFunc = origHome })
+	defDir := filepath.Join(home, ".gemini")
 	isoDir := filepath.Join(t.TempDir(), "isolated-gemini")
 
-	defArgs, _, _, normDef := prepareProcessSpec(domain.ProviderSettings{}, domain.SessionStartInput{
+	defArgs, defEnv0, _, normDef := prepareProcessSpec(domain.ProviderSettings{}, domain.SessionStartInput{
 		Cwd:     t.TempDir(),
 		Account: "",
 	})
@@ -1078,11 +1083,11 @@ func TestPrepareProcessSpecIncludesAppDataDirForAllAccounts(t *testing.T) {
 		t.Fatalf("expected default account, got %q", normDef)
 	}
 	joinedDef := strings.Join(defArgs, " ")
-	if !strings.Contains(joinedDef, "--app-data-dir "+acpAppDataDirName) {
-		t.Fatalf("expected --app-data-dir %s in default args: %v", acpAppDataDirName, defArgs)
+	if !strings.Contains(joinedDef, "--gemini-dir "+defDir+" --app-data-dir "+acpAppDataDirName) {
+		t.Fatalf("default args must pin --gemini-dir %s: %v", defDir, defArgs)
 	}
-	if strings.Contains(joinedDef, "--gemini-dir") {
-		t.Fatalf("unexpected --gemini-dir in default args: %v", defArgs)
+	if defEnv0["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "1" {
+		t.Fatalf("default launch must force file token storage so the shared OS keyring slot is never read: %+v", defEnv0)
 	}
 
 	isoArgs, isoEnv, _, _ := prepareProcessSpec(domain.ProviderSettings{
@@ -1099,18 +1104,25 @@ func TestPrepareProcessSpecIncludesAppDataDirForAllAccounts(t *testing.T) {
 		t.Fatalf("expected AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 and ANTIGRAVITY_GEMINI_DIR=%q, got %+v", isoDir, isoEnv)
 	}
 
-	t.Setenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
 	t.Setenv("ANTIGRAVITY_GEMINI_DIR", isoDir)
 	t.Setenv("JETSKI_APP_DATA_DIR", isoDir)
 	t.Setenv("GEMINI_DIR", isoDir)
 	t.Setenv("GEMINI_HOME", isoDir)
-	_, defEnv, _, _ := prepareProcessSpec(domain.ProviderSettings{}, domain.SessionStartInput{
+	defLeakArgs, defEnv, _, _ := prepareProcessSpec(domain.ProviderSettings{}, domain.SessionStartInput{
 		Cwd:     t.TempDir(),
 		Account: domain.DefaultAccountID,
 	})
-	for _, key := range []string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "ANTIGRAVITY_GEMINI_DIR", "JETSKI_APP_DATA_DIR", "GEMINI_DIR", "GEMINI_HOME"} {
+	if strings.Contains(strings.Join(defLeakArgs, " "), isoDir) {
+		t.Fatalf("ambient gemini dir leaked into default args: %v", defLeakArgs)
+	}
+	for _, key := range []string{"JETSKI_APP_DATA_DIR", "GEMINI_HOME"} {
 		if defEnv[key] != "" {
 			t.Fatalf("ambient %s leaked into default process env: %q", key, defEnv[key])
+		}
+	}
+	for _, key := range []string{"ANTIGRAVITY_GEMINI_DIR", "GEMINI_DIR", "AGY_GEMINI_DIR"} {
+		if defEnv[key] != defDir {
+			t.Fatalf("default %s = %q, want %q", key, defEnv[key], defDir)
 		}
 	}
 }

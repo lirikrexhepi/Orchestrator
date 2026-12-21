@@ -55,6 +55,14 @@ func (s *KeyringStore) SetKeyring(k Keyring) {
 	s.keyring = k
 }
 
+func (s *KeyringStore) SwapKeyring(k Keyring) Keyring {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.keyring
+	s.keyring = k
+	return prev
+}
+
 // HasProfile checks if a saved profile exists for the given accountID.
 func (s *KeyringStore) HasProfile(accountID string) bool {
 	accountID = domain.NormalizeAccount(accountID)

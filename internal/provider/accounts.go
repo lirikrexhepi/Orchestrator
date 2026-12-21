@@ -53,6 +53,10 @@ type AccountSignInDriver interface {
 	AccountSignInArgs(account domain.Account) []string
 }
 
+type AccountSignInEnvDriver interface {
+	AccountSignInEnv(account domain.Account) map[string]string
+}
+
 type driverAccounts struct {
 	DefaultName string           `json:"defaultName,omitempty"`
 	Accounts    []domain.Account `json:"accounts,omitempty"`
@@ -377,7 +381,9 @@ func (r *Registry) SignInCommand(kind domain.DriverKind, id string) (AccountComm
 	}
 	driver, _ := r.Driver(kind)
 	var overrides map[string]string
-	if !account.IsDefault() {
+	if custom, ok := accounts.(AccountSignInEnvDriver); ok {
+		overrides = custom.AccountSignInEnv(account)
+	} else if !account.IsDefault() {
 		overrides = accounts.AccountEnv(account.ConfigDir)
 	}
 	signInArgs := accounts.SignInArgs()

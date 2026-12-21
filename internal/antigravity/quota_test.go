@@ -508,7 +508,7 @@ func TestFetchQuotaDefaultIgnoresContaminatedActiveSlotAndHomeDir(t *testing.T) 
 	}
 }
 
-func TestFetchQuotaDefaultRefreshesExpiredBackupInIsolatedTempDir(t *testing.T) {
+func TestFetchQuotaDefaultRepairsSwappedTokenThenRefreshesPrimary(t *testing.T) {
 	now := time.Date(2026, 12, 19, 14, 0, 0, 0, time.UTC)
 	home := t.TempDir()
 	defGeminiDir := filepath.Join(home, ".gemini")
@@ -542,13 +542,10 @@ func TestFetchQuotaDefaultRefreshesExpiredBackupInIsolatedTempDir(t *testing.T) 
 	var refreshedDir string
 	refreshTokenViaACP = func(ctx context.Context, binary, accountID, geminiDir string) error {
 		refreshedDir = geminiDir
-		if filepath.Clean(geminiDir) == filepath.Clean(defGeminiDir) {
-			t.Fatalf("refreshTokenViaACP touched contaminated DefaultGeminiDir %q", geminiDir)
-		}
 		tokPath := filepath.Join(AccountACPDir(geminiDir), "antigravity-oauth-token")
 		raw, err := os.ReadFile(tokPath)
 		if err != nil || !strings.Contains(string(raw), "primary@example.com") {
-			t.Fatalf("expected staged primary credentials in %q, err=%v raw=%q", tokPath, err, string(raw))
+			t.Fatalf("refresh must only ever run against the primary account's token, got err=%v raw=%q", err, string(raw))
 		}
 		fresh := `{"token":{"access_token":"refreshed-primary","refresh_token":"rt-primary","expiry":"2026-12-19T16:00:00Z"},"id_token_email":"primary@example.com"}`
 		return os.WriteFile(tokPath, []byte(fresh), 0o600)
@@ -558,17 +555,19 @@ func TestFetchQuotaDefaultRefreshesExpiredBackupInIsolatedTempDir(t *testing.T) 
 	if err != nil {
 		t.Fatalf("FetchQuota failed: %v", err)
 	}
-	if refreshedDir == "" {
-		t.Fatal("expected isolated ACP refresh to run")
+	if filepath.Clean(refreshedDir) != filepath.Clean(defGeminiDir) {
+		t.Fatalf("expected refresh in the verified default dir %q, got %q", defGeminiDir, refreshedDir)
 	}
 	if len(limits) != 1 || limits[0].UsedPercent == nil || *limits[0].UsedPercent != 40 {
 		t.Fatalf("expected primary account 40%% used, got %+v", limits)
 	}
-	// Verify contaminated default home and active slot were untouched, while backup profile updated.
 	if active, _ := mock.Get(KeyringService, KeyringAccount); active != otherTok {
 		t.Fatalf("active keyring slot mutated to %q", active)
 	}
 	if saved, _ := store.GetExplicitProfileSecret(domain.DefaultAccountID); !strings.Contains(saved, "refreshed-primary") {
 		t.Fatalf("expected backup profile updated with refreshed token, got %q", saved)
+	}
+	if foreign, err := os.ReadFile(filepath.Join(defACP, "antigravity-oauth-token"+foreignSuffix)); err != nil || string(foreign) != otherTok {
+		t.Fatalf("expected the swapped-in token to be preserved aside, err=%v got=%q", err, string(foreign))
 	}
 }
