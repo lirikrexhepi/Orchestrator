@@ -28,6 +28,7 @@ import { useWebBookmarks, type WebBookmark } from '../agent-session/useWebBookma
 import { BookmarkModal } from '../agent-session/BookmarkModal';
 import { ArtifactViewer } from '../overlay/ArtifactViewer';
 import { openArtifact, useArtifactViewerStore } from '../overlay/artifactStore';
+import { OnboardingOverlay, type OnboardingAction } from '../onboarding/OnboardingOverlay';
 import { BrowserListTabs, GetUserPreference, GitWebURL, RespondToQuestion, SetUserPreference } from '../../../wailsjs/go/main/App';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { playTaskComplete } from '../../sound';
@@ -120,6 +121,11 @@ export const Scene: React.FC<SceneProps> = () => {
     scheduled?: boolean;
   } | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<
+    'general' | 'providers' | 'bots' | 'instructions' | 'appearance' | 'remote' | undefined
+  >(undefined);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+  const onboardingCheckedRef = useRef(false);
   const [isSkillsOpen, setIsSkillsOpen] = useState(false);
   const [isMcpOpen, setIsMcpOpen] = useState(false);
   const [isIslandUsageOpen, setIsIslandUsageOpen] = useState(false);
@@ -221,6 +227,67 @@ export const Scene: React.FC<SceneProps> = () => {
       if (typeof off === 'function') off();
       if (typeof offQuota === 'function') offQuota();
     };
+  }, []);
+
+  // Show first-install onboarding only on a truly empty install; silently mark
+  // existing users as onboarded so updates never interrupt their workspace.
+  useEffect(() => {
+    if (!history.hasLoaded || !projects.hasLoaded || onboardingCheckedRef.current) return;
+    onboardingCheckedRef.current = true;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const done = await GetUserPreference('onboarding_completed');
+        if (done === 'true' || cancelled) return;
+      } catch {
+        // treat missing preference as unset
+      }
+      let hasBots = false;
+      try {
+        const getBots = (
+          window as unknown as {
+            go?: { main?: { App?: { GetBotsOverview?: () => Promise<{ bots?: unknown[] }> } } };
+          }
+        )?.go?.main?.App?.GetBotsOverview;
+        if (getBots) {
+          const ov = await getBots();
+          hasBots = Boolean(ov?.bots && ov.bots.length > 0);
+        }
+      } catch {
+        // ignore bot check errors
+      }
+      if (cancelled) return;
+      const hasExistingData =
+        projects.projects.length > 0 ||
+        history.entries.length > 0 ||
+        activeTasks.length > 0 ||
+        hasBots;
+      if (hasExistingData) {
+        void SetUserPreference('onboarding_completed', 'true');
+        return;
+      }
+      setIsOnboardingOpen(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [history.hasLoaded, projects.hasLoaded, projects.projects.length, history.entries.length, activeTasks.length]);
+
+  const handleOnboardingComplete = useCallback((action?: OnboardingAction) => {
+    setIsOnboardingOpen(false);
+    void SetUserPreference('onboarding_completed', 'true');
+    if (action === 'bots') {
+      setBotsMounted(true);
+      setAppMode('bots');
+    } else if (action === 'apps') {
+      setIsMcpOpen(true);
+    } else if (action === 'providers') {
+      setSettingsInitialSection('providers');
+      setIsSettingsOpen(true);
+    } else if (action === 'remote') {
+      setSettingsInitialSection('remote');
+      setIsSettingsOpen(true);
+    }
   }, []);
 
   // Show floating mini browser preview when an agent opens/uses the browser while in chat,
@@ -1154,6 +1221,7 @@ export const Scene: React.FC<SceneProps> = () => {
                     usageReport={usage.report}
                     usageError={usage.error}
                     onUsageOpenChange={setIsBotUsageOpen}
+                    onOpenApps={() => setIsMcpOpen(true)}
                   />
                 </Suspense>
               </BotsErrorBoundary>
@@ -1457,13 +1525,29 @@ export const Scene: React.FC<SceneProps> = () => {
         <Suspense fallback={null}>
           <SettingsWindow
             open={isSettingsOpen}
-            onClose={() => setIsSettingsOpen(false)}
+            onClose={() => {
+              setIsSettingsOpen(false);
+              setSettingsInitialSection(undefined);
+            }}
             wallpaper={wallpaper}
             defaultModels={defaultModels}
             appUpdate={appUpdate}
+            initialSection={settingsInitialSection}
+            onOpenOnboarding={() => {
+              setIsSettingsOpen(false);
+              setSettingsInitialSection(undefined);
+              setIsOnboardingOpen(true);
+            }}
           />
         </Suspense>
       )}
+
+      {/* First-Install Onboarding Walkthrough */}
+      <OnboardingOverlay
+        open={isOnboardingOpen}
+        isLight={isLight}
+        onComplete={handleOnboardingComplete}
+      />
 
       {/* Skills Modal */}
       {isSkillsOpen && (

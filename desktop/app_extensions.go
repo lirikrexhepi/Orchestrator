@@ -7,7 +7,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +30,29 @@ type InstalledMCPServer struct {
 	Enabled    bool     `json:"enabled"`
 }
 
-var mcpOverridesMu sync.Mutex
+var (
+	mcpOverridesMu   sync.Mutex
+	mcpConfigWriteMu sync.Mutex
+	mcpNameRe        = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+	mcpTargetOrder   = []string{"antigravity", "claude", "codex", "opencode"}
+)
+
+type ConnectAppInput struct {
+	Name      string            `json:"name"`
+	Transport string            `json:"transport"` // "http", "sse", or "stdio"
+	URL       string            `json:"url,omitempty"`
+	Command   string            `json:"command,omitempty"`
+	Args      []string          `json:"args,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Targets   []string          `json:"targets,omitempty"`
+}
+
+type ConnectAppResult struct {
+	Name           string   `json:"name"`
+	UpdatedTargets []string `json:"updatedTargets"`
+	Errors         []string `json:"errors,omitempty"`
+}
 
 func (a *App) ListInstalledSkills(projectCwd string) []skills.Info {
 	cwd := strings.TrimSpace(projectCwd)
@@ -95,6 +119,551 @@ func (a *App) ToggleMCPServer(id string, enabled bool) error {
 		return nil
 	}
 	return setMCPOverride(mcpOverridesPath(), id, enabled)
+}
+
+func (a *App) ListMCPTargets() []string {
+	home, _ := os.UserHomeDir()
+	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	return detectMCPTargetsAt(home, claudeDir)
+}
+
+func (a *App) ConnectMCPApp(input ConnectAppInput) (ConnectAppResult, error) {
+	home, _ := os.UserHomeDir()
+	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	return connectMCPAppAt(home, claudeDir, mcpOverridesPath(), input)
+}
+
+func (a *App) DisconnectMCPApp(name string, targets []string) (ConnectAppResult, error) {
+	home, _ := os.UserHomeDir()
+	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	return disconnectMCPAppAt(home, claudeDir, mcpOverridesPath(), name, targets)
+}
+
+func detectMCPTargetsAt(home, _ string) []string {
+	if home == "" {
+		return []string{"antigravity", "claude"}
+	}
+	pathExists := func(p string) bool {
+		_, err := os.Stat(p)
+		return err == nil
+	}
+	var out []string
+	if pathExists(filepath.Join(home, ".gemini", "antigravity")) {
+		out = append(out, "antigravity")
+	}
+	if pathExists(filepath.Join(home, ".claude.json")) || pathExists(filepath.Join(home, ".claude")) {
+		out = append(out, "claude")
+	}
+	if pathExists(filepath.Join(home, ".codex")) {
+		out = append(out, "codex")
+	}
+	if pathExists(filepath.Join(home, ".config", "opencode")) {
+		out = append(out, "opencode")
+	}
+	if len(out) == 0 {
+		return []string{"antigravity", "claude"}
+	}
+	return out
+}
+
+func normalizeMCPTargets(targets []string) []string {
+	allowed := map[string]bool{
+		"antigravity": true,
+		"claude":      true,
+		"codex":       true,
+		"opencode":    true,
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range targets {
+		t := strings.ToLower(strings.TrimSpace(raw))
+		if !allowed[t] || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return out
+}
+
+func mcpConfigPathForTarget(home, target string) string {
+	switch target {
+	case "antigravity":
+		return filepath.Join(home, ".gemini", "antigravity", "mcp_config.json")
+	case "claude":
+		return filepath.Join(home, ".claude.json")
+	case "codex":
+		return filepath.Join(home, ".codex", "config.toml")
+	case "opencode":
+		return filepath.Join(home, ".config", "opencode", "opencode.json")
+	default:
+		return ""
+	}
+}
+
+func cleanStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if k != "" && v != "" {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func connectMCPAppAt(home, claudeDir, overridesPath string, input ConnectAppInput) (ConnectAppResult, error) {
+	name := strings.TrimSpace(input.Name)
+	if !mcpNameRe.MatchString(name) {
+		return ConnectAppResult{}, fmt.Errorf("invalid app name %q (use letters, numbers, - or _)", input.Name)
+	}
+	if strings.EqualFold(name, "orchestrator-bots") {
+		return ConnectAppResult{}, fmt.Errorf("name %q is reserved", name)
+	}
+	transport := strings.ToLower(strings.TrimSpace(input.Transport))
+	if transport == "" {
+		if strings.TrimSpace(input.URL) != "" {
+			transport = "http"
+		} else {
+			transport = "stdio"
+		}
+	}
+	if transport != "http" && transport != "sse" && transport != "stdio" {
+		return ConnectAppResult{}, fmt.Errorf("unsupported transport %q", input.Transport)
+	}
+
+	rawURL := strings.TrimSpace(input.URL)
+	cmd := strings.TrimSpace(input.Command)
+	var cleanArgs []string
+	for _, a := range input.Args {
+		if trimmed := strings.TrimSpace(a); trimmed != "" {
+			cleanArgs = append(cleanArgs, trimmed)
+		}
+	}
+	env := cleanStringMap(input.Env)
+	headers := cleanStringMap(input.Headers)
+
+	if transport == "http" || transport == "sse" {
+		parsed, err := url.Parse(rawURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return ConnectAppResult{}, fmt.Errorf("invalid URL %q (must start with http:// or https://)", input.URL)
+		}
+	} else {
+		if cmd == "" {
+			return ConnectAppResult{}, fmt.Errorf("command is required for stdio servers")
+		}
+	}
+
+	targets := normalizeMCPTargets(input.Targets)
+	if len(targets) == 0 {
+		targets = detectMCPTargetsAt(home, claudeDir)
+	}
+
+	mcpConfigWriteMu.Lock()
+	defer mcpConfigWriteMu.Unlock()
+
+	res := ConnectAppResult{
+		Name:           name,
+		UpdatedTargets: []string{},
+	}
+	for _, target := range targets {
+		path := mcpConfigPathForTarget(home, target)
+		if path == "" {
+			continue
+		}
+		var err error
+		switch target {
+		case "antigravity":
+			err = upsertJSONMCPServer(path, "mcpServers", name, buildAntigravityEntry(transport, rawURL, cmd, cleanArgs, env, headers))
+		case "claude":
+			err = upsertJSONMCPServer(path, "mcpServers", name, buildClaudeEntry(transport, rawURL, cmd, cleanArgs, env, headers))
+		case "opencode":
+			err = upsertJSONMCPServer(path, "mcp", name, buildOpenCodeEntry(transport, rawURL, cmd, cleanArgs, env, headers))
+		case "codex":
+			err = upsertCodexMCPServer(path, name, transport, rawURL, cmd, cleanArgs, env, headers)
+		}
+		if err != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", target, err))
+			continue
+		}
+		res.UpdatedTargets = append(res.UpdatedTargets, target)
+		_ = removeMCPOverride(overridesPath, makeMCPServerID(target, name))
+	}
+	if len(res.UpdatedTargets) == 0 && len(res.Errors) > 0 {
+		return res, fmt.Errorf("%s", strings.Join(res.Errors, "; "))
+	}
+	return res, nil
+}
+
+func disconnectMCPAppAt(home, _ string, overridesPath, name string, targets []string) (ConnectAppResult, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ConnectAppResult{}, fmt.Errorf("app name is required")
+	}
+	if strings.EqualFold(name, "orchestrator-bots") {
+		return ConnectAppResult{}, fmt.Errorf("built-in server %q cannot be removed", name)
+	}
+
+	resolvedTargets := normalizeMCPTargets(targets)
+	if len(resolvedTargets) == 0 {
+		for _, t := range mcpTargetOrder {
+			p := mcpConfigPathForTarget(home, t)
+			if p != "" {
+				if _, err := os.Stat(p); err == nil {
+					resolvedTargets = append(resolvedTargets, t)
+				}
+			}
+		}
+	}
+
+	mcpConfigWriteMu.Lock()
+	defer mcpConfigWriteMu.Unlock()
+
+	res := ConnectAppResult{
+		Name:           name,
+		UpdatedTargets: []string{},
+	}
+	for _, target := range resolvedTargets {
+		path := mcpConfigPathForTarget(home, target)
+		if path == "" {
+			continue
+		}
+		var (
+			changed bool
+			err     error
+		)
+		switch target {
+		case "antigravity", "claude":
+			changed, err = deleteJSONMCPServer(path, "mcpServers", name)
+		case "opencode":
+			changed, err = deleteJSONMCPServer(path, "mcp", name)
+		case "codex":
+			changed, err = deleteCodexMCPServer(path, name)
+		}
+		if err != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", target, err))
+			continue
+		}
+		if changed {
+			res.UpdatedTargets = append(res.UpdatedTargets, target)
+			_ = removeMCPOverride(overridesPath, makeMCPServerID(target, name))
+		}
+	}
+	if len(res.UpdatedTargets) == 0 && len(res.Errors) > 0 {
+		return res, fmt.Errorf("%s", strings.Join(res.Errors, "; "))
+	}
+	return res, nil
+}
+
+func buildAntigravityEntry(transport, rawURL, cmd string, args []string, env, headers map[string]string) map[string]any {
+	if transport == "http" || transport == "sse" {
+		entry := map[string]any{
+			"serverUrl": rawURL,
+			"url":       rawURL,
+		}
+		if len(headers) > 0 {
+			entry["headers"] = headers
+		}
+		return entry
+	}
+	entry := map[string]any{
+		"command": cmd,
+	}
+	if len(args) > 0 {
+		entry["args"] = args
+	}
+	if len(env) > 0 {
+		entry["env"] = env
+	}
+	return entry
+}
+
+func buildClaudeEntry(transport, rawURL, cmd string, args []string, env, headers map[string]string) map[string]any {
+	if transport == "http" || transport == "sse" {
+		entry := map[string]any{
+			"type": transport,
+			"url":  rawURL,
+		}
+		if len(headers) > 0 {
+			entry["headers"] = headers
+		}
+		return entry
+	}
+	entry := map[string]any{
+		"command": cmd,
+	}
+	if len(args) > 0 {
+		entry["args"] = args
+	}
+	if len(env) > 0 {
+		entry["env"] = env
+	}
+	return entry
+}
+
+func buildOpenCodeEntry(transport, rawURL, cmd string, args []string, env, headers map[string]string) map[string]any {
+	if transport == "http" || transport == "sse" {
+		entry := map[string]any{
+			"type":    "remote",
+			"url":     rawURL,
+			"enabled": true,
+		}
+		if len(headers) > 0 {
+			entry["headers"] = headers
+		}
+		return entry
+	}
+	cmdArr := make([]string, 0, 1+len(args))
+	cmdArr = append(cmdArr, cmd)
+	cmdArr = append(cmdArr, args...)
+	entry := map[string]any{
+		"type":    "local",
+		"command": cmdArr,
+		"enabled": true,
+	}
+	if len(env) > 0 {
+		entry["environment"] = env
+	}
+	return entry
+}
+
+func atomicWriteFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func upsertJSONMCPServer(path, mapKey, name string, entry map[string]any) error {
+	root := map[string]any{}
+	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+		if err := json.Unmarshal(data, &root); err != nil {
+			return fmt.Errorf("parse %s: %w", filepath.Base(path), err)
+		}
+		if root == nil {
+			root = map[string]any{}
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	var servers map[string]any
+	if existing, ok := root[mapKey]; ok && existing != nil {
+		if m, ok := existing.(map[string]any); ok {
+			servers = m
+		} else {
+			return fmt.Errorf("%s.%s is not an object", filepath.Base(path), mapKey)
+		}
+	} else {
+		servers = map[string]any{}
+	}
+	servers[name] = entry
+	root[mapKey] = servers
+
+	encoded, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	return atomicWriteFile(path, encoded)
+}
+
+func deleteJSONMCPServer(path, mapKey, name string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return false, nil
+	}
+	var root map[string]any
+	if err := json.Unmarshal(data, &root); err != nil {
+		return false, fmt.Errorf("parse %s: %w", filepath.Base(path), err)
+	}
+	existing, ok := root[mapKey]
+	if !ok || existing == nil {
+		return false, nil
+	}
+	servers, ok := existing.(map[string]any)
+	if !ok {
+		return false, nil
+	}
+	foundKey := ""
+	if _, exact := servers[name]; exact {
+		foundKey = name
+	} else {
+		for k := range servers {
+			if strings.EqualFold(k, name) {
+				foundKey = k
+				break
+			}
+		}
+	}
+	if foundKey == "" {
+		return false, nil
+	}
+	delete(servers, foundKey)
+	root[mapKey] = servers
+	encoded, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	encoded = append(encoded, '\n')
+	return true, atomicWriteFile(path, encoded)
+}
+
+func stripCodexMCPSections(content, name string) (string, bool) {
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	var out []string
+	skipping := false
+	removed := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(stripTOMLComment(line))
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			header := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+			secName, _ := parseCodexSectionHeader(header)
+			if secName != "" && strings.EqualFold(secName, name) {
+				skipping = true
+				removed = true
+				continue
+			}
+			skipping = false
+		}
+		if !skipping {
+			out = append(out, line)
+		}
+	}
+	joined := strings.TrimRight(strings.Join(out, "\n"), "\n")
+	if joined != "" {
+		joined += "\n"
+	}
+	return joined, removed
+}
+
+func formatCodexTOMLKey(key string) string {
+	if mcpNameRe.MatchString(key) {
+		return key
+	}
+	return strconv.Quote(key)
+}
+
+func formatCodexMCPBlock(name, transport, rawURL, cmd string, args []string, env, headers map[string]string) string {
+	secKey := formatCodexTOMLKey(name)
+	var b strings.Builder
+	fmt.Fprintf(&b, "[mcp_servers.%s]\n", secKey)
+	if transport == "http" || transport == "sse" {
+		fmt.Fprintf(&b, "url = %s\n", strconv.Quote(rawURL))
+		b.WriteString("enabled = true\n")
+		if len(headers) > 0 {
+			fmt.Fprintf(&b, "\n[mcp_servers.%s.http_headers]\n", secKey)
+			keys := make([]string, 0, len(headers))
+			for k := range headers {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				fmt.Fprintf(&b, "%s = %s\n", formatCodexTOMLKey(k), strconv.Quote(headers[k]))
+			}
+		}
+	} else {
+		fmt.Fprintf(&b, "command = %s\n", strconv.Quote(cmd))
+		if len(args) > 0 {
+			quoted := make([]string, len(args))
+			for i, a := range args {
+				quoted[i] = strconv.Quote(a)
+			}
+			fmt.Fprintf(&b, "args = [%s]\n", strings.Join(quoted, ", "))
+		}
+		b.WriteString("enabled = true\n")
+		if len(env) > 0 {
+			fmt.Fprintf(&b, "\n[mcp_servers.%s.env]\n", secKey)
+			keys := make([]string, 0, len(env))
+			for k := range env {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				fmt.Fprintf(&b, "%s = %s\n", formatCodexTOMLKey(k), strconv.Quote(env[k]))
+			}
+		}
+	}
+	return b.String()
+}
+
+func upsertCodexMCPServer(path, name, transport, rawURL, cmd string, args []string, env, headers map[string]string) error {
+	existing := ""
+	if data, err := os.ReadFile(path); err == nil {
+		existing = string(data)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	cleaned, _ := stripCodexMCPSections(existing, name)
+	block := formatCodexMCPBlock(name, transport, rawURL, cmd, args, env, headers)
+	var next string
+	if strings.TrimSpace(cleaned) == "" {
+		next = block
+	} else {
+		next = cleaned + "\n" + block
+	}
+	return atomicWriteFile(path, []byte(next))
+}
+
+func deleteCodexMCPServer(path, name string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	cleaned, removed := stripCodexMCPSections(string(data), name)
+	if !removed {
+		return false, nil
+	}
+	return true, atomicWriteFile(path, []byte(cleaned))
+}
+
+func removeMCPOverride(path, id string) error {
+	if path == "" || id == "" {
+		return nil
+	}
+	mcpOverridesMu.Lock()
+	defer mcpOverridesMu.Unlock()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	overrides := map[string]bool{}
+	if err := json.Unmarshal(data, &overrides); err != nil || overrides == nil {
+		return nil
+	}
+	if _, ok := overrides[id]; !ok {
+		return nil
+	}
+	delete(overrides, id)
+	encoded, err := json.MarshalIndent(overrides, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(path, encoded)
 }
 
 func mcpOverridesPath() string {

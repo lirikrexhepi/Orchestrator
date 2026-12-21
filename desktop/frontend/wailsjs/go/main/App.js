@@ -138,6 +138,10 @@ export function CompactWorkspace(arg1, arg2) {
   return window['go']['main']['App']['CompactWorkspace'](arg1, arg2);
 }
 
+export function ConnectMCPApp(arg1) {
+  return window['go']['main']['App']['ConnectMCPApp'](arg1);
+}
+
 export function ContextStatus(arg1) {
   return window['go']['main']['App']['ContextStatus'](arg1);
 }
@@ -184,6 +188,10 @@ export function DeleteTurn(arg1, arg2) {
 
 export function DiscardAttachment(arg1) {
   return window['go']['main']['App']['DiscardAttachment'](arg1);
+}
+
+export function DisconnectMCPApp(arg1, arg2) {
+  return window['go']['main']['App']['DisconnectMCPApp'](arg1, arg2);
 }
 
 export function GetAccountModels(arg1, arg2) {
@@ -348,6 +356,10 @@ export function ListHistory() {
 
 export function ListInstalledMCPServers(arg1) {
   return window['go']['main']['App']['ListInstalledMCPServers'](arg1);
+}
+
+export function ListMCPTargets() {
+  return window['go']['main']['App']['ListMCPTargets']();
 }
 
 export function ListInstalledSkills(arg1) {

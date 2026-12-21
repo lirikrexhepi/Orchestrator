@@ -89,6 +89,8 @@ export function ClaudeUpdateStatus():Promise<domain.ProviderUpdate>;
 
 export function CompactWorkspace(arg1:string,arg2:string):Promise<string>;
 
+export function ConnectMCPApp(arg1:main.ConnectAppInput):Promise<main.ConnectAppResult>;
+
 export function ContextStatus(arg1:string):Promise<Record<string, any>>;
 
 export function CoordinatorHistory():Promise<Array<domain.RuntimeEvent>>;
@@ -112,6 +114,8 @@ export function DeleteTaskHistory(arg1:string,arg2:string):Promise<void>;
 export function DeleteTurn(arg1:string,arg2:string):Promise<Array<domain.RuntimeEvent>>;
 
 export function DiscardAttachment(arg1:string):Promise<void>;
+
+export function DisconnectMCPApp(arg1:string,arg2:Array<string>):Promise<main.ConnectAppResult>;
 
 export function GetAccountModels(arg1:string,arg2:string):Promise<Array<domain.Model>>;
 
@@ -194,6 +198,8 @@ export function ListClaudeCodeSessionsPage(arg1:number,arg2:number):Promise<clau
 export function ListHistory():Promise<Array<history.Meta>>;
 
 export function ListInstalledMCPServers(arg1:string):Promise<Array<main.InstalledMCPServer>>;
+
+export function ListMCPTargets():Promise<Array<string>>;
 
 export function ListInstalledSkills(arg1:string):Promise<Array<skills.Info>>;
 

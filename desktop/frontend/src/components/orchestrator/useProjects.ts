@@ -17,6 +17,7 @@ export type Project = projects.Project;
 export interface ProjectsState {
   projects: Project[];
   active: Project | null;
+  hasLoaded: boolean;
   error: string | null;
   isChoosing: boolean;
   /** Opens the OS folder picker; resolves false when cancelled. */
@@ -40,6 +41,7 @@ export interface ProjectsState {
 export function useProjects(onSwitched?: () => void | Promise<void>): ProjectsState {
   const [list, setList] = useState<Project[]>([]);
   const [active, setActive] = useState<Project | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isChoosing, setChoosing] = useState(false);
 
@@ -51,6 +53,8 @@ export function useProjects(onSwitched?: () => void | Promise<void>): ProjectsSt
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setHasLoaded(true);
     }
   }, []);
 
@@ -174,5 +178,5 @@ export function useProjects(onSwitched?: () => void | Promise<void>): ProjectsSt
     [refresh],
   );
 
-  return { projects: list, active, error, isChoosing, choose, add, select, clear, relocate, remove, move, refresh };
+  return { projects: list, active, hasLoaded, error, isChoosing, choose, add, select, clear, relocate, remove, move, refresh };
 }
