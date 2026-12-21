@@ -113,6 +113,7 @@ export const Scene: React.FC<SceneProps> = () => {
   const [appMode, setAppMode] = useState<'agents' | 'bots'>('agents');
   const [botsMounted, setBotsMounted] = useState(false);
   const [hasActiveBots, setHasActiveBots] = useState(false);
+  const [requestedBot, setRequestedBot] = useState<{ id: string; nonce: number } | null>(null);
   const [quotaBanner, setQuotaBanner] = useState<{
     threadId: string;
     driver: string;
@@ -1038,6 +1039,16 @@ export const Scene: React.FC<SceneProps> = () => {
     );
   };
 
+  const handleOpenBot = useCallback(
+    (botId: string) => {
+      closeArtifact();
+      setBotsMounted(true);
+      setRequestedBot({ id: botId, nonce: Date.now() });
+      setAppMode('bots');
+    },
+    [closeArtifact],
+  );
+
   return (
     <div
       className={`relative w-screen h-screen overflow-hidden flex select-none ${
@@ -1222,6 +1233,7 @@ export const Scene: React.FC<SceneProps> = () => {
                     usageError={usage.error}
                     onUsageOpenChange={setIsBotUsageOpen}
                     onOpenApps={() => setIsMcpOpen(true)}
+                    requestedBot={requestedBot}
                   />
                 </Suspense>
               </BotsErrorBoundary>
@@ -1270,7 +1282,7 @@ export const Scene: React.FC<SceneProps> = () => {
                 className="relative w-full h-full flex flex-col items-center justify-center pb-28 px-6 overflow-y-auto"
               >
                 {/* Centered Stats & Activity Heatmap */}
-                <HomeStats isLight={isLight} />
+                <HomeStats isLight={isLight} onOpenBot={handleOpenBot} />
               </motion.div>
             ) : (
               /* Fullscreen Active Chat View */

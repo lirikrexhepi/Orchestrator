@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Hash, Square } from '../common/icons';
+import { Hash, Square, X } from '../common/icons';
 import type { session } from '../../../wailsjs/go/models';
 import { NotchMorphPill, UsageDriverName } from '../common/NotchUsageRing';
 import { ScrollArea } from '../common/ScrollArea';
@@ -32,7 +32,9 @@ interface BotRoomStageProps {
   usageReport?: session.UsageReport | null;
   usageError?: string | null;
   onUsageOpenChange?: (open: boolean) => void;
-  onSendMessage: (roomId: string, text: string, files?: BotFileRef[]) => Promise<void>;
+  errorMsg?: string | null;
+  onDismissError?: () => void;
+  onSendMessage: (roomId: string, text: string, files?: BotFileRef[]) => Promise<boolean | void>;
   onCancelRun: (runId: string) => void;
 }
 
@@ -63,6 +65,8 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   usageReport = null,
   usageError = null,
   onUsageOpenChange,
+  errorMsg = null,
+  onDismissError,
   onSendMessage,
   onCancelRun,
 }) => {
@@ -300,7 +304,20 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
       </ScrollArea>
 
       {/* Shared GlassInput composer matching BotStage */}
-      <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
+      <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+        {errorMsg && (
+          <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
+            <span className="min-w-0 truncate">{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => onDismissError?.()}
+              className="cursor-pointer shrink-0 opacity-60 hover:opacity-100"
+              aria-label="Dismiss error"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
         <GlassInput
           isLight={isLight}
           compact
@@ -313,7 +330,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
           attachments={roomAttachments}
           mentions={roomMentions}
           placeholder={`Message ${room.name}… (@ to mention)`}
-          onSubmit={(prompt) => {
+          onSubmit={async (prompt) => {
             const text = prompt.trim();
             const files = roomAttachments.items.map((a) => ({
               path: a.path,
@@ -321,8 +338,16 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
               name: a.name,
             }));
             if (!text && files.length === 0) return;
-            if (files.length > 0) roomAttachments.release();
-            void onSendMessage(room.id, text, files.length > 0 ? files : undefined);
+            const ok = await onSendMessage(room.id, text, files.length > 0 ? files : undefined);
+            if (ok !== false) {
+              if (files.length > 0) roomAttachments.release();
+            } else if (text) {
+              window.dispatchEvent(
+                new CustomEvent('orchestrator:insert-composer-text', {
+                  detail: { text, chatKey: `room:${room.id}` },
+                }),
+              );
+            }
           }}
         />
       </div>

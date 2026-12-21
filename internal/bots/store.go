@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
+
+	"composer/internal/domain"
 )
 
 type Store struct {
@@ -640,7 +643,7 @@ func (s *Store) CountRecentAutoRuns(ctx context.Context, botID string, since tim
 		return 0, nil
 	}
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM bot_runs WHERE bot_id = ? AND origin != 'person' AND status != 'cancelled' AND created_at >= ?`, botID, since.UTC()).Scan(&count)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM bot_runs WHERE bot_id = ? AND origin != 'person' AND status != 'cancelled' AND mode != 'worker' AND mode != 'quick_reply' AND created_at >= ?`, botID, since.UTC()).Scan(&count)
 	return count, err
 }
 
@@ -1259,6 +1262,122 @@ func (s *Store) ComputeUsageStats(ctx context.Context, now time.Time) (BotUsageS
 		summary.Accounts = append(summary.Accounts, *ae)
 	}
 	return summary, nil
+}
+
+// ComputeWindowBotUsage aggregates per-bot run and token usage for one driver/account
+// within the rolling/active window starting at since.
+func (s *Store) ComputeWindowBotUsage(ctx context.Context, driver, account string, since time.Time) ([]BotWindowUsage, error) {
+	if s == nil || s.db == nil {
+		return []BotWindowUsage{}, nil
+	}
+	normDriver := strings.ToLower(strings.TrimSpace(driver))
+	if normDriver == "" {
+		return []BotWindowUsage{}, nil
+	}
+	normAccount := strings.ToLower(domain.NormalizeAccount(account))
+
+	botsList, err := s.ListBots(ctx)
+	if err != nil {
+		return []BotWindowUsage{}, err
+	}
+	botByID := make(map[string]Bot, len(botsList))
+	for _, b := range botsList {
+		botByID[b.ID] = b
+	}
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, bot_id, session_driver, session_account, status, tokens_used, input_tokens, output_tokens, cache_read_tokens, created_at, finished_at
+		FROM bot_runs
+		WHERE status != 'cancelled'
+		ORDER BY created_at DESC`,
+	)
+	if err != nil {
+		return []BotWindowUsage{}, err
+	}
+	defer rows.Close()
+
+	sinceUTC := since.UTC()
+	cutoffUTC := sinceUTC.Add(-24 * time.Hour)
+	byBot := make(map[string]*BotWindowUsage)
+
+	for rows.Next() {
+		var runID, botID, sessionDriver, sessionAccount, status string
+		var tokens, inTokens, outTokens, cacheRead int64
+		var createdAt time.Time
+		var finishedAt sql.NullTime
+		if err := rows.Scan(&runID, &botID, &sessionDriver, &sessionAccount, &status, &tokens, &inTokens, &outTokens, &cacheRead, &createdAt, &finishedAt); err != nil {
+			return []BotWindowUsage{}, err
+		}
+		_ = runID
+		if status != string(StatusRunning) && createdAt.UTC().Before(cutoffUTC) {
+			break
+		}
+		refTime := createdAt.UTC()
+		if finishedAt.Valid && finishedAt.Time.UTC().After(refTime) {
+			refTime = finishedAt.Time.UTC()
+		}
+		if status != string(StatusRunning) && refTime.Before(sinceUTC) {
+			continue
+		}
+		bot, ok := botByID[botID]
+		if !ok {
+			continue
+		}
+		runDriver := strings.TrimSpace(sessionDriver)
+		runAccount := strings.TrimSpace(sessionAccount)
+		if runDriver == "" && status == string(StatusRunning) {
+			runDriver = strings.TrimSpace(bot.Driver)
+			runAccount = ResolveSingleAccount(bot.Account)
+		}
+		if !strings.EqualFold(runDriver, normDriver) {
+			continue
+		}
+		if !strings.EqualFold(domain.NormalizeAccount(runAccount), normAccount) {
+			continue
+		}
+		entry := byBot[botID]
+		if entry == nil {
+			entry = &BotWindowUsage{
+				BotID:   bot.ID,
+				BotName: bot.Name,
+				BotIcon: bot.Icon,
+			}
+			byBot[botID] = entry
+		}
+		entry.Runs++
+		if status == string(StatusRunning) {
+			entry.ActiveRuns++
+		}
+		entry.Tokens += tokens
+		entry.InputTokens += inTokens
+		entry.OutputTokens += outTokens
+		entry.CacheReadTokens += cacheRead
+	}
+	if err := rows.Err(); err != nil {
+		return []BotWindowUsage{}, err
+	}
+
+	out := make([]BotWindowUsage, 0, len(byBot))
+	for _, entry := range byBot {
+		out = append(out, *entry)
+	}
+	sortBotWindowUsage(out)
+	return out, nil
+}
+
+func sortBotWindowUsage(items []BotWindowUsage) {
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Tokens != items[j].Tokens {
+			return items[i].Tokens > items[j].Tokens
+		}
+		if items[i].ActiveRuns != items[j].ActiveRuns {
+			return items[i].ActiveRuns > items[j].ActiveRuns
+		}
+		if items[i].Runs != items[j].Runs {
+			return items[i].Runs > items[j].Runs
+		}
+		return strings.ToLower(items[i].BotName) < strings.ToLower(items[j].BotName)
+	})
 }
 
 func nullTime(t *time.Time) any {

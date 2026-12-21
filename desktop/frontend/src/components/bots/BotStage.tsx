@@ -104,7 +104,7 @@ interface BotStageProps {
   onSelectBot: (botId: string) => void;
   onToggleBotEnabled?: (botId: string, enabled: boolean) => void;
   onToggleGlobalPause?: () => void;
-  onTriggerRun: (botId: string, prompt: string, files?: BotFileRef[]) => void;
+  onTriggerRun: (botId: string, prompt: string, files?: BotFileRef[]) => Promise<boolean> | void;
   onCancelRun: (runId: string) => void;
   onStopAllRuns?: (botId: string) => void;
   onResolveParked: (runId: string, requestId: string, decision: string, answers: string[]) => void;
@@ -560,8 +560,8 @@ export const BotStage: React.FC<BotStageProps> = ({
       )}
       <ScrollArea className="flex-1 min-h-0">
         <div className={`max-w-[720px] mx-auto px-7 space-y-6 ${selectedBot && !creating ? 'pt-[60px] pb-6' : 'pt-14 pb-6'}`}>
-          {(errorMsg || worktreeError) && (
-            <div className="flex items-center justify-between gap-2 text-[12px] text-white/85 bg-white/[0.06] px-3.5 py-2 rounded-[10px]">
+          {!selectedBot && !creating && (errorMsg || worktreeError) && (
+            <div className={`flex items-center justify-between gap-2 text-[12px] px-1 py-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
               <span>{errorMsg || worktreeError}</span>
               <button
                 type="button"
@@ -1380,7 +1380,23 @@ export const BotStage: React.FC<BotStageProps> = ({
 
       {/* Bottom Setup Chat Composer (shared GlassInput) */}
       {creating && (
-        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto">
+        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+          {(errorMsg || worktreeError) && (
+            <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
+              <span className="min-w-0 truncate">{errorMsg || worktreeError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onDismissError();
+                  setWorktreeError(null);
+                }}
+                className="cursor-pointer shrink-0 opacity-60 hover:opacity-100"
+                aria-label="Dismiss error"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
           <GlassInput
             isLight={isLight}
             compact
@@ -1513,7 +1529,23 @@ export const BotStage: React.FC<BotStageProps> = ({
             </div>
           )}
 
-          <div ref={composerWrapRef}>
+          <div ref={composerWrapRef} className="space-y-2">
+            {(errorMsg || worktreeError) && (
+              <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
+                <span className="min-w-0 truncate">{errorMsg || worktreeError}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDismissError();
+                    setWorktreeError(null);
+                  }}
+                  className="cursor-pointer shrink-0 opacity-60 hover:opacity-100"
+                  aria-label="Dismiss error"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
             <GlassInput
               isLight={isLight}
               compact
@@ -1528,7 +1560,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                     ? `Ask ${selectedBot.name} while it works…`
                     : `Message ${selectedBot.name}…`
               }
-              onSubmit={(prompt) => {
+              onSubmit={async (prompt) => {
                 const text = prompt.trim();
                 const files = botAttachments.items.map((a) => ({
                   path: a.path,
@@ -1544,8 +1576,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                   onResetSession?.(selectedBot.id);
                   return;
                 }
-                if (files.length > 0) botAttachments.release();
-                onTriggerRun(selectedBot.id, text, files.length > 0 ? files : undefined);
+                const ok = await onTriggerRun(selectedBot.id, text, files.length > 0 ? files : undefined);
+                if (ok !== false) {
+                  if (files.length > 0) botAttachments.release();
+                } else if (text) {
+                  window.dispatchEvent(
+                    new CustomEvent('orchestrator:insert-composer-text', {
+                      detail: { text, chatKey: `bot:${selectedBot.id}` },
+                    }),
+                  );
+                }
               }}
             />
           </div>

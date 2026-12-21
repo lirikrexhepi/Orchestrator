@@ -88,6 +88,7 @@ export interface BotsViewProps {
   usageError?: string | null;
   onUsageOpenChange?: (open: boolean) => void;
   onOpenApps?: () => void;
+  requestedBot?: { id: string; nonce: number } | null;
 }
 
 export const BotsView: React.FC<BotsViewProps> = ({
@@ -98,6 +99,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
   usageError = null,
   onUsageOpenChange,
   onOpenApps,
+  requestedBot = null,
 }) => {
   const activeRef = React.useRef(active);
   activeRef.current = active;
@@ -506,6 +508,16 @@ export const BotsView: React.FC<BotsViewProps> = ({
     }
   }, [selectedBot, creating]);
 
+  useEffect(() => {
+    if (!requestedBot?.id) return;
+    setCreating(false);
+    setCreatingRoom(false);
+    setPendingTemplate(null);
+    setSelectedRoomId(null);
+    setSelectedBotId(requestedBot.id);
+    setErrorMsg(null);
+  }, [requestedBot?.id, requestedBot?.nonce]);
+
   const filteredDigest = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return overview.digest;
@@ -724,21 +736,30 @@ export const BotsView: React.FC<BotsViewProps> = ({
     }
   };
 
-  const handleTriggerRun = async (botId: string, prompt: string, files?: BotFileRef[]) => {
+  const handleTriggerRun = async (botId: string, prompt: string, files?: BotFileRef[]): Promise<boolean> => {
     const api = botsApi();
-    if (!api?.TriggerBotRun && !api?.TriggerBotRunWithFiles) return;
+    if (!api?.TriggerBotRun && !api?.TriggerBotRunWithFiles) {
+      setErrorMsg('Bot backend is unavailable.');
+      return false;
+    }
     setErrorMsg(null);
     try {
+      let created: BotRunModel | undefined;
       if (files && files.length > 0 && api.TriggerBotRunWithFiles) {
-        await api.TriggerBotRunWithFiles(botId, prompt, files);
+        created = await api.TriggerBotRunWithFiles(botId, prompt, files);
       } else if (api.TriggerBotRun) {
-        await api.TriggerBotRun(botId, prompt);
+        created = await api.TriggerBotRun(botId, prompt);
+      }
+      if (created?.id && botId === selectedBotId) {
+        setRuns((prev) => (prev.some((r) => r.id === created!.id) ? prev : [created!, ...prev]));
       }
       setPromptInput('');
       await refreshGlobal();
       await refreshSelected(botId);
+      return true;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
+      return false;
     }
   };
 
@@ -859,14 +880,27 @@ export const BotsView: React.FC<BotsViewProps> = ({
           usageReport={usageReport}
           usageError={usageError}
           onUsageOpenChange={onUsageOpenChange}
+          errorMsg={errorMsg}
+          onDismissError={() => setErrorMsg(null)}
           onSendMessage={async (roomId, text, files) => {
             const api = botsApi();
-            if (files && files.length > 0 && api?.PostBotRoomMessageWithFiles) {
-              await api.PostBotRoomMessageWithFiles(roomId, text, files);
-            } else {
-              await api?.PostBotRoomMessage?.(roomId, text);
+            if (!api?.PostBotRoomMessage && !api?.PostBotRoomMessageWithFiles) {
+              setErrorMsg('Room backend is unavailable.');
+              return false;
             }
-            await refreshRoomMessages(roomId);
+            setErrorMsg(null);
+            try {
+              if (files && files.length > 0 && api.PostBotRoomMessageWithFiles) {
+                await api.PostBotRoomMessageWithFiles(roomId, text, files);
+              } else {
+                await api.PostBotRoomMessage?.(roomId, text);
+              }
+              await refreshRoomMessages(roomId);
+              return true;
+            } catch (err) {
+              setErrorMsg(err instanceof Error ? err.message : String(err));
+              return false;
+            }
           }}
           onCancelRun={(runId) => void botsApi()?.CancelBotRun?.(runId).then(refreshAll)}
         />
@@ -914,7 +948,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
           }}
           onToggleBotEnabled={(id, enabled) => void handleToggleBotEnabled(id, enabled)}
           onToggleGlobalPause={() => void handleToggleGlobalPause()}
-          onTriggerRun={(id, prompt, files) => void handleTriggerRun(id, prompt, files)}
+          onTriggerRun={(id, prompt, files) => handleTriggerRun(id, prompt, files)}
           onCancelRun={(runId) => void botsApi()?.CancelBotRun?.(runId).then(refreshAll)}
           onStopAllRuns={(botId) => void botsApi()?.StopAllBotRuns?.(botId).then(refreshAll)}
           onResolveParked={(runId, requestId, decision, answers) =>

@@ -170,13 +170,15 @@ export const GlassInput: React.FC<GlassInputProps> = ({
 
   useEffect(() => {
     const onInsert = (event: Event) => {
-      const value = (event as CustomEvent<{ text?: string }>).detail?.text?.trim();
+      const detail = (event as CustomEvent<{ text?: string; chatKey?: string }>).detail;
+      if (detail?.chatKey && detail.chatKey !== draftKey) return;
+      const value = detail?.text?.trim();
       if (!value) return;
       setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n${value}` : value));
     };
     window.addEventListener('orchestrator:insert-composer-text', onInsert);
     return () => window.removeEventListener('orchestrator:insert-composer-text', onInsert);
-  }, [setText]);
+  }, [setText, draftKey]);
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
   const [isProjectPickerOpen, setIsProjectPickerOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);

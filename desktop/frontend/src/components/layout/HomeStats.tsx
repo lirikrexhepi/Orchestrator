@@ -1,12 +1,21 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { ActivityPeriod, useActivityOverview } from '../activity/useActivityOverview';
 import { useProjects } from '../orchestrator/useProjects';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { Check } from '../common/icons';
 import { activity } from '../../../wailsjs/go/models';
+import { BotAvatar } from '../bots/BotAvatar';
+import {
+  botsApi,
+  normalizeBotsOverview,
+  type BotsOverviewModel,
+  type BotUsageSummary,
+} from '../bots/types';
 
 export interface HomeStatsProps {
   isLight?: boolean;
+  onOpenBot?: (botId: string) => void;
 }
 
 const PERIOD_TABS: { id: ActivityPeriod; label: string; phrase: string; prevLabel: string }[] = [
@@ -87,16 +96,39 @@ function getGreeting(hour: number): string {
   return 'Late night';
 }
 
-export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false }) => {
+export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot }) => {
   const [period, setPeriod] = useState<ActivityPeriod>('today');
   const [project, setProject] = useState<string>('');
   const [isProjectOpen, setIsProjectOpen] = useState(false);
+  const [botsOverview, setBotsOverview] = useState<BotsOverviewModel | null>(null);
+  const [botUsageStats, setBotUsageStats] = useState<BotUsageSummary | null>(null);
 
   const projectMenuRef = useRef<HTMLDivElement>(null);
 
   const { overview } = useActivityOverview(period, project);
   const allProjects = useProjects();
   const providersList = useOrchestratorStore((s) => s.providers);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadBots = () => {
+      const api = botsApi();
+      if (!api) return;
+      Promise.all([api.GetBotsOverview?.(), api.GetBotUsageStats?.()])
+        .then(([ov, usage]) => {
+          if (cancelled) return;
+          if (ov) setBotsOverview(normalizeBotsOverview(ov));
+          if (usage) setBotUsageStats(usage);
+        })
+        .catch(() => {});
+    };
+    loadBots();
+    const off = EventsOn('bots:changed', loadBots);
+    return () => {
+      cancelled = true;
+      if (typeof off === 'function') off();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isProjectOpen) return;
@@ -469,6 +501,84 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false }) => {
           </div>
         )}
       </div>
+
+      {/* Compact Borderless Bot Strip */}
+      {botsOverview && botsOverview.digest.length > 0 && (
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          {botsOverview.digest.map((row) => {
+            const usage = botUsageStats?.bots?.find((b) => b.botId === row.botId);
+            const periodTokens =
+              period === 'today'
+                ? usage?.tokensToday ?? 0
+                : period === 'week'
+                  ? usage?.tokens7d ?? 0
+                  : usage?.tokensTotal ?? 0;
+            const periodRuns =
+              period === 'today'
+                ? usage?.runsToday ?? 0
+                : period === 'week'
+                  ? usage?.runs7d ?? 0
+                  : usage?.runsTotal ?? 0;
+
+            let metaText = 'Idle';
+            let metaClass = faintText;
+            if (row.status === 'running') {
+              metaText = 'Working';
+              metaClass = `${mutedText} bot-shimmer-text`;
+            } else if (row.status === 'needs_input') {
+              metaText = 'Needs you';
+              metaClass = `${strongText} font-medium`;
+            } else if (row.status === 'waiting_quota') {
+              metaText = 'Quota wait';
+              metaClass = mutedText;
+            } else if (periodTokens > 0) {
+              metaText = formatTokens(periodTokens);
+              metaClass = faintText;
+            } else if (periodRuns > 0) {
+              metaText = `${periodRuns} ${periodRuns === 1 ? 'run' : 'runs'}`;
+              metaClass = faintText;
+            } else if (!row.enabled || botsOverview.globalPaused) {
+              metaText = 'Paused';
+              metaClass = faintText;
+            }
+
+            const tooltip = [
+              row.botName,
+              row.status,
+              periodTokens > 0 ? `${formatTokens(periodTokens)} tokens` : '',
+              periodRuns > 0 ? `${periodRuns} ${periodRuns === 1 ? 'run' : 'runs'}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+
+            return (
+              <button
+                key={row.botId}
+                type="button"
+                title={tooltip}
+                onClick={() => onOpenBot?.(row.botId)}
+                className={`group inline-flex items-center gap-1.5 text-left transition-opacity cursor-pointer ${
+                  isLight ? 'opacity-80 hover:opacity-100' : 'opacity-75 hover:opacity-100'
+                }`}
+              >
+                <BotAvatar
+                  icon={row.botIcon}
+                  seed={row.botId}
+                  size={14}
+                  status={row.status}
+                  showStateBadge={row.status === 'running'}
+                />
+                <span className={`text-[11.5px] font-medium tracking-tight truncate max-w-[130px] ${strongText}`}>
+                  {row.botName}
+                </span>
+                <span className={`text-[11px] tracking-tight tabular-nums ${metaClass}`}>
+                  {metaText}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

@@ -303,6 +303,18 @@ type BotUsageEntry struct {
 	LastRunAt      *time.Time `json:"lastRunAt,omitempty"`
 }
 
+type BotWindowUsage struct {
+	BotID           string `json:"botId"`
+	BotName         string `json:"botName"`
+	BotIcon         string `json:"botIcon"`
+	Runs            int    `json:"runs"`
+	ActiveRuns      int    `json:"activeRuns,omitempty"`
+	Tokens          int64  `json:"tokens"`
+	InputTokens     int64  `json:"inputTokens,omitempty"`
+	OutputTokens    int64  `json:"outputTokens,omitempty"`
+	CacheReadTokens int64  `json:"cacheReadTokens,omitempty"`
+}
+
 type AccountUsageEntry struct {
 	Driver      string `json:"driver"`
 	Account     string `json:"account"`

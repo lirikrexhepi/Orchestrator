@@ -2610,3 +2610,181 @@ func TestEngine_SteerQueuedRunPrioritizesSpecificRun(t *testing.T) {
 	}
 	t.Fatal("expected idle steered run to complete while globally paused")
 }
+
+func TestEngine_MaxRunsPerHourBypassesPersonAndIgnoresCancelled(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db.Raw())
+	runner := &fakeRunner{}
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Vault:    NewSecretVault(filepath.Join(t.TempDir(), "vault.json")),
+		Runner:   runner,
+	})
+
+	curTime := time.Date(2026, 12, 21, 13, 0, 0, 0, time.UTC)
+	eng.now = func() time.Time { return curTime }
+
+	doneCh := make(chan struct{}, 10)
+	runner.handler = func(ctx context.Context, req RunRequest) RunResult {
+		doneCh <- struct{}{}
+		return RunResult{ThreadID: "th-" + req.RunID, Summary: "ok"}
+	}
+
+	bot, err := eng.CreateOrUpdateBot(context.Background(), Bot{
+		Name:           "Hourly Capped",
+		Kind:           KindGeneral,
+		Driver:         "antigravity",
+		Account:        "default",
+		MaxRunsPerHour: 2,
+		Enabled:        true,
+		Schedule:       SchedulePolicy{SmartIdle: false},
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateBot: %v", err)
+	}
+
+	// Cancelled, quick_reply, and worker runs must NOT count toward the automated hourly cap.
+	for _, extra := range []BotRun{
+		{ID: newID("run"), BotID: bot.ID, Origin: OriginTrigger, Mode: ModeDirect, Status: StatusCancelled, CreatedAt: curTime.Add(-10 * time.Minute)},
+		{ID: newID("run"), BotID: bot.ID, Origin: OriginTrigger, Mode: ModeQuickReply, Status: StatusCompleted, CreatedAt: curTime.Add(-9 * time.Minute)},
+		{ID: newID("run"), BotID: bot.ID, Origin: OriginTrigger, Mode: ModeWorker, Status: StatusCompleted, CreatedAt: curTime.Add(-8 * time.Minute)},
+	} {
+		if err := store.SaveRun(context.Background(), extra); err != nil {
+			t.Fatalf("SaveRun extra: %v", err)
+		}
+	}
+
+	// Two automated runs succeed.
+	for i := 0; i < 2; i++ {
+		run, err := eng.TriggerRun(context.Background(), bot.ID, OriginTrigger, "auto")
+		if err != nil {
+			t.Fatalf("auto run %d failed: %v", i+1, err)
+		}
+		if run.Status != StatusRunning {
+			t.Fatalf("expected newly started run to be StatusRunning immediately, got %s", run.Status)
+		}
+		<-doneCh
+		for eng.HasActiveRuns() {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	// Third automated run hits hourly cap.
+	if _, err := eng.TriggerRun(context.Background(), bot.ID, OriginTrigger, "auto-3"); err == nil || !strings.Contains(err.Error(), "hourly run cap reached") {
+		t.Fatalf("expected hourly run cap error, got %v", err)
+	}
+
+	// Person-initiated TriggerRun and SendChatMessage bypass MaxRunsPerHour and start as StatusRunning.
+	personRun, err := eng.TriggerRun(context.Background(), bot.ID, OriginPerson, "hello from person")
+	if err != nil {
+		t.Fatalf("expected OriginPerson TriggerRun to bypass MaxRunsPerHour, got %v", err)
+	}
+	if personRun.Status != StatusRunning {
+		t.Fatalf("expected OriginPerson run status StatusRunning, got %s", personRun.Status)
+	}
+	<-doneCh
+	for eng.HasActiveRuns() {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	chatRun, err := eng.SendChatMessage(context.Background(), bot.ID, "follow up chat", nil)
+	if err != nil {
+		t.Fatalf("expected SendChatMessage to bypass MaxRunsPerHour, got %v", err)
+	}
+	if chatRun.Status != StatusRunning {
+		t.Fatalf("expected SendChatMessage run status StatusRunning, got %s", chatRun.Status)
+	}
+	<-doneCh
+	for eng.HasActiveRuns() {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestEngine_WindowBotUsageScopesDriverAccountAndWindow(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db.Raw())
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Vault:    NewSecretVault(filepath.Join(t.TempDir(), "vault.json")),
+		Runner:   &fakeRunner{},
+	})
+
+	now := time.Date(2026, 12, 21, 14, 0, 0, 0, time.UTC)
+	since := now.Add(-5 * time.Hour)
+
+	botA, err := eng.CreateOrUpdateBot(context.Background(), Bot{Name: "Bot Alpha", Icon: "spark", Kind: KindGeneral, Driver: "antigravity", Account: "default", Enabled: true})
+	if err != nil {
+		t.Fatalf("create botA: %v", err)
+	}
+	botB, err := eng.CreateOrUpdateBot(context.Background(), Bot{Name: "Bot Beta", Icon: "cat", Kind: KindGeneral, Driver: "antigravity", Account: "default", Enabled: true})
+	if err != nil {
+		t.Fatalf("create botB: %v", err)
+	}
+
+	finRecent := now.Add(-30 * time.Minute)
+	finOld := now.Add(-6 * time.Hour)
+	runs := []BotRun{
+		// In window, default account, botA
+		{ID: "r-a1", BotID: botA.ID, Origin: OriginPerson, Mode: ModeDirect, Status: StatusCompleted, SessionDriver: "antigravity", SessionAccount: "default", TokensUsed: 1200, InputTokens: 1000, OutputTokens: 200, CacheReadTokens: 300, CreatedAt: now.Add(-2 * time.Hour), FinishedAt: &finRecent},
+		// Cancelled run — excluded
+		{ID: "r-a-cancel", BotID: botA.ID, Origin: OriginPerson, Mode: ModeDirect, Status: StatusCancelled, SessionDriver: "antigravity", SessionAccount: "default", TokensUsed: 9999, CreatedAt: now.Add(-1 * time.Hour)},
+		// Different account — excluded
+		{ID: "r-a-other-acc", BotID: botA.ID, Origin: OriginPerson, Mode: ModeDirect, Status: StatusCompleted, SessionDriver: "antigravity", SessionAccount: "lirikrexhepiii-neon", TokensUsed: 5000, CreatedAt: now.Add(-1 * time.Hour), FinishedAt: &finRecent},
+		// Outside 5h window — excluded
+		{ID: "r-a-old", BotID: botA.ID, Origin: OriginPerson, Mode: ModeDirect, Status: StatusCompleted, SessionDriver: "antigravity", SessionAccount: "default", TokensUsed: 7777, CreatedAt: now.Add(-8 * time.Hour), FinishedAt: &finOld},
+		// Live running run for botB (0 tokens in DB, overlaid via liveRunUsage)
+		{ID: "r-b-live", BotID: botB.ID, Origin: OriginPerson, Mode: ModeDirect, Status: StatusRunning, SessionDriver: "antigravity", SessionAccount: "default", TokensUsed: 0, CreatedAt: now.Add(-5 * time.Minute)},
+	}
+	for _, r := range runs {
+		if err := store.SaveRun(context.Background(), r); err != nil {
+			t.Fatalf("SaveRun %s: %v", r.ID, err)
+		}
+	}
+
+	// Overlay live tokens for botB that exceed botA so botB should sort first.
+	eng.mu.Lock()
+	eng.liveRunUsage["r-b-live"] = liveRunTokens{
+		botID:     botB.ID,
+		driver:    "antigravity",
+		account:   "default",
+		tokens:    3500,
+		inTokens:  3000,
+		outTokens: 500,
+		cacheRead: 800,
+	}
+	eng.mu.Unlock()
+
+	got, err := eng.WindowBotUsage(context.Background(), "antigravity", "default", since)
+	if err != nil {
+		t.Fatalf("WindowBotUsage: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 bots in default window, got %+v", got)
+	}
+	if got[0].BotID != botB.ID || got[0].Tokens != 3500 || got[0].ActiveRuns != 1 || got[0].Runs != 1 {
+		t.Fatalf("expected botB first with live 3500 tokens and ActiveRuns=1, got %+v", got[0])
+	}
+	if got[1].BotID != botA.ID || got[1].Tokens != 1200 || got[1].Runs != 1 || got[1].CacheReadTokens != 300 {
+		t.Fatalf("expected botA second with 1200 tokens and 1 run, got %+v", got[1])
+	}
+
+	other, err := eng.WindowBotUsage(context.Background(), "antigravity", "lirikrexhepiii-neon", since)
+	if err != nil {
+		t.Fatalf("WindowBotUsage other account: %v", err)
+	}
+	if len(other) != 1 || other[0].BotID != botA.ID || other[0].Tokens != 5000 {
+		t.Fatalf("expected only botA with 5000 tokens on other account, got %+v", other)
+	}
+}

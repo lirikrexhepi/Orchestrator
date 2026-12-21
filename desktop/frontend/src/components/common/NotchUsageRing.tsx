@@ -4,12 +4,15 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ChevronLeft, ChevronRight, MaterialIcon, RefreshCw } from './icons';
 import { GlassBorder } from '../../ui/glass/GlassBorder';
 import { session } from '../../../wailsjs/go/models';
+import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import claudeLogo from '../../assets/logo/claude-icon-logo.png';
 import antigravityLogo from '../../assets/logo/antigravity-icon-logo.png';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { providerIcon } from '../orchestrator/providerIcons';
 import { windowLabel } from '../sidebar/usageBars';
 import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
+import { BotAvatar } from '../bots/BotAvatar';
+import { botsApi, type BotWindowUsageModel } from '../bots/types';
 
 export type UsageDriverName = 'claude' | 'codex' | 'antigravity' | 'opencode';
 
@@ -153,6 +156,49 @@ export function useNotchUsageState({
   const limits = driverData?.limits ?? [];
   const hasQuota = limits.length > 0;
 
+  const fiveHourSinceUnix = useMemo(() => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fiveH =
+      limits.find((l) => l.window === 'five_hour') ??
+      limits.find((l) => (l.window || '').startsWith('Gemini ·') && (l.window || '').toLowerCase().includes('5h')) ??
+      limits.find((l) => (l.window || '').toLowerCase().includes('5h'));
+    if (fiveH?.resetsAt && fiveH.resetsAt > 0) {
+      const resetsSec = fiveH.resetsAt > 1e12 ? Math.floor(fiveH.resetsAt / 1000) : Math.floor(fiveH.resetsAt);
+      const start = resetsSec - 5 * 3600;
+      if (resetsSec > nowSec && start <= nowSec) {
+        return start;
+      }
+    }
+    return nowSec - 5 * 3600;
+  }, [limits]);
+
+  const [botWindowUsage, setBotWindowUsage] = useState<BotWindowUsageModel[]>([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const load = () => {
+      const api = botsApi();
+      if (!api?.GetBotWindowUsage) return;
+      api
+        .GetBotWindowUsage(driverName, shownAccount || 'default', fiveHourSinceUnix)
+        .then((items) => {
+          if (!cancelled) {
+            setBotWindowUsage(Array.isArray(items) ? items : []);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setBotWindowUsage([]);
+        });
+    };
+    load();
+    const off = EventsOn('bots:changed', load);
+    return () => {
+      cancelled = true;
+      if (typeof off === 'function') off();
+    };
+  }, [isOpen, driverName, shownAccount, fiveHourSinceUnix]);
+
   // Primary quota figure for the subtle circular ring around the notch logo.
   // Works for all CLIs: prefers 5h session limit, falling back to weekly if 5h is 0%
   // while weekly has active usage, so Claude/Antigravity/OpenCode all show progress.
@@ -264,6 +310,7 @@ export function useNotchUsageState({
     modelTheme,
     showAllLimits,
     setShowAllLimits,
+    botWindowUsage,
   };
 }
 
@@ -362,7 +409,10 @@ export const NotchUsageCard: React.FC<NotchUsageCardProps> = ({ state, isLight =
     modelTheme,
     showAllLimits,
     setShowAllLimits,
+    botWindowUsage,
   } = state;
+
+  const totalBotWindowTokens = botWindowUsage.reduce((sum, b) => sum + (b.tokens || 0), 0);
 
   const fg = isLight ? 'text-black/90' : 'text-white';
   const sub = isLight ? 'text-black/45' : 'text-white/45';
@@ -511,6 +561,60 @@ export const NotchUsageCard: React.FC<NotchUsageCardProps> = ({ state, isLight =
           </div>
         );
       })()}
+
+      {botWindowUsage.length > 0 && (
+        <div
+          className={`pt-2.5 border-t flex flex-col gap-2 ${
+            isLight ? 'border-black/[0.07]' : 'border-white/[0.07]'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10.5px] font-(family-name:--app-font)">
+            <span className={sub}>Bots · 5h</span>
+            {totalBotWindowTokens > 0 && (
+              <span className={`tabular-nums ${isLight ? 'text-black/60' : 'text-white/60'}`}>
+                {compactCount(totalBotWindowTokens)}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5 max-h-[112px] overflow-y-auto custom-scrollbar pr-0.5">
+            {botWindowUsage.map((b) => {
+              const titleParts = [
+                `${b.botName}: ${b.runs} ${b.runs === 1 ? 'run' : 'runs'}`,
+                b.tokens > 0 ? `${compactCount(b.tokens)} tokens` : '',
+                b.inputTokens ? `${compactCount(b.inputTokens)} in` : '',
+                b.outputTokens ? `${compactCount(b.outputTokens)} out` : '',
+                b.cacheReadTokens ? `${compactCount(b.cacheReadTokens)} cached` : '',
+              ].filter(Boolean);
+              return (
+                <div
+                  key={b.botId}
+                  title={titleParts.join(' · ')}
+                  className="flex items-center justify-between gap-2 text-[11px] font-(family-name:--app-font)"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <BotAvatar
+                      icon={b.botIcon}
+                      seed={b.botId}
+                      size={13}
+                      status={b.activeRuns ? 'running' : undefined}
+                    />
+                    <span className={`truncate ${isLight ? 'text-black/80' : 'text-white/80'}`}>
+                      {b.botName}
+                    </span>
+                  </div>
+                  <span className={`tabular-nums text-[10.5px] shrink-0 ${sub}`}>
+                    {b.tokens > 0
+                      ? `${compactCount(b.tokens)}${b.activeRuns ? ' · live' : ` · ${b.runs}r`}`
+                      : b.activeRuns
+                        ? 'Working'
+                        : `${b.runs}r`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -761,7 +865,7 @@ export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [mode, state.limits.length, state.showAllLimits, state.hasQuota]);
+  }, [mode, state.limits.length, state.showAllLimits, state.hasQuota, state.botWindowUsage.length]);
 
   useEffect(() => {
     if (!isUsage) return;

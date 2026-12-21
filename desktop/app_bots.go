@@ -618,6 +618,9 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 					if ev.Usage.ContextTokens > 0 {
 						contextTokens = ev.Usage.ContextTokens
 					}
+					if req.OnUsage != nil {
+						req.OnUsage(tokens, inTokens, outTokens, cacheReadTokens)
+					}
 				}
 			case domain.EventToolCall:
 				if sawMsgInSegment {
@@ -1128,6 +1131,17 @@ func (a *App) GetBotUsageStats() (bots.BotUsageSummary, error) {
 		return bots.BotUsageSummary{Bots: []bots.BotUsageEntry{}, Accounts: []bots.AccountUsageEntry{}}, nil
 	}
 	return a.bots.UsageStats(context.Background())
+}
+
+func (a *App) GetBotWindowUsage(driver, account string, sinceUnix int64) ([]bots.BotWindowUsage, error) {
+	if a.bots == nil {
+		return []bots.BotWindowUsage{}, nil
+	}
+	since := time.Now().Add(-5 * time.Hour)
+	if sinceUnix > 0 {
+		since = time.Unix(sinceUnix, 0)
+	}
+	return a.bots.WindowBotUsage(context.Background(), driver, account, since)
 }
 
 func (a *App) CancelBotRun(runID string) error {

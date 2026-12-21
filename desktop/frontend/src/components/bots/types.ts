@@ -332,6 +332,18 @@ export interface BotSetupEvent {
   text?: string;
 }
 
+export interface BotWindowUsageModel {
+  botId: string;
+  botName: string;
+  botIcon: string;
+  runs: number;
+  activeRuns?: number;
+  tokens: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+}
+
 export interface BotsBindings {
   GetBotsOverview?: () => Promise<BotsOverviewModel>;
   GetBotAllowedDrivers?: () => Promise<string[]>;
@@ -352,6 +364,7 @@ export interface BotsBindings {
   TriggerBotRun?: (botId: string, prompt: string) => Promise<BotRunModel>;
   TriggerBotRunWithFiles?: (botId: string, prompt: string, files: BotFileRef[]) => Promise<BotRunModel>;
   GetBotUsageStats?: () => Promise<BotUsageSummary>;
+  GetBotWindowUsage?: (driver: string, account: string, sinceUnix: number) => Promise<BotWindowUsageModel[]>;
   CancelBotRun?: (runId: string) => Promise<void>;
   ResolveBotNeedsInput?: (runId: string, approve: boolean, note: string) => Promise<BotRunModel>;
   ListBotParkedInputs?: () => Promise<ParkedInputModel[]>;

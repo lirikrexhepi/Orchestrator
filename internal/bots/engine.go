@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"composer/internal/bots/voice"
+	"composer/internal/domain"
 )
 
 const defaultMaxRunDuration = 30 * time.Minute
@@ -47,6 +48,7 @@ type RunRequest struct {
 	FallbackInstructions string
 	MaxTurns             int
 	OnEvent         func(RunEvent)
+	OnUsage         func(tokens, inTokens, outTokens, cacheReadTokens int64)
 	OnParkInput     func(ParkedInput)
 	OnClearInput    func(requestID string)
 }
@@ -139,7 +141,18 @@ type Engine struct {
 	steeredNext     map[string]string             // botID -> prioritized queued runID
 	lastBeats       map[string][]string           // botID -> recent harness beat lines for next turn context
 	recentAcks      map[string][]string           // botID -> recent general acks to avoid repetition
+	liveRunUsage    map[string]liveRunTokens      // runID -> live in-flight token totals
 	schedCancel     context.CancelFunc
+}
+
+type liveRunTokens struct {
+	botID     string
+	driver    string
+	account   string
+	tokens    int64
+	inTokens  int64
+	outTokens int64
+	cacheRead int64
 }
 
 type childParentMeta struct {
@@ -186,6 +199,7 @@ func NewEngine(opts EngineOptions) *Engine {
 		steeredNext:       make(map[string]string),
 		lastBeats:         make(map[string][]string),
 		recentAcks:        make(map[string][]string),
+		liveRunUsage:      make(map[string]liveRunTokens),
 	}
 }
 
@@ -808,6 +822,78 @@ func (e *Engine) UsageStats(ctx context.Context) (BotUsageSummary, error) {
 		return BotUsageSummary{Bots: []BotUsageEntry{}, Accounts: []AccountUsageEntry{}}, nil
 	}
 	return e.store.ComputeUsageStats(ctx, e.now())
+}
+
+// WindowBotUsage returns per-bot token and run totals for one driver/account inside the
+// given window, overlaying live in-flight tokens from currently executing runs.
+func (e *Engine) WindowBotUsage(ctx context.Context, driver, account string, since time.Time) ([]BotWindowUsage, error) {
+	if e == nil || e.store == nil {
+		return []BotWindowUsage{}, nil
+	}
+	normDriver := strings.ToLower(strings.TrimSpace(driver))
+	if normDriver == "" {
+		return []BotWindowUsage{}, nil
+	}
+	normAccount := strings.ToLower(domain.NormalizeAccount(account))
+
+	items, err := e.store.ComputeWindowBotUsage(ctx, normDriver, normAccount, since)
+	if err != nil {
+		return []BotWindowUsage{}, err
+	}
+
+	e.mu.Lock()
+	live := make([]liveRunTokens, 0, len(e.liveRunUsage))
+	for _, lu := range e.liveRunUsage {
+		live = append(live, lu)
+	}
+	e.mu.Unlock()
+
+	if len(live) == 0 {
+		return items, nil
+	}
+
+	idxByBot := make(map[string]int, len(items))
+	for i := range items {
+		idxByBot[items[i].BotID] = i
+	}
+	for _, lu := range live {
+		if !strings.EqualFold(lu.driver, normDriver) {
+			continue
+		}
+		if !strings.EqualFold(domain.NormalizeAccount(lu.account), normAccount) {
+			continue
+		}
+		if idx, ok := idxByBot[lu.botID]; ok {
+			items[idx].Tokens += lu.tokens
+			items[idx].InputTokens += lu.inTokens
+			items[idx].OutputTokens += lu.outTokens
+			items[idx].CacheReadTokens += lu.cacheRead
+			if items[idx].ActiveRuns == 0 {
+				items[idx].ActiveRuns = 1
+			}
+		} else {
+			name := lu.botID
+			icon := ""
+			if b, found, _ := e.store.GetBot(ctx, lu.botID); found {
+				name = b.Name
+				icon = b.Icon
+			}
+			idxByBot[lu.botID] = len(items)
+			items = append(items, BotWindowUsage{
+				BotID:           lu.botID,
+				BotName:         name,
+				BotIcon:         icon,
+				Runs:            1,
+				ActiveRuns:      1,
+				Tokens:          lu.tokens,
+				InputTokens:     lu.inTokens,
+				OutputTokens:    lu.outTokens,
+				CacheReadTokens: lu.cacheRead,
+			})
+		}
+	}
+	sortBotWindowUsage(items)
+	return items, nil
 }
 
 func (e *Engine) GetRun(ctx context.Context, runID string) (BotRun, bool, error) {
@@ -1494,9 +1580,11 @@ func (e *Engine) TriggerRunWithFiles(ctx context.Context, botID string, origin R
 	}
 
 	now := e.now()
-	recentCount, err := e.store.CountRecentRuns(ctx, bot.ID, now.Add(-time.Hour))
-	if err == nil && bot.MaxRunsPerHour > 0 && recentCount >= bot.MaxRunsPerHour {
-		return BotRun{}, fmt.Errorf("hourly run cap reached (%d/%d) for bot %q", recentCount, bot.MaxRunsPerHour, bot.Name)
+	if origin != OriginPerson && bot.MaxRunsPerHour > 0 {
+		recentCount, err := e.store.CountRecentAutoRuns(ctx, bot.ID, now.Add(-time.Hour))
+		if err == nil && recentCount >= bot.MaxRunsPerHour {
+			return BotRun{}, fmt.Errorf("hourly run cap reached (%d/%d) for bot %q", recentCount, bot.MaxRunsPerHour, bot.Name)
+		}
 	}
 	if origin != OriginPerson && bot.MaxRunsPerDay > 0 {
 		startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
@@ -1589,11 +1677,16 @@ func (e *Engine) TriggerRunWithFiles(ctx context.Context, botID string, origin R
 		return run, nil
 	}
 	run.UsedFallback = sel.isFallback
+	run.Status = StatusRunning
+	run.StartedAt = &now
+	run.SessionDriver = sel.driver
+	run.SessionAccount = sel.account
 
 	if err := e.store.SaveRun(ctx, run); err != nil {
 		releaseClaim()
 		return BotRun{}, err
 	}
+	e.notify()
 
 	e.launchRun(bot, run, sel.driver, sel.account, sel.backups, sel.model)
 	return run, nil
@@ -1904,6 +1997,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			delete(e.activeRuns, run.ID)
 			delete(e.runBot, run.ID)
 			delete(e.childParents, run.ID)
+			delete(e.liveRunUsage, run.ID)
 			if p, hasParked := e.parked[run.ID]; !hasParked || !strings.HasPrefix(p.RequestID, "ask-") || run.Status != StatusNeedsInput {
 				delete(e.parked, run.ID)
 			}
@@ -1928,13 +2022,19 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		started := e.now()
 		runMu.Lock()
 		wasInterrupted := run.Outcome == "interrupted"
+		prevSessionDriver := run.SessionDriver
+		prevSessionAccount := run.SessionAccount
 		run.Status = StatusRunning
 		run.Outcome = ""
 		run.Summary = ""
 		run.ErrorText = ""
+		run.SessionDriver = driver
+		run.SessionAccount = account
 		run.StartedAt = &started
 		run.FinishedAt = nil
+		_ = e.store.SaveRun(context.Background(), run)
 		runMu.Unlock()
+		e.notify()
 
 		var memPath string
 		var wsDir string
@@ -2072,8 +2172,8 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			defer e.unregisterThreadContext(threadID)
 			resumeSessID := ""
 			if strings.TrimSpace(run.SessionID) != "" &&
-				strings.EqualFold(strings.TrimSpace(run.SessionDriver), strings.TrimSpace(drv)) &&
-				strings.EqualFold(strings.TrimSpace(run.SessionAccount), strings.TrimSpace(acc)) {
+				strings.EqualFold(strings.TrimSpace(prevSessionDriver), strings.TrimSpace(drv)) &&
+				strings.EqualFold(strings.TrimSpace(prevSessionAccount), strings.TrimSpace(acc)) {
 				resumeSessID = strings.TrimSpace(run.SessionID)
 			} else if !isFallback && !isWorker && !isQuickReply && bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
 				resumeSessID = bot.SessionID
@@ -2154,6 +2254,19 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 						beats.ObserveEvent(ev)
 					}
 					e.appendRunEvent(ev)
+				},
+				OnUsage: func(tokens, inTokens, outTokens, cacheReadTokens int64) {
+					e.mu.Lock()
+					e.liveRunUsage[run.ID] = liveRunTokens{
+						botID:     bot.ID,
+						driver:    drv,
+						account:   acc,
+						tokens:    tokens,
+						inTokens:  inTokens,
+						outTokens: outTokens,
+						cacheRead: cacheReadTokens,
+					}
+					e.mu.Unlock()
 				},
 				OnParkInput: func(p ParkedInput) {
 					p.RunID = run.ID

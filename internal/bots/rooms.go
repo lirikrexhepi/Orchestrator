@@ -295,6 +295,7 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 		e.mu.Lock()
 		delete(e.activeRuns, run.ID)
 		delete(e.runBot, run.ID)
+		delete(e.liveRunUsage, run.ID)
 		e.mu.Unlock()
 		e.notify()
 	}()
@@ -344,6 +345,19 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 				ev.BotID = bot.ID
 				ev.RoomID = room.ID
 				e.appendRunEvent(ev)
+			},
+			OnUsage: func(tokens, inTokens, outTokens, cacheReadTokens int64) {
+				e.mu.Lock()
+				e.liveRunUsage[run.ID] = liveRunTokens{
+					botID:     bot.ID,
+					driver:    drv,
+					account:   acc,
+					tokens:    tokens,
+					inTokens:  inTokens,
+					outTokens: outTokens,
+					cacheRead: cacheReadTokens,
+				}
+				e.mu.Unlock()
 			},
 		})
 	}
