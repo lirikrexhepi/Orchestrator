@@ -23,9 +23,14 @@ type catalogEntry struct {
 
 var claudeCatalog = []catalogEntry{
 	{
-		id: "claude-opus-5-5", displayName: "Claude Opus 5.5", minVersion: "2.1.280",
+		id: "claude-opus-5-6", displayName: "Claude Opus 5.6", minVersion: "2.1.354",
 		efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEffort: "medium",
 		fastMode: true, contextWide: true,
+	},
+	{
+		id: "claude-sonnet-5-6", displayName: "Claude Sonnet 5.6", minVersion: "2.1.354",
+		efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEffort: "medium",
+		contextWide: true,
 	},
 	{
 		id: "claude-fable-5-2", displayName: "Claude Fable 5.2", minVersion: "2.1.321",
@@ -33,13 +38,8 @@ var claudeCatalog = []catalogEntry{
 		fastMode: true, contextWide: true,
 	},
 	{
-		id: "claude-fable-5-1", displayName: "Claude Fable 5.1", minVersion: "2.1.257",
-		efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEffort: "high",
-		contextWide: true,
-	},
-	{
-		id: "claude-opus-5", displayName: "Claude Opus 5", minVersion: "2.1.219",
-		efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEffort: "high",
+		id: "claude-opus-5-5", displayName: "Claude Opus 5.5", minVersion: "2.1.280",
+		efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEffort: "medium",
 		fastMode: true, contextWide: true,
 	},
 	{
@@ -48,13 +48,13 @@ var claudeCatalog = []catalogEntry{
 		contextWide: true,
 	},
 	{
-		id: "claude-sonnet-5", displayName: "Claude Sonnet 5", minVersion: "2.1.197",
-		efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEffort: "high",
+		id: "claude-haiku-5-5", displayName: "Claude Haiku 5.5", minVersion: "2.1.291",
+		efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEffort: "medium",
 		contextWide: true,
 	},
 	{
-		id: "claude-haiku-5-5", displayName: "Claude Haiku 5.5", minVersion: "2.1.291",
-		efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEffort: "medium",
+		id: "claude-fable-5-1", displayName: "Claude Fable 5.1", minVersion: "2.1.257",
+		efforts: []string{"low", "medium", "high", "xhigh", "max"}, defEffort: "high",
 		contextWide: true,
 	},
 	{
@@ -114,10 +114,10 @@ func Models(version string) []domain.Model {
 			continue
 		}
 		model := entry.toModel()
-		model.Default = entry.id == "claude-opus-5-5"
+		model.Default = entry.id == "claude-opus-5-6"
 		out = append(out, model)
 	}
-	for _, fallback := range []string{"claude-opus-5-5", "claude-opus-5"} {
+	for _, fallback := range []string{"claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-1", "claude-haiku-4-5"} {
 		hasDefault := false
 		for _, m := range out {
 			if m.Default {

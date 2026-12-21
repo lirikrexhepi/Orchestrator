@@ -49,7 +49,7 @@ func ShouldUseFastTurn(prompt string, hasFiles bool, isBusy bool) bool {
 
 var fastModelPreferences = map[string][]string{
 	"antigravity": {"gemini-helium", "gemini-4-hydrogen", "gemini-4-neon"},
-	"claude":      {"claude-haiku-5-5", "claude-haiku-4-5", "claude-sonnet-5-5"},
+	"claude":      {"claude-haiku-5-5", "claude-haiku-4-5", "claude-sonnet-5-6", "claude-sonnet-5-5"},
 	"codex":       {"gpt-6-luna", "gpt-5.6-luna", "gpt-5.5"},
 }
 

@@ -371,6 +371,8 @@ export function formatModelBadge(model?: string, driver?: string): string {
   if (m.includes('gemini-3.8-flash')) return 'Gemini 3.8 Flash';
   if (m.includes('gemini-2.5-flash')) return 'Gemini 2.5 Flash';
   if (m.includes('gemini-2.5-pro')) return 'Gemini 2.5 Pro';
+  if (m.includes('claude-opus-5-6')) return 'Claude Opus 5.6';
+  if (m.includes('claude-sonnet-5-6')) return 'Claude Sonnet 5.6';
   if (m.includes('claude-opus-5-5')) return 'Claude Opus 5.5';
   if (m.includes('claude-fable-5-2')) return 'Claude Fable 5.2';
   if (m.includes('claude-fable-5-1')) return 'Claude Fable 5.1';
