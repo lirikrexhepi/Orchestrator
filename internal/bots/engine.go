@@ -19,8 +19,6 @@ import (
 	"composer/internal/domain"
 )
 
-const defaultMaxRunDuration = 30 * time.Minute
-
 // ErrUpdateDraining is returned when an automated trigger attempts to start a run
 // while an app update is queued and waiting for active work to drain.
 var ErrUpdateDraining = errors.New("automated bot runs paused while app update is queued")
@@ -168,8 +166,8 @@ func NewEngine(opts EngineOptions) *Engine {
 		nowFn = time.Now
 	}
 	maxDur := opts.MaxRunDuration
-	if maxDur <= 0 {
-		maxDur = defaultMaxRunDuration
+	if maxDur < 0 {
+		maxDur = 0
 	}
 	return &Engine{
 		store:             opts.Store,
@@ -1934,7 +1932,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 					}
 				} else {
 					activeElapsed += dt
-					if activeElapsed >= e.maxRunDuration {
+					if e.maxRunDuration > 0 && activeElapsed >= e.maxRunDuration {
 						timedOut.Store(true)
 						cancel()
 						return

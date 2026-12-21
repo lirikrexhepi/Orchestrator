@@ -282,7 +282,15 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 		}
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, e.maxRunDuration)
+	var (
+		runCtx context.Context
+		cancel context.CancelFunc
+	)
+	if e.maxRunDuration > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, e.maxRunDuration)
+	} else {
+		runCtx, cancel = context.WithCancel(ctx)
+	}
 	e.runWG.Add(1)
 	e.mu.Lock()
 	e.activeRuns[run.ID] = cancel

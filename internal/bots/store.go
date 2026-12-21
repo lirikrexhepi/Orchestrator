@@ -538,7 +538,7 @@ func (s *Store) NextQueuedRun(ctx context.Context, botID string) (BotRun, bool, 
 	if s == nil || s.db == nil {
 		return BotRun{}, false, nil
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE bot_id = ? AND room_id = '' AND status = 'queued' AND parent_run_id = '' AND mode != 'worker' AND mode != 'quick_reply' ORDER BY created_at ASC LIMIT 1`, botID)
+	row := s.db.QueryRowContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE bot_id = ? AND room_id = '' AND status = 'queued' AND parent_run_id = '' AND mode != 'worker' AND mode != 'quick_reply' ORDER BY created_at ASC, rowid ASC LIMIT 1`, botID)
 	run, err := scanRun(row)
 	if err == sql.ErrNoRows {
 		return BotRun{}, false, nil
@@ -554,7 +554,7 @@ func (s *Store) NextQueuedPersonRun(ctx context.Context, botID string) (BotRun, 
 	if s == nil || s.db == nil {
 		return BotRun{}, false, nil
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE bot_id = ? AND room_id = '' AND status = 'queued' AND parent_run_id = '' AND origin = 'person' AND mode != 'worker' AND mode != 'quick_reply' ORDER BY created_at ASC LIMIT 1`, botID)
+	row := s.db.QueryRowContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE bot_id = ? AND room_id = '' AND status = 'queued' AND parent_run_id = '' AND origin = 'person' AND mode != 'worker' AND mode != 'quick_reply' ORDER BY created_at ASC, rowid ASC LIMIT 1`, botID)
 	run, err := scanRun(row)
 	if err == sql.ErrNoRows {
 		return BotRun{}, false, nil
