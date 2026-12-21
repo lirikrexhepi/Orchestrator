@@ -3,6 +3,16 @@ import { AIModel, CLIProvider, ModelSettings, ThinkingEffort, ThinkingMode } fro
 import { DEFAULT_MODELS, DEFAULT_PROVIDERS, hasConfigurableOptions, toModel, toProvider } from './orchestratorData';
 import { GetAccountModels, ListProviders } from '../../../wailsjs/go/main/App';
 import { domain } from '../../../wailsjs/go/models';
+import {
+  ChatDefaultsSnapshot,
+  EMPTY_CHAT_DEFAULTS,
+  pickShownAccount,
+  pickSpawnAccount,
+  pickStartingProvider,
+  planDeferredSettle,
+  planDefaultsChange,
+  sameChatDefaults,
+} from './chatDefaults';
 
 export interface FocusedSession {
   threadId: string;
@@ -36,9 +46,9 @@ interface OrchestratorStore {
   interfaceSounds: boolean;
   showProjectFavicons: boolean;
   chatsFullscreen: boolean;
-  accountProject: string;
   chosenAccounts: Record<string, string>;
-  projectAccounts: Record<string, string>;
+  chatDefaults: ChatDefaultsSnapshot;
+  deferredDefaults: ChatDefaultsSnapshot | null;
   accountModels: Record<string, AIModel[]>;
   fetchedAccountModels: Record<string, boolean>;
   focusedSession: FocusedSession | null;
@@ -46,12 +56,12 @@ interface OrchestratorStore {
   isSubagentViewOpen: boolean;
 
   // Actions
-  setAccountProject: (projectPath: string, defaults?: Record<string, string>) => void;
+  applyChatDefaults: (next: ChatDefaultsSnapshot) => void;
   selectAccount: (providerId: string, accountId: string, preserveModelId?: string) => void;
   loadAccountModels: (providerId: string, accountId: string) => Promise<AIModel[]>;
   /** Selects the account's pinned default model (loading that account's models first). */
   applyAccountDefault: (providerId: string, accountId: string, preserveModelId?: string) => Promise<void>;
-  accountFor: (providerId: string, projectPath?: string) => string;
+  spawnAccount: (providerId: string, projectPath: string, explicit?: string) => string;
   shownAccount: (providerId: string) => string;
   focusSession: (session: FocusedSession | null) => void;
   pendingAccount: (threadId: string, providerId: string) => string;
@@ -158,10 +168,6 @@ function findAccountModelMatch(list: AIModel[], rawTarget: string): AIModel | un
   );
 }
 
-const normalizePath = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-
-const samePath = (a: string, b: string) => normalizePath(a) === normalizePath(b);
-
 export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
   providers: DEFAULT_PROVIDERS,
   models: DEFAULT_MODELS,
@@ -198,34 +204,45 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
     typeof window !== 'undefined'
       ? localStorage.getItem('orchestrator_chats_fullscreen') === 'true'
       : false,
-  accountProject: '',
   chosenAccounts: {},
-  projectAccounts: {},
+  chatDefaults: EMPTY_CHAT_DEFAULTS,
+  deferredDefaults: null,
   accountModels: {},
   fetchedAccountModels: {},
   focusedSession: null,
   pendingAccounts: {},
   isSubagentViewOpen: false,
 
-  setAccountProject: (projectPath, defaults = {}) => {
-    const providerId = get().selectedProviderId;
-    const before = providerId ? get().shownAccount(providerId) : '';
-    const same = samePath(get().accountProject, projectPath);
-    set({
-      accountProject: projectPath,
-      chosenAccounts: same ? get().chosenAccounts : {},
-      projectAccounts: { ...defaults },
+  applyChatDefaults: (next) => {
+    const state = get();
+    const previous = state.chatDefaults;
+    if (sameChatDefaults(previous, next)) return;
+    const providerId = state.selectedProviderId;
+    const focused = Boolean(state.focusedSession);
+    const before = providerId ? state.shownAccount(providerId) : '';
+    const plan = planDefaultsChange({
+      previous,
+      next,
+      selectedProviderId: providerId,
+      providers: state.providers.map((provider) => provider.id),
+      focused,
     });
-    // The project can resolve a different account (e.g. "orchestrator uses
-    // NEON"); that account's own default model must then win, or reconcile if
-    // the currently selected model is not valid for the resolved account.
-    if (providerId && !get().focusedSession) {
-      const after = get().shownAccount(providerId);
-      const acctPool = get().getModelsForProvider(providerId, after);
-      const currentValid = Boolean(get().selectedModelId && acctPool.some((m) => m.id === get().selectedModelId));
-      if (after !== before || !currentValid) {
-        void get().applyAccountDefault(providerId, after);
-      }
+    set({
+      chatDefaults: next,
+      chosenAccounts: plan.resetChosen ? {} : state.chosenAccounts,
+      deferredDefaults: focused ? (state.deferredDefaults ?? previous) : null,
+    });
+    if (focused) return;
+    if (plan.switchProvider) {
+      get().selectProvider(plan.switchProvider);
+      return;
+    }
+    if (!providerId) return;
+    const after = get().shownAccount(providerId);
+    const pool = get().getModelsForProvider(providerId, after);
+    const currentValid = Boolean(get().selectedModelId && pool.some((m) => m.id === get().selectedModelId));
+    if (after !== before || !currentValid) {
+      void get().applyAccountDefault(providerId, after);
     }
   },
 
@@ -400,23 +417,25 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
     return req;
   },
 
-  accountFor: (providerId, projectPath) => {
-    const { accountProject, chosenAccounts } = get();
-    if (projectPath !== undefined && accountProject !== '' && !samePath(accountProject, projectPath)) return '';
-    return chosenAccounts[providerId] || '';
-  },
+  spawnAccount: (providerId, projectPath, explicit) =>
+    pickSpawnAccount({
+      explicit,
+      chosen: get().chosenAccounts[providerId],
+      shown: get().shownAccount(providerId),
+      defaultsProject: get().chatDefaults.projectPath,
+      spawnProject: projectPath,
+    }),
 
   shownAccount: (providerId) => {
-    const { chosenAccounts, projectAccounts, providers, focusedSession, pendingAccounts } = get();
-    const accounts = providers.find((p) => p.id === providerId)?.accounts ?? [];
-    const pending = focusedSession ? pendingAccounts[focusedSession.threadId] : undefined;
-    const wanted =
-      (pending?.providerId === providerId && pending.account) ||
-      (focusedSession?.providerId === providerId && (focusedSession.account || 'default')) ||
-      chosenAccounts[providerId] ||
-      projectAccounts[providerId] ||
-      'default';
-    return accounts.some((account) => account.id === wanted) ? wanted : 'default';
+    const { chosenAccounts, chatDefaults, providers, focusedSession, pendingAccounts } = get();
+    return pickShownAccount({
+      providerId,
+      available: (providers.find((p) => p.id === providerId)?.accounts ?? []).map((account) => account.id),
+      pending: focusedSession ? pendingAccounts[focusedSession.threadId] : undefined,
+      focused: focusedSession,
+      chosen: chosenAccounts[providerId],
+      defaults: chatDefaults,
+    });
   },
 
   focusSession: (session) => {
@@ -429,6 +448,27 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
       return;
     }
     set({ focusedSession: session });
+    const from = get().deferredDefaults;
+    if (session || !current || !from) return;
+    set({ deferredDefaults: null });
+    const { chatDefaults, providers, selectedProviderId } = get();
+    const plan = planDeferredSettle({
+      from,
+      now: chatDefaults,
+      selectedProviderId,
+      providers: providers.map((provider) => provider.id),
+    });
+    if (plan.switchProvider) {
+      get().selectProvider(plan.switchProvider);
+      return;
+    }
+    if (!selectedProviderId) return;
+    const shown = get().shownAccount(selectedProviderId);
+    const pool = get().getModelsForProvider(selectedProviderId, shown);
+    const currentValid = Boolean(get().selectedModelId && pool.some((m) => m.id === get().selectedModelId));
+    if (plan.reapplyAccount || !currentValid) {
+      void get().applyAccountDefault(selectedProviderId, shown);
+    }
   },
 
   pendingAccount: (threadId, providerId) => {
@@ -598,9 +638,17 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
         })
         .find((model): model is typeof models[number] => !!model);
 
-      const fallback =
-        preferred ?? models.find((model) => model.providerId === 'claude') ?? models[0];
-      const selected = keep || fallback;
+      const startProvider = keep
+        ? keep.providerId
+        : pickStartingProvider({
+            providers: providers.map((provider) => provider.id),
+            defaultDriver: get().chatDefaults.driver,
+            pinnedProvider: preferred?.providerId,
+          });
+      const selected =
+        keep ||
+        (preferred?.providerId === startProvider ? preferred : undefined) ||
+        models.find((model) => model.providerId === startProvider);
 
       set({
         providers,
@@ -612,7 +660,7 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
         preferredAccountEfforts,
         modelSettings: settings,
         selectedModelId: selected?.id || '',
-        selectedProviderId: selected?.providerId || providers[0]?.id || '',
+        selectedProviderId: selected?.providerId || startProvider || providers[0]?.id || '',
         isLoadingProviders: false,
         providersError: snapshots.length === 0 ? 'No agent CLIs detected' : null,
       });

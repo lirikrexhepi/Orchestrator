@@ -32,6 +32,7 @@ type Project struct {
 	Order    int64             `json:"order,omitempty"`
 	Missing  bool              `json:"missing,omitempty"`
 	Accounts map[string]string `json:"accounts,omitempty"`
+	Driver   string            `json:"driver,omitempty"`
 }
 
 // state is the on-disk shape: the list plus which entry is active.
@@ -43,6 +44,7 @@ type state struct {
 	Projects []Project `json:"projects"`
 	ActiveID string    `json:"activeId,omitempty"`
 	Seq      int64     `json:"seq,omitempty"`
+	Defaults Defaults  `json:"defaults"`
 }
 
 var (

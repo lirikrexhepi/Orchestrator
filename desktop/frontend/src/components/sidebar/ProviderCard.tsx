@@ -1,12 +1,12 @@
 import React from 'react';
 import { ChevronDown, Plus } from '../common/icons';
-import { CleanDropdown } from '../common/CleanDropdown';
 import { providerIcon } from '../orchestrator/providerIcons';
 import { DefaultModels, ProviderDefault } from './useDefaultModels';
 import { COPYABLE, emailFromDetail, ProviderAccounts, statusKey } from './useProviderAccounts';
 import { ClaudeUpdateState, ProviderUpdateStatus } from '../orchestrator/useClaudeUpdate';
 import { compactTokens, isStale, QuotaBar, since, until, UsageRing } from './usageBars';
 import { Switch } from './SettingsParts';
+import { scopedAccount, scopedDriver } from '../orchestrator/chatDefaults';
 import { domain, session } from '../../../wailsjs/go/models';
 
 export interface ProviderCardProps {
@@ -68,7 +68,17 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
   }`;
 
   const driverAccounts = snapshot?.accounts ?? [];
-  const projectDefault = accounts.project?.accounts?.[provider.id] || 'default';
+  const scopedDefault = scopedAccount(
+    accounts.defaults,
+    accounts.scope,
+    provider.id,
+    driverAccounts.map((account) => account.id),
+  );
+  const projectDefault = scopedDefault.account;
+  const defaultCli = scopedDriver(accounts.defaults, accounts.scope);
+  const isDefaultCli = defaultCli.driver === provider.id;
+  const inProject = accounts.scope === 'project' && Boolean(accounts.project);
+  const scopeName = inProject && accounts.project ? accounts.project.name : 'everywhere';
 
   const rows: AccountRow[] = driverAccounts.map((account) => ({
     key: statusKey(provider.id, account.id),
@@ -105,7 +115,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
 
   return (
     <div className={`flex flex-col rounded-[16px] font-(family-name:--app-font) ${isLight ? 'bg-black/[0.035]' : 'bg-white/[0.04]'}`}>
-      <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-2.5">
+      <div className="group flex items-center gap-2.5 px-3.5 pt-3 pb-2.5">
         <img
           src={providerIcon(provider.id, isLight) || provider.icon}
           alt=""
@@ -115,6 +125,30 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
         <span className={`text-[13.5px] font-semibold tracking-tight truncate ${fg}`}>{provider.name}</span>
         {installedVer && (
           <span className={`text-[10.5px] font-normal tabular-nums ${sub}`}>v{installedVer.replace(/^v/, '')}</span>
+        )}
+        {isDefaultCli ? (
+          <span className={`text-[11px] font-medium tracking-tight ${sub}`}>Default</span>
+        ) : enabled ? (
+          <button
+            type="button"
+            disabled={accounts.busy}
+            onClick={() => void accounts.setDefaultDriver(provider.id)}
+            className={`${link} opacity-0 group-hover:opacity-100 focus-visible:opacity-100`}
+            title={`Start new chats with ${provider.name} ${inProject ? `in ${scopeName}` : 'everywhere'}`}
+          >
+            Make default
+          </button>
+        ) : null}
+        {isDefaultCli && inProject && defaultCli.overridden && (
+          <button
+            type="button"
+            disabled={accounts.busy}
+            onClick={() => void accounts.resetDefaultDriver()}
+            className={link}
+            title="Use the default from everywhere"
+          >
+            Reset
+          </button>
         )}
         {updateAvailable ? (
           <button
@@ -225,18 +259,34 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                               disabled={accounts.busy}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void accounts.setProjectDefault(provider.id, row.accountId || 'default');
+                                void accounts.setDefaultAccount(provider.id, row.accountId || 'default');
                               }}
                               className={`text-[9.5px] font-medium px-2 py-0.5 rounded-full tracking-tight transition-colors cursor-pointer shrink-0 opacity-70 hover:opacity-100 ${
                                 isLight
                                   ? 'bg-black/5 hover:bg-black/10 text-black/70 hover:text-black'
                                   : 'bg-white/5 hover:bg-white/10 text-white/70 hover:text-white'
                               }`}
-                              title={accounts.project ? `Make default for ${accounts.project.name}` : 'Make default'}
+                              title={inProject ? `Make default for ${scopeName}` : 'Make default everywhere'}
                             >
                               Make default
                             </button>
                           ) : null}
+                          {isDefault && inProject && scopedDefault.overridden && driverAccounts.length > 1 && (
+                            <button
+                              type="button"
+                              disabled={accounts.busy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void accounts.resetDefaultAccount(provider.id);
+                              }}
+                              className={`text-[10.5px] font-medium tracking-tight transition-colors cursor-pointer shrink-0 disabled:opacity-40 ${
+                                isLight ? 'text-black/45 hover:text-black' : 'text-white/40 hover:text-white/70'
+                              }`}
+                              title="Use the default from everywhere"
+                            >
+                              Reset
+                            </button>
+                          )}
                         </div>
                         <span className={`text-[11px] tracking-tight truncate ${sub}`}>
                           {[label, limit?.resetsAt ? until(limit.resetsAt) : ''].filter(Boolean).join(' · ')}
@@ -286,9 +336,9 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                               <button
                                 type="button"
                                 disabled={accounts.busy}
-                                onClick={() => void accounts.setProjectDefault(provider.id, row.accountId || 'default')}
+                                onClick={() => void accounts.setDefaultAccount(provider.id, row.accountId || 'default')}
                                 className={link}
-                                title={accounts.project ? `Set as default account for ${accounts.project.name}` : 'Set as default account'}
+                                title={inProject ? `Set as default account for ${scopeName}` : 'Set as default account everywhere'}
                               >
                                 Set as default
                               </button>
@@ -411,19 +461,6 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                 <Plus size={13} strokeWidth={2} />
                 Add account
               </button>
-              <span className="flex-1" />
-              {accounts.project && driverAccounts.length > 1 && (
-                <>
-                  <span className={`text-[11px] truncate ${sub}`}>{accounts.project.name} uses</span>
-                  <CleanDropdown
-                    value={projectDefault}
-                    options={driverAccounts.map((account) => ({ value: account.id, label: account.name }))}
-                    disabled={accounts.busy}
-                    onChange={(value) => void accounts.setProjectDefault(provider.id, value)}
-                    className="w-[118px] shrink-0"
-                  />
-                </>
-              )}
             </>
           )}
         </div>

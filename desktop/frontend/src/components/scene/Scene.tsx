@@ -3,6 +3,7 @@ import { motion, AnimatePresence, type Variants } from 'motion/react';
 import { ChevronLeft, ChevronRight } from '../common/icons';
 import { useWallpaper } from '../sidebar/useWallpaper';
 import { useProjects } from '../orchestrator/useProjects';
+import { useChatDefaults } from '../orchestrator/useChatDefaults';
 import { useSpawner } from '../orchestrator/useSpawner';
 import { useAttachments } from '../common/useAttachments';
 import { useHistory } from '../history/useHistory';
@@ -105,6 +106,7 @@ export interface SceneProps {
 export const Scene: React.FC<SceneProps> = () => {
   const wallpaper = useWallpaper();
   const projects = useProjects();
+  useChatDefaults(projects.active?.path ?? '');
   const spawner = useSpawner();
   const { currentTheme } = useTheme();
   const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';

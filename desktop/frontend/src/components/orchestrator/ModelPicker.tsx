@@ -7,7 +7,7 @@ import { ScrollArea } from '../common/ScrollArea';
 import { AIModel, CLIProvider } from './types';
 import { providerIcon } from './providerIcons';
 import { useTheme } from '../../themes';
-import { ActiveProject, GetProviderSettings, UpdateProviderSettings } from '../../../wailsjs/go/main/App';
+import { GetProviderSettings, UpdateProviderSettings } from '../../../wailsjs/go/main/App';
 import { domain } from '../../../wailsjs/go/models';
 import { CLIAccount } from './types';
 import { hasConfigurableOptions, toModelOptions } from './orchestratorData';
@@ -271,7 +271,6 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
   const currentModels = store.getModelsForProvider(selectedProviderId, currentAccount);
   const choosesAccount = propChoosesAccount !== undefined ? propChoosesAccount : true;
   const accounts = store.providers.find((p) => p.id === selectedProviderId)?.accounts ?? [];
-  const setAccountProject = store.setAccountProject;
   const [confirmAccount, setConfirmAccount] = useState<string | null>(null);
   const focusedSession = store.focusedSession;
   const sessionAccount =
@@ -294,19 +293,6 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
     setConfirmAccount(null);
     store.selectAccount(selectedProviderId, accountId);
   };
-
-  useEffect(() => {
-    if (!choosesAccount) return;
-    let live = true;
-    ActiveProject()
-      .then((project) => {
-        if (live && project?.path) setAccountProject(project.path, project.accounts ?? {});
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [choosesAccount, setAccountProject]);
 
   const hasMoreThan5 = currentModels.length > 5;
 

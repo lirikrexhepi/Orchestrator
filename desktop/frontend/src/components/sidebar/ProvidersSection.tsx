@@ -43,6 +43,29 @@ export const ProvidersSection: React.FC<ProvidersSectionProps> = ({
         </div>
       )}
 
+      {accounts.project && (
+        <div className="flex items-center gap-3 px-1 font-(family-name:--app-font)">
+          {(['global', 'project'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => accounts.setScope(value)}
+              className={`max-w-[180px] truncate text-[12px] tracking-tight transition-colors cursor-pointer ${
+                accounts.scope === value
+                  ? isLight
+                    ? 'text-black font-medium'
+                    : 'text-white font-medium'
+                  : isLight
+                    ? 'text-black/40 hover:text-black/70'
+                    : 'text-white/40 hover:text-white/70'
+              }`}
+            >
+              {value === 'global' ? 'Everywhere' : accounts.project?.name}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex flex-col gap-2.5">
         {defaultModels.entries.map((entry) => {
           const snapshot = accounts.snapshots.find((s) => s.driver === entry.provider.id);

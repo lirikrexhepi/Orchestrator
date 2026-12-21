@@ -1016,8 +1016,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
         const currentProj = project || (await ActiveProject().catch(() => null));
         const projCwd = currentProj?.path || '';
 
-        const resolvedAccount =
-          accountId || store.accountFor(chosen.providerId, projCwd) || store.shownAccount(chosen.providerId);
+        const resolvedAccount = store.spawnAccount(chosen.providerId, projCwd, accountId);
         const chosenOptions = toModelOptions(chosen, store.getCurrentModelSettings(chosen.id, chosen.providerId));
 
         // Insert an optimistic chat card immediately so the user's message and

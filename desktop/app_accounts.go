@@ -11,7 +11,6 @@ import (
 	"composer/internal/claude"
 	"composer/internal/domain"
 	"composer/internal/logger"
-	"composer/internal/projects"
 	"composer/internal/provider"
 	"composer/internal/session"
 )
@@ -112,6 +111,15 @@ func (a *App) RemoveAccount(driver, id string) error {
 	}
 	if err := store.Remove(kind, id); err != nil {
 		return err
+	}
+	if a.projects != nil {
+		changed, err := a.projects.ForgetAccount(driver, domain.NormalizeAccount(id))
+		if err != nil {
+			logger.Warnf("Accounts", "could not clear defaults for removed %s account %s: %v", driver, id, err)
+		}
+		if changed {
+			a.emit(projectsChangedChannel)
+		}
 	}
 	if kind == domain.DriverAntigravity {
 		_ = antigravity.DefaultKeyringStore.DeleteProfile(id)
@@ -244,24 +252,6 @@ func (a *App) SignInAccount(driver, id string) error {
 		return err
 	}
 	return nil
-}
-
-func (a *App) SetProjectAccount(projectID, driver, account string) (*projects.Project, error) {
-	kind := domain.DriverKind(driver)
-	if account != "" {
-		if _, ok := a.registry.Account(kind, account); !ok {
-			return nil, provider.ErrAccountNotFound
-		}
-		if domain.NormalizeAccount(account) == domain.DefaultAccountID {
-			account = ""
-		}
-	}
-	project, err := a.projects.SetAccount(projectID, driver, account)
-	if err != nil {
-		return nil, err
-	}
-	a.emit(projectsChangedChannel)
-	return &project, nil
 }
 
 func (a *App) accountLabel(driver domain.DriverKind, id string) string {

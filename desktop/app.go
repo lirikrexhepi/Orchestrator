@@ -203,9 +203,7 @@ func NewApp() *App {
 	}
 
 	projectsStore := projects.New(configRoot())
-	manager.SetAccountResolver(func(kind domain.DriverKind, cwd string) string {
-		return projectsStore.AccountFor(cwd, string(kind))
-	})
+	manager.SetAccountResolver(defaultAccountResolver(registry, projectsStore))
 	remoteServer := remote.NewServer(4545, manager, coordinator, constructor, spawner, projectsStore, recorder, store)
 	remoteServer.SetStoragePath(filepath.Join(configRoot(), "remote_auth.json"))
 

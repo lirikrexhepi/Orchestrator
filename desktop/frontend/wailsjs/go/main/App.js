@@ -10,6 +10,10 @@ export function ActiveProject() {
   return window['go']['main']['App']['ActiveProject']();
 }
 
+export function ActiveWorkStatus() {
+  return window['go']['main']['App']['ActiveWorkStatus']();
+}
+
 export function ActivityOverview(arg1, arg2) {
   return window['go']['main']['App']['ActivityOverview'](arg1, arg2);
 }
@@ -22,6 +26,10 @@ export function AddAntigravityAccount(arg1, arg2, arg3) {
   return window['go']['main']['App']['AddAntigravityAccount'](arg1, arg2, arg3);
 }
 
+export function AddBotApprovalRule(arg1, arg2) {
+  return window['go']['main']['App']['AddBotApprovalRule'](arg1, arg2);
+}
+
 export function AddProject(arg1) {
   return window['go']['main']['App']['AddProject'](arg1);
 }
@@ -32,6 +40,10 @@ export function ArtifactServerEndpoint() {
 
 export function AvailableEditors() {
   return window['go']['main']['App']['AvailableEditors']();
+}
+
+export function BotSetupChatTurn(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['BotSetupChatTurn'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
 export function BrowserBack(arg1) {
@@ -102,6 +114,18 @@ export function BrowserStop(arg1) {
   return window['go']['main']['App']['BrowserStop'](arg1);
 }
 
+export function CancelBotRun(arg1) {
+  return window['go']['main']['App']['CancelBotRun'](arg1);
+}
+
+export function CancelQueuedAppUpdate() {
+  return window['go']['main']['App']['CancelQueuedAppUpdate']();
+}
+
+export function CancelQuotaResume(arg1) {
+  return window['go']['main']['App']['CancelQuotaResume'](arg1);
+}
+
 export function CancelSecretRequest(arg1) {
   return window['go']['main']['App']['CancelSecretRequest'](arg1);
 }
@@ -132,6 +156,14 @@ export function ChooseProjectLocation(arg1) {
 
 export function ClaudeUpdateStatus() {
   return window['go']['main']['App']['ClaudeUpdateStatus']();
+}
+
+export function ClearBotRuns(arg1) {
+  return window['go']['main']['App']['ClearBotRuns'](arg1);
+}
+
+export function CompactBotSession(arg1) {
+  return window['go']['main']['App']['CompactBotSession'](arg1);
 }
 
 export function CompactWorkspace(arg1, arg2) {
@@ -174,6 +206,26 @@ export function CopyImageToClipboard(arg1) {
   return window['go']['main']['App']['CopyImageToClipboard'](arg1);
 }
 
+export function DeleteBot(arg1) {
+  return window['go']['main']['App']['DeleteBot'](arg1);
+}
+
+export function DeleteBotMemoryKey(arg1, arg2) {
+  return window['go']['main']['App']['DeleteBotMemoryKey'](arg1, arg2);
+}
+
+export function DeleteBotRoom(arg1) {
+  return window['go']['main']['App']['DeleteBotRoom'](arg1);
+}
+
+export function DeleteBotSecret(arg1) {
+  return window['go']['main']['App']['DeleteBotSecret'](arg1);
+}
+
+export function DeleteBotTrigger(arg1) {
+  return window['go']['main']['App']['DeleteBotTrigger'](arg1);
+}
+
 export function DeleteHistory(arg1) {
   return window['go']['main']['App']['DeleteHistory'](arg1);
 }
@@ -190,8 +242,16 @@ export function DiscardAttachment(arg1) {
   return window['go']['main']['App']['DiscardAttachment'](arg1);
 }
 
+export function DiscardBotRunWorktree(arg1) {
+  return window['go']['main']['App']['DiscardBotRunWorktree'](arg1);
+}
+
 export function DisconnectMCPApp(arg1, arg2) {
   return window['go']['main']['App']['DisconnectMCPApp'](arg1, arg2);
+}
+
+export function DuplicateBot(arg1) {
+  return window['go']['main']['App']['DuplicateBot'](arg1);
 }
 
 export function GetAccountModels(arg1, arg2) {
@@ -216,6 +276,54 @@ export function GetAppVersion() {
 
 export function GetBackgroundSettings() {
   return window['go']['main']['App']['GetBackgroundSettings']();
+}
+
+export function GetBotAboutMe() {
+  return window['go']['main']['App']['GetBotAboutMe']();
+}
+
+export function GetBotAllowedDrivers() {
+  return window['go']['main']['App']['GetBotAllowedDrivers']();
+}
+
+export function GetBotMemory(arg1) {
+  return window['go']['main']['App']['GetBotMemory'](arg1);
+}
+
+export function GetBotRunDiff(arg1) {
+  return window['go']['main']['App']['GetBotRunDiff'](arg1);
+}
+
+export function GetBotRunTranscript(arg1) {
+  return window['go']['main']['App']['GetBotRunTranscript'](arg1);
+}
+
+export function GetBotUsageStats() {
+  return window['go']['main']['App']['GetBotUsageStats']();
+}
+
+export function GetBotWindowUsage(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetBotWindowUsage'](arg1, arg2, arg3);
+}
+
+export function GetBotsMCPEndpoint() {
+  return window['go']['main']['App']['GetBotsMCPEndpoint']();
+}
+
+export function GetBotsOverview() {
+  return window['go']['main']['App']['GetBotsOverview']();
+}
+
+export function GetChatDefaults() {
+  return window['go']['main']['App']['GetChatDefaults']();
+}
+
+export function GetPresenceSlots() {
+  return window['go']['main']['App']['GetPresenceSlots']();
+}
+
+export function GetPresenceStatus() {
+  return window['go']['main']['App']['GetPresenceStatus']();
 }
 
 export function GetProjectMemory(arg1) {
@@ -326,6 +434,10 @@ export function InterruptTurn(arg1) {
   return window['go']['main']['App']['InterruptTurn'](arg1);
 }
 
+export function IsAppUpdateQueued() {
+  return window['go']['main']['App']['IsAppUpdateQueued']();
+}
+
 export function IsGitRepo(arg1) {
   return window['go']['main']['App']['IsGitRepo'](arg1);
 }
@@ -336,6 +448,42 @@ export function IsProviderEnabled(arg1) {
 
 export function ListAccounts(arg1) {
   return window['go']['main']['App']['ListAccounts'](arg1);
+}
+
+export function ListBotApprovalRules(arg1) {
+  return window['go']['main']['App']['ListBotApprovalRules'](arg1);
+}
+
+export function ListBotDelegations(arg1, arg2) {
+  return window['go']['main']['App']['ListBotDelegations'](arg1, arg2);
+}
+
+export function ListBotParkedInputs() {
+  return window['go']['main']['App']['ListBotParkedInputs']();
+}
+
+export function ListBotRoomMessages(arg1, arg2) {
+  return window['go']['main']['App']['ListBotRoomMessages'](arg1, arg2);
+}
+
+export function ListBotRoomRuns(arg1, arg2) {
+  return window['go']['main']['App']['ListBotRoomRuns'](arg1, arg2);
+}
+
+export function ListBotRooms() {
+  return window['go']['main']['App']['ListBotRooms']();
+}
+
+export function ListBotRuns(arg1, arg2) {
+  return window['go']['main']['App']['ListBotRuns'](arg1, arg2);
+}
+
+export function ListBotSecrets() {
+  return window['go']['main']['App']['ListBotSecrets']();
+}
+
+export function ListBotTriggers(arg1) {
+  return window['go']['main']['App']['ListBotTriggers'](arg1);
 }
 
 export function ListChatSourcePage(arg1, arg2, arg3) {
@@ -358,12 +506,12 @@ export function ListInstalledMCPServers(arg1) {
   return window['go']['main']['App']['ListInstalledMCPServers'](arg1);
 }
 
-export function ListMCPTargets() {
-  return window['go']['main']['App']['ListMCPTargets']();
-}
-
 export function ListInstalledSkills(arg1) {
   return window['go']['main']['App']['ListInstalledSkills'](arg1);
+}
+
+export function ListMCPTargets() {
+  return window['go']['main']['App']['ListMCPTargets']();
 }
 
 export function ListManagedServers() {
@@ -404,6 +552,10 @@ export function LoadHistory(arg1) {
 
 export function LoadHistoryTail(arg1, arg2) {
   return window['go']['main']['App']['LoadHistoryTail'](arg1, arg2);
+}
+
+export function MergeBotRunWorktree(arg1, arg2, arg3) {
+  return window['go']['main']['App']['MergeBotRunWorktree'](arg1, arg2, arg3);
 }
 
 export function MoveChat(arg1, arg2) {
@@ -454,6 +606,14 @@ export function OrchestratorStopAgent(arg1) {
   return window['go']['main']['App']['OrchestratorStopAgent'](arg1);
 }
 
+export function PostBotRoomMessage(arg1, arg2) {
+  return window['go']['main']['App']['PostBotRoomMessage'](arg1, arg2);
+}
+
+export function PostBotRoomMessageWithFiles(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PostBotRoomMessageWithFiles'](arg1, arg2, arg3);
+}
+
 export function PreviewAttachment(arg1) {
   return window['go']['main']['App']['PreviewAttachment'](arg1);
 }
@@ -482,6 +642,18 @@ export function ProviderUpdateStatuses() {
   return window['go']['main']['App']['ProviderUpdateStatuses']();
 }
 
+export function QueueAppUpdate() {
+  return window['go']['main']['App']['QueueAppUpdate']();
+}
+
+export function QueueQuotaResume(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['QueueQuotaResume'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function QuitApp() {
+  return window['go']['main']['App']['QuitApp']();
+}
+
 export function ReadSkillFile(arg1) {
   return window['go']['main']['App']['ReadSkillFile'](arg1);
 }
@@ -506,6 +678,10 @@ export function RemoveAccount(arg1, arg2) {
   return window['go']['main']['App']['RemoveAccount'](arg1, arg2);
 }
 
+export function RemoveBotApprovalRule(arg1, arg2) {
+  return window['go']['main']['App']['RemoveBotApprovalRule'](arg1, arg2);
+}
+
 export function RemoveGitWorktree(arg1, arg2) {
   return window['go']['main']['App']['RemoveGitWorktree'](arg1, arg2);
 }
@@ -526,12 +702,28 @@ export function RenameSession(arg1, arg2) {
   return window['go']['main']['App']['RenameSession'](arg1, arg2);
 }
 
+export function RequestAppUpdate() {
+  return window['go']['main']['App']['RequestAppUpdate']();
+}
+
+export function ResetBotSession(arg1) {
+  return window['go']['main']['App']['ResetBotSession'](arg1);
+}
+
 export function ResolveArtifact(arg1, arg2) {
   return window['go']['main']['App']['ResolveArtifact'](arg1, arg2);
 }
 
+export function ResolveBotNeedsInput(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ResolveBotNeedsInput'](arg1, arg2, arg3);
+}
+
 export function ResolveFileRepos(arg1) {
   return window['go']['main']['App']['ResolveFileRepos'](arg1);
+}
+
+export function RespondBotParkedInput(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RespondBotParkedInput'](arg1, arg2, arg3, arg4);
 }
 
 export function RespondToApproval(arg1, arg2, arg3) {
@@ -566,6 +758,26 @@ export function SaveAttachment(arg1, arg2, arg3) {
   return window['go']['main']['App']['SaveAttachment'](arg1, arg2, arg3);
 }
 
+export function SaveBot(arg1) {
+  return window['go']['main']['App']['SaveBot'](arg1);
+}
+
+export function SaveBotAboutMe(arg1) {
+  return window['go']['main']['App']['SaveBotAboutMe'](arg1);
+}
+
+export function SaveBotMemoryFile(arg1, arg2) {
+  return window['go']['main']['App']['SaveBotMemoryFile'](arg1, arg2);
+}
+
+export function SaveBotRoom(arg1) {
+  return window['go']['main']['App']['SaveBotRoom'](arg1);
+}
+
+export function SaveBotTrigger(arg1) {
+  return window['go']['main']['App']['SaveBotTrigger'](arg1);
+}
+
 export function SaveProjectMemory(arg1, arg2) {
   return window['go']['main']['App']['SaveProjectMemory'](arg1, arg2);
 }
@@ -586,16 +798,48 @@ export function SetAppIcon(arg1) {
   return window['go']['main']['App']['SetAppIcon'](arg1);
 }
 
+export function SetBotAllowedDrivers(arg1) {
+  return window['go']['main']['App']['SetBotAllowedDrivers'](arg1);
+}
+
+export function SetBotEnabled(arg1, arg2) {
+  return window['go']['main']['App']['SetBotEnabled'](arg1, arg2);
+}
+
+export function SetBotSecret(arg1, arg2) {
+  return window['go']['main']['App']['SetBotSecret'](arg1, arg2);
+}
+
+export function SetBotsGlobalPaused(arg1) {
+  return window['go']['main']['App']['SetBotsGlobalPaused'](arg1);
+}
+
 export function SetChatArchived(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetChatArchived'](arg1, arg2, arg3);
+}
+
+export function SetGlobalDefaultAccount(arg1, arg2) {
+  return window['go']['main']['App']['SetGlobalDefaultAccount'](arg1, arg2);
+}
+
+export function SetGlobalDefaultDriver(arg1) {
+  return window['go']['main']['App']['SetGlobalDefaultDriver'](arg1);
 }
 
 export function SetKeepRunningOnClose(arg1) {
   return window['go']['main']['App']['SetKeepRunningOnClose'](arg1);
 }
 
+export function SetPresenceEnabled(arg1) {
+  return window['go']['main']['App']['SetPresenceEnabled'](arg1);
+}
+
 export function SetProjectAccount(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetProjectAccount'](arg1, arg2, arg3);
+}
+
+export function SetProjectDefaultDriver(arg1, arg2) {
+  return window['go']['main']['App']['SetProjectDefaultDriver'](arg1, arg2);
 }
 
 export function SetProviderPermission(arg1, arg2) {
@@ -632,6 +876,18 @@ export function StartRemoteServer(arg1) {
 
 export function StartSession(arg1, arg2) {
   return window['go']['main']['App']['StartSession'](arg1, arg2);
+}
+
+export function SteerQueuedBotRun(arg1) {
+  return window['go']['main']['App']['SteerQueuedBotRun'](arg1);
+}
+
+export function StopAllBotRuns(arg1) {
+  return window['go']['main']['App']['StopAllBotRuns'](arg1);
+}
+
+export function StopBotSetupChat(arg1) {
+  return window['go']['main']['App']['StopBotSetupChat'](arg1);
 }
 
 export function StopManagedServer(arg1) {
@@ -698,6 +954,14 @@ export function ToggleMCPServer(arg1, arg2) {
   return window['go']['main']['App']['ToggleMCPServer'](arg1, arg2);
 }
 
+export function TriggerBotRun(arg1, arg2) {
+  return window['go']['main']['App']['TriggerBotRun'](arg1, arg2);
+}
+
+export function TriggerBotRunWithFiles(arg1, arg2, arg3) {
+  return window['go']['main']['App']['TriggerBotRunWithFiles'](arg1, arg2, arg3);
+}
+
 export function UpdateClaudeCode() {
   return window['go']['main']['App']['UpdateClaudeCode']();
 }
@@ -716,6 +980,10 @@ export function UpdateTaskModel(arg1, arg2, arg3, arg4, arg5, arg6) {
 
 export function UsageReport() {
   return window['go']['main']['App']['UsageReport']();
+}
+
+export function WipePresenceData() {
+  return window['go']['main']['App']['WipePresenceData']();
 }
 
 export function WorkspaceTasks(arg1) {

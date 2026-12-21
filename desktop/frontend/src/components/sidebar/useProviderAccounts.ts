@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccountStatus,
-  ActiveProject,
   AddAccount,
   AddAntigravityAccount,
+  GetChatDefaults,
   ListProviders,
   RemoveAccount,
   RenameAccount,
+  SetGlobalDefaultAccount,
+  SetGlobalDefaultDriver,
   SetProjectAccount,
+  SetProjectDefaultDriver,
   SignInAccount,
 } from '../../../wailsjs/go/main/App';
-import { domain, projects } from '../../../wailsjs/go/models';
+import { domain, main, projects } from '../../../wailsjs/go/models';
+import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
+import { DefaultScope } from '../orchestrator/chatDefaults';
+import { refreshChatDefaults } from '../orchestrator/useChatDefaults';
 
 export interface AccountStatusState {
   signedIn: boolean;
@@ -43,6 +49,9 @@ export type AntigravityAuthMode = 'isolated' | 'api_key';
 export interface ProviderAccounts {
   snapshots: domain.ProviderSnapshot[];
   project: projects.Project | null;
+  defaults: main.ChatDefaults | null;
+  scope: DefaultScope;
+  setScope: (scope: DefaultScope) => void;
   statuses: Record<string, AccountStatusState>;
   adding: string | null;
   name: string;
@@ -67,7 +76,10 @@ export interface ProviderAccounts {
   add: (driver: string) => void;
   rename: (driver: string, id: string) => void;
   remove: (driver: string, id: string) => void;
-  setProjectDefault: (driver: string, id: string) => void;
+  setDefaultAccount: (driver: string, id: string) => void;
+  resetDefaultAccount: (driver: string) => void;
+  setDefaultDriver: (driver: string) => void;
+  resetDefaultDriver: () => void;
 }
 
 /**
@@ -77,7 +89,8 @@ export interface ProviderAccounts {
  */
 export function useProviderAccounts(): ProviderAccounts {
   const [snapshots, setSnapshots] = useState<domain.ProviderSnapshot[]>([]);
-  const [project, setProject] = useState<projects.Project | null>(null);
+  const [defaults, setDefaults] = useState<main.ChatDefaults | null>(null);
+  const [chosenScope, setScope] = useState<DefaultScope>('project');
   const [statuses, setStatuses] = useState<Record<string, AccountStatusState>>({});
   const [adding, setAdding] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -94,9 +107,9 @@ export function useProviderAccounts(): ProviderAccounts {
 
   const load = useCallback(async () => {
     try {
-      const [list, active] = await Promise.all([ListProviders(false), ActiveProject().catch(() => null)]);
+      const [list, current] = await Promise.all([ListProviders(false), GetChatDefaults().catch(() => null)]);
       setSnapshots((list ?? []).filter((snapshot) => (snapshot.accounts?.length ?? 0) > 0));
-      setProject(active ?? null);
+      setDefaults(current ?? null);
     } catch (cause) {
       setError(message(cause));
     }
@@ -114,6 +127,21 @@ export function useProviderAccounts(): ProviderAccounts {
       return false;
     }
   }, []);
+
+  const loadDefaults = useCallback(async () => {
+    try {
+      setDefaults((await GetChatDefaults()) ?? null);
+    } catch (cause) {
+      setError(message(cause));
+    }
+  }, []);
+
+  useEffect(() => EventsOn('projects:changed', () => void loadDefaults()), [loadDefaults]);
+
+  const activeProjectPath = useOrchestratorStore((state) => state.chatDefaults.projectPath);
+  useEffect(() => {
+    void loadDefaults();
+  }, [activeProjectPath, loadDefaults]);
 
   useEffect(() => {
     void load();
@@ -225,16 +253,42 @@ export function useProviderAccounts(): ProviderAccounts {
       await refreshEverywhere();
     });
 
-  const setProjectDefault = (driver: string, id: string) =>
+  const project = defaults?.project ?? null;
+  const scope: DefaultScope = project ? chosenScope : 'global';
+
+  const changeDefaults = (action: () => Promise<unknown>) =>
     run(async () => {
-      if (!project) return;
-      const updated = await SetProjectAccount(project.id, driver, id === 'default' ? '' : id);
-      setProject(updated);
+      await action();
+      await loadDefaults();
+      await refreshChatDefaults();
     });
+
+  const setDefaultAccount = (driver: string, id: string) =>
+    changeDefaults(() =>
+      scope === 'project' && project
+        ? SetProjectAccount(project.id, driver, id)
+        : SetGlobalDefaultAccount(driver, id === 'default' ? '' : id),
+    );
+
+  const resetDefaultAccount = (driver: string) =>
+    changeDefaults(() =>
+      scope === 'project' && project ? SetProjectAccount(project.id, driver, '') : SetGlobalDefaultAccount(driver, ''),
+    );
+
+  const setDefaultDriver = (driver: string) =>
+    changeDefaults(() =>
+      scope === 'project' && project ? SetProjectDefaultDriver(project.id, driver) : SetGlobalDefaultDriver(driver),
+    );
+
+  const resetDefaultDriver = () =>
+    changeDefaults(() => (scope === 'project' && project ? SetProjectDefaultDriver(project.id, '') : SetGlobalDefaultDriver('')));
 
   return {
     snapshots,
     project,
+    defaults,
+    scope,
+    setScope,
     statuses,
     adding,
     name,
@@ -259,6 +313,9 @@ export function useProviderAccounts(): ProviderAccounts {
     add,
     rename,
     remove,
-    setProjectDefault,
+    setDefaultAccount,
+    resetDefaultAccount,
+    setDefaultDriver,
+    resetDefaultDriver,
   };
 }
