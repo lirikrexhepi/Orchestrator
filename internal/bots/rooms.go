@@ -377,6 +377,9 @@ func (e *Engine) executeRoomBotTurn(ctx context.Context, room BotRoom, bot Bot, 
 
 	if res.QuotaHit && len(sel.backups) > 0 {
 		for _, nextAcc := range sel.backups {
+			if !e.accountSupportsModel(usedDriver, nextAcc, sel.model) {
+				continue
+			}
 			if !e.accountNotHardExhausted(usedDriver, nextAcc) {
 				continue
 			}

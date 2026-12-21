@@ -366,3 +366,87 @@ func TestResolveOrchestratorPlannerSlugEffort(t *testing.T) {
 		t.Fatalf("expected carbon xhigh clamped to gemini-4-carbon-high, got %q", got)
 	}
 }
+
+func TestModelInCatalogOrchestratorVariants(t *testing.T) {
+	heliumHydrogenOnly := []domain.Model{
+		{ID: "gemini-helium", DisplayName: "Gemini Helium"},
+		{ID: "gemini-4-hydrogen", DisplayName: "Gemini Hydrogen"},
+	}
+	if ModelInCatalog(heliumHydrogenOnly, "gemini-pro-orchestrator-neon", nil) {
+		t.Fatal("expected gemini-pro-orchestrator-neon rejected on Helium/Hydrogen-only account")
+	}
+	if !ModelInCatalog(heliumHydrogenOnly, "gemini-4-hydrogen", domain.ModelOptions{domain.OptionEffort: "high"}) {
+		t.Fatal("expected gemini-4-hydrogen with effort allowed")
+	}
+	if !ModelInCatalog(heliumHydrogenOnly, "gemini-4-hydrogen-medium", nil) {
+		t.Fatal("expected gemini-4-hydrogen-medium suffix allowed")
+	}
+	if ModelInCatalog(nil, "gemini-helium", nil) {
+		t.Fatal("expected empty catalog to return false")
+	}
+
+	carbonOnlyOrch := []domain.Model{
+		{
+			ID:          "gemini-pro-orchestrator",
+			DisplayName: "Orchestrator",
+			Options: []domain.OptionDescriptor{
+				{
+					ID: domain.OptionPlannerModel,
+					Choices: []domain.OptionChoice{
+						{ID: "carbon", Label: "Carbon", Default: true},
+					},
+				},
+			},
+		},
+	}
+	if ModelInCatalog(carbonOnlyOrch, "gemini-pro-orchestrator-neon", nil) {
+		t.Fatal("expected neon variant rejected when only carbon planner choice exists")
+	}
+	if ModelInCatalog(carbonOnlyOrch, "gemini-pro-orchestrator", domain.ModelOptions{domain.OptionPlannerModel: "argon"}) {
+		t.Fatal("expected argon planner option rejected when only carbon exists")
+	}
+	if !ModelInCatalog(carbonOnlyOrch, "gemini-pro-orchestrator", domain.ModelOptions{domain.OptionPlannerModel: "carbon"}) {
+		t.Fatal("expected carbon planner option allowed")
+	}
+	if !ModelInCatalog(carbonOnlyOrch, "gemini-pro-orchestrator", nil) {
+		t.Fatal("expected bare gemini-pro-orchestrator (carbon) allowed")
+	}
+
+	neonAndCarbon := []domain.Model{
+		{
+			ID:          "gemini-pro-orchestrator",
+			DisplayName: "Orchestrator",
+			Options: []domain.OptionDescriptor{
+				{
+					ID: domain.OptionPlannerModel,
+					Choices: []domain.OptionChoice{
+						{ID: "neon", Label: "Neon", Default: true},
+						{ID: "carbon", Label: "Carbon"},
+					},
+				},
+			},
+		},
+	}
+	if !ModelInCatalog(neonAndCarbon, "gemini-pro-orchestrator-neon", nil) {
+		t.Fatal("expected neon variant allowed when present in planner choices")
+	}
+	if ModelInCatalog(neonAndCarbon, "gemini-pro-orchestrator-argon", nil) {
+		t.Fatal("expected argon variant rejected when absent from planner choices")
+	}
+
+	bareOrchNoOpts := []domain.Model{{ID: "gemini-pro-orchestrator", DisplayName: "Orchestrator"}}
+	if !ModelInCatalog(bareOrchNoOpts, "gemini-pro-orchestrator", nil) {
+		t.Fatal("expected bare legacy orchestrator allowed")
+	}
+	if ModelInCatalog(bareOrchNoOpts, "gemini-pro-orchestrator-neon", nil) {
+		t.Fatal("expected -neon rejected when bare orchestrator model has no planner choices")
+	}
+
+	unconsolidated := []domain.Model{{ID: "gemini-pro-orchestrator-argon", DisplayName: "Orchestrator (Argon)"}}
+	if !ModelInCatalog(unconsolidated, "gemini-pro-orchestrator-argon", nil) {
+		t.Fatal("expected unconsolidated argon slug allowed")
+	}
+	if ModelInCatalog(unconsolidated, "gemini-pro-orchestrator-neon", nil) {
+		t.Fatal("expected neon rejected on unconsolidated argon-only list")
+	}
+}

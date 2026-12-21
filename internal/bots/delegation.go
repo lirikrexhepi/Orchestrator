@@ -278,13 +278,6 @@ func (e *Engine) SpawnWorkerTasks(ctx context.Context, callerThreadID string, sp
 				drv = bot.Driver
 			}
 		}
-		if mdl == "" {
-			if strings.TrimSpace(bot.SubagentModel) != "" {
-				mdl = strings.TrimSpace(bot.SubagentModel)
-			} else if strings.EqualFold(drv, bot.Driver) {
-				mdl = bot.Model
-			}
-		}
 		if !e.IsDriverAllowed(drv) {
 			return spawned, fmt.Errorf("provider %q is disabled in Allowed Bot CLIs", drv)
 		}
@@ -294,6 +287,22 @@ func (e *Engine) SpawnWorkerTasks(ctx context.Context, callerThreadID string, sp
 			acc, backups = e.SelectOrderedAccountForDriver(drv, bot.SubagentAccounts)
 		} else {
 			acc, backups, _, _ = e.selectAccountForDriver(workerBot, drv, OriginPerson)
+		}
+		if mdl == "" {
+			if strings.TrimSpace(bot.SubagentModel) != "" {
+				mdl = strings.TrimSpace(bot.SubagentModel)
+			} else if strings.EqualFold(drv, bot.Driver) && e.accountSupportsModel(drv, acc, bot.Model) {
+				mdl = bot.Model
+			}
+		}
+		if mdl != "" && len(backups) > 0 {
+			filtered := make([]string, 0, len(backups))
+			for _, bAcc := range backups {
+				if e.accountSupportsModel(drv, bAcc, mdl) {
+					filtered = append(filtered, bAcc)
+				}
+			}
+			backups = filtered
 		}
 
 		now := e.now()

@@ -5,6 +5,7 @@ import { BotRoster } from './BotRoster';
 import { BotStage, SetupChatMessage } from './BotStage';
 import { BotRoomStage } from './BotRoomStage';
 import { BotInspector } from './BotInspector';
+import { reconcileModelForAccounts } from './botModelScope';
 import {
   BOT_TEMPLATES,
   BotDelegationModel,
@@ -414,10 +415,18 @@ export const BotsView: React.FC<BotsViewProps> = ({
         setSetupStreamingText('');
       }
     });
+    const offProviders = EventsOn('providers:changed', () => {
+      if (!activeRef.current) {
+        dirtyWhileHiddenRef.current = true;
+        return;
+      }
+      void refreshGlobal();
+    });
     return () => {
       if (typeof offChanged === 'function') offChanged();
       if (typeof offRunEv === 'function') offRunEv();
       if (typeof offSetupEv === 'function') offSetupEv();
+      if (typeof offProviders === 'function') offProviders();
     };
   }, [refreshGlobal, refreshSelected, refreshRoomMessages, selectedBotId, selectedRoomId]);
 
@@ -928,7 +937,11 @@ export const BotsView: React.FC<BotsViewProps> = ({
           onUsageOpenChange={onUsageOpenChange}
           onSetupDriverChange={setSetupDriver}
           onSetupModelChange={setSetupModel}
-          onSetupAccountChange={setSetupAccount}
+          onSetupAccountChange={(nextAccount) => {
+            setSetupAccount(nextAccount);
+            const prov = providers.find((p) => p.driver === setupDriver);
+            setSetupModel((cur) => reconcileModelForAccounts(prov, nextAccount ? [nextAccount] : [], cur));
+          }}
           onSendSetupMessage={(text, override) => void handleSendSetupMessage(text, override)}
           onToggleSetupInspector={() => setShowSetupInspector((v) => !v)}
           onToggleBotInspector={() => setShowBotInspector((v) => !v)}

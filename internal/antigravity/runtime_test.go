@@ -23,8 +23,10 @@ type fakeServer struct {
 	initParams  initializeParams
 	newParams   sessionNewParams
 	loadParams  sessionLoadParams
-	loadErr     error
-	configCalls []sessionSetConfigParams
+	loadErr      error
+	newResult    *sessionNewResult
+	setConfigErr error
+	configCalls  []sessionSetConfigParams
 	promptCalls []sessionPromptParams
 	cancelCalls []sessionCancelParams
 
@@ -50,6 +52,9 @@ func setupFakeServerPair(t *testing.T, s *session, srv *fakeServer) (*Adapter, *
 
 		case "session/new":
 			_ = json.Unmarshal(rawParams, &srv.newParams)
+			if srv.newResult != nil {
+				return *srv.newResult, nil
+			}
 			return sessionNewResult{SessionID: "sess-new-123"}, nil
 
 		case "session/load":
@@ -63,6 +68,9 @@ func setupFakeServerPair(t *testing.T, s *session, srv *fakeServer) (*Adapter, *
 			var cfg sessionSetConfigParams
 			_ = json.Unmarshal(rawParams, &cfg)
 			srv.configCalls = append(srv.configCalls, cfg)
+			if srv.setConfigErr != nil {
+				return nil, srv.setConfigErr
+			}
 			return nil, nil
 
 		case "session/cancel":
@@ -1124,5 +1132,57 @@ func TestPrepareProcessSpecIncludesAppDataDirForAllAccounts(t *testing.T) {
 		if defEnv[key] != defDir {
 			t.Fatalf("default %s = %q, want %q", key, defEnv[key], defDir)
 		}
+	}
+}
+
+func TestInitSessionUnknownModelIncludesAccountAndAvailableModels(t *testing.T) {
+	srv := &fakeServer{
+		newResult: &sessionNewResult{
+			SessionID: "sess-new-456",
+			Models: json.RawMessage(`{
+				"availableModels": [
+					{"modelId": "gemini-helium-medium", "name": "Gemini Helium (Medium)"},
+					{"modelId": "gemini-4-hydrogen-medium", "name": "Gemini Hydrogen (Medium)"}
+				]
+			}`),
+		},
+		setConfigErr: &jsonrpc.Error{Code: -32602, Message: "Unknown model ID: gemini-pro-orchestrator-neon"},
+	}
+	s := &session{
+		threadID:   "t-unknown-model",
+		account:    domain.DefaultAccountID,
+		cwd:        `C:\project`,
+		model:      "gemini-pro-orchestrator-neon",
+		permission: domain.PermissionPlan,
+		tools:      make(map[string]bool),
+		baselines:  make(map[string]string),
+		pending:    make(map[string]*pendingApproval),
+	}
+
+	a, _, _, _ := setupFakeServerPair(t, s, srv)
+
+	in := domain.SessionStartInput{
+		ThreadID:   "t-unknown-model",
+		Account:    domain.DefaultAccountID,
+		Cwd:        `C:\project`,
+		Model:      "gemini-pro-orchestrator-neon",
+		Permission: domain.PermissionPlan,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	err := a.initSession(ctx, s, in)
+	if err == nil {
+		t.Fatal("expected initSession to fail for unknown model")
+	}
+	msg := err.Error()
+	for _, want := range []string{"gemini-pro-orchestrator-neon", `account "default"`, "Gemini Helium", "Gemini Hydrogen"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("error %q missing %q", msg, want)
+		}
+	}
+	var rpcErr *jsonrpc.Error
+	if !errors.As(err, &rpcErr) || !strings.Contains(rpcErr.Error(), "Unknown model ID: gemini-pro-orchestrator-neon") {
+		t.Fatalf("expected wrapped jsonrpc error, got %v", err)
 	}
 }

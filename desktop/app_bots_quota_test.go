@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"composer/internal/antigravity"
 	"composer/internal/bots"
 	"composer/internal/domain"
 	"composer/internal/mcp"
@@ -20,6 +21,7 @@ import (
 
 type fakeBotDriver struct {
 	emitter provider.Emitter
+	onStart func(in domain.SessionStartInput)
 	onSend  func(emit provider.Emitter, in domain.SendTurnInput)
 }
 
@@ -43,6 +45,9 @@ type fakeBotAdapter struct {
 func (a *fakeBotAdapter) Driver() domain.DriverKind           { return domain.DriverAntigravity }
 func (a *fakeBotAdapter) Capabilities() provider.Capabilities { return provider.Capabilities{} }
 func (a *fakeBotAdapter) StartSession(ctx context.Context, in domain.SessionStartInput) (domain.Session, error) {
+	if a.driver.onStart != nil {
+		a.driver.onStart(in)
+	}
 	return domain.Session{ThreadID: in.ThreadID, ProviderSessionID: "prov-sess-1"}, nil
 }
 func (a *fakeBotAdapter) SendTurn(ctx context.Context, in domain.SendTurnInput) error {
@@ -436,5 +441,293 @@ func TestMCPInteractiveAgentCanInspectAndFixBot(t *testing.T) {
 	updated := updAny.(map[string]any)["bot"].(bots.Bot)
 	if updated.Kind != bots.KindGeneral || !updated.Enabled || updated.ConsecutiveFails != 0 || updated.MaxRunsPerDay != 5 {
 		t.Fatalf("unexpected updated bot state: %+v", updated)
+	}
+}
+
+type fakeBotAccountDriver struct {
+	fakeBotDriver
+}
+
+func (d *fakeBotAccountDriver) Binary(domain.ProviderSettings) string        { return "agy" }
+func (d *fakeBotAccountDriver) AccountEnv(dir string) map[string]string      { return map[string]string{"ANTIGRAVITY_GEMINI_DIR": dir} }
+func (d *fakeBotAccountDriver) AccountUnset() []string                       { return nil }
+func (d *fakeBotAccountDriver) DefaultConfigDir(map[string]string) string    { return "" }
+func (d *fakeBotAccountDriver) SharedSettings() []string                     { return nil }
+func (d *fakeBotAccountDriver) SignInArgs() []string                         { return nil }
+func (d *fakeBotAccountDriver) StatusArgs() []string                         { return nil }
+func (d *fakeBotAccountDriver) ParseStatus(provider.CommandResult) provider.AccountStatus {
+	return provider.AccountStatus{SignedIn: true, Known: true}
+}
+
+func seedTestAntigravityModelCache(t *testing.T, entries map[string]any) {
+	t.Helper()
+	cacheFile := filepath.Join(t.TempDir(), "account_models.json")
+	data, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cacheFile, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	antigravity.InitAccountModelsCache(cacheFile)
+	t.Cleanup(func() {
+		antigravity.InitAccountModelsCache("")
+		antigravity.InvalidateAccountModels("")
+	})
+}
+
+func TestExecuteBotRun_FallbackDoesNotInheritPrimaryModel(t *testing.T) {
+	now := time.Now().UnixMilli()
+	seedTestAntigravityModelCache(t, map[string]any{
+		"default": map[string]any{
+			"models": []domain.Model{
+				{ID: "gemini-helium", DisplayName: "Gemini Helium"},
+				{ID: "gemini-4-hydrogen", DisplayName: "Gemini Hydrogen"},
+			},
+			"fetchedAt": now,
+			"email":     "def@example.com",
+			"version":   2,
+		},
+	})
+
+	var started []domain.SessionStartInput
+	driver := &fakeBotAccountDriver{
+		fakeBotDriver: fakeBotDriver{
+			onStart: func(in domain.SessionStartInput) {
+				started = append(started, in)
+			},
+			onSend: func(emit provider.Emitter, in domain.SendTurnInput) {
+				emit.Emit(domain.RuntimeEvent{ThreadID: in.ThreadID, TurnID: in.TurnID, Kind: domain.EventTurnCompleted})
+			},
+		},
+	}
+	registry := provider.NewRegistry(driver)
+	app := &App{registry: registry, manager: session.NewManager(registry)}
+	runner := &appBotRunner{app: app}
+
+	// Empty req.Model on fallback must NOT copy req.Bot.Model.
+	runner.ExecuteBotRun(context.Background(), bots.RunRequest{
+		Bot:        bots.Bot{ID: "b1", Name: "B1", Driver: string(domain.DriverAntigravity), Model: "gemini-pro-orchestrator-neon"},
+		RunID:      "fb-empty",
+		Cwd:        t.TempDir(),
+		Prompt:     "check",
+		Account:    "default",
+		Model:      "",
+		IsFallback: true,
+	})
+	// Explicit unsupported fallback model on Antigravity account is cleared to account default.
+	runner.ExecuteBotRun(context.Background(), bots.RunRequest{
+		Bot:        bots.Bot{ID: "b1", Name: "B1", Driver: string(domain.DriverAntigravity), Model: "gemini-pro-orchestrator-neon"},
+		RunID:      "fb-bad",
+		Cwd:        t.TempDir(),
+		Prompt:     "check",
+		Account:    "default",
+		Model:      "gemini-pro-orchestrator-neon",
+		IsFallback: true,
+	})
+
+	if len(started) != 2 {
+		t.Fatalf("expected 2 StartSession calls, got %d", len(started))
+	}
+	if started[0].Model != "" {
+		t.Fatalf("expected empty model when req.Model is empty on fallback, got %q", started[0].Model)
+	}
+	if started[1].Model != "" {
+		t.Fatalf("expected unsupported fallback model cleared on default account, got %q", started[1].Model)
+	}
+}
+
+func TestExecuteBotRun_ResolvesAccountBeforeCatalogLookup(t *testing.T) {
+	now := time.Now().UnixMilli()
+	seedTestAntigravityModelCache(t, map[string]any{
+		"default": map[string]any{
+			"models": []domain.Model{
+				{ID: "gemini-4-hydrogen", DisplayName: "Gemini Hydrogen"},
+			},
+			"fetchedAt": now,
+			"email":     "def@example.com",
+			"version":   2,
+		},
+		"neon": map[string]any{
+			"models": []domain.Model{
+				{ID: "gemini-helium", DisplayName: "Gemini Helium"},
+				{
+					ID:          "gemini-pro-orchestrator",
+					DisplayName: "Orchestrator",
+					Options: []domain.OptionDescriptor{
+						{
+							ID:      domain.OptionPlannerModel,
+							Choices: []domain.OptionChoice{{ID: "neon", Label: "Neon", Default: true}},
+						},
+					},
+				},
+			},
+			"fetchedAt": now,
+			"email":     "neon@example.com",
+			"version":   2,
+		},
+	})
+
+	var started []domain.SessionStartInput
+	driver := &fakeBotAccountDriver{
+		fakeBotDriver: fakeBotDriver{
+			onStart: func(in domain.SessionStartInput) {
+				started = append(started, in)
+			},
+			onSend: func(emit provider.Emitter, in domain.SendTurnInput) {
+				emit.Emit(domain.RuntimeEvent{ThreadID: in.ThreadID, TurnID: in.TurnID, Kind: domain.EventTurnCompleted})
+			},
+		},
+	}
+	registry := provider.NewRegistry(driver)
+	accounts := provider.NewAccounts(t.TempDir())
+	if _, err := accounts.Add(domain.DriverAntigravity, "Neon"); err != nil {
+		t.Fatalf("add Neon account: %v", err)
+	}
+	registry.UseAccounts(accounts)
+	mgr := session.NewManager(registry)
+	mgr.SetAccountResolver(func(kind domain.DriverKind, cwd string) string {
+		if kind == domain.DriverAntigravity {
+			return "neon"
+		}
+		return ""
+	})
+
+	app := &App{registry: registry, manager: mgr}
+	runner := &appBotRunner{app: app}
+
+	// Empty req.Account resolves via manager to "neon", so neon's catalog MUST be consulted
+	// (keeping gemini-pro-orchestrator-neon instead of falsely clearing it against "default").
+	runner.ExecuteBotRun(context.Background(), bots.RunRequest{
+		Bot:        bots.Bot{ID: "b1", Name: "B1", Driver: string(domain.DriverAntigravity)},
+		RunID:      "resolve-first",
+		Cwd:        t.TempDir(),
+		Prompt:     "check",
+		Account:    "",
+		Model:      "gemini-pro-orchestrator-neon",
+		IsFallback: true,
+	})
+	if len(started) != 1 {
+		t.Fatalf("expected 1 StartSession call, got %d", len(started))
+	}
+	if started[0].Account != "neon" || started[0].Model != "gemini-pro-orchestrator-neon" {
+		t.Fatalf("expected (neon, gemini-pro-orchestrator-neon), got (%q, %q)", started[0].Account, started[0].Model)
+	}
+}
+
+func TestMCPUpdateBotConfig_ClearsAndResolvesAccountIDs(t *testing.T) {
+	now := time.Now().UnixMilli()
+	seedTestAntigravityModelCache(t, map[string]any{
+		"default": map[string]any{
+			"models": []domain.Model{
+				{ID: "gemini-helium", DisplayName: "Gemini Helium"},
+				{ID: "gemini-4-hydrogen", DisplayName: "Gemini Hydrogen"},
+			},
+			"fetchedAt": now,
+			"email":     "def@example.com",
+			"version":   2,
+		},
+		"neon": map[string]any{
+			"models": []domain.Model{
+				{
+					ID:          "gemini-pro-orchestrator",
+					DisplayName: "Orchestrator",
+					Options: []domain.OptionDescriptor{
+						{
+							ID: domain.OptionPlannerModel,
+							Choices: []domain.OptionChoice{
+								{ID: "neon", Label: "Neon", Default: true},
+								{ID: "carbon", Label: "Carbon"},
+							},
+						},
+					},
+				},
+			},
+			"fetchedAt": now,
+			"email":     "neon@example.com",
+			"version":   2,
+		},
+	})
+
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "mcp_accounts.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	eng := bots.NewEngine(bots.EngineOptions{
+		Store:    bots.NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+	})
+	bot, err := eng.CreateOrUpdateBot(context.Background(), bots.Bot{
+		Name:       "Scoped Bot",
+		Driver:     "antigravity",
+		AccountIDs: []string{"default"},
+		Enabled:    true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+
+	driver := &fakeBotAccountDriver{}
+	registry := provider.NewRegistry(driver)
+	accounts := provider.NewAccounts(t.TempDir())
+	if _, err := accounts.Add(domain.DriverAntigravity, "Neon"); err != nil {
+		t.Fatalf("add Neon account: %v", err)
+	}
+	registry.UseAccounts(accounts)
+
+	app := &App{bots: eng, registry: registry}
+	backend := &appMCPBackend{app: app}
+	scope := mcp.CallerScope{ThreadID: "interactive-1", IsBot: false}
+
+	// Resolving account name in accountIds -> "neon".
+	updRes, err := backend.UpdateBotConfig(context.Background(), scope, map[string]any{
+		"botId":      bot.ID,
+		"accountIds": []any{"Neon"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateBotConfig resolve name: %v", err)
+	}
+	updated := updRes.(map[string]any)["bot"].(bots.Bot)
+	if updated.Account != "neon" || len(updated.AccountIDs) != 1 || updated.AccountIDs[0] != "neon" {
+		t.Fatalf("expected account resolved to neon, got account=%q ids=%v", updated.Account, updated.AccountIDs)
+	}
+
+	// Clearing accountIds: [] must clear bot.Account as well.
+	clrRes, err := backend.UpdateBotConfig(context.Background(), scope, map[string]any{
+		"botId":      bot.ID,
+		"accountIds": []any{},
+	})
+	if err != nil {
+		t.Fatalf("UpdateBotConfig clear accountIds: %v", err)
+	}
+	cleared := clrRes.(map[string]any)["bot"].(bots.Bot)
+	if cleared.Account != "" || len(cleared.AccountIDs) != 0 {
+		t.Fatalf("expected account and accountIds cleared, got account=%q ids=%v", cleared.Account, cleared.AccountIDs)
+	}
+
+	// GetBotConfig exposes per-account expanded models.
+	cfgAny, err := backend.GetBotConfig(context.Background(), scope, bot.ID)
+	if err != nil {
+		t.Fatalf("GetBotConfig: %v", err)
+	}
+	cfg := cfgAny.(map[string]any)
+	provs := cfg["availableProviders"].([]map[string]any)
+	if len(provs) != 1 {
+		t.Fatalf("expected 1 provider, got %+v", provs)
+	}
+	accs := provs[0]["accounts"].([]map[string]any)
+	modelsByAcc := map[string][]string{}
+	for _, a := range accs {
+		if list, ok := a["models"].([]string); ok {
+			modelsByAcc[a["id"].(string)] = list
+		}
+	}
+	if strings.Join(modelsByAcc["default"], ",") != "gemini-helium,gemini-4-hydrogen" {
+		t.Fatalf("unexpected default models: %v", modelsByAcc["default"])
+	}
+	if strings.Join(modelsByAcc["neon"], ",") != "gemini-pro-orchestrator-neon,gemini-pro-orchestrator" {
+		t.Fatalf("unexpected neon models: %v", modelsByAcc["neon"])
 	}
 }

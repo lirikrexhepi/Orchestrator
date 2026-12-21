@@ -951,11 +951,42 @@ func (b *appMCPBackend) GetBotConfig(ctx context.Context, scope mcp.CallerScope,
 		for _, snap := range b.app.enrichProviderSnapshots(b.app.registry.Snapshots()) {
 			accs := make([]map[string]any, 0, len(snap.Accounts))
 			for _, acc := range snap.Accounts {
-				accs = append(accs, map[string]any{
+				entry := map[string]any{
 					"id":        acc.ID,
 					"name":      acc.Name,
 					"isDefault": acc.IsDefault(),
-				})
+				}
+				if len(acc.Models) > 0 {
+					var modelIDs []string
+					for _, m := range acc.Models {
+						if m.ID == "gemini-pro-orchestrator" {
+							var plannerChoices []domain.OptionChoice
+							for _, opt := range m.Options {
+								if opt.ID == domain.OptionPlannerModel && len(opt.Choices) > 0 {
+									plannerChoices = opt.Choices
+									break
+								}
+							}
+							if len(plannerChoices) > 0 {
+								for _, choice := range plannerChoices {
+									if choice.ID == "carbon" {
+										modelIDs = append(modelIDs, "gemini-pro-orchestrator")
+									} else {
+										modelIDs = append(modelIDs, "gemini-pro-orchestrator-"+choice.ID)
+									}
+								}
+								continue
+							}
+						}
+						if m.ID != "" {
+							modelIDs = append(modelIDs, m.ID)
+						}
+					}
+					if len(modelIDs) > 0 {
+						entry["models"] = modelIDs
+					}
+				}
+				accs = append(accs, entry)
 			}
 			availableProviders = append(availableProviders, map[string]any{
 				"driver":       string(snap.Driver),
@@ -1139,7 +1170,15 @@ func (b *appMCPBackend) saveBotWithPatch(ctx context.Context, scope mcp.CallerSc
 		bot.SubagentAccounts = v
 	}
 	if v, ok := strSlice("accountIds"); ok {
-		bot.AccountIDs = v
+		resolved := make([]string, 0, len(v))
+		for _, id := range v {
+			if id == "" {
+				continue
+			}
+			resolved = append(resolved, b.resolveAccountID(bot, id))
+		}
+		bot.Account = ""
+		bot.AccountIDs = resolved
 	}
 	if v, ok := strVal("approvalMode"); ok && (v == "review" || v == "auto") {
 		bot.ApprovalMode = bots.ApprovalMode(v)

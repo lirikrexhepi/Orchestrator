@@ -81,6 +81,9 @@ type Runner interface {
 // QuotaChecker provides live subscription quota info per driver/account.
 type QuotaChecker func(driver, account string) QuotaSnapshot
 
+// ModelChecker reports whether account supports model on driver.
+type ModelChecker func(driver, account, model string) bool
+
 // IdleScorer returns 0..1 indicating how idle this hour typically is (implemented by *presence.Tracker).
 type IdleScorer interface {
 	CurrentIdleScore(ctx context.Context) float64
@@ -92,6 +95,7 @@ type EngineOptions struct {
 	Vault             *SecretVault
 	Runner            Runner
 	Quota             QuotaChecker
+	ModelSupported    ModelChecker
 	Idle              IdleScorer
 	InteractiveActive func() bool
 	OnChanged         func()
@@ -108,6 +112,7 @@ type Engine struct {
 	vault             *SecretVault
 	runner            Runner
 	quota             QuotaChecker
+	modelSupported    ModelChecker
 	idle              IdleScorer
 	interactiveActive func() bool
 	onChanged         func()
@@ -175,6 +180,7 @@ func NewEngine(opts EngineOptions) *Engine {
 		vault:             opts.Vault,
 		runner:            opts.Runner,
 		quota:             opts.Quota,
+		modelSupported:    opts.ModelSupported,
 		idle:              opts.Idle,
 		interactiveActive: opts.InteractiveActive,
 		onChanged:         opts.OnChanged,
@@ -1363,6 +1369,13 @@ func (e *Engine) saveBotPreservingAccounts(ctx context.Context, bot Bot) error {
 	return e.store.SaveBot(ctx, toSave)
 }
 
+func (e *Engine) accountSupportsModel(driver, account, model string) bool {
+	if e == nil || e.modelSupported == nil || strings.TrimSpace(model) == "" {
+		return true
+	}
+	return e.modelSupported(driver, account, model)
+}
+
 func (e *Engine) accountNotHardExhausted(driver, account string) bool {
 	if e.quota == nil {
 		return true
@@ -1400,6 +1413,17 @@ func (e *Engine) SelectOrderedAccountForDriver(driver string, orderedAccounts []
 // and returns the remaining fallback accounts for mid-run failover.
 func (e *Engine) selectAccountForDriver(bot Bot, driver string, origin RunOrigin) (primary string, backups []string, quotaOK bool, resetsAt time.Time) {
 	accounts := NormalizeBotAccounts(bot.Account, bot.AccountIDs)
+	if len(accounts) > 1 && strings.TrimSpace(bot.Model) != "" && e.modelSupported != nil {
+		compatible := make([]string, 0, len(accounts))
+		for _, acc := range accounts {
+			if e.accountSupportsModel(driver, acc, bot.Model) {
+				compatible = append(compatible, acc)
+			}
+		}
+		if len(compatible) > 0 {
+			accounts = compatible
+		}
+	}
 	if len(accounts) == 0 {
 		if origin == OriginPerson {
 			return "", nil, true, time.Time{}
@@ -1470,11 +1494,7 @@ func (e *Engine) resolveFallbackTarget(bot Bot, curDriver, curAccount string) (f
 		if fbAcc == "" || strings.EqualFold(fbAcc, curAccount) {
 			return "", "", "", false
 		}
-		mdl := strings.TrimSpace(bot.FallbackModel)
-		if mdl == "" {
-			mdl = bot.Model
-		}
-		return fbDrv, fbAcc, mdl, true
+		return fbDrv, fbAcc, strings.TrimSpace(bot.FallbackModel), true
 	}
 	return fbDrv, fbAcc, strings.TrimSpace(bot.FallbackModel), true
 }
@@ -2323,6 +2343,9 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		// Rotate through any remaining selected accounts if the primary account hit quota mid-run.
 		if res.QuotaHit && len(backupAccounts) > 0 {
 			for _, nextAcc := range backupAccounts {
+				if !e.accountSupportsModel(usedDriver, nextAcc, model) {
+					continue
+				}
 				if run.Origin != OriginPerson {
 					if ok, _ := e.quotaAllowsStart(usedDriver, nextAcc, bot.Schedule); !ok {
 						continue

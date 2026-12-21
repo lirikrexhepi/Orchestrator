@@ -260,21 +260,100 @@ func prepareProcessSpec(settings domain.ProviderSettings, in domain.SessionStart
 	return args, env, authMethod, normAccount
 }
 
+// ModelInCatalog reports whether model (with optional selections) is available in models.
+func ModelInCatalog(models []domain.Model, model string, options domain.ModelOptions) bool {
+	resolved, _ := SplitModelSelection(model, options)
+	return modelSlugInCatalog(models, resolved)
+}
+
 func modelSlugInCatalog(models []domain.Model, slug string) bool {
 	slugLow := strings.ToLower(strings.TrimSpace(slug))
 	if slugLow == "" || len(models) == 0 {
 		return false
 	}
+	baseNoEffort, _, _ := splitEffort(slugLow)
+	if variantID, _, isOrch := orchestratorPlannerVariant(slugLow); isOrch {
+		for _, m := range models {
+			idLow := strings.ToLower(strings.TrimSpace(m.ID))
+			var plannerChoices []domain.OptionChoice
+			for _, opt := range m.Options {
+				if opt.ID == domain.OptionPlannerModel {
+					plannerChoices = opt.Choices
+					break
+				}
+			}
+			if idLow == slugLow && len(plannerChoices) == 0 {
+				return true
+			}
+			if idLow != "gemini-pro-orchestrator" {
+				continue
+			}
+			if len(plannerChoices) > 0 {
+				for _, choice := range plannerChoices {
+					if strings.EqualFold(strings.TrimSpace(choice.ID), variantID) {
+						return true
+					}
+				}
+				return false
+			}
+			if slugLow == "gemini-pro-orchestrator" {
+				return true
+			}
+		}
+		return false
+	}
 	for _, m := range models {
 		idLow := strings.ToLower(strings.TrimSpace(m.ID))
-		if idLow == slugLow {
-			return true
-		}
-		if idLow == "gemini-pro-orchestrator" && strings.HasPrefix(slugLow, "gemini-pro-orchestrator-") {
+		if idLow == slugLow || (baseNoEffort != "" && idLow == baseNoEffort) {
 			return true
 		}
 	}
 	return false
+}
+
+func formatCatalogModels(models []domain.Model) string {
+	const maxItems = 12
+	var labels []string
+	for _, m := range models {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		if strings.EqualFold(id, "gemini-pro-orchestrator") {
+			var plannerChoices []domain.OptionChoice
+			for _, opt := range m.Options {
+				if opt.ID == domain.OptionPlannerModel && len(opt.Choices) > 0 {
+					plannerChoices = opt.Choices
+					break
+				}
+			}
+			if len(plannerChoices) > 0 {
+				for _, c := range plannerChoices {
+					cid := strings.ToLower(strings.TrimSpace(c.ID))
+					fullID := "gemini-pro-orchestrator"
+					if cid != "" && cid != "carbon" {
+						fullID = "gemini-pro-orchestrator-" + cid
+					}
+					clabel := strings.TrimSpace(c.Label)
+					if clabel == "" {
+						clabel = cid
+					}
+					labels = append(labels, fmt.Sprintf("Orchestrator (%s) (%s)", clabel, fullID))
+				}
+				continue
+			}
+		}
+		name := strings.TrimSpace(m.DisplayName)
+		if name != "" && !strings.EqualFold(name, id) {
+			labels = append(labels, fmt.Sprintf("%s (%s)", name, id))
+		} else {
+			labels = append(labels, id)
+		}
+	}
+	if len(labels) > maxItems {
+		return fmt.Sprintf("%s, +%d more", strings.Join(labels[:maxItems], ", "), len(labels)-maxItems)
+	}
+	return strings.Join(labels, ", ")
 }
 
 func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput) (domain.Session, error) {
@@ -492,7 +571,11 @@ func (a *Adapter) initSession(ctx context.Context, s *session, in domain.Session
 
 	if s.model != "" {
 		if err := a.applyModelAndEffort(cfgCtx, s, in.ThreadID, s.sessionID, s.model, in.Options); err != nil {
-			return fmt.Errorf("confirm model %q on %s: %w", s.model, a.binary(), err)
+			liveModels := ParseACPModels(sessRes.Models, sessRes.ConfigOptions)
+			if len(liveModels) > 0 && !ModelInCatalog(liveModels, s.model, in.Options) {
+				return fmt.Errorf("model %q is not available on Antigravity account %q (available: %s): %w", s.model, s.account, formatCatalogModels(liveModels), err)
+			}
+			return fmt.Errorf("confirm model %q on %s (account %q): %w", s.model, a.binary(), s.account, err)
 		}
 	}
 

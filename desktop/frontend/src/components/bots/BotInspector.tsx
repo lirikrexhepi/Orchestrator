@@ -4,6 +4,11 @@ import { ScrollArea } from '../common/ScrollArea';
 import { CleanDropdown } from '../common/CleanDropdown';
 import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
 import {
+  buildScopedModelOptions,
+  isModelUnsupportedOnAccounts,
+  reconcileModelForAccounts,
+} from './botModelScope';
+import {
   BotMemoryEntryModel,
   BotModel,
   BotRoomMessageModel,
@@ -286,22 +291,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     return draft.account ? [draft.account] : [];
   }, [draft.accountIds, draft.account]);
 
-  const modelOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Array<{ value: string; label: string }> = [{ value: '', label: 'Default' }];
-    const addModel = (m: { id: string; label?: string }) => {
-      if (!m.id || seen.has(m.id)) return;
-      seen.add(m.id);
-      list.push({ value: m.id, label: m.label || m.id });
-    };
-    const accountScope = selectedAccountIds.length > 0 ? selectedAccountIds : activeAccounts.map((a) => a.id);
-    for (const accId of accountScope) {
-      const acc = activeAccounts.find((a) => a.id === accId);
-      for (const m of acc?.models || []) addModel(m);
-    }
-    for (const m of activeProvider?.models || []) addModel(m);
-    return list;
-  }, [activeProvider, activeAccounts, selectedAccountIds]);
+  const modelOptions = useMemo(
+    () => buildScopedModelOptions(activeProvider, selectedAccountIds, draft.model, 'Default'),
+    [activeProvider, selectedAccountIds, draft.model],
+  );
+  const primaryModelUnsupported = useMemo(
+    () => isModelUnsupportedOnAccounts(activeProvider, selectedAccountIds, draft.model),
+    [activeProvider, selectedAccountIds, draft.model],
+  );
 
   const fallbackDriverOptions = useMemo(
     () => [
@@ -333,19 +330,25 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     ];
   }, [fallbackProvider, effectiveFallbackDriver, draft.driver, selectedAccountIds]);
 
-  const fallbackModelOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Array<{ value: string; label: string }> = [{ value: '', label: 'Default' }];
-    const addModel = (m: { id: string; label?: string }) => {
-      if (!m.id || seen.has(m.id)) return;
-      seen.add(m.id);
-      list.push({ value: m.id, label: m.label || m.id });
-    };
-    const accMatch = (fallbackProvider?.accounts || []).find((a) => a.id === draft.fallbackAccount);
-    for (const m of accMatch?.models || []) addModel(m);
-    for (const m of fallbackProvider?.models || []) addModel(m);
-    return list;
-  }, [fallbackProvider, draft.fallbackAccount]);
+  const fallbackModelOptions = useMemo(
+    () =>
+      buildScopedModelOptions(
+        fallbackProvider,
+        draft.fallbackAccount ? [draft.fallbackAccount] : [],
+        draft.fallbackModel,
+        'Default',
+      ),
+    [fallbackProvider, draft.fallbackAccount, draft.fallbackModel],
+  );
+  const fallbackModelUnsupported = useMemo(
+    () =>
+      isModelUnsupportedOnAccounts(
+        fallbackProvider,
+        draft.fallbackAccount ? [draft.fallbackAccount] : [],
+        draft.fallbackModel,
+      ),
+    [fallbackProvider, draft.fallbackAccount, draft.fallbackModel],
+  );
 
   const subagentDriverOptions = useMemo(
     () => [
@@ -361,29 +364,46 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     [draft.subagentAccounts],
   );
 
-  const subagentModelOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Array<{ value: string; label: string }> = [{ value: '', label: 'Same as bot' }];
-    const addModel = (m: { id: string; label?: string }) => {
-      if (!m.id || seen.has(m.id)) return;
-      seen.add(m.id);
-      list.push({ value: m.id, label: m.label || m.id });
-    };
-    const accScope =
-      selectedSubagentAccounts.length > 0 ? selectedSubagentAccounts : subagentAccounts.map((a) => a.id);
-    for (const accId of accScope) {
-      const acc = subagentAccounts.find((a) => a.id === accId);
-      for (const m of acc?.models || []) addModel(m);
-    }
-    for (const m of subagentProvider?.models || []) addModel(m);
-    return list;
-  }, [subagentProvider, subagentAccounts, selectedSubagentAccounts]);
+  const subagentModelScopeIds = useMemo(
+    () =>
+      selectedSubagentAccounts.length > 0
+        ? selectedSubagentAccounts
+        : effectiveSubagentDriver === draft.driver
+          ? selectedAccountIds
+          : [],
+    [selectedSubagentAccounts, effectiveSubagentDriver, draft.driver, selectedAccountIds],
+  );
+
+  const subagentModelOptions = useMemo(
+    () =>
+      buildScopedModelOptions(
+        subagentProvider,
+        subagentModelScopeIds,
+        draft.subagentModel || '',
+        'Same as bot',
+      ),
+    [subagentProvider, subagentModelScopeIds, draft.subagentModel],
+  );
 
   const toggleSubagentAccount = (accId: string) => {
     onDraftChange((d) => {
       const current = Array.isArray(d.subagentAccounts) ? d.subagentAccounts : [];
       const next = current.includes(accId) ? current.filter((id) => id !== accId) : [...current, accId];
-      return { ...d, subagentAccounts: next };
+      const scopeIds =
+        next.length > 0
+          ? next
+          : (d.subagentDriver || d.driver) === d.driver
+            ? Array.isArray(d.accountIds) && d.accountIds.length > 0
+              ? d.accountIds
+              : d.account
+                ? [d.account]
+                : []
+            : [];
+      return {
+        ...d,
+        subagentAccounts: next,
+        subagentModel: reconcileModelForAccounts(subagentProvider, scopeIds, d.subagentModel || ''),
+      };
     });
   };
 
@@ -414,6 +434,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
         ...d,
         accountIds: next,
         account: next[0] || '',
+        model: reconcileModelForAccounts(activeProvider, next, d.model),
       };
     });
   };
@@ -421,10 +442,12 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   const toggleAllAccounts = () => {
     const allIds = activeAccounts.map((a) => a.id);
     const allSelected = allIds.length > 0 && allIds.every((id) => selectedAccountIds.includes(id));
+    const nextIds = allSelected ? [] : allIds;
     onDraftChange((d) => ({
       ...d,
-      accountIds: allSelected ? [] : allIds,
-      account: allSelected ? '' : allIds[0] || '',
+      accountIds: nextIds,
+      account: nextIds[0] || '',
+      model: reconcileModelForAccounts(activeProvider, nextIds, d.model),
     }));
   };
 
@@ -1323,6 +1346,12 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
             </div>
 
+            {primaryModelUnsupported && (
+              <div className={`text-[11px] ${isLight ? 'text-black/60' : 'text-white/55'}`}>
+                Not available on selected account.
+              </div>
+            )}
+
             {draft.driver === 'antigravity' && (draft.model || '').startsWith('gemini-pro-orchestrator') && (
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Executor</label>
@@ -1499,7 +1528,15 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                           value={draft.fallbackAccount || ''}
                           options={fallbackAccountOptions}
                           onChange={(v) =>
-                            onDraftChange((d) => ({ ...d, fallbackAccount: v }))
+                            onDraftChange((d) => ({
+                              ...d,
+                              fallbackAccount: v,
+                              fallbackModel: reconcileModelForAccounts(
+                                fallbackProvider,
+                                v ? [v] : [],
+                                d.fallbackModel,
+                              ),
+                            }))
                           }
                           className="w-full"
                         />
@@ -1516,6 +1553,11 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         />
                       </div>
                     )}
+                  </div>
+                )}
+                {fallbackModelUnsupported && (
+                  <div className={`text-[11px] ${isLight ? 'text-black/60' : 'text-white/55'}`}>
+                    Not available on selected account.
                   </div>
                 )}
                 <div>

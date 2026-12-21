@@ -2788,3 +2788,141 @@ func TestEngine_WindowBotUsageScopesDriverAccountAndWindow(t *testing.T) {
 		t.Fatalf("expected only botA with 5000 tokens on other account, got %+v", other)
 	}
 }
+
+func TestResolveFallbackTarget_DoesNotCopyPrimaryModelAcrossAccounts(t *testing.T) {
+	eng := NewEngine(EngineOptions{})
+	bot := Bot{
+		Driver:          "antigravity",
+		Account:         "lirikrexhepiii-neon",
+		Model:           "gemini-pro-orchestrator-neon",
+		FallbackDriver:  "antigravity",
+		FallbackAccount: "default",
+		FallbackModel:   "",
+	}
+	fbDrv, fbAcc, fbMdl, ok := eng.resolveFallbackTarget(bot, "antigravity", "lirikrexhepiii-neon")
+	if !ok {
+		t.Fatal("expected fallback target to be valid")
+	}
+	if fbDrv != "antigravity" || fbAcc != "default" {
+		t.Fatalf("unexpected fallback target: (%q, %q)", fbDrv, fbAcc)
+	}
+	if fbMdl != "" {
+		t.Fatalf("expected empty FallbackModel preserved for default account, got %q", fbMdl)
+	}
+
+	bot.FallbackModel = "gemini-helium"
+	_, _, fbMdl, ok = eng.resolveFallbackTarget(bot, "antigravity", "lirikrexhepiii-neon")
+	if !ok || fbMdl != "gemini-helium" {
+		t.Fatalf("expected explicit FallbackModel preserved, got (%v, %q)", ok, fbMdl)
+	}
+}
+
+func TestSelectAccountForDriver_SkipsAccountsMissingModel(t *testing.T) {
+	eng := NewEngine(EngineOptions{
+		ModelSupported: func(driver, account, model string) bool {
+			if driver == "antigravity" && model == "gemini-pro-orchestrator-neon" {
+				return account == "neon-acc"
+			}
+			return true
+		},
+	})
+	bot := Bot{
+		ID:         "bot-rot",
+		Driver:     "antigravity",
+		AccountIDs: []string{"default", "neon-acc"},
+		Model:      "gemini-pro-orchestrator-neon",
+	}
+	for i := 0; i < 4; i++ {
+		acc, backups, ok, _ := eng.selectAccountForDriver(bot, "antigravity", OriginPerson)
+		if !ok || acc != "neon-acc" || len(backups) != 0 {
+			t.Fatalf("iter %d: expected only neon-acc selected, got acc=%q backups=%v ok=%v", i, acc, backups, ok)
+		}
+	}
+}
+
+func TestSpawnWorkerTasks_DoesNotLeakUnsupportedPrimaryModelToSubagentAccount(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "spawn_scope.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	var gotMu sync.Mutex
+	var gotCalls []RunRequest
+	done := make(chan struct{}, 1)
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			gotMu.Lock()
+			gotCalls = append(gotCalls, req)
+			gotMu.Unlock()
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+			return RunResult{Summary: "worker done"}
+		},
+	}
+
+	eng := NewEngine(EngineOptions{
+		Store:    NewStore(db.Raw()),
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+		ModelSupported: func(driver, account, model string) bool {
+			if driver == "antigravity" && model == "gemini-pro-orchestrator-neon" {
+				return account == "neon-acc"
+			}
+			return true
+		},
+	})
+	defer eng.runWG.Wait()
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:             "Coord",
+		Kind:             KindGeneral,
+		Cwd:              t.TempDir(),
+		Driver:           "antigravity",
+		AccountIDs:       []string{"neon-acc"},
+		Model:            "gemini-pro-orchestrator-neon",
+		SubagentAccounts: []string{"default"},
+		Enabled:          true,
+	})
+	if err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+	eng.registerThreadContext("bot-parent-1", ThreadContext{
+		BotID:       bot.ID,
+		BotName:     bot.Name,
+		RunID:       "parent-1",
+		Mode:        ModeDirect,
+		HumanRooted: true,
+		Depth:       0,
+		Chain:       []string{bot.ID},
+	})
+	defer eng.unregisterThreadContext("bot-parent-1")
+
+	spawned, err := eng.SpawnWorkerTasks(ctx, "bot-parent-1", []WorkerTaskSpec{
+		{Title: "Check", Prompt: "Run check"},
+	})
+	if err != nil {
+		t.Fatalf("SpawnWorkerTasks: %v", err)
+	}
+	if len(spawned) != 1 {
+		t.Fatalf("expected 1 spawned worker, got %d", len(spawned))
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for spawned worker")
+	}
+	gotMu.Lock()
+	defer gotMu.Unlock()
+	if len(gotCalls) != 1 {
+		t.Fatalf("expected 1 runner call, got %d", len(gotCalls))
+	}
+	if gotCalls[0].Account != "default" {
+		t.Fatalf("expected worker account=default, got %q", gotCalls[0].Account)
+	}
+	if gotCalls[0].Model != "" {
+		t.Fatalf("expected unsupported primary model cleared for subagent account, got %q", gotCalls[0].Model)
+	}
+}

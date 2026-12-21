@@ -45,12 +45,13 @@ func (a *App) initBots() {
 
 	vault := bots.NewSecretVault(filepath.Join(configRoot(), "bots_secrets.json"))
 	a.bots = bots.NewEngine(bots.EngineOptions{
-		Store:    bots.NewStore(a.db.Raw()),
-		BotsRoot: filepath.Join(configRoot(), "bots"),
-		Vault:    vault,
-		Runner:   &appBotRunner{app: a},
-		Quota:    a.botQuotaSnapshot,
-		Idle:     a.presence,
+		Store:          bots.NewStore(a.db.Raw()),
+		BotsRoot:       filepath.Join(configRoot(), "bots"),
+		Vault:          vault,
+		Runner:         &appBotRunner{app: a},
+		Quota:          a.botQuotaSnapshot,
+		ModelSupported: a.botAccountSupportsModel,
+		Idle:           a.presence,
 		InteractiveActive: func() bool {
 			return a.hasInteractiveTurn()
 		},
@@ -303,6 +304,56 @@ type appBotRunner struct {
 	app *App
 }
 
+func (a *App) accountCachedModels(driver domain.DriverKind, account string) []domain.Model {
+	if a == nil {
+		return nil
+	}
+	if driver == domain.DriverAntigravity {
+		authMode := "keyring"
+		if a.registry != nil {
+			if acc, ok := a.registry.Account(driver, account); ok && strings.TrimSpace(acc.AuthMode) != "" {
+				authMode = acc.AuthMode
+			}
+		}
+		if cached := antigravity.CachedAccountModels(account, authMode); len(cached) > 0 {
+			return cached
+		}
+		if domain.NormalizeAccount(account) != domain.DefaultAccountID {
+			return nil
+		}
+	}
+	if a.registry != nil {
+		for _, snap := range a.registry.Snapshots() {
+			if snap.Driver == driver {
+				return snap.Models
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) botAccountSupportsModel(driver, account, model string) bool {
+	model = strings.TrimSpace(model)
+	if model == "" || a == nil {
+		return true
+	}
+	kind := domain.DriverKind(strings.TrimSpace(driver))
+	if kind != domain.DriverAntigravity {
+		return true
+	}
+	acc := strings.TrimSpace(account)
+	if acc == "" && a.manager != nil {
+		if resolved, err := a.manager.ResolveAccount(kind, "", ""); err == nil {
+			acc = resolved
+		}
+	}
+	models := a.accountCachedModels(kind, acc)
+	if len(models) == 0 {
+		return true
+	}
+	return antigravity.ModelInCatalog(models, model, nil)
+}
+
 func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) bots.RunResult {
 	if r.app == nil || r.app.manager == nil {
 		return bots.RunResult{Err: fmt.Errorf("session manager unavailable")}
@@ -315,26 +366,22 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 	if driver == "" {
 		driver = domain.DriverAntigravity
 	}
-	model := req.Model
-	if model == "" {
-		model = req.Bot.Model
+	model := strings.TrimSpace(req.Model)
+	if model == "" && !req.IsFallback && strings.EqualFold(string(driver), strings.TrimSpace(req.Bot.Driver)) {
+		model = strings.TrimSpace(req.Bot.Model)
 	}
 	account := strings.TrimSpace(req.Account)
 	if account == "" {
 		account = bots.ResolveSingleAccount(req.Bot.Account)
 	}
-
-	var availModels []domain.Model
-	if driver == domain.DriverAntigravity {
-		availModels = antigravity.CachedAccountModels(account, "keyring")
+	if resolved, err := r.app.manager.ResolveAccount(driver, req.Cwd, account); err == nil {
+		account = resolved
 	}
-	if len(availModels) == 0 && r.app.registry != nil {
-		for _, snap := range r.app.registry.Snapshots() {
-			if snap.Driver == driver {
-				availModels = snap.Models
-				break
-			}
-		}
+
+	availModels := r.app.accountCachedModels(driver, account)
+	if req.IsFallback && model != "" && driver == domain.DriverAntigravity && len(availModels) > 0 && !antigravity.ModelInCatalog(availModels, model, nil) {
+		logger.Warnf("Bots", "clearing unsupported fallback model %q on %s account %q", model, driver, account)
+		model = ""
 	}
 
 	var startOptions domain.ModelOptions
@@ -853,19 +900,6 @@ func (r *appBotRunner) WriteTurnBeat(ctx context.Context, req bots.BeatWriteRequ
 	if account == "" {
 		account = bots.ResolveSingleAccount(req.Bot.Account)
 	}
-	var availModels []domain.Model
-	if driver == domain.DriverAntigravity {
-		availModels = antigravity.CachedAccountModels(account, "keyring")
-	}
-	if len(availModels) == 0 && r.app.registry != nil {
-		for _, snap := range r.app.registry.Snapshots() {
-			if snap.Driver == driver {
-				availModels = snap.Models
-				break
-			}
-		}
-	}
-	fastModel, fastOpts := bots.PickCheapestFastModel(string(driver), availModels, req.Bot.Model)
 	workDir := strings.TrimSpace(req.Cwd)
 	if workDir == "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -874,6 +908,15 @@ func (r *appBotRunner) WriteTurnBeat(ctx context.Context, req bots.BeatWriteRequ
 			workDir = wd
 		}
 	}
+	if resolved, err := r.app.manager.ResolveAccount(driver, workDir, account); err == nil {
+		account = resolved
+	}
+	availModels := r.app.accountCachedModels(driver, account)
+	fallbackModel := ""
+	if r.app.botAccountSupportsModel(string(driver), account, req.Bot.Model) {
+		fallbackModel = req.Bot.Model
+	}
+	fastModel, fastOpts := bots.PickCheapestFastModel(string(driver), availModels, fallbackModel)
 
 	threadID := fmt.Sprintf("bot-beat-%s-%d", req.RunID, time.Now().UnixNano())
 	_, err := r.app.manager.Start(ctx, driver, domain.SessionStartInput{
