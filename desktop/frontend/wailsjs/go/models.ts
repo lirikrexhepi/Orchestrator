@@ -2059,6 +2059,48 @@ export namespace main {
 	        this.token = source["token"];
 	    }
 	}
+	export class ConnectAppInput {
+	    name: string;
+	    transport: string;
+	    url?: string;
+	    command?: string;
+	    args?: string[];
+	    env?: Record<string, string>;
+	    headers?: Record<string, string>;
+	    targets?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ConnectAppInput(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.transport = source["transport"];
+	        this.url = source["url"];
+	        this.command = source["command"];
+	        this.args = source["args"];
+	        this.env = source["env"];
+	        this.headers = source["headers"];
+	        this.targets = source["targets"];
+	    }
+	}
+	export class ConnectAppResult {
+	    name: string;
+	    updatedTargets: string[];
+	    errors?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ConnectAppResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.updatedTargets = source["updatedTargets"];
+	        this.errors = source["errors"];
+	    }
+	}
 	export class InstalledMCPServer {
 	    id: string;
 	    name: string;

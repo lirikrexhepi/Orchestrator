@@ -158,3 +158,129 @@ func TestMCPOverridePersistence(t *testing.T) {
 		t.Fatalf("unexpected persisted overrides: %+v", loaded)
 	}
 }
+
+func TestConnectAndDisconnectMCPAppAcrossAllCLIs(t *testing.T) {
+	home := t.TempDir()
+	overridesPath := filepath.Join(home, "mcp_overrides.json")
+
+	// Pre-populate unrelated settings & servers across all 4 targets
+	agDir := filepath.Join(home, ".gemini", "antigravity")
+	codexDir := filepath.Join(home, ".codex")
+	ocDir := filepath.Join(home, ".config", "opencode")
+	for _, dir := range []string{agDir, codexDir, ocDir} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(agDir, "mcp_config.json"), []byte(`{"theme":"dark","mcpServers":{"keep-ag":{"command":"node","args":["keep.js"]}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"hasCompletedOnboarding":true,"projects":{"C:\\repo":{"allowedTools":["Read"]}},"mcpServers":{"keep-claude":{"command":"node","args":["keep.js"]}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ocDir, "opencode.json"), []byte(`{"$schema":"https://opencode.ai/config.json","mcp":{"keep-oc":{"type":"local","command":["node","keep.js"],"enabled":true}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(codexDir, "config.toml"), []byte("model = \"o3\"\n\n[mcp_servers.keep-codex]\ncommand = \"node\"\nargs = [\"keep.js\"]\nenabled = true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-seed a false override to verify connect clears it
+	if err := setMCPOverride(overridesPath, "claude:falacy", false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Validation checks
+	if _, err := connectMCPAppAt(home, "", overridesPath, ConnectAppInput{Name: "bad name!", Transport: "http", URL: "https://example.com/mcp"}); err == nil {
+		t.Fatalf("expected error for invalid app name")
+	}
+	if _, err := connectMCPAppAt(home, "", overridesPath, ConnectAppInput{Name: "badurl", Transport: "http", URL: "ftp://example.com/mcp"}); err == nil {
+		t.Fatalf("expected error for invalid URL scheme")
+	}
+
+	// Connect remote app (falacy) and stdio app (github) across all 4 targets
+	allTargets := []string{"antigravity", "claude", "codex", "opencode"}
+	resRemote, err := connectMCPAppAt(home, "", overridesPath, ConnectAppInput{
+		Name:      "falacy",
+		Transport: "http",
+		URL:       "https://falacy.xyz/api/mcp",
+		Headers:   map[string]string{"Authorization": "Bearer fal_secret_xyz"},
+		Targets:   allTargets,
+	})
+	if err != nil {
+		t.Fatalf("connect falacy: %v", err)
+	}
+	if len(resRemote.UpdatedTargets) != 4 {
+		t.Fatalf("expected 4 updated targets for falacy, got %v", resRemote.UpdatedTargets)
+	}
+
+	resStdio, err := connectMCPAppAt(home, "", overridesPath, ConnectAppInput{
+		Name:      "github",
+		Transport: "stdio",
+		Command:   "npx",
+		Args:      []string{"-y", "@modelcontextprotocol/server-github"},
+		Env:       map[string]string{"GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_secret_abc"},
+		Targets:   allTargets,
+	})
+	if err != nil {
+		t.Fatalf("connect github: %v", err)
+	}
+	if len(resStdio.UpdatedTargets) != 4 {
+		t.Fatalf("expected 4 updated targets for github, got %v", resStdio.UpdatedTargets)
+	}
+
+	// Verify override was cleared
+	if ov := loadMCPOverrides(overridesPath); len(ov) != 0 {
+		t.Fatalf("expected false override to be cleared, got %+v", ov)
+	}
+
+	// Verify scanInstalledMCPServers discovers everything and redacts secrets
+	servers := scanInstalledMCPServers(home, "", "", loadMCPOverrides(overridesPath))
+	if len(servers) != 12 {
+		t.Fatalf("expected 12 servers (4 kept + 4 falacy + 4 github), got %d: %+v", len(servers), servers)
+	}
+	for _, s := range servers {
+		joined := s.Command + " " + strings.Join(s.Args, " ") + " " + s.URL + " " + strings.Join(s.EnvKeys, " ")
+		if strings.Contains(joined, "fal_secret_xyz") || strings.Contains(joined, "ghp_secret_abc") {
+			t.Fatalf("secret leaked in scanned server %+v", s)
+		}
+	}
+
+	// Verify unrelated keys were preserved
+	claudeRaw, _ := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if !strings.Contains(string(claudeRaw), `"hasCompletedOnboarding": true`) || !strings.Contains(string(claudeRaw), `"allowedTools"`) {
+		t.Fatalf("claude unrelated keys lost: %s", string(claudeRaw))
+	}
+	agRaw, _ := os.ReadFile(filepath.Join(agDir, "mcp_config.json"))
+	if !strings.Contains(string(agRaw), `"theme": "dark"`) {
+		t.Fatalf("antigravity unrelated keys lost: %s", string(agRaw))
+	}
+	ocRaw, _ := os.ReadFile(filepath.Join(ocDir, "opencode.json"))
+	if !strings.Contains(string(ocRaw), `"$schema"`) {
+		t.Fatalf("opencode unrelated keys lost: %s", string(ocRaw))
+	}
+	codexRaw, _ := os.ReadFile(filepath.Join(codexDir, "config.toml"))
+	if !strings.Contains(string(codexRaw), `model = "o3"`) {
+		t.Fatalf("codex unrelated keys lost: %s", string(codexRaw))
+	}
+
+	// Disconnect falacy from all targets
+	disRes, err := disconnectMCPAppAt(home, "", overridesPath, "falacy", nil)
+	if err != nil {
+		t.Fatalf("disconnect falacy: %v", err)
+	}
+	if len(disRes.UpdatedTargets) != 4 {
+		t.Fatalf("expected 4 targets removed for falacy, got %v", disRes.UpdatedTargets)
+	}
+
+	after := scanInstalledMCPServers(home, "", "", loadMCPOverrides(overridesPath))
+	if len(after) != 8 {
+		t.Fatalf("expected 8 servers after disconnecting falacy, got %d: %+v", len(after), after)
+	}
+	for _, s := range after {
+		if strings.EqualFold(s.Name, "falacy") {
+			t.Fatalf("falacy should have been removed: %+v", s)
+		}
+	}
+}

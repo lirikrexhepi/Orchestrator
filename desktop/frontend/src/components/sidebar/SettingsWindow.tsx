@@ -31,21 +31,31 @@ export function SettingsWindow({
   wallpaper,
   defaultModels,
   appUpdate,
+  initialSection,
+  onOpenOnboarding,
 }: {
   open: boolean;
   onClose: () => void;
   wallpaper: WallpaperState;
   defaultModels: DefaultModels;
   appUpdate?: AppUpdateState;
+  initialSection?: SectionId;
+  onOpenOnboarding?: () => void;
 }) {
   const { currentTheme } = useTheme();
   useSuppressNativeBrowser(open);
   const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';
   const isGlass = currentTheme.id === 'glass';
   const claudeUpdate = useClaudeUpdate();
-  const [section, setSection] = useState<SectionId>('general');
+  const [section, setSection] = useState<SectionId>(initialSection ?? 'general');
   const scrollRef = useRef<HTMLDivElement>(null);
   const fg = isLight ? 'text-black/90' : 'text-white';
+
+  useEffect(() => {
+    if (open && initialSection) {
+      setSection(initialSection);
+    }
+  }, [open, initialSection]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -137,7 +147,13 @@ export function SettingsWindow({
                   key={section}
                   className="flex flex-col gap-3 max-w-[560px]"
                 >
-                  {section === 'general' && <GeneralSettings isLight={isLight} appUpdate={appUpdate} />}
+                  {section === 'general' && (
+                    <GeneralSettings
+                      isLight={isLight}
+                      appUpdate={appUpdate}
+                      onOpenOnboarding={onOpenOnboarding}
+                    />
+                  )}
                   {section === 'providers' &&
                     (defaultModels.entries.length > 0 ? (
                       <ProvidersSection defaultModels={defaultModels} claudeUpdate={claudeUpdate} isLight={isLight} />

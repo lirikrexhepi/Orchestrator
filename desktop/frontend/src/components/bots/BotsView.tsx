@@ -87,6 +87,7 @@ export interface BotsViewProps {
   usageReport?: session.UsageReport | null;
   usageError?: string | null;
   onUsageOpenChange?: (open: boolean) => void;
+  onOpenApps?: () => void;
 }
 
 export const BotsView: React.FC<BotsViewProps> = ({
@@ -96,6 +97,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
   usageReport = null,
   usageError = null,
   onUsageOpenChange,
+  onOpenApps,
 }) => {
   const activeRef = React.useRef(active);
   activeRef.current = active;
@@ -840,6 +842,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
           });
         }}
         onCreateBot={handleCreateBot}
+        onOpenApps={onOpenApps}
       />
 
       {creatingRoom || selectedRoom ? (

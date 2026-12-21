@@ -141,7 +141,15 @@ export function SettingsRow({
   );
 }
 
-export function GeneralSettings({ isLight, appUpdate }: { isLight: boolean; appUpdate?: AppUpdateState }) {
+export function GeneralSettings({
+  isLight,
+  appUpdate,
+  onOpenOnboarding,
+}: {
+  isLight: boolean;
+  appUpdate?: AppUpdateState;
+  onOpenOnboarding?: () => void;
+}) {
   const toggles = useGeneralToggles();
   const [gpu, setGpu] = useState(true);
   const [gpuChanged, setGpuChanged] = useState(false);
@@ -343,6 +351,25 @@ export function GeneralSettings({ isLight, appUpdate }: { isLight: boolean; appU
             />
           }
         />
+        {onOpenOnboarding && (
+          <SettingsRow
+            title="Welcome guide"
+            isLight={isLight}
+            control={
+              <button
+                type="button"
+                onClick={onOpenOnboarding}
+                className={`h-[26px] px-3 rounded-full text-[11.5px] font-medium active:scale-95 transition-all cursor-pointer shrink-0 ${
+                  isLight
+                    ? 'bg-black/[0.06] hover:bg-black/[0.11] text-black/80'
+                    : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85'
+                }`}
+              >
+                Show
+              </button>
+            }
+          />
+        )}
       </SettingsGroup>
     </div>
   );

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Hash, Pause, Play, Plus, Search } from '../common/icons';
+import { Blocks, Hash, Pause, Play, Plus, Search } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
 import { BotAvatar } from './BotAvatar';
 import { BotDigestRow, BotModel, BotRoomModel } from './types';
@@ -28,6 +28,7 @@ interface BotRosterProps {
   onSelectRoom: (roomId: string) => void;
   onCreateRoom: () => void;
   onCreateBot: () => void;
+  onOpenApps?: () => void;
 }
 
 export const BotRoster: React.FC<BotRosterProps> = ({
@@ -49,6 +50,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   onSelectRoom,
   onCreateRoom,
   onCreateBot,
+  onOpenApps,
 }) => {
   const muted = isLight ? 'text-black/45' : 'text-white/40';
   const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
@@ -306,6 +308,25 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           })}
         </div>
       </ScrollArea>
+
+      {onOpenApps && (
+        <div
+          className={`shrink-0 px-3 py-2.5 pl-[58px] border-t flex items-center ${hairline}`}
+        >
+          <button
+            type="button"
+            onClick={onOpenApps}
+            className={`w-full h-[30px] px-2.5 rounded-[9px] flex items-center gap-2 text-[12px] cursor-pointer transition-colors ${
+              isLight
+                ? 'text-black/60 hover:text-black hover:bg-black/[0.05]'
+                : 'text-white/55 hover:text-white hover:bg-white/[0.05]'
+            }`}
+          >
+            <Blocks size={13} className="shrink-0 opacity-75" />
+            <span className="truncate">Connect apps</span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 };
