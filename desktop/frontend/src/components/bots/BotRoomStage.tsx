@@ -9,7 +9,7 @@ import { MarkdownText } from '../agent-session/MarkdownText';
 import { BotAvatar } from './BotAvatar';
 import { BotFileChips } from './BotFileChips';
 import { formatSeparatorTime, splitConversationalBubbles } from './botThreadLogic';
-import { latestLiveStep } from './stepWords';
+import { friendlyLiveStatus } from './stepWords';
 import {
   BotFileRef,
   BotModel,
@@ -273,13 +273,14 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
             {/* Live typing indicator for active room bot turns */}
             {activeRuns.map((run) => {
               const bot = botById.get(run.botId);
-              const { step } = latestLiveStep(liveEventsByRun[run.id] || []);
+              const activity = friendlyLiveStatus(liveEventsByRun[run.id] || []);
+              const label = activity.customLabel || activity.phrases[0] || 'Thinking';
               return (
                 <div key={run.id} className="flex items-center justify-between gap-3 px-1">
                   <div className={`flex items-center gap-2 text-[12px] min-w-0 ${muted}`}>
                     {bot && <BotAvatar icon={bot.icon} seed={bot.id} size={16} status="running" />}
                     <span className="truncate bot-shimmer-text">
-                      {bot?.name || 'Bot'}: {step ? `${step}…` : 'Thinking…'}
+                      {bot?.name || 'Bot'} · {label}
                     </span>
                   </div>
                   <button

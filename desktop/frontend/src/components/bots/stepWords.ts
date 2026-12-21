@@ -16,6 +16,31 @@ const SILENT_TOOLS = new Set([
   'update_steps',
 ]);
 
+const INTERNAL_STATUS_PREFIXES = [
+  'started on ',
+  'resuming interrupted',
+  'quota hit',
+  'auto-',
+  'fallback',
+  'paused at',
+];
+
+export type FriendlyActivityGroup = 'thinking' | 'looking' | 'working' | 'team' | 'custom';
+
+export interface FriendlyLiveActivity {
+  group: FriendlyActivityGroup;
+  phrases: readonly string[];
+  customLabel: string | null;
+  toolCount: number;
+}
+
+const FRIENDLY_POOLS: Record<Exclude<FriendlyActivityGroup, 'custom'>, readonly string[]> = {
+  thinking: ['Thinking', 'Working on it', 'Figuring it out', 'Putting it together', 'Making progress'],
+  looking: ['Looking into it', 'Working on it', 'Putting it together'],
+  working: ['Working on it', 'Getting it done', 'Making progress', 'Chipping away'],
+  team: ['Checking with a teammate', 'Coordinating tasks'],
+};
+
 function cut(text: string, max = STEP_MAX): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length <= max) return clean;
@@ -70,8 +95,39 @@ function commandPhrase(raw: string): string {
   return cut(`Running ${cmd}`);
 }
 
-/** Translates a raw bot tool call event into a concise, plain-English live typing step. */
-export function stepWords(ev: RunEventModel): string | null {
+function toolGroup(rawName: string): Exclude<FriendlyActivityGroup, 'custom'> | null {
+  const name = rawName.trim().toLowerCase();
+  if (!name || SILENT_TOOLS.has(name)) return null;
+  if (
+    name === 'bot_spawn_tasks' ||
+    name === 'bot_delegate' ||
+    name === 'delegate_task' ||
+    name === 'send_to_thread' ||
+    name === 'stop_thread' ||
+    name === 'bot_list_peers' ||
+    name === 'bot_list_tasks'
+  ) {
+    return 'team';
+  }
+  if (
+    name === 'bot_exec_with_secrets' ||
+    name === 'bot_update_config' ||
+    /(^|_)(edit|write|patch|replace|create)_?file$|^edit$|^write$/.test(name) ||
+    /(bash|shell|exec|command|terminal|powershell)/.test(name)
+  ) {
+    return 'working';
+  }
+  return 'looking';
+}
+
+function isInternalStatusText(text: string): boolean {
+  const low = text.trim().toLowerCase();
+  if (!low) return true;
+  return INTERNAL_STATUS_PREFIXES.some((prefix) => low.startsWith(prefix));
+}
+
+/** Detailed step wording kept for task inspection views (never used in the calm chat status line). */
+export function detailedStepWords(ev: RunEventModel): string | null {
   if (ev.kind !== 'tool_call') return null;
   const rawName = (ev.toolName || '').trim();
   const name = rawName.toLowerCase();
@@ -129,16 +185,70 @@ export function stepWords(ev: RunEventModel): string | null {
   return target ? cut(`${label}: ${target}`) : cut(`Running ${label}`);
 }
 
-/** Returns the newest plain-English step for a live run, or null when simply thinking. */
-export function latestLiveStep(events: readonly RunEventModel[]): { step: string | null; toolCount: number } {
+/** Translates a bot tool call into a calm, coarse plain-English label with no filenames or paths. */
+export function stepWords(ev: RunEventModel): string | null {
+  if (ev.kind !== 'tool_call') return null;
+  const grp = toolGroup(ev.toolName || '');
+  if (!grp) return null;
+  return FRIENDLY_POOLS[grp][0];
+}
+
+/** Returns calm DuskBot-style live activity grouped coarsely so status text never flickers per file. */
+export function friendlyLiveStatus(events: readonly RunEventModel[]): FriendlyLiveActivity {
   let toolCount = 0;
-  let step: string | null = null;
+  let group: FriendlyActivityGroup = 'thinking';
+  let customLabel: string | null = null;
+  let lastMsgSeg: number | null = null;
+
   for (const ev of events) {
+    if (ev.kind === 'message') {
+      const seg = typeof ev.segment === 'number' ? ev.segment : 0;
+      if (seg >= 0 && (ev.text || '').trim()) {
+        if (lastMsgSeg !== seg) {
+          customLabel = null;
+          lastMsgSeg = seg;
+        }
+      }
+      continue;
+    }
+    if (ev.kind === 'status') {
+      const text = (ev.text || '').trim();
+      if (text && !isInternalStatusText(text)) {
+        customLabel = cut(text, 48);
+        group = 'custom';
+      }
+      continue;
+    }
     if (ev.kind === 'tool_call') {
       toolCount += 1;
-      const phrase = stepWords(ev);
-      if (phrase) step = phrase;
+      const nextGrp = toolGroup(ev.toolName || '');
+      if (nextGrp && !customLabel) {
+        group = nextGrp;
+      }
     }
   }
-  return { step, toolCount };
+
+  if (customLabel) {
+    return {
+      group: 'custom',
+      phrases: [customLabel],
+      customLabel,
+      toolCount,
+    };
+  }
+
+  const resolvedGroup = group === 'custom' ? 'thinking' : group;
+  return {
+    group: resolvedGroup,
+    phrases: FRIENDLY_POOLS[resolvedGroup],
+    customLabel: null,
+    toolCount,
+  };
+}
+
+/** Returns the newest calm plain-English step for a live run, or null when simply thinking. */
+export function latestLiveStep(events: readonly RunEventModel[]): { step: string | null; toolCount: number } {
+  const activity = friendlyLiveStatus(events);
+  const step = activity.customLabel || (activity.toolCount > 0 ? activity.phrases[0] : null);
+  return { step, toolCount: activity.toolCount };
 }

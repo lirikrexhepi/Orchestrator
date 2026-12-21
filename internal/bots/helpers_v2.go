@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"composer/internal/bots/voice"
 )
@@ -89,23 +88,35 @@ func (e *Engine) ClearBotRuns(ctx context.Context, botID string) error {
 	return nil
 }
 
-// SteerQueuedRun promotes a queued follow-up run by cancelling any active run for the same bot
-// so drainQueuedRun launches the queued message immediately.
+// SteerQueuedRun promotes a queued follow-up run so it runs next, cancelling any active run
+// for the same bot without a sleep race and launching immediately when idle (even if paused).
 func (e *Engine) SteerQueuedRun(ctx context.Context, runID string) error {
 	run, ok, err := e.store.GetRun(ctx, runID)
 	if err != nil || !ok {
 		return fmt.Errorf("run not found: %s", runID)
 	}
+	if run.Status != StatusQueued {
+		return nil
+	}
 	e.mu.Lock()
+	if e.steeredNext == nil {
+		e.steeredNext = make(map[string]string)
+	}
+	e.steeredNext[run.BotID] = run.ID
 	activeID := e.botActive[run.BotID]
 	e.mu.Unlock()
-	if activeID != "" && activeID != runID {
+
+	if activeID != "" && activeID != run.ID {
 		_ = e.CancelRun(ctx, activeID)
+		e.mu.Lock()
+		stillActive := e.botActive[run.BotID]
+		e.mu.Unlock()
+		if stillActive == "" {
+			e.drainQueuedRun(run.BotID)
+		}
+		return nil
 	}
-	go func() {
-		time.Sleep(120 * time.Millisecond)
-		e.drainQueuedRun(run.BotID)
-	}()
+	e.drainQueuedRun(run.BotID)
 	return nil
 }
 

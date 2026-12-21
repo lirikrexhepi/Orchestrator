@@ -1,5 +1,5 @@
-import type { BotDelegationModel, BotRunModel, RunEventModel } from './types';
-import { latestLiveStep } from './stepWords';
+import type { BotDelegationModel, BotFileRef, BotRunModel, RunEventModel } from './types';
+import { friendlyLiveStatus, type FriendlyLiveActivity } from './stepWords';
 
 export interface BotMessageSegment {
   key: string;
@@ -11,11 +11,13 @@ export interface BotThreadTurn {
   run: BotRunModel;
   showDateSeparator: boolean;
   userPrompt: string | null;
+  userFiles: BotFileRef[];
   earlierSegments: BotMessageSegment[];
   visibleBubbles: BotMessageSegment[];
   finalSegment: BotMessageSegment | null;
   isLive: boolean;
   liveStep: string | null;
+  liveActivity: FriendlyLiveActivity;
   toolCount: number;
   ruleAllowedCount: number;
   rollupText: string | null;
@@ -24,6 +26,33 @@ export interface BotThreadTurn {
   allEvents: RunEventModel[];
   reactions: string[];
   lastEventAt: number;
+}
+
+function normalizeFilePath(p?: string): string {
+  return (p || '').trim().replace(/\\/g, '/').toLowerCase();
+}
+
+export function sameFileList(a?: BotFileRef[], b?: BotFileRef[]): boolean {
+  const listA = Array.isArray(a) ? a : [];
+  const listB = Array.isArray(b) ? b : [];
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i++) {
+    if (normalizeFilePath(listA[i]?.path) !== normalizeFilePath(listB[i]?.path)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function matchesQuickReply(run: BotRunModel, qr: BotRunModel): boolean {
+  if (run.mode === 'quick_reply' || qr.mode !== 'quick_reply') return false;
+  const runPrompt = (run.promptSnapshot || '').trim();
+  const qrPrompt = (qr.promptSnapshot || '').trim();
+  const runFiles = Array.isArray(run.files) ? run.files : [];
+  const qrFiles = Array.isArray(qr.files) ? qr.files : [];
+  if (!runPrompt && runFiles.length === 0) return false;
+  if (runPrompt !== qrPrompt) return false;
+  return sameFileList(runFiles, qrFiles);
 }
 
 const SEPARATOR_GAP_MS = 15 * 60 * 1000;
@@ -158,6 +187,14 @@ export function buildBotThreadTurns(input: {
       (r.outcome === 'deduplicated' || (r.summary || '').startsWith('Cleaned stacked'))
     ) {
       continue;
+    } else if (
+      r.status === 'queued' &&
+      r.origin === 'person' &&
+      r.mode !== 'quick_reply' &&
+      !r.parentRunId
+    ) {
+      // Keep waiting mid-turn sends off-transcript in the composer queue strip until they run.
+      continue;
     } else {
       topRuns.push(r);
     }
@@ -186,7 +223,9 @@ export function buildBotThreadTurns(input: {
     const events = liveEventsByRun[run.id] || loadedTranscripts[run.id] || [];
     const isLive = run.status === 'running' || run.status === 'needs_input';
     const segments = extractMessageSegments(events);
-    const { step: liveStep, toolCount } = latestLiveStep(events);
+    const liveActivity = friendlyLiveStatus(events);
+    const liveStep = liveActivity.customLabel || (liveActivity.toolCount > 0 ? liveActivity.phrases[0] : null);
+    const toolCount = liveActivity.toolCount;
     const ruleAllowedCount = events.filter((e) => e.kind === 'rule_allowed').length;
     const rollupEv = [...events].reverse().find((e) => e.kind === 'rollup');
 
@@ -230,17 +269,31 @@ export function buildBotThreadTurns(input: {
     }
 
     const promptText = (run.promptSnapshot || '').trim();
-    const prevRun = idx > 0 ? topRuns[idx - 1] : null;
-    const isDuplicateFollowup =
-      run.mode !== 'quick_reply' &&
-      Boolean(prevRun) &&
-      prevRun!.mode === 'quick_reply' &&
-      (prevRun!.promptSnapshot || '').trim() === promptText;
+    const runFiles = Array.isArray(run.files) ? run.files : [];
+    let isDuplicateFollowup = false;
+    if (run.mode !== 'quick_reply' && run.origin === 'person') {
+      for (let j = idx - 1; j >= 0 && idx - j <= 6; j--) {
+        const cand = topRuns[j];
+        if (matchesQuickReply(run, cand)) {
+          isDuplicateFollowup = true;
+          break;
+        }
+        if (cand.mode !== 'quick_reply' && cand.origin === 'person') {
+          const candPrompt = (cand.promptSnapshot || '').trim();
+          const candFiles = Array.isArray(cand.files) ? cand.files : [];
+          if (candPrompt !== promptText || !sameFileList(candFiles, runFiles)) {
+            break;
+          }
+        }
+      }
+    }
     const isCustomUserPrompt =
       !isDuplicateFollowup &&
       run.origin === 'person' &&
       promptText.length > 0 &&
       promptText !== (botSystemPrompt || '').trim();
+    const userFiles =
+      !isDuplicateFollowup && run.origin === 'person' ? runFiles : [];
 
     const childTasks = (childrenByParent.get(run.id) || []).slice().sort(
       (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
@@ -269,11 +322,13 @@ export function buildBotThreadTurns(input: {
       run,
       showDateSeparator,
       userPrompt: isCustomUserPrompt ? promptText : null,
+      userFiles,
       earlierSegments,
       visibleBubbles,
       finalSegment,
       isLive,
       liveStep,
+      liveActivity,
       toolCount,
       ruleAllowedCount,
       rollupText: rollupEv?.text || null,

@@ -530,12 +530,28 @@ func (s *Store) ListChildRuns(ctx context.Context, parentRunID string) ([]BotRun
 	return out, rows.Err()
 }
 
-// NextQueuedRun returns the oldest queued run (FIFO) for a bot, if any.
+// NextQueuedRun returns the oldest queued top-level run (FIFO) for a bot, if any.
 func (s *Store) NextQueuedRun(ctx context.Context, botID string) (BotRun, bool, error) {
 	if s == nil || s.db == nil {
 		return BotRun{}, false, nil
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE bot_id = ? AND room_id = '' AND status = 'queued' AND parent_run_id = '' ORDER BY created_at ASC LIMIT 1`, botID)
+	row := s.db.QueryRowContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE bot_id = ? AND room_id = '' AND status = 'queued' AND parent_run_id = '' AND mode != 'worker' AND mode != 'quick_reply' ORDER BY created_at ASC LIMIT 1`, botID)
+	run, err := scanRun(row)
+	if err == sql.ErrNoRows {
+		return BotRun{}, false, nil
+	}
+	if err != nil {
+		return BotRun{}, false, err
+	}
+	return run, true, nil
+}
+
+// NextQueuedPersonRun returns the oldest queued person-initiated top-level run (FIFO) for a bot.
+func (s *Store) NextQueuedPersonRun(ctx context.Context, botID string) (BotRun, bool, error) {
+	if s == nil || s.db == nil {
+		return BotRun{}, false, nil
+	}
+	row := s.db.QueryRowContext(ctx, `SELECT `+botRunSelectCols+` FROM bot_runs WHERE bot_id = ? AND room_id = '' AND status = 'queued' AND parent_run_id = '' AND origin = 'person' AND mode != 'worker' AND mode != 'quick_reply' ORDER BY created_at ASC LIMIT 1`, botID)
 	run, err := scanRun(row)
 	if err == sql.ErrNoRows {
 		return BotRun{}, false, nil
@@ -551,7 +567,28 @@ func (s *Store) ListQueuedBotIDs(ctx context.Context) ([]string, error) {
 	if s == nil || s.db == nil {
 		return []string{}, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT bot_id FROM bot_runs WHERE status = 'queued' AND room_id = '' AND parent_run_id = '' AND mode != 'worker'`)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT bot_id FROM bot_runs WHERE status = 'queued' AND room_id = '' AND parent_run_id = '' AND mode != 'worker' AND mode != 'quick_reply'`)
+	if err != nil {
+		return []string{}, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return []string{}, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// ListQueuedPersonBotIDs returns distinct bot IDs that have queued person-initiated runs waiting.
+func (s *Store) ListQueuedPersonBotIDs(ctx context.Context) ([]string, error) {
+	if s == nil || s.db == nil {
+		return []string{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT bot_id FROM bot_runs WHERE status = 'queued' AND origin = 'person' AND room_id = '' AND parent_run_id = '' AND mode != 'worker' AND mode != 'quick_reply'`)
 	if err != nil {
 		return []string{}, err
 	}

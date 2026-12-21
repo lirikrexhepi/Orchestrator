@@ -136,6 +136,9 @@ type Engine struct {
 	childParents    map[string]childParentMeta    // childRunID -> parent delegation/worker info
 	allowedDrivers  map[string]bool               // empty = all installed CLIs allowed
 	accountCursor   map[string]int                // botID -> next rotation offset for multi-account
+	steeredNext     map[string]string             // botID -> prioritized queued runID
+	lastBeats       map[string][]string           // botID -> recent harness beat lines for next turn context
+	recentAcks      map[string][]string           // botID -> recent general acks to avoid repetition
 	schedCancel     context.CancelFunc
 }
 
@@ -180,6 +183,9 @@ func NewEngine(opts EngineOptions) *Engine {
 		transcripts:       make(map[string][]RunEvent),
 		childParents:      make(map[string]childParentMeta),
 		accountCursor:     make(map[string]int),
+		steeredNext:       make(map[string]string),
+		lastBeats:         make(map[string][]string),
+		recentAcks:        make(map[string][]string),
 	}
 }
 
@@ -381,7 +387,7 @@ func (e *Engine) ActiveBotWorkCount() int {
 		botIDs = append(botIDs, botID)
 	}
 	e.mu.Unlock()
-	if !e.GlobalPaused() && len(botIDs) > 0 && e.store != nil {
+	if len(botIDs) > 0 && e.store != nil {
 		count += e.store.CountQueuedPersonRunsForBots(context.Background(), botIDs)
 	}
 	return count
@@ -1654,6 +1660,7 @@ func (e *Engine) SendChatMessage(ctx context.Context, botID, prompt string, file
 		}
 	}
 
+	now := e.now()
 	run := BotRun{
 		ID:             newID("run"),
 		BotID:          bot.ID,
@@ -1662,11 +1669,12 @@ func (e *Engine) SendChatMessage(ctx context.Context, botID, prompt string, file
 		HumanRooted:    true,
 		UsedFallback:   sel.isFallback,
 		Origin:         OriginPerson,
-		Status:         StatusQueued,
+		Status:         StatusRunning,
 		PromptSnapshot: trimmed,
 		Files:          files,
 		TaskTitle:      activeSummary,
-		CreatedAt:      e.now(),
+		CreatedAt:      now,
+		StartedAt:      &now,
 	}
 	if err := e.store.SaveRun(ctx, run); err != nil {
 		return BotRun{}, err
@@ -1676,27 +1684,59 @@ func (e *Engine) SendChatMessage(ctx context.Context, botID, prompt string, file
 }
 
 func (e *Engine) drainQueuedRun(botID string) {
-	if e == nil || e.store == nil || e.GlobalPaused() || e.stopping.Load() {
+	if e == nil || e.store == nil || e.stopping.Load() {
 		return
 	}
 	ctx := context.Background()
-	nextRun, found, err := e.store.NextQueuedRun(ctx, botID)
-	if err != nil || !found {
-		return
-	}
-	if e.UpdateDraining() && nextRun.Origin != OriginPerson {
-		return
-	}
 	bot, ok, err := e.GetBot(ctx, botID)
-	if err != nil || !ok || (!bot.Enabled && nextRun.Origin != OriginPerson) {
+	if err != nil || !ok {
 		return
 	}
+	personOnly := e.GlobalPaused() || e.UpdateDraining() || !bot.Enabled
+
+	e.mu.Lock()
+	if _, busy := e.botActive[botID]; busy {
+		e.mu.Unlock()
+		return
+	}
+	steeredID := e.steeredNext[botID]
+	e.mu.Unlock()
+
+	var nextRun BotRun
+	var found bool
+	if steeredID != "" {
+		if r, rFound, rErr := e.store.GetRun(ctx, steeredID); rErr == nil && rFound && r.BotID == botID && r.Status == StatusQueued && (!personOnly || r.Origin == OriginPerson) {
+			nextRun = r
+			found = true
+		}
+	}
+	if !found {
+		if personOnly {
+			nextRun, found, err = e.store.NextQueuedPersonRun(ctx, botID)
+		} else {
+			nextRun, found, err = e.store.NextQueuedRun(ctx, botID)
+		}
+		if err != nil || !found {
+			if steeredID != "" {
+				e.mu.Lock()
+				if e.steeredNext[botID] == steeredID {
+					delete(e.steeredNext, botID)
+				}
+				e.mu.Unlock()
+			}
+			return
+		}
+	}
+
 	e.mu.Lock()
 	if _, busy := e.botActive[botID]; busy {
 		e.mu.Unlock()
 		return
 	}
 	e.botActive[botID] = nextRun.ID
+	if (steeredID != "" && e.steeredNext[botID] == steeredID) || e.steeredNext[botID] == nextRun.ID {
+		delete(e.steeredNext, botID)
+	}
 	e.mu.Unlock()
 
 	sel, okQuota, resetsAt := e.selectDriverForStart(bot, nextRun.Origin)
@@ -2038,6 +2078,46 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			} else if !isFallback && !isWorker && !isQuickReply && bot.Kind != KindRepo && bot.SessionID != "" && strings.EqualFold(bot.SessionDriver, drv) {
 				resumeSessID = bot.SessionID
 			}
+			attemptNotice := runtimeNotice
+			if resumeSessID != "" && !isQuickReply && !isWorker {
+				if prevNote := BeatsNote(e.popLastBeats(bot.ID)); prevNote != "" {
+					if attemptNotice != "" {
+						attemptNotice = prevNote + "\n\n" + attemptNotice
+					} else {
+						attemptNotice = prevNote
+					}
+				}
+			}
+			var beats *TurnBeatController
+			if run.Origin == OriginPerson && run.Mode == ModeDirect && !isWorker && !isQuickReply && run.RoomID == "" {
+				if bw, ok := e.runner.(BeatWriter); ok {
+					beats = NewTurnBeatController(TurnBeatOptions{
+						Bot:        bot,
+						RunID:      run.ID,
+						Driver:     drv,
+						Account:    acc,
+						Cwd:        workDir,
+						Ask:        run.PromptSnapshot,
+						FileCount:  len(run.Files),
+						RecentAcks: e.recentBotAcks(bot.ID),
+						Writer:     bw,
+						Now:        e.now,
+						OnPost: func(kind BeatKind, text string, seg int) {
+							e.appendRunEvent(RunEvent{
+								RunID:   run.ID,
+								BotID:   bot.ID,
+								Kind:    "message",
+								Text:    text,
+								Segment: seg,
+							})
+							e.recordBotBeat(bot.ID, kind == BeatAck, text)
+							e.notify()
+						},
+					})
+					beats.Start(runCtx)
+					defer beats.Stop()
+				}
+			}
 			reqBot := bot
 			reqBot.Account = acc
 			maxTurns := bot.MaxTurnsPerRun
@@ -2057,7 +2137,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				IsWorktree:           run.WorktreePath != "",
 				Cwd:                  workDir,
 				MemoryPath:           memPath,
-				RuntimeNotice:        runtimeNotice,
+				RuntimeNotice:        attemptNotice,
 				Prompt:               run.PromptSnapshot,
 				Files:                run.Files,
 				ResumeSessionID:      resumeSessID,
@@ -2070,6 +2150,9 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				OnEvent: func(ev RunEvent) {
 					ev.RunID = run.ID
 					ev.BotID = bot.ID
+					if beats != nil {
+						beats.ObserveEvent(ev)
+					}
 					e.appendRunEvent(ev)
 				},
 				OnParkInput: func(p ParkedInput) {
@@ -2082,6 +2165,9 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 						e.RegisterPendingRuleCommand(run.ID, p.RequestID, bot.ID, p.Command)
 					}
 					isParked.Store(true)
+					if beats != nil {
+						beats.SetWaiting(true)
+					}
 					e.mu.Lock()
 					e.parked[run.ID] = p
 					e.mu.Unlock()
@@ -2095,6 +2181,9 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 				},
 				OnClearInput: func(reqID string) {
 					isParked.Store(false)
+					if beats != nil {
+						beats.SetWaiting(false)
+					}
 					e.ClearPendingRuleCommand(run.ID, reqID)
 					e.mu.Lock()
 					if cur, ok := e.parked[run.ID]; ok && (reqID == "" || cur.RequestID == reqID) {
@@ -2573,6 +2662,11 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 	}
 
 	if e.GlobalPaused() {
+		if queuedBots, err := e.store.ListQueuedPersonBotIDs(ctx); err == nil {
+			for _, botID := range queuedBots {
+				e.drainQueuedRun(botID)
+			}
+		}
 		return
 	}
 
@@ -2779,17 +2873,28 @@ func (e *Engine) Overview(ctx context.Context) (Overview, error) {
 		if !bot.Enabled || e.GlobalPaused() {
 			row.Status = "paused"
 		}
-		// Pick the latest meaningful run for the sidebar preview (skip cancelled/deduplicated housekeeping runs).
+		// Pick the latest meaningful non-queued run for the sidebar preview (skip cancelled/deduplicated housekeeping runs).
 		var picked *BotRun
+		var queuedFallback *BotRun
 		for i := range runs {
 			if runs[i].Status == StatusCancelled && (runs[i].Outcome == "deduplicated" || strings.HasPrefix(runs[i].Summary, "Cleaned stacked")) {
+				continue
+			}
+			if runs[i].Status == StatusQueued {
+				if queuedFallback == nil {
+					queuedFallback = &runs[i]
+				}
 				continue
 			}
 			picked = &runs[i]
 			break
 		}
-		if picked == nil && len(runs) > 0 {
-			picked = &runs[0]
+		if picked == nil {
+			if queuedFallback != nil {
+				picked = queuedFallback
+			} else if len(runs) > 0 {
+				picked = &runs[0]
+			}
 		}
 		if picked != nil {
 			r := *picked

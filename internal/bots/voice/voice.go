@@ -257,6 +257,7 @@ func BuildVoicePrompt(botName, role, description, instructions, talkingStyle str
 	b.WriteString("- Reply `(pass)` on pure closing acknowledgments (like \"thanks\", \"got it\", \"ok\") when nothing new is needed.\n")
 	b.WriteString("- Batch independent tool calls in parallel. Stop researching as soon as you have enough to act or answer.\n")
 	b.WriteString("- Never retry the exact same failing call a 3rd time; change approach or report the blocker. Run targeted tests only.\n")
+	b.WriteString("- Do not narrate tool steps or write filler like \"Let me check...\" between tool calls; jump straight to useful updates or the result.\n")
 
 	if isQuickReply {
 		b.WriteString("\n## Texting Rule (Quick Reply)\n")

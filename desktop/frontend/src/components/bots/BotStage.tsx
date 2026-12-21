@@ -21,8 +21,8 @@ import { BotAvatar } from './BotAvatar';
 import { BotApprovalCard } from './BotApprovalCard';
 import { BotFileChips } from './BotFileChips';
 import { BotTaskPane } from './BotTaskPane';
-import { buildBotThreadTurns, formatSeparatorTime } from './botThreadLogic';
-import { latestLiveStep } from './stepWords';
+import { buildBotThreadTurns, formatSeparatorTime, matchesQuickReply } from './botThreadLogic';
+import { friendlyLiveStatus } from './stepWords';
 
 const AgentBrowserView = React.lazy(() =>
   import('../agent-session/AgentBrowserView').then((m) => ({ default: m.AgentBrowserView })),
@@ -117,26 +117,96 @@ interface BotStageProps {
   onRefresh: () => void;
 }
 
+const STATUS_HOLD_MS = 6000;
+const LONG_TURN_MS = 15_000;
+const ROTATE_MS = 8000;
+
+function seedHash(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  }
+  return h >>> 0;
+}
+
 const SmoothedShimmerStatus: React.FC<{
-  label: string;
+  label?: string;
+  group?: string;
+  phrases?: readonly string[];
+  customLabel?: string | null;
+  seed?: string;
+  startedAt?: number;
   lastEventAt?: number;
   isLight: boolean;
   className?: string;
-}> = ({ label, lastEventAt, isLight, className }) => {
-  const [displayed, setDisplayed] = useState(label);
+}> = ({
+  label,
+  group = 'thinking',
+  phrases,
+  customLabel,
+  seed = 'status',
+  startedAt,
+  lastEventAt,
+  isLight,
+  className,
+}) => {
+  const pool = phrases && phrases.length > 0 ? phrases : [label || 'Thinking'];
+  const effectiveGroup = customLabel ? 'custom' : label !== undefined ? `label:${label}` : group;
+  const initialText = customLabel || label || pool[0] || 'Thinking';
+
+  const [shown, setShown] = useState<{ group: string; text: string; step: number }>({
+    group: effectiveGroup,
+    text: initialText,
+    step: 0,
+  });
   const shownAtRef = useRef(Date.now());
+  const mountAtRef = useRef(startedAt || Date.now());
   const [, setTick] = useState(0);
 
   useEffect(() => {
-    if (label === displayed) return;
-    const elapsed = Date.now() - shownAtRef.current;
-    const remaining = Math.max(0, 2500 - elapsed);
+    if (startedAt) mountAtRef.current = startedAt;
+  }, [startedAt]);
+
+  useEffect(() => {
+    const targetText = customLabel || label || pool[0] || 'Thinking';
+    const isSameGroup = effectiveGroup === shown.group;
+    // Never flicker text while staying inside the same coarse activity group.
+    if (isSameGroup && !customLabel && label === undefined) return;
+    if (isSameGroup && targetText === shown.text) return;
+
+    const now = Date.now();
+    const elapsedSinceShown = now - shownAtRef.current;
+    const isLeavingPlain = shown.group === 'thinking' && effectiveGroup !== 'thinking';
+    const hold = isLeavingPlain ? 900 : STATUS_HOLD_MS;
+    const remaining = Math.max(0, hold - elapsedSinceShown);
+
     const timer = window.setTimeout(() => {
-      setDisplayed(label);
       shownAtRef.current = Date.now();
+      setShown({ group: effectiveGroup, text: targetText, step: 0 });
     }, remaining);
     return () => window.clearTimeout(timer);
-  }, [label, displayed]);
+  }, [effectiveGroup, customLabel, label, pool, shown.group, shown.text]);
+
+  useEffect(() => {
+    if (customLabel || label !== undefined || pool.length < 2) return;
+    const now = Date.now();
+    const turnElapsed = now - mountAtRef.current;
+    const nextAt = Math.max(
+      mountAtRef.current + LONG_TURN_MS,
+      shownAtRef.current + ROTATE_MS,
+    );
+    const delay = Math.max(250, nextAt - now);
+    const timer = window.setTimeout(() => {
+      const nextStep = shown.step + 1;
+      const idx = (seedHash(`${seed}|${effectiveGroup}`) + nextStep) % pool.length;
+      const candidate = pool[idx] === shown.text ? pool[(idx + 1) % pool.length] : pool[idx];
+      if (candidate && candidate !== shown.text) {
+        shownAtRef.current = Date.now();
+        setShown({ group: effectiveGroup, text: candidate, step: nextStep });
+      }
+    }, turnElapsed >= LONG_TURN_MS ? ROTATE_MS : delay);
+    return () => window.clearTimeout(timer);
+  }, [customLabel, label, pool, seed, effectiveGroup, shown.step, shown.text]);
 
   useEffect(() => {
     if (!lastEventAt) return;
@@ -152,7 +222,7 @@ const SmoothedShimmerStatus: React.FC<{
 
   return (
     <span className={`inline-flex items-center text-[12px] min-w-0 ${muted} ${className || ''}`}>
-      <span className="truncate bot-shimmer-text">{displayed}</span>
+      <span className="truncate bot-shimmer-text">{shown.text}</span>
       {quietMins > 0 && (
         <span className="shrink-0 opacity-75"> · quiet {quietMins}m</span>
       )}
@@ -389,7 +459,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     dockedParked.length > 0 ? Math.min(parkedIdx, dockedParked.length - 1) : 0;
   const activeDockedParked = dockedParked[safeParkedIdx] ?? null;
   const queuedPersonRuns = runs
-    .filter((r) => r.status === 'queued' && r.origin === 'person')
+    .filter((r) => r.status === 'queued' && r.origin === 'person' && r.mode !== 'quick_reply' && !r.parentRunId)
     .slice()
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 
@@ -899,9 +969,9 @@ export const BotStage: React.FC<BotStageProps> = ({
                           )}
 
                           {/* Right-aligned User Bubble */}
-                          {(turn.userPrompt || (run.files && run.files.length > 0)) ? (
+                          {(turn.userPrompt || turn.userFiles.length > 0) ? (
                             <div className="group flex flex-col items-end gap-1">
-                              <BotFileChips files={run.files} isLight={isLight} align="end" />
+                              <BotFileChips files={turn.userFiles} isLight={isLight} align="end" />
                               {turn.userPrompt && (
                                 <div
                                   className={`max-w-[min(560px,78%)] px-3.5 py-2 rounded-[18px] text-[14px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
@@ -1021,11 +1091,15 @@ export const BotStage: React.FC<BotStageProps> = ({
                             </div>
                           )}
 
-                          {/* Live Typing Row with smoothed shimmer status */}
+                          {/* Live Typing Row with DuskBot-style stable shimmer status */}
                           {turn.isLive && !botParked.some((p) => p.runId === run.id) && (
                             <div className="flex items-center justify-between gap-3 px-1">
                               <SmoothedShimmerStatus
-                                label={turn.liveStep ? `${turn.liveStep}…` : 'Thinking…'}
+                                group={turn.liveActivity.group}
+                                phrases={turn.liveActivity.phrases}
+                                customLabel={turn.liveActivity.customLabel}
+                                seed={run.id}
+                                startedAt={Date.parse(run.startedAt || run.createdAt) || undefined}
                                 lastEventAt={turn.lastEventAt}
                                 isLight={isLight}
                               />
@@ -1046,7 +1120,9 @@ export const BotStage: React.FC<BotStageProps> = ({
                               {turn.childTasks.map((task) => {
                                 const taskEvs = liveEventsByRun[task.id] || loadedTranscripts[task.id] || [];
                                 const taskLive = task.status === 'running' || task.status === 'needs_input';
-                                const { step: taskStep, toolCount: taskSteps } = latestLiveStep(taskEvs);
+                                const taskActivity = friendlyLiveStatus(taskEvs);
+                                const taskStep = taskActivity.customLabel || (taskActivity.toolCount > 0 ? taskActivity.phrases[0] : null);
+                                const taskSteps = taskActivity.toolCount;
                                 const taskDiff = diffsByRun[task.id];
                                 const active = inspectedRunId === task.id;
                                 return (
@@ -1102,7 +1178,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                                     <div className={`text-[11.5px] truncate ${muted}`}>
                                       {taskLive
-                                        ? `${taskStep || 'Working in isolated worktree…'}${taskSteps > 0 ? ` · ${taskSteps} steps` : ''}`
+                                        ? `${taskStep || 'Working in worktree'}${taskSteps > 0 ? ` · ${taskSteps} steps` : ''}`
                                         : task.summary || task.errorText || 'Finished'}
                                     </div>
 
@@ -1377,53 +1453,63 @@ export const BotStage: React.FC<BotStageProps> = ({
 
           {queuedPersonRuns.length > 0 && (
             <div className="space-y-1 px-1">
-              {queuedPersonRuns.map((r) => (
-                <div
-                  key={r.id}
-                  className={`flex items-center justify-between gap-3 py-0.5 text-[11.5px] ${muted}`}
-                >
-                  <span className={`truncate min-w-0 ${subtle}`}>{r.promptSnapshot}</span>
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    {onSteerQueuedRun && (
+              {queuedPersonRuns.map((r) => {
+                const alreadySent = runs.some((qr) => matchesQuickReply(r, qr));
+                const previewText =
+                  r.promptSnapshot || (r.files?.length ? 'Attached file' : 'Queued message');
+                return (
+                  <div
+                    key={r.id}
+                    className={`flex items-center justify-between gap-3 py-0.5 text-[11.5px] ${muted}`}
+                  >
+                    <span className={`truncate min-w-0 ${subtle}`}>
+                      {alreadySent && <span className={`${muted} mr-1.5`}>Up next ·</span>}
+                      {previewText}
+                    </span>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      {onSteerQueuedRun && (
+                        <button
+                          type="button"
+                          onClick={() => onSteerQueuedRun(r.id)}
+                          className={`cursor-pointer transition-colors ${
+                            isLight ? 'hover:text-black' : 'hover:text-white'
+                          }`}
+                        >
+                          {anyActiveRun ? 'Steer' : 'Run now'}
+                        </button>
+                      )}
+                      {!alreadySent && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onCancelRun(r.id);
+                            window.dispatchEvent(
+                              new CustomEvent('orchestrator:insert-composer-text', {
+                                detail: { text: r.promptSnapshot },
+                              }),
+                            );
+                          }}
+                          className={`cursor-pointer transition-colors ${
+                            isLight ? 'hover:text-black' : 'hover:text-white'
+                          }`}
+                        >
+                          Edit
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onSteerQueuedRun(r.id)}
-                        className={`cursor-pointer transition-colors ${
+                        onClick={() => onCancelRun(r.id)}
+                        aria-label="Remove queued message"
+                        className={`cursor-pointer transition-colors text-[13px] leading-none ${
                           isLight ? 'hover:text-black' : 'hover:text-white'
                         }`}
                       >
-                        Steer
+                        ×
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onCancelRun(r.id);
-                        window.dispatchEvent(
-                          new CustomEvent('orchestrator:insert-composer-text', {
-                            detail: { text: r.promptSnapshot },
-                          }),
-                        );
-                      }}
-                      className={`cursor-pointer transition-colors ${
-                        isLight ? 'hover:text-black' : 'hover:text-white'
-                      }`}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onCancelRun(r.id)}
-                      aria-label="Remove queued message"
-                      className={`cursor-pointer transition-colors text-[13px] leading-none ${
-                        isLight ? 'hover:text-black' : 'hover:text-white'
-                      }`}
-                    >
-                      ×
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

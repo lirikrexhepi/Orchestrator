@@ -835,6 +835,114 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 	}
 }
 
+func (r *appBotRunner) WriteTurnBeat(ctx context.Context, req bots.BeatWriteRequest) (string, error) {
+	if r.app == nil || r.app.manager == nil {
+		return "", fmt.Errorf("session manager unavailable")
+	}
+	driver := domain.DriverKind(req.Driver)
+	if driver == "" {
+		driver = domain.DriverKind(req.Bot.Driver)
+	}
+	if driver == "" {
+		driver = domain.DriverAntigravity
+	}
+	account := strings.TrimSpace(req.Account)
+	if account == "" {
+		account = bots.ResolveSingleAccount(req.Bot.Account)
+	}
+	var availModels []domain.Model
+	if driver == domain.DriverAntigravity {
+		availModels = antigravity.CachedAccountModels(account, "keyring")
+	}
+	if len(availModels) == 0 && r.app.registry != nil {
+		for _, snap := range r.app.registry.Snapshots() {
+			if snap.Driver == driver {
+				availModels = snap.Models
+				break
+			}
+		}
+	}
+	fastModel, fastOpts := bots.PickCheapestFastModel(string(driver), availModels, req.Bot.Model)
+	workDir := strings.TrimSpace(req.Cwd)
+	if workDir == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			workDir = home
+		} else if wd, err := os.Getwd(); err == nil {
+			workDir = wd
+		}
+	}
+
+	threadID := fmt.Sprintf("bot-beat-%s-%d", req.RunID, time.Now().UnixNano())
+	_, err := r.app.manager.Start(ctx, driver, domain.SessionStartInput{
+		ThreadID:                  threadID,
+		Account:                   account,
+		Model:                     fastModel,
+		Options:                   fastOpts,
+		Cwd:                       workDir,
+		Permission:                domain.PermissionPlan,
+		LowPriority:               true,
+		SkipDefaultCustomizations: true,
+	})
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = r.app.manager.Stop(stopCtx, threadID)
+		cancel()
+	}()
+
+	events, unsub := r.app.manager.Bus().Subscribe()
+	defer unsub()
+
+	turnID := fmt.Sprintf("beat-turn-%d", time.Now().UnixNano())
+	if err := r.app.manager.Send(ctx, domain.SendTurnInput{
+		ThreadID: threadID,
+		TurnID:   turnID,
+		Text:     req.Prompt,
+	}); err != nil {
+		return "", err
+	}
+
+	var reply strings.Builder
+	for {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case ev, ok := <-events:
+			if !ok {
+				return strings.TrimSpace(reply.String()), nil
+			}
+			if ev.ThreadID != threadID {
+				continue
+			}
+			switch ev.Kind {
+			case domain.EventApprovalRequest:
+				if ev.Approval != nil {
+					_ = r.app.manager.Respond(ctx, threadID, ev.Approval.RequestID, domain.ApprovalDeny)
+				}
+			case domain.EventToolCall:
+				// Beats are text-only; abort if the fast model attempts any tool call.
+				_ = r.app.manager.Interrupt(context.Background(), threadID)
+				return "", fmt.Errorf("beat attempted tool call")
+			case domain.EventAgentMessage:
+				if ev.Text != "" {
+					if ev.Delta {
+						reply.WriteString(ev.Text)
+					} else {
+						reply.Reset()
+						reply.WriteString(ev.Text)
+					}
+				}
+			case domain.EventTurnCompleted:
+				return strings.TrimSpace(reply.String()), nil
+			case domain.EventTurnFailed:
+				return "", fmt.Errorf("%s", ev.Error)
+			}
+		}
+	}
+}
+
 func (r *appBotRunner) ResumeInteractiveThread(ctx context.Context, threadID, prompt string) error {
 	if r.app == nil {
 		return fmt.Errorf("app unavailable")
@@ -1496,41 +1604,19 @@ func (a *App) BotSetupChatTurn(setupID, driver, model, account, cwd, userMessage
 	}
 }
 
-func humanStepLabel(toolName, target string) string {
+func humanStepLabel(toolName, _ string) string {
 	n := strings.ToLower(strings.TrimSpace(toolName))
-	t := strings.TrimSpace(target)
-	if idx := strings.LastIndexAny(t, `/\`); idx >= 0 && idx+1 < len(t) {
-		t = t[idx+1:]
-	}
-	if len(t) > 36 {
-		t = t[:35] + "…"
-	}
 	switch {
-	case strings.Contains(n, "read") || strings.Contains(n, "view") || strings.Contains(n, "cat"):
-		if t != "" {
-			return "Reading " + t + "…"
-		}
-		return "Reading files…"
-	case strings.Contains(n, "search") || strings.Contains(n, "grep") || strings.Contains(n, "find") || strings.Contains(n, "glob") || strings.Contains(n, "list"):
-		if t != "" {
-			return "Finding " + t + "…"
-		}
-		return "Searching…"
-	case strings.Contains(n, "edit") || strings.Contains(n, "write") || strings.Contains(n, "patch"):
-		if t != "" {
-			return "Updating " + t + "…"
-		}
-		return "Updating code…"
-	case strings.Contains(n, "bash") || strings.Contains(n, "shell") || strings.Contains(n, "command") || strings.Contains(n, "exec"):
-		return "Running command…"
 	case strings.Contains(n, "falacy"):
-		return "Checking Falacy…"
+		return "Checking Falacy"
 	case strings.Contains(n, "browser"):
-		return "Browsing…"
-	case strings.Contains(n, "web") || strings.Contains(n, "fetch"):
-		return "Looking up…"
+		return "Browsing"
+	case strings.Contains(n, "read") || strings.Contains(n, "view") || strings.Contains(n, "cat") ||
+		strings.Contains(n, "search") || strings.Contains(n, "grep") || strings.Contains(n, "find") ||
+		strings.Contains(n, "glob") || strings.Contains(n, "list") || strings.Contains(n, "web") || strings.Contains(n, "fetch"):
+		return "Looking into it"
 	default:
-		return "Working…"
+		return "Working on it"
 	}
 }
 

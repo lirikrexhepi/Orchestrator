@@ -2368,3 +2368,245 @@ func TestQuotaAllowsStart_No5hUseItOrLoseItBypassWhenWeeklyActive(t *testing.T) 
 		t.Fatalf("expected resetAt=%v, got %v", weeklyReset, resetAt)
 	}
 }
+
+func TestEngine_DrainQueuedPersonRunWhileGlobalPaused(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db.Raw())
+	primaryStarted := make(chan struct{})
+	releasePrimary := make(chan struct{})
+	personRan := make(chan string, 2)
+	schedRan := make(chan string, 2)
+
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			switch {
+			case req.Prompt == "primary":
+				close(primaryStarted)
+				<-releasePrimary
+				return RunResult{ThreadID: "t1", Summary: "primary done"}
+			case req.Prompt == "person-followup" || req.Prompt == "stranded-person":
+				personRan <- req.Prompt
+				return RunResult{ThreadID: "tp", Summary: "person done"}
+			case req.Prompt == "sched-queued":
+				schedRan <- req.Prompt
+				return RunResult{ThreadID: "ts", Summary: "sched done"}
+			default:
+				return RunResult{ThreadID: "tx", Summary: "ok"}
+			}
+		},
+	}
+
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	bot, err := eng.CreateOrUpdateBot(context.Background(), Bot{
+		Name:     "Pause Bot",
+		Kind:     KindGeneral,
+		Driver:   "claude",
+		Enabled:  true,
+		Schedule: DefaultSchedulePolicy(),
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateBot: %v", err)
+	}
+
+	// Start primary, pause globally, then queue an automated run and a person run.
+	if _, err := eng.TriggerRun(context.Background(), bot.ID, OriginPerson, "primary"); err != nil {
+		t.Fatalf("TriggerRun primary: %v", err)
+	}
+	<-primaryStarted
+	eng.SetGlobalPaused(true)
+
+	schedRun := BotRun{
+		ID:             newID("run"),
+		BotID:          bot.ID,
+		Mode:           ModeDirect,
+		Origin:         OriginSchedule,
+		Status:         StatusQueued,
+		PromptSnapshot: "sched-queued",
+		CreatedAt:      time.Now().Add(-2 * time.Second),
+	}
+	if err := store.SaveRun(context.Background(), schedRun); err != nil {
+		t.Fatalf("SaveRun sched: %v", err)
+	}
+	personQueued, err := eng.TriggerRun(context.Background(), bot.ID, OriginPerson, "person-followup")
+	if err != nil {
+		t.Fatalf("TriggerRun person-followup: %v", err)
+	}
+	if personQueued.Status != StatusQueued {
+		t.Fatalf("expected queued status, got %q", personQueued.Status)
+	}
+
+	// Verify SendChatMessage marks concurrent quick_reply as running (not queued).
+	qr, err := eng.SendChatMessage(context.Background(), bot.ID, "quick ping", nil)
+	if err != nil {
+		t.Fatalf("SendChatMessage: %v", err)
+	}
+	if qr.Status != StatusRunning {
+		t.Fatalf("expected quick_reply status running, got %q", qr.Status)
+	}
+
+	close(releasePrimary)
+	select {
+	case got := <-personRan:
+		if got != "person-followup" {
+			t.Fatalf("expected person-followup, got %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for person follow-up to drain while globally paused")
+	}
+
+	select {
+	case got := <-schedRan:
+		t.Fatalf("automated run %q should stay paused under GlobalPaused", got)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	// Wait for active runs to settle, then verify Tick() drains a stranded person queued run under GlobalPaused.
+	deadline := time.Now().Add(2 * time.Second)
+	for eng.HasActiveRuns() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stranded := BotRun{
+		ID:             newID("run"),
+		BotID:          bot.ID,
+		Mode:           ModeDirect,
+		HumanRooted:    true,
+		Origin:         OriginPerson,
+		Status:         StatusQueued,
+		PromptSnapshot: "stranded-person",
+		CreatedAt:      time.Now(),
+	}
+	if err := store.SaveRun(context.Background(), stranded); err != nil {
+		t.Fatalf("SaveRun stranded: %v", err)
+	}
+	eng.Tick(context.Background(), false)
+	select {
+	case got := <-personRan:
+		if got != "stranded-person" {
+			t.Fatalf("expected stranded-person, got %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Tick() to drain stranded person queued run while globally paused")
+	}
+}
+
+func TestEngine_SteerQueuedRunPrioritizesSpecificRun(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db.Raw())
+	primaryStarted := make(chan struct{})
+	var mu sync.Mutex
+	order := []string{}
+	firstSteered := make(chan struct{}, 1)
+
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			if req.Prompt == "active" {
+				close(primaryStarted)
+				<-ctx.Done()
+				return RunResult{ThreadID: "t0", Err: ctx.Err()}
+			}
+			mu.Lock()
+			order = append(order, req.Prompt)
+			mu.Unlock()
+			if req.Prompt == "second-queued" {
+				select {
+				case firstSteered <- struct{}{}:
+				default:
+				}
+			}
+			return RunResult{ThreadID: "t", Summary: "done " + req.Prompt}
+		},
+	}
+
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	bot, err := eng.CreateOrUpdateBot(context.Background(), Bot{
+		Name:     "Steer Bot",
+		Kind:     KindGeneral,
+		Driver:   "claude",
+		Enabled:  true,
+		Schedule: DefaultSchedulePolicy(),
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateBot: %v", err)
+	}
+
+	if _, err := eng.TriggerRun(context.Background(), bot.ID, OriginPerson, "active"); err != nil {
+		t.Fatalf("TriggerRun active: %v", err)
+	}
+	<-primaryStarted
+	eng.SetGlobalPaused(true)
+
+	if _, err := eng.TriggerRun(context.Background(), bot.ID, OriginPerson, "first-queued"); err != nil {
+		t.Fatalf("TriggerRun first-queued: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	second, err := eng.TriggerRun(context.Background(), bot.ID, OriginPerson, "second-queued")
+	if err != nil {
+		t.Fatalf("TriggerRun second-queued: %v", err)
+	}
+
+	if err := eng.SteerQueuedRun(context.Background(), second.ID); err != nil {
+		t.Fatalf("SteerQueuedRun: %v", err)
+	}
+	select {
+	case <-firstSteered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for steered run to execute")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for eng.HasActiveRuns() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	mu.Lock()
+	gotOrder := append([]string(nil), order...)
+	mu.Unlock()
+	if len(gotOrder) < 1 || gotOrder[0] != "second-queued" {
+		t.Fatalf("expected steered run 'second-queued' first, got order %v", gotOrder)
+	}
+
+	// Verify steering an idle queued run launches it synchronously even under GlobalPaused.
+	idleQueued := BotRun{
+		ID:             newID("run"),
+		BotID:          bot.ID,
+		Mode:           ModeDirect,
+		HumanRooted:    true,
+		Origin:         OriginPerson,
+		Status:         StatusQueued,
+		PromptSnapshot: "idle-steered",
+		CreatedAt:      time.Now(),
+	}
+	if err := store.SaveRun(context.Background(), idleQueued); err != nil {
+		t.Fatalf("SaveRun idleQueued: %v", err)
+	}
+	if err := eng.SteerQueuedRun(context.Background(), idleQueued.ID); err != nil {
+		t.Fatalf("SteerQueuedRun idle: %v", err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		got, ok, _ := store.GetRun(context.Background(), idleQueued.ID)
+		if ok && got.Status == StatusCompleted {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("expected idle steered run to complete while globally paused")
+}
