@@ -5,6 +5,7 @@ import { BotRoster } from './BotRoster';
 import { BotStage, SetupChatMessage } from './BotStage';
 import { BotRoomStage } from './BotRoomStage';
 import { BotInspector } from './BotInspector';
+import { buildBotSavePayload } from './botInspectorHelpers';
 import { reconcileModelForAccounts } from './botModelScope';
 import {
   BOT_TEMPLATES,
@@ -700,7 +701,10 @@ export const BotsView: React.FC<BotsViewProps> = ({
   const handleSaveBot = async (override?: ParsedBotSetupProposal) => {
     const api = botsApi();
     if (!api?.SaveBot) return;
-    let botToSave = override?.bot ?? (creating ? setupDraft : draft);
+    let botToSave = buildBotSavePayload(
+      override?.bot ?? (creating ? setupDraft : draft),
+      creating ? null : selectedBot,
+    );
     if (
       creating &&
       setupAccount &&
