@@ -43,6 +43,7 @@ function isPinned(block: AgentStreamBlock): boolean {
     case 'mcp_app':
     case 'browser_screenshot':
     case 'secret_request':
+    case 'media':
       return true;
     case 'text':
       return Boolean(block.variant);

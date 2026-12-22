@@ -257,6 +257,7 @@ var allTools = []Tool{
 			Required: []string{"name"},
 		},
 	},
+	showMediaTool,
 }
 
 // AllTools returns a slice of registered normal-agent tools.
@@ -319,6 +320,7 @@ var toolAcceptedKeys = map[string][]string{
 	"send_to_thread":            {"message", "threadId"},
 	"stop_thread":               {"interruptOnly", "threadId"},
 	"request_secret":            {"description", "envVar", "name", "placeholder"},
+	"show_media":                {"caption", "path", "paths"},
 }
 
 // ValidateToolArguments checks for any unrecognized top-level arguments.
@@ -731,6 +733,9 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			return toolError(err.Error())
 		}
 		return toolSuccess(res)
+
+	case "show_media":
+		return executeShowMedia(ctx, backend, scope, rawArgs)
 
 	default:
 		if isBrowserTool(name) {
