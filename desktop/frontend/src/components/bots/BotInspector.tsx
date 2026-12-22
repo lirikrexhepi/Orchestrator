@@ -5,6 +5,13 @@ import { CleanDropdown } from '../common/CleanDropdown';
 import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
 import { INSPECTOR_TABS, InspectorTab } from './botInspectorHelpers';
 import {
+  computeCacheHitPct7d,
+  extractReadableMemoryNote,
+  formatApproxUsage,
+  formatBotUsagePair,
+  formatMemoryEntryTitle,
+} from './botUsageHelpers';
+import {
   buildScopedModelOptions,
   isModelUnsupportedOnAccounts,
   reconcileModelForAccounts,
@@ -44,13 +51,6 @@ const RESPONDER_MODE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'everyone', label: 'Everyone' },
   { value: 'mentions', label: 'Mentions only' },
 ];
-
-function formatTokens(n: number): string {
-  if (!n) return '0';
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
-  return String(n);
-}
 
 const ToggleSwitch: React.FC<{ checked: boolean; onChange: (v: boolean) => void; isLight: boolean }> = ({
   checked,
@@ -100,6 +100,7 @@ interface BotInspectorProps {
   onToggleGlobalPause: () => void;
   usageDrivers: UsageDriverSnapshot[];
   botUsageStats?: BotUsageSummary | null;
+  botWindowUsageByBotId?: Record<string, number>;
   triggers: BotTriggerModel[];
   memoryFile: string;
   memoryEntries: BotMemoryEntryModel[];
@@ -139,6 +140,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   onToggleGlobalPause,
   usageDrivers,
   botUsageStats = null,
+  botWindowUsageByBotId = {},
   triggers,
   memoryFile,
   memoryEntries,
@@ -464,8 +466,6 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
       ) ?? usageDrivers.find((d) => d.driver.toLowerCase() === draft.driver.toLowerCase());
     return (match?.limits || []).filter((l) => typeof l.usedPercent === 'number').slice(0, 2);
   }, [usageDrivers, draft.driver, selectedAccountIds]);
-
-  const memBytes = useMemo(() => new TextEncoder().encode(memDraft).length, [memDraft]);
 
   const commitNameEdit = () => {
     const trimmed = nameDraft.trim();
@@ -888,16 +888,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           ? botUsageStats.totalRuns7d
           : botUsageStats.totalRunsAll
       : 0;
-    const totalCacheRead7d = botUsageStats?.totalCacheReadTokens7d ?? 0;
-    const totalInput7d = botUsageStats?.totalInputTokens7d ?? 0;
-    const cacheHitPct =
-      usageWindow === '7d' && totalCacheRead7d > 0 && totalCacheRead7d + totalInput7d > 0
-        ? Math.round((totalCacheRead7d / (totalCacheRead7d + totalInput7d)) * 100)
-        : null;
+    const cacheHitPct = usageWindow === '7d' ? computeCacheHitPct7d(botUsageStats) : null;
     const getBotTokens = (b: NonNullable<typeof botUsageStats>['bots'][number]) =>
       usageWindow === 'today' ? b.tokensToday : usageWindow === '7d' ? b.tokens7d : b.tokensTotal;
-    const getBotRuns = (b: NonNullable<typeof botUsageStats>['bots'][number]) =>
-      usageWindow === 'today' ? b.runsToday : usageWindow === '7d' ? b.runs7d : b.runsTotal;
     const maxBotTokens = botUsageStats
       ? Math.max(1, ...botUsageStats.bots.slice(0, 6).map(getBotTokens))
       : 1;
@@ -981,7 +974,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             </div>
             <div className={`flex items-center justify-between text-[11px] tabular-nums ${muted}`}>
               <span>
-                {formatTokens(totalTokensForWindow)} · {totalRunsForWindow} runs
+                {formatApproxUsage(totalTokensForWindow)} · {totalRunsForWindow} runs
               </span>
               {cacheHitPct !== null && <span>{cacheHitPct}% cached</span>}
             </div>
@@ -991,14 +984,16 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               <div className="space-y-2">
                 {botUsageStats.bots.slice(0, 6).map((b) => {
                   const tokens = getBotTokens(b);
-                  const runsCount = getBotRuns(b);
                   const pct = tokens > 0 ? Math.max(2, Math.round((tokens / maxBotTokens) * 100)) : 0;
+                  const win5h = botWindowUsageByBotId[b.botId] || 0;
                   return (
                     <div key={b.botId} className="space-y-1">
                       <div className="flex items-center justify-between text-[11px] gap-2">
                         <span className={`truncate ${subtle}`}>{b.botName}</span>
                         <span className={`tabular-nums shrink-0 ${muted}`}>
-                          {formatTokens(tokens)} · {runsCount}
+                          {usageWindow === '7d'
+                            ? formatBotUsagePair(win5h, b.tokens7d)
+                            : formatApproxUsage(tokens)}
                         </span>
                       </div>
                       <div className={`h-[3px] w-full rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
@@ -1024,7 +1019,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       {a.driver} · {a.account}
                     </span>
                     <span className={`tabular-nums shrink-0 ${muted}`}>
-                      {formatTokens(a.tokens7d)}
+                      {formatApproxUsage(a.tokens7d)}
                     </span>
                   </div>
                 ))}
@@ -1460,12 +1455,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               botUsageStats &&
               (() => {
                 const entry = botUsageStats.bots.find((b) => b.botId === selectedBot.id);
-                if (!entry) return null;
+                const tokens5h = botWindowUsageByBotId[selectedBot.id] || 0;
+                const tokens7d = entry?.tokens7d || 0;
+                if (!entry && tokens5h <= 0) return null;
                 return (
-                  <div className={`pt-3 border-t ${hairline} flex items-center justify-between text-[11px] ${muted}`}>
-                    <span>Bot tokens</span>
+                  <div className={`pt-3 border-t ${hairline} flex items-center justify-between gap-2 text-[11px] ${muted}`}>
+                    <span>Usage</span>
                     <span className={`tabular-nums ${subtle}`}>
-                      {entry.runsToday} today ({formatTokens(entry.tokensToday)}) · {formatTokens(entry.tokens7d)} 7d
+                      {formatBotUsagePair(tokens5h, tokens7d)}
                     </span>
                   </div>
                 );
@@ -2112,122 +2109,141 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 />
               </div>
             </div>
+
+            <div className={`pt-3.5 border-t ${hairline}`}>{presenceSection}</div>
           </div>
         )}
 
         {tab === 'memory' && (
           <div className="space-y-4 text-[12px]">
-            {selectedBot && !creating && (
-              <div className="space-y-2">
-                {selectedBot.kind !== 'repo' && (
-                  <div className="space-y-1.5 pb-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-[11px] truncate ${muted}`}>
-                        {selectedBot.sessionId
-                          ? `Context: ${Math.round((selectedBot.sessionTokens || 0) / 1000)}k / ${Math.round((selectedBot.compactionThreshold || 60000) / 1000)}k tokens`
-                          : 'No active thread yet'}
-                      </span>
-                      {selectedBot.sessionId && (
-                        <div className="flex items-center gap-3 shrink-0 text-[11px]">
-                          <button
-                            type="button"
-                            disabled={compacting}
-                            onClick={() => {
-                              setCompacting(true);
-                              void botsApi()
-                                ?.CompactBotSession?.(selectedBot.id)
-                                .finally(() => {
-                                  setCompacting(false);
-                                  onRefresh();
-                                });
-                            }}
-                            className={`font-medium cursor-pointer disabled:opacity-40 ${fg} hover:opacity-75`}
-                          >
-                            {compacting ? 'Compacting…' : 'Compact now'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void botsApi()
-                                ?.ResetBotSession?.(selectedBot.id)
-                                .then(() => onRefresh())
-                            }
-                            className={`cursor-pointer ${muted} hover:text-white`}
-                          >
-                            Reset
-                          </button>
-                        </div>
-                      )}
+            {selectedBot && !creating ? (
+              <div className="space-y-4">
+                {selectedBot.kind !== 'repo' && selectedBot.sessionId && (
+                  <div className="flex items-center justify-between gap-2 pb-1">
+                    <span className={`text-[11px] ${muted}`}>Conversation</span>
+                    <div className="flex items-center gap-3 shrink-0 text-[11px]">
+                      <button
+                        type="button"
+                        disabled={compacting}
+                        onClick={() => {
+                          setCompacting(true);
+                          void botsApi()
+                            ?.CompactBotSession?.(selectedBot.id)
+                            .finally(() => {
+                              setCompacting(false);
+                              onRefresh();
+                            });
+                        }}
+                        className={`font-medium cursor-pointer disabled:opacity-40 ${fg} hover:opacity-75`}
+                      >
+                        {compacting ? 'Compacting…' : 'Compact'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void botsApi()
+                            ?.ResetBotSession?.(selectedBot.id)
+                            .then(() => onRefresh())
+                        }
+                        className={`cursor-pointer ${muted} hover:text-white`}
+                      >
+                        Reset
+                      </button>
                     </div>
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={muted}>Isolated memory.md</span>
-                    <span className={`text-[10.5px] tabular-nums shrink-0 ${muted}`}>
-                      {`${(memBytes / 1024).toFixed(1)} / 12 KB`}
-                    </span>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={subtle}>Notes</span>
+                    {memDirty && (
+                      <button
+                        type="button"
+                        onClick={handleSaveMemory}
+                        className={`text-[11px] font-medium cursor-pointer shrink-0 ${fg}`}
+                      >
+                        Save
+                      </button>
+                    )}
                   </div>
-                  {memDirty && (
-                    <button
-                      type="button"
-                      onClick={handleSaveMemory}
-                      className={`text-[11px] font-medium cursor-pointer shrink-0 ${fg}`}
-                    >
-                      Save memory
-                    </button>
-                  )}
+                  <textarea
+                    rows={7}
+                    value={memDraft}
+                    onChange={(e) => {
+                      setMemDraft(e.target.value);
+                      setMemDirty(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveMemory();
+                      }
+                    }}
+                    placeholder="Notes this bot remembers across runs…"
+                    className={`w-full p-2.5 rounded-[8px] text-[11.5px] leading-relaxed outline-none resize-none ${inputBg}`}
+                  />
                 </div>
-                <textarea
-                  rows={6}
-                  value={memDraft}
-                  onChange={(e) => {
-                    setMemDraft(e.target.value);
-                    setMemDirty(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSaveMemory();
-                    }
-                  }}
-                  className={`w-full p-2.5 rounded-[8px] font-mono text-[11px] outline-none resize-none ${inputBg}`}
-                />
+
                 {(memoryEntries.length > 0 || pendingDeletes.length > 0) && (
-                  <div className="space-y-1 pt-1">
-                    <div className={`text-[11px] ${muted}`}>Handoff notes &amp; ledger</div>
-                    {memoryEntries
-                      .filter((ent) => !pendingDeletes.includes(ent.key))
-                      .map((ent) => (
-                        <div key={ent.key} className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className={`font-mono truncate ${subtle}`}>{ent.key}</span>
+                  <div className={`pt-3.5 border-t ${hairline} space-y-2`}>
+                    <div className={`text-[11px] ${subtle}`}>Saved notes</div>
+                    <div className="space-y-2">
+                      {memoryEntries
+                        .filter((ent) => !pendingDeletes.includes(ent.key))
+                        .map((ent) => {
+                          const title = formatMemoryEntryTitle(ent.key);
+                          const preview = extractReadableMemoryNote(ent.valueJson);
+                          const dateText = ent.updatedAt
+                            ? new Date(ent.updatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })
+                            : '';
+                          return (
+                            <div
+                              key={ent.key}
+                              className={`flex items-start justify-between gap-2 py-2 px-2.5 rounded-[9px] ${
+                                isLight ? 'bg-black/[0.03]' : 'bg-white/[0.03]'
+                              }`}
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className={`text-[11.5px] font-medium truncate ${fg}`}>{title}</span>
+                                  {dateText && (
+                                    <span className={`text-[10.5px] shrink-0 tabular-nums ${muted}`}>{dateText}</span>
+                                  )}
+                                </div>
+                                {preview && (
+                                  <div className={`text-[11px] leading-snug break-words ${muted}`}>{preview}</div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => scheduleMemoryKeyDelete(ent.key)}
+                                aria-label={`Delete ${title}`}
+                                className={`shrink-0 mt-0.5 cursor-pointer ${muted} ${isLight ? 'hover:text-black' : 'hover:text-white'}`}
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      {pendingDeletes.map((key) => (
+                        <div key={key} className={`flex items-center justify-between gap-2 text-[11px] ${muted}`}>
+                          <span className="truncate">{`Deleted ${formatMemoryEntryTitle(key)}`}</span>
                           <button
                             type="button"
-                            onClick={() => scheduleMemoryKeyDelete(ent.key)}
-                            className={`cursor-pointer ${muted} ${isLight ? 'hover:text-black' : 'hover:text-white'}`}
+                            onClick={() => undoMemoryKeyDelete(key)}
+                            className={`shrink-0 font-medium cursor-pointer ${fg}`}
                           >
-                            <X size={12} />
+                            Undo
                           </button>
                         </div>
                       ))}
-                    {pendingDeletes.map((key) => (
-                      <div key={key} className={`flex items-center justify-between gap-2 text-[11px] ${muted}`}>
-                        <span className="truncate font-mono">{`Deleted ${key}`}</span>
-                        <button
-                          type="button"
-                          onClick={() => undoMemoryKeyDelete(key)}
-                          className={`shrink-0 font-medium cursor-pointer ${fg}`}
-                        >
-                          Undo
-                        </button>
-                      </div>
-                    ))}
+                    </div>
                   </div>
                 )}
               </div>
+            ) : (
+              <div className={`text-[11.5px] ${muted}`}>Save this bot to edit notes.</div>
             )}
-
-            <div className={`pt-3 border-t ${hairline}`}>{presenceSection}</div>
           </div>
         )}
       </ScrollArea>
