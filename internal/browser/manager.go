@@ -190,6 +190,13 @@ type tab struct {
 	lastNetworkActivity time.Time
 	domReady            bool
 	loadComplete        bool
+	dialogPolicy        DialogPolicy
+	pendingDialog       *DialogEvent
+	dialogEvents        []DialogEvent
+	dialogCursor        int
+	downloadDir         string
+	downloads           []DownloadEntry
+	pendingDownloads    []DownloadEntry
 	subscribers         map[chan tabEvent]struct{}
 	closed              bool
 	native              nativeTabBackend
@@ -282,6 +289,7 @@ func (t *tab) info() SessionInfo {
 // or falls back to a headless Chromium instance multiplexed via CDP.
 type Manager struct {
 	profileDir     string
+	downloadRoot   string
 	isTempProfile  bool
 	anchorTargetID string
 
@@ -699,6 +707,7 @@ func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, 
 		_ = nativeTab.Caller().Call(ctx, "", "Page.addScriptToEvaluateOnNewDocument", map[string]any{
 			"source": threeHelperInitScript,
 		}, nil)
+		_ = m.configureDownloadBehavior(ctx, nativeTab.Caller(), "", threadID)
 
 		if initialURL != "" && initialURL != "about:blank" {
 			go func() {
@@ -783,6 +792,7 @@ func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, 
 	_ = m.cdp.Call(ctx, t.sessionID, "Page.enable", nil, nil)
 	_ = m.cdp.Call(ctx, t.sessionID, "Runtime.enable", nil, nil)
 	_ = m.cdp.Call(ctx, t.sessionID, "Network.enable", nil, nil)
+	_ = m.configureDownloadBehaviorLocked(ctx, m.cdp, t.sessionID, threadID)
 	_ = m.cdp.Call(ctx, t.sessionID, "Network.setUserAgentOverride", map[string]any{
 		"userAgent":      desktopChromeUserAgent,
 		"acceptLanguage": "en-US,en;q=0.9",
@@ -1048,6 +1058,18 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 		if err := json.Unmarshal(params, &ev); err == nil {
 			t.recordNetworkFailed(ev.RequestID, ev.Type, ev.ErrorText, ev.Canceled)
 		}
+
+	case "Page.javascriptDialogOpening":
+		m.handleDialogOpening(t, params)
+
+	case "Page.javascriptDialogClosed":
+		m.handleDialogClosed(t, params)
+
+	case "Browser.downloadWillBegin", "Page.downloadWillBegin":
+		m.handleDownloadWillBegin(t, params)
+
+	case "Browser.downloadProgress", "Page.downloadProgress":
+		m.handleDownloadProgress(t, params)
 	}
 }
 

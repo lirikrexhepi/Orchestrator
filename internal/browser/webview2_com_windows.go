@@ -1292,6 +1292,12 @@ func (wt *webview2Tab) attachListeners() {
 		"Page.domContentEventFired",
 		"Page.loadEventFired",
 		"Page.frameStoppedLoading",
+		"Page.javascriptDialogOpening",
+		"Page.javascriptDialogClosed",
+		"Browser.downloadWillBegin",
+		"Browser.downloadProgress",
+		"Page.downloadWillBegin",
+		"Page.downloadProgress",
 	} {
 		name := evName
 		evU16, err := windows.UTF16PtrFromString(name)
