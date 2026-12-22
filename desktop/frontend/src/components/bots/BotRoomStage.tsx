@@ -215,7 +215,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                         <BotFileChips files={m.files} isLight={isLight} align="end" />
                         {m.text && (
                           <div
-                            className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                            className={`max-w-[78%] min-w-0 px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text [overflow-wrap:anywhere] ${userBubbleBg}`}
                           >
                             {m.text}
                           </div>
@@ -225,7 +225,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                         )}
                       </div>
                     ) : m.senderKind === 'system' ? (
-                      <div className={`text-[12px] px-1 select-text ${muted}`}>{m.text}</div>
+                      <div className={`text-[12px] px-1 select-text [overflow-wrap:anywhere] ${muted}`}>{m.text}</div>
                     ) : (() => {
                       const bubbles = splitConversationalBubbles({
                         key: m.id,
@@ -246,14 +246,14 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                                 {m.senderName}
                               </span>
                             </div>
-                            <div className="flex flex-col items-start gap-1">
+                            <div className="flex flex-col items-start gap-1 min-w-0 max-w-full">
                               {bubbles.map((seg, bIdx) => {
                                 const isLast = bIdx === bubbles.length - 1;
                                 const cornerClass = isLast ? 'rounded-[18px] rounded-bl-[6px]' : 'rounded-[18px]';
                                 return (
                                   <div
                                     key={seg.key}
-                                    className={`px-3.5 py-[7px] ${cornerClass} text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
+                                    className={`max-w-full min-w-0 px-3.5 py-[7px] ${cornerClass} text-[13px] leading-[1.48] select-text [overflow-wrap:anywhere] ${botBubbleBg}`}
                                   >
                                     <MarkdownText content={seg.text} />
                                   </div>
