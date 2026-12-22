@@ -61,7 +61,10 @@ export const BotRoster: React.FC<BotRosterProps> = ({
 
   return (
     <aside className={`w-[244px] shrink-0 h-full flex flex-col border-r ${hairline} ${panelBg} relative`}>
-      <div className="px-3.5 pt-3 pb-2.5 flex items-center gap-1.5 relative">
+      <div
+        className="px-3.5 pt-3 pb-2.5 flex items-center gap-1.5 relative z-[70]"
+        style={{ ['--wails-draggable' as string]: 'no-drag' }}
+      >
         <div className={`flex-1 h-[30px] rounded-[9px] px-2.5 flex items-center gap-2 ${inputBg}`}>
           <Search size={13} className={muted} />
           <input
@@ -89,23 +92,44 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           <Plus size={15} />
         </button>
         {onToggleGlobalPause && (
-          <button
-            type="button"
-            onClick={onToggleGlobalPause}
-            title={globalPaused ? 'All bots paused · Click to resume' : 'Pause all bots'}
-            aria-label={globalPaused ? 'Resume all bots' : 'Pause all bots'}
-            className={`w-[28px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
-              globalPaused
-                ? isLight
-                  ? 'bg-black/[0.1] text-black'
-                  : 'bg-white/[0.14] text-white'
-                : isLight
-                  ? 'text-black/55 hover:bg-black/[0.06]'
-                  : 'text-white/55 hover:text-white hover:bg-white/[0.07]'
-            }`}
-          >
-            {globalPaused ? <Play size={12} /> : <Pause size={12} />}
-          </button>
+          <div className="relative group/pause shrink-0">
+            <button
+              type="button"
+              onClick={onToggleGlobalPause}
+              aria-label={globalPaused ? 'Resume routines' : 'Pause routines'}
+              aria-describedby="bot-global-pause-tooltip"
+              aria-pressed={globalPaused}
+              className={`w-[28px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
+                globalPaused
+                  ? isLight
+                    ? 'bg-black/[0.1] text-black'
+                    : 'bg-white/[0.14] text-white'
+                  : isLight
+                    ? 'text-black/55 hover:bg-black/[0.06]'
+                    : 'text-white/55 hover:text-white hover:bg-white/[0.07]'
+              }`}
+            >
+              {globalPaused ? <Play size={12} /> : <Pause size={12} />}
+            </button>
+            <div
+              id="bot-global-pause-tooltip"
+              role="tooltip"
+              className={`pointer-events-none opacity-0 group-hover/pause:opacity-100 group-focus-within/pause:opacity-100 transition-opacity duration-150 absolute top-full right-0 mt-1.5 w-[212px] rounded-[9px] px-2.5 py-2 text-left text-[11px] leading-snug z-[80] ${
+                isLight
+                  ? 'bg-[#ffffff] text-black/85 shadow-[0_8px_24px_rgba(0,0,0,0.12)]'
+                  : 'bg-[#18181b] text-white/90 shadow-[0_10px_28px_rgba(0,0,0,0.55)]'
+              }`}
+            >
+              <div className="font-medium">
+                {globalPaused ? 'Routines paused' : 'Pause routines'}
+              </div>
+              <div className={`mt-0.5 ${muted}`}>
+                {globalPaused
+                  ? 'Schedules and triggers are stopped. Direct messages still run.'
+                  : 'Stops routines, triggers, and schedules only. Direct messages still run.'}
+              </div>
+            </div>
+          </div>
         )}
       </div>
 

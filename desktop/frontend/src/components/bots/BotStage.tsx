@@ -616,7 +616,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 : 'text-white/40 hover:text-white/75'
                           }`}
                         >
-                          {overview.globalPaused ? 'Resume all' : 'Pause all'}
+                          {overview.globalPaused ? 'Resume routines' : 'Pause routines'}
                         </button>
                       )}
                     </span>
