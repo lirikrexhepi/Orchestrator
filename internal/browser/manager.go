@@ -1261,6 +1261,13 @@ func (m *Manager) SetBounds(id string, x, y, width, height int, visible bool) er
 	return m.SetViewport(id, fullClip(x, y, width, height, visible))
 }
 
+const (
+	defaultViewportWidth  = 1280
+	defaultViewportHeight = 800
+	minViewportWidth      = 200
+	minViewportHeight     = 160
+)
+
 func (m *Manager) SetViewport(id string, b NativeBounds) error {
 	m.mu.Lock()
 	t, ok := m.tabs[id]
@@ -1268,11 +1275,22 @@ func (m *Manager) SetViewport(id string, b NativeBounds) error {
 	if !ok || t == nil {
 		return ErrTabNotFound
 	}
-	if b.Width > 0 && b.Height > 0 {
-		t.mu.Lock()
-		t.width = clamp(b.Width, 1, 7680)
-		t.height = clamp(b.Height, 1, 4320)
-		t.mu.Unlock()
+	t.mu.Lock()
+	if t.width < minViewportWidth {
+		t.width = defaultViewportWidth
+	}
+	if t.height < minViewportHeight {
+		t.height = defaultViewportHeight
+	}
+	if b.Visible && b.Width >= minViewportWidth && b.Height >= minViewportHeight {
+		t.width = clamp(b.Width, minViewportWidth, 7680)
+		t.height = clamp(b.Height, minViewportHeight, 4320)
+	}
+	preservedW, preservedH := t.width, t.height
+	t.mu.Unlock()
+	if !b.Visible || b.Width < minViewportWidth || b.Height < minViewportHeight {
+		b.Width = preservedW
+		b.Height = preservedH
 	}
 	if t.native != nil {
 		return t.native.SetBounds(b)
