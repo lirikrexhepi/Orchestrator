@@ -1,3 +1,5 @@
+import type { MediaBatchData } from '../agent-session/media';
+
 export interface BotSchedulePolicy {
   smartIdle: boolean;
   onBoot: boolean;
@@ -213,11 +215,13 @@ export interface RunEventModel {
     | 'rollup'
     | 'status'
     | 'reaction'
+    | 'media'
     | 'error';
   text?: string;
   toolName?: string;
   toolTarget?: string;
   toolStatus?: string;
+  media?: MediaBatchData;
   segment?: number;
   delegationId?: string;
   childRunId?: string;

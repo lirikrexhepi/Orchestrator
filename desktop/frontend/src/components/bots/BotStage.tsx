@@ -16,6 +16,7 @@ import { ScrollArea } from '../common/ScrollArea';
 import { GlassInput } from '../layout/GlassInput';
 import { useAttachments } from '../common/useAttachments';
 import { MarkdownText } from '../agent-session/MarkdownText';
+import { MediaBlock } from '../agent-session/MediaBlock';
 import { openArtifact } from '../overlay/artifactStore';
 import { BotAvatar } from './BotAvatar';
 import { BotApprovalCard } from './BotApprovalCard';
@@ -1027,7 +1028,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                           )}
 
                           {/* Stacked DuskBot-style Reply Bubbles */}
-                          {(turn.visibleBubbles.length > 0 || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
+                          {(turn.visibleBubbles.length > 0 || turn.mediaBatches.length > 0 || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
                             <div className="group flex flex-col items-start gap-1 min-w-0">
                               {turn.visibleBubbles.map((seg, bIdx) => {
                                 const isLast = bIdx === turn.visibleBubbles.length - 1;
@@ -1041,6 +1042,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   </div>
                                 );
                               })}
+                              {turn.mediaBatches.map((batch, mIdx) => (
+                                <MediaBlock
+                                  key={`${run.id}-media-${mIdx}`}
+                                  threadId={run.threadId}
+                                  items={batch.items}
+                                  caption={batch.caption}
+                                />
+                              ))}
                               {run.status === 'failed' && (
                                 <div
                                   className={`max-w-[min(560px,78%)] min-w-0 px-3.5 py-2 rounded-[14px] text-[12.5px] leading-snug select-text [overflow-wrap:anywhere] ${

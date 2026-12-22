@@ -1,6 +1,10 @@
 package bots
 
-import "time"
+import (
+	"time"
+
+	"composer/internal/domain"
+)
 
 type BotKind string
 
@@ -373,9 +377,10 @@ type RunEvent struct {
 	ToolTarget   string `json:"toolTarget,omitempty"`
 	ToolStatus   string `json:"toolStatus,omitempty"`
 	Segment      int    `json:"segment,omitempty"`
-	DelegationID string `json:"delegationId,omitempty"`
-	ChildRunID   string `json:"childRunId,omitempty"`
-	Delta        bool   `json:"delta,omitempty"`
-	At           int64  `json:"at"`
+	DelegationID string             `json:"delegationId,omitempty"`
+	ChildRunID   string             `json:"childRunId,omitempty"`
+	Media        *domain.MediaBatch `json:"media,omitempty"`
+	Delta        bool               `json:"delta,omitempty"`
+	At           int64              `json:"at"`
 }
 

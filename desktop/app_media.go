@@ -200,5 +200,24 @@ func (a *App) ResolveShownMedia(threadID, mediaID string) (string, error) {
 			return a.artifactSrv.ShownMediaURL(item.ID), nil
 		}
 	}
+	if a.bots != nil {
+		runID := strings.TrimPrefix(threadID, "bot-")
+		for _, ev := range a.bots.GetRunTranscript(context.Background(), runID) {
+			if ev.Kind != "media" || ev.Media == nil {
+				continue
+			}
+			for _, item := range ev.Media.Items {
+				if item.ID != mediaID {
+					continue
+				}
+				validated, err := mcp.ValidateMediaFile(item.Path, "")
+				if err != nil {
+					return "", err
+				}
+				a.artifactSrv.RegisterShownMedia(item.ID, validated.Path)
+				return a.artifactSrv.ShownMediaURL(item.ID), nil
+			}
+		}
+	}
 	return "", errors.New("media not found")
 }

@@ -656,6 +656,15 @@ func (r *appBotRunner) ExecuteBotRun(ctx context.Context, req bots.RunRequest) b
 				}
 			case domain.EventAgentThought:
 				emitEv(bots.RunEvent{Kind: "thought", Text: ev.Text, Delta: ev.Delta, Segment: segment, At: ev.At})
+			case domain.EventMedia:
+				if ev.Media != nil && len(ev.Media.Items) > 0 {
+					emitEv(bots.RunEvent{
+						Kind:    "media",
+						Media:   ev.Media,
+						Segment: segment,
+						At:      ev.At,
+					})
+				}
 			case domain.EventUsage:
 				if ev.Usage != nil {
 					tokens += ev.Usage.InputTokens + ev.Usage.OutputTokens
