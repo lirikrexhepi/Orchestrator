@@ -2926,3 +2926,132 @@ func TestSpawnWorkerTasks_DoesNotLeakUnsupportedPrimaryModelToSubagentAccount(t 
 		t.Fatalf("expected unsupported primary model cleared for subagent account, got %q", gotCalls[0].Model)
 	}
 }
+
+func TestEngine_GlobalPauseStopsRoutinesNotDirectMessages(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	store := NewStore(db.Raw())
+	var mu sync.Mutex
+	var prompts []string
+	done := make(chan string, 8)
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			mu.Lock()
+			prompts = append(prompts, req.Prompt)
+			mu.Unlock()
+			done <- req.Prompt
+			return RunResult{ThreadID: "th-" + newID("t"), Summary: "ok"}
+		},
+	}
+
+	eng := NewEngine(EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	defer eng.runWG.Wait()
+
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:     "Routine Bot",
+		Kind:     KindGeneral,
+		Driver:   "claude",
+		Enabled:  true,
+		Schedule: DefaultSchedulePolicy(),
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateBot: %v", err)
+	}
+	if _, err := eng.SaveTrigger(ctx, BotTrigger{
+		BotID:      bot.ID,
+		Kind:       "on_boot",
+		Label:      "Boot routine",
+		ConfigJSON: `{"prompt":"boot-fired"}`,
+		Enabled:    true,
+	}); err != nil {
+		t.Fatalf("SaveTrigger on_boot: %v", err)
+	}
+	if _, err := eng.SaveTrigger(ctx, BotTrigger{
+		BotID:      bot.ID,
+		Kind:       "interval",
+		Label:      "Interval routine",
+		ConfigJSON: `{"intervalMinutes":1,"prompt":"interval-fired"}`,
+		Enabled:    true,
+	}); err != nil {
+		t.Fatalf("SaveTrigger interval: %v", err)
+	}
+
+	eng.SetGlobalPaused(true)
+
+	for _, origin := range []RunOrigin{OriginSchedule, OriginTrigger, OriginSmartIdle, OriginQuotaReset} {
+		if _, err := eng.TriggerRun(ctx, bot.ID, origin, "auto-"+string(origin)); err == nil {
+			t.Fatalf("expected origin %q to be blocked while globally paused", origin)
+		}
+	}
+
+	eng.Tick(ctx, true)
+	select {
+	case got := <-done:
+		t.Fatalf("expected no routine trigger to run while globally paused, got %q", got)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	directRun, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "hello direct")
+	if err != nil {
+		t.Fatalf("expected direct TriggerRun to succeed while globally paused: %v", err)
+	}
+	if directRun.Status != StatusRunning {
+		t.Fatalf("expected direct run status running, got %q", directRun.Status)
+	}
+	select {
+	case got := <-done:
+		if got != "hello direct" {
+			t.Fatalf("expected hello direct, got %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for direct run while globally paused")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for eng.HasActiveRuns() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	chatRun, err := eng.SendChatMessage(ctx, bot.ID, "dm while paused", nil)
+	if err != nil {
+		t.Fatalf("expected SendChatMessage to succeed while globally paused: %v", err)
+	}
+	if chatRun.Status != StatusRunning {
+		t.Fatalf("expected SendChatMessage status running, got %q", chatRun.Status)
+	}
+	select {
+	case got := <-done:
+		if got != "dm while paused" {
+			t.Fatalf("expected dm while paused, got %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for SendChatMessage while globally paused")
+	}
+
+	deadline = time.Now().Add(2 * time.Second)
+	for eng.HasActiveRuns() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	eng.SetGlobalPaused(false)
+	if _, err := eng.TriggerRun(ctx, bot.ID, OriginSchedule, "scheduled resumed"); err != nil {
+		t.Fatalf("expected scheduled run after resume: %v", err)
+	}
+	select {
+	case got := <-done:
+		if got != "scheduled resumed" {
+			t.Fatalf("expected scheduled resumed, got %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for scheduled run after resume")
+	}
+}

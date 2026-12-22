@@ -326,7 +326,7 @@ const MarkdownLink: React.FC<{ children?: React.ReactNode; href?: string }> = ({
         }
         if (/^(https?:|mailto:)/i.test(href)) void BrowserOpenURL(href);
       }}
-      className="text-white/90 hover:text-white underline underline-offset-2 decoration-white/30"
+      className="text-white/90 hover:text-white underline underline-offset-2 decoration-white/30 [overflow-wrap:anywhere] break-words"
     >
       {children}
     </a>
