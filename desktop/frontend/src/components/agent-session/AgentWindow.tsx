@@ -1083,6 +1083,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                       <AgentSessionFeed
                         blocks={streamBlocks}
                         threadId={id}
+                        workspaceCwd={projectPath}
                         modelId={activeModel}
                         driver={activeDriver}
                         isWorking={isWorking}

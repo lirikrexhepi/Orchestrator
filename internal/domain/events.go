@@ -23,6 +23,7 @@ const (
 	EventQuestionAnswered EventKind = "question.answered"
 	EventSecretRequest    EventKind = "secret.request"
 	EventSecretResolved   EventKind = "secret.resolved"
+	EventMedia            EventKind = "media"
 	EventUserMessage      EventKind = "user.message"
 	EventNotice           EventKind = "notice"
 	EventUsage            EventKind = "usage"
@@ -66,6 +67,7 @@ type RuntimeEvent struct {
 	Approval   *ApprovalRequest `json:"approval,omitempty"`
 	Question   *QuestionRequest `json:"question,omitempty"`
 	Secret     *SecretRequest   `json:"secret,omitempty"`
+	Media      *MediaBatch      `json:"media,omitempty"`
 	Usage      *Usage           `json:"usage,omitempty"`
 	RateLimits []RateLimit      `json:"rateLimits,omitempty"`
 	StopReason StopReason       `json:"stopReason,omitempty"`
@@ -182,4 +184,18 @@ type SecretRequest struct {
 	Placeholder string `json:"placeholder,omitempty"`
 	EnvVar      string `json:"envVar,omitempty"`
 	Status      string `json:"status,omitempty"`
+}
+
+type MediaItem struct {
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	MimeType string `json:"mimeType"`
+	Size     int64  `json:"size"`
+}
+
+type MediaBatch struct {
+	Items   []MediaItem `json:"items"`
+	Caption string      `json:"caption,omitempty"`
 }

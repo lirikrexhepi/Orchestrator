@@ -14,6 +14,7 @@ import { QuestionTool } from './QuestionTool';
 import { ApprovalCard } from './ApprovalCard';
 import { McpAppCard } from './McpAppCard';
 import { SecretRequestCard } from './SecretRequestCard';
+import { MediaBlock } from './MediaBlock';
 import { MarkdownText } from './MarkdownText';
 import { SubagentFeedRow } from './WorkspacePanel';
 import { NoticeDivider } from './NoticeDivider';
@@ -26,7 +27,7 @@ import { buildFeedSegments, FeedSegment } from './feedTurns';
 import { ChangesCard, WorkedFor, WorkingHeader } from './TurnParts';
 import { PlainSegment, ROW_DOT_Y, TEXT_DOT_Y, TimelineAnimateContext, TimelineNode, TimelineSegment } from './Timeline';
 
-const CARD_TYPES = new Set<AgentStreamBlock['type']>(['text', 'tool_question', 'approval_request', 'secret_request', 'tool_plan', 'tool_todo', 'mcp_app', 'browser_screenshot']);
+const CARD_TYPES = new Set<AgentStreamBlock['type']>(['text', 'tool_question', 'approval_request', 'secret_request', 'tool_plan', 'tool_todo', 'mcp_app', 'browser_screenshot', 'media']);
 
 const isTimelineSegment = (segment: FeedSegment) =>
   segment.kind === 'run' ||
@@ -49,6 +50,7 @@ export interface AgentSessionFeedProps {
   blocks: AgentStreamBlock[];
   virtual?: VirtualFeedOptions;
   threadId?: string;
+  workspaceCwd?: string;
   className?: string;
   modelId?: string;
   driver?: string;
@@ -386,6 +388,15 @@ const FeedBlock = React.memo(function FeedBlock({
         />
       );
 
+    case 'media':
+      return (
+        <MediaBlock
+          threadId={handlers.current.threadId}
+          items={block.items}
+          caption={block.caption}
+        />
+      );
+
     default:
       return null;
   }
@@ -492,7 +503,7 @@ const AgentSessionFeedImpl: React.FC<AgentSessionFeedProps> = ({
               </TimelineNode>
             );
           case 'changes':
-            return <ChangesCard key={segment.key} edits={segment.edits} />;
+            return <ChangesCard key={segment.key} edits={segment.edits} workspaceCwd={handlers.current.workspaceCwd} />;
           default:
             return null;
         }
@@ -583,9 +594,10 @@ const AgentSessionFeedImpl: React.FC<AgentSessionFeedProps> = ({
   }, [blocks]);
 
   const itemClassName = virtual?.itemClassName;
+  const workspaceCwd = handlerProps.workspaceCwd;
   const extraData = useMemo(
-    () => ({ segments, lastTextId, drawLines, isActive, driver, modelId, itemClassName }),
-    [segments, lastTextId, drawLines, isActive, driver, modelId, itemClassName],
+    () => ({ segments, lastTextId, drawLines, isActive, driver, modelId, itemClassName, workspaceCwd }),
+    [segments, lastTextId, drawLines, isActive, driver, modelId, itemClassName, workspaceCwd],
   );
 
   if (virtual) {

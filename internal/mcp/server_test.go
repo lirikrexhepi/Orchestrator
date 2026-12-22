@@ -76,8 +76,8 @@ func (m *mockBackend) RequestSecret(ctx context.Context, callerID string, req Se
 
 func TestTokenBudgetsAndSchemas(t *testing.T) {
 	tools := AllTools()
-	if len(tools) != 29 {
-		t.Fatalf("expected 29 tools, got %d", len(tools))
+	if len(tools) != 30 {
+		t.Fatalf("expected 30 tools, got %d", len(tools))
 	}
 
 	for _, tool := range tools {

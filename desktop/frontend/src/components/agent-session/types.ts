@@ -2,6 +2,7 @@ import { DiffLine } from './EditTool';
 import { TodoItem } from './TodoTool';
 import { QuestionOption } from './QuestionTool';
 import { ToolGroupItem } from './ToolGroup';
+import type { MediaItemData } from './media';
 
 /**
  * Standard Agent Streaming Event & Message Types
@@ -229,6 +230,14 @@ export interface BrowserScreenshotBlockData {
   at?: number;
 }
 
+export interface MediaBlockData {
+  type: 'media';
+  id: string;
+  items: MediaItemData[];
+  caption?: string;
+  at?: number;
+}
+
 export type AgentStreamBlock =  | UserMessageBlock
   | NoticeBlock
   | AssistantTextBlock
@@ -244,5 +253,6 @@ export type AgentStreamBlock =  | UserMessageBlock
   | SubagentBlockData
   | McpAppBlockData
   | BrowserScreenshotBlockData
-  | SecretRequestBlockData;
+  | SecretRequestBlockData
+  | MediaBlockData;
 
