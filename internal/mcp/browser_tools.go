@@ -95,6 +95,12 @@ type BrowserAutomationBackend interface {
 	BrowserTypeWithLocator(ctx context.Context, threadID, tabID, text, ref, selector string, locator *browser.LocatorOptions, appendMode bool) ([]browser.ConsoleEntry, error)
 }
 
+type BrowserDialogDownloadBackend interface {
+	BrowserDialog(ctx context.Context, threadID, tabID string, opts browser.DialogOptions) (browser.DialogStatus, error)
+	BrowserDownloads(ctx context.Context, threadID, tabID string, clear bool) (browser.DownloadsResult, error)
+	BrowserDrainEvents(ctx context.Context, threadID, tabID string) ([]browser.DialogEvent, []browser.DownloadEntry)
+}
+
 var browserTools = []Tool{
 	{
 		Name:        "browser_open",
@@ -401,6 +407,31 @@ var browserTools = []Tool{
 			Required: []string{"code"},
 		},
 	},
+	{
+		Name:        "browser_dialog",
+		Description: "Configure JS dialog policy (auto, accept, dismiss, manual) or respond to a pending alert/confirm/prompt/beforeunload dialog.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"action": {Type: "string", Enum: []string{"accept", "dismiss"}},
+				"text":   {Type: "string"},
+				"mode":   {Type: "string", Enum: []string{"auto", "accept", "dismiss", "manual"}},
+				"clear":  {Type: "boolean"},
+				"tabId":  {Type: "string"},
+			},
+		},
+	},
+	{
+		Name:        "browser_downloads",
+		Description: "List downloads captured in this thread's isolated download folder (with saved paths, states, and byte counts).",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"clear": {Type: "boolean"},
+				"tabId": {Type: "string"},
+			},
+		},
+	},
 }
 
 var browserToolAcceptedKeys = map[string][]string{
@@ -425,6 +456,8 @@ var browserToolAcceptedKeys = map[string][]string{
 	"browser_wait":        {"conditions", "mode", "tabId", "timeoutMs"},
 	"browser_upload":      {"locator", "paths", "ref", "selector", "tabId"},
 	"browser_run":         {"code", "tabId", "timeoutMs"},
+	"browser_dialog":      {"action", "clear", "mode", "tabId", "text"},
+	"browser_downloads":   {"clear", "tabId"},
 }
 
 func isBrowserTool(name string) bool {
@@ -493,7 +526,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return toolSuccess(info)
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, info.ID, toolSuccess(info))
 
 	case "browser_screenshot":
 		var args struct {
@@ -542,7 +575,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			return toolError(err.Error())
 		}
 		metaBytes, _ := json.Marshal(shot)
-		return CallToolResult{
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, shot.TabID, CallToolResult{
 			Content: []ContentItem{
 				{
 					Type:     "image",
@@ -554,7 +587,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 					Text: string(metaBytes),
 				},
 			},
-		}
+		})
 
 	case "browser_snapshot":
 		var args struct {
@@ -601,7 +634,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return withOptionalScreenshot(ctx, bb, scope.ThreadID, pt.TabID, args.Screenshot, args.Grid, pt)
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, pt.TabID, withOptionalScreenshot(ctx, bb, scope.ThreadID, pt.TabID, args.Screenshot, args.Grid, pt))
 
 	case "browser_drag":
 		var args struct {
@@ -633,7 +666,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Screenshot, args.Grid, BrowserActionResult{OK: true, Errors: errs})
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, args.TabID, withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Screenshot, args.Grid, BrowserActionResult{OK: true, Errors: errs}))
 
 	case "browser_move":
 		var args struct {
@@ -671,7 +704,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return withOptionalScreenshot(ctx, bb, scope.ThreadID, res.TabID, args.Screenshot, args.Grid, res)
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, res.TabID, withOptionalScreenshot(ctx, bb, scope.ThreadID, res.TabID, args.Screenshot, args.Grid, res))
 
 	case "browser_wheel":
 		var args struct {
@@ -688,7 +721,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err := bb.BrowserWheel(ctx, scope.ThreadID, args.TabID, args.X, args.Y, args.DeltaX, args.DeltaY, args.Modifiers); err != nil {
 			return toolError(err.Error())
 		}
-		return toolSuccess(map[string]any{"ok": true})
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, args.TabID, toolSuccess(map[string]any{"ok": true}))
 
 	case "browser_type":
 		var args struct {
@@ -718,7 +751,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Screenshot, false, BrowserActionResult{OK: true, Errors: errs})
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, args.TabID, withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Screenshot, false, BrowserActionResult{OK: true, Errors: errs}))
 
 	case "browser_press":
 		var args struct {
@@ -734,7 +767,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Screenshot, false, BrowserActionResult{OK: true, Errors: errs})
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, args.TabID, withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Screenshot, false, BrowserActionResult{OK: true, Errors: errs}))
 
 	case "browser_batch":
 		var args struct {
@@ -767,7 +800,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			browser.BatchResult
 			Errors []browser.ConsoleEntry `json:"errors,omitempty"`
 		}{BatchResult: res, Errors: errs}
-		return withOptionalScreenshot(ctx, bb, scope.ThreadID, res.TabID, args.Screenshot, args.Grid, payload)
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, res.TabID, withOptionalScreenshot(ctx, bb, scope.ThreadID, res.TabID, args.Screenshot, args.Grid, payload))
 
 	case "browser_eval":
 		var args struct {
@@ -783,7 +816,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return toolSuccess(map[string]any{"result": val})
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, args.TabID, toolSuccess(map[string]any{"result": val}))
 
 	case "browser_init_script":
 		var args struct {
@@ -914,7 +947,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return toolSuccess(res)
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, res.TabID, toolSuccess(res))
 
 	case "browser_upload":
 		ab, ok := bb.(BrowserAutomationBackend)
@@ -959,11 +992,86 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, res.TabID, toolSuccess(res))
+
+	case "browser_dialog":
+		db, ok := bb.(BrowserDialogDownloadBackend)
+		if !ok {
+			return toolError("browser_dialog is not supported by this backend")
+		}
+		var args browser.DialogOptions
+		var meta struct {
+			TabID string `json:"tabId"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+			_ = json.Unmarshal(rawArgs, &meta)
+		}
+		status, err := db.BrowserDialog(ctx, scope.ThreadID, meta.TabID, args)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(status)
+
+	case "browser_downloads":
+		db, ok := bb.(BrowserDialogDownloadBackend)
+		if !ok {
+			return toolError("browser_downloads is not supported by this backend")
+		}
+		var args struct {
+			Clear bool   `json:"clear"`
+			TabID string `json:"tabId"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		res, err := db.BrowserDownloads(ctx, scope.ThreadID, args.TabID, args.Clear)
+		if err != nil {
+			return toolError(err.Error())
+		}
 		return toolSuccess(res)
 
 	default:
 		return toolError(fmt.Sprintf("unknown browser tool %q", name))
 	}
+}
+
+func attachDrainedEvents(ctx context.Context, backend Backend, threadID, tabID string, res CallToolResult) CallToolResult {
+	if res.IsError {
+		return res
+	}
+	db, ok := backend.(BrowserDialogDownloadBackend)
+	if !ok || db == nil {
+		return res
+	}
+	dialogs, downloads := db.BrowserDrainEvents(ctx, threadID, tabID)
+	if len(dialogs) == 0 && len(downloads) == 0 {
+		return res
+	}
+	for i := len(res.Content) - 1; i >= 0; i-- {
+		if res.Content[i].Type != "text" {
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(res.Content[i].Text), &obj); err != nil || obj == nil {
+			continue
+		}
+		if len(dialogs) > 0 {
+			obj["dialogs"] = dialogs
+		}
+		if len(downloads) > 0 {
+			obj["downloads"] = downloads
+		}
+		if updated, err := json.Marshal(obj); err == nil {
+			res.Content[i].Text = string(updated)
+		}
+		break
+	}
+	return res
 }
 
 func withOptionalScreenshot(ctx context.Context, bb BrowserBackend, threadID, tabID string, wantShot, grid bool, data any) CallToolResult {

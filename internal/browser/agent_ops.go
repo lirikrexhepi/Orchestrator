@@ -69,20 +69,8 @@ func (m *Manager) broadcastAgentAction(t *tab, action AgentAction) {
 	if action.Timestamp == 0 {
 		action.Timestamp = time.Now().UnixMilli()
 	}
-	t.mu.RLock()
-	subscribers := make([]chan tabEvent, 0, len(t.subscribers))
-	for ch := range t.subscribers {
-		subscribers = append(subscribers, ch)
-	}
-	t.mu.RUnlock()
-
 	actCopy := action
-	for _, ch := range subscribers {
-		select {
-		case ch <- tabEvent{agentAction: &actCopy}:
-		default:
-		}
-	}
+	t.sendEvent(tabEvent{agentAction: &actCopy})
 }
 
 func matchesThreadScope(tabThreadID, threadID string) bool {

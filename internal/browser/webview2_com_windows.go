@@ -925,8 +925,14 @@ func (h *webview2Host) layoutOnSTA() {
 			wt.mu.Unlock()
 			continue
 		}
-		w := maxInt(wt.width, 1)
-		hgt := maxInt(wt.height, 1)
+		w := wt.width
+		if w < minViewportWidth {
+			w = defaultViewportWidth
+		}
+		hgt := wt.height
+		if hgt < minViewportHeight {
+			hgt = defaultViewportHeight
+		}
 		var bounds wvRect
 		show := false
 		switch {
@@ -1286,6 +1292,12 @@ func (wt *webview2Tab) attachListeners() {
 		"Page.domContentEventFired",
 		"Page.loadEventFired",
 		"Page.frameStoppedLoading",
+		"Page.javascriptDialogOpening",
+		"Page.javascriptDialogClosed",
+		"Browser.downloadWillBegin",
+		"Browser.downloadProgress",
+		"Page.downloadWillBegin",
+		"Page.downloadProgress",
 	} {
 		name := evName
 		evU16, err := windows.UTF16PtrFromString(name)
@@ -1518,12 +1530,6 @@ func (wt *webview2Tab) Stop(ctx context.Context) error {
 }
 
 func (wt *webview2Tab) SetBounds(b NativeBounds) error {
-	if b.Width < 1 {
-		b.Width = 1
-	}
-	if b.Height < 1 {
-		b.Height = 1
-	}
 	if b.ClipW < 0 {
 		b.ClipW = 0
 	}
@@ -1531,7 +1537,19 @@ func (wt *webview2Tab) SetBounds(b NativeBounds) error {
 		b.ClipH = 0
 	}
 	wt.mu.Lock()
-	unchanged := wt.applied && wt.x == b.X && wt.y == b.Y && wt.width == b.Width && wt.height == b.Height &&
+	nextW := wt.width
+	if nextW < minViewportWidth {
+		nextW = defaultViewportWidth
+	}
+	nextH := wt.height
+	if nextH < minViewportHeight {
+		nextH = defaultViewportHeight
+	}
+	if b.Visible && b.Width >= minViewportWidth && b.Height >= minViewportHeight {
+		nextW = clamp(b.Width, minViewportWidth, 7680)
+		nextH = clamp(b.Height, minViewportHeight, 4320)
+	}
+	unchanged := wt.applied && wt.x == b.X && wt.y == b.Y && wt.width == nextW && wt.height == nextH &&
 		wt.clipX == b.ClipX && wt.clipY == b.ClipY && wt.clipW == b.ClipW && wt.clipH == b.ClipH && wt.visible == b.Visible &&
 		sameRects(wt.holes, b.Holes)
 	wt.mu.Unlock()
@@ -1552,8 +1570,8 @@ func (wt *webview2Tab) SetBounds(b NativeBounds) error {
 		wt.holes = append([]NativeRect(nil), b.Holes...)
 		wt.x = b.X
 		wt.y = b.Y
-		wt.width = b.Width
-		wt.height = b.Height
+		wt.width = nextW
+		wt.height = nextH
 		wt.clipX = b.ClipX
 		wt.clipY = b.ClipY
 		wt.clipW = b.ClipW

@@ -648,6 +648,7 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
         : DOCK_WIDTH;
     return createPortal(
       <div
+        data-floating-sidepanel-avoid="true"
         onClick={(event) => event.stopPropagation()}
         style={{
           position: 'fixed',

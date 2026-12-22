@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BrowserClose, BrowserEndpoint, BrowserInspectAt, BrowserOpen } from '../../../wailsjs/go/main/App';
+import { BrowserClose, BrowserEndpoint, BrowserInspectAt, BrowserListTabs, BrowserOpen } from '../../../wailsjs/go/main/App';
+import { isValidViewportSize, pickReusableSession, shouldCloseSessionOnUnmount } from './browserSessionLifecycle';
 import { browser } from '../../../wailsjs/go/models';
 import { CircleAlert, RefreshCw } from '../common/icons';
 
@@ -438,6 +439,7 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
 
         const endpoint = await BrowserEndpoint();
         let session: browser.SessionInfo;
+        let reusedExisting = false;
         if (existingSessionId) {
           session = browser.SessionInfo.createFrom({
             id: existingSessionId,
@@ -447,16 +449,25 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
             height: h,
           });
         } else {
-          session = await BrowserOpen(sessionThreadKey, startUrl, w, h);
+          const existingTabs = threadId ? await BrowserListTabs(threadId).catch(() => []) : [];
+          const reusable = Array.isArray(existingTabs) ? pickReusableSession(existingTabs, threadId, tabId) : null;
+          if (reusable) {
+            session = reusable;
+            reusedExisting = true;
+          } else {
+            session = await BrowserOpen(sessionThreadKey, startUrl, w, h);
+          }
         }
 
         if (unmounted) {
-          if (!existingSessionId && session?.id) void BrowserClose(session.id);
+          if (!existingSessionId && !reusedExisting && session?.id && shouldCloseSessionOnUnmount()) {
+            void BrowserClose(session.id);
+          }
           return;
         }
 
         const activeUrl = session.url && session.url !== 'about:blank' ? session.url : startUrl;
-        createdSessionId = existingSessionId ? null : session.id;
+        createdSessionId = existingSessionId || reusedExisting ? null : session.id;
         sessionRef.current = session;
         syncUserMarks(session.id, userMarksRef.current);
         tabStateRef.current = {
@@ -694,11 +705,13 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
           wsRef.current = null;
         }
       }
-      if (createdSessionId) {
+      if (createdSessionId && shouldCloseSessionOnUnmount()) {
         if (sessionRef.current?.id === createdSessionId) {
           sessionRef.current = null;
         }
         void BrowserClose(createdSessionId);
+      } else if (createdSessionId && sessionRef.current?.id === createdSessionId) {
+        sessionRef.current = null;
       }
     };
   }, [sessionThreadKey, existingSessionId, reconnectNonce]);
@@ -713,7 +726,7 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
-        if (width < 50 || height < 50) continue;
+        if (!isValidViewportSize(width, height)) continue;
 
         if (resizeTimer !== null) {
           window.clearTimeout(resizeTimer);
