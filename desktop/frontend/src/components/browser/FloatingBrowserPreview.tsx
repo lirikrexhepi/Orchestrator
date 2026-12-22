@@ -11,7 +11,7 @@ import {
   moveFloatingBrowserRect,
   placeFloatingBrowserRect,
   resizeFloatingBrowserRect,
-  type FloatingBrowserComposerBounds,
+  type FloatingBrowserAvoidBounds,
   type FloatingBrowserHostSize,
   type FloatingBrowserRect,
   type FloatingBrowserResizeEdge,
@@ -55,22 +55,10 @@ function hostSize(host: HTMLElement): FloatingBrowserHostSize {
   };
 }
 
-function hostDisplayLabel(rawUrl: string, title?: string): string {
-  if (title && title !== 'New Tab' && title !== 'Browser') return title;
-  try {
-    const parsed = new URL(rawUrl);
-    return parsed.host || rawUrl;
-  } catch {
-    return rawUrl || 'Browser';
-  }
-}
-
 export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
   threadId,
   sessionId,
   url,
-  title,
-  agentActive = false,
   onDockToSidebar,
   onClose,
 }) => {
@@ -82,23 +70,11 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
   const didDragRef = useRef(false);
   const hasMeasuredRef = useRef(false);
   const panelRectRef = useRef<FloatingBrowserRect>(DEFAULT_RECT);
-  const composerBoundsRef = useRef<FloatingBrowserComposerBounds | null>(null);
+  const composerBoundsRef = useRef<FloatingBrowserAvoidBounds | null>(null);
+  const sidePanelBoundsRef = useRef<FloatingBrowserAvoidBounds | null>(null);
 
   const [panelRect, setPanelRect] = useState<FloatingBrowserRect>(DEFAULT_RECT);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [liveState, setLiveState] = useState<{ url: string; title: string; loading: boolean }>({
-    url,
-    title: title || '',
-    loading: false,
-  });
-
-  useEffect(() => {
-    setLiveState((prev) => ({
-      url: url || prev.url,
-      title: title || prev.title,
-      loading: prev.loading,
-    }));
-  }, [url, title]);
 
   const applyPanelRect = useCallback((rect: FloatingBrowserRect) => {
     if (rect.width > 0) panelRectRef.current = rect;
@@ -114,7 +90,12 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
 
   const commitPanelRect = useCallback(
     (next: FloatingBrowserRect, host: HTMLElement) => {
-      const placed = placeFloatingBrowserRect(next, hostSize(host), composerBoundsRef.current);
+      const placed = placeFloatingBrowserRect(
+        next,
+        hostSize(host),
+        composerBoundsRef.current,
+        sidePanelBoundsRef.current,
+      );
       applyPanelRect(placed);
       setPanelRect(placed);
     },
@@ -127,60 +108,67 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
     if (!host || !pane) return;
 
     let observedComposer: HTMLElement | null = null;
+    let observedSidePanel: HTMLElement | null = null;
+
+    const toRelativeBounds = (el: HTMLElement | null, hostRect: DOMRect): FloatingBrowserAvoidBounds | null => {
+      const rect = el?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+      return {
+        left: rect.left - hostRect.left,
+        right: rect.right - hostRect.left,
+        top: rect.top - hostRect.top,
+        bottom: rect.bottom - hostRect.top,
+      };
+    };
 
     const measure = () => {
       const hostRect = host.getBoundingClientRect();
-      const compRect = observedComposer?.getBoundingClientRect();
-      const bounds: FloatingBrowserComposerBounds | null =
-        compRect && compRect.width > 0 && compRect.height > 0
-          ? {
-              left: compRect.left - hostRect.left,
-              right: compRect.right - hostRect.left,
-              top: compRect.top - hostRect.top,
-              bottom: compRect.bottom - hostRect.top,
-            }
-          : null;
-      composerBoundsRef.current = bounds;
+      const compBounds = toRelativeBounds(observedComposer, hostRect);
+      const sideBounds = toRelativeBounds(observedSidePanel, hostRect);
+      composerBoundsRef.current = compBounds;
+      sidePanelBoundsRef.current = sideBounds;
       if (interactingRef.current) return;
 
       const size = hostSize(host);
       if (!hasMeasuredRef.current) {
         hasMeasuredRef.current = true;
-        const initial = initialFloatingBrowserRect(size);
-        if (bounds) {
-          initial.top = Math.min(
-            initial.top,
-            bounds.top - initial.height - FLOATING_BROWSER_MARGIN_PX,
-          );
-        }
-        commitPanelRect(initial, host);
+        commitPanelRect(initialFloatingBrowserRect(size), host);
         return;
       }
 
-      const current = panelRectRef.current;
-      const placed = placeFloatingBrowserRect(current, size, bounds);
+      const placed = placeFloatingBrowserRect(panelRectRef.current, size, compBounds, sideBounds);
       applyPanelRect(placed);
       setPanelRect(placed);
     };
 
     const resizeObserver = new ResizeObserver(measure);
-    const refreshComposer = () => {
+    const refreshAvoidElements = () => {
       const comp = pane.querySelector<HTMLElement>('[data-floating-composer-avoid="true"]');
-      if (comp === observedComposer) return;
-      if (observedComposer) resizeObserver.unobserve(observedComposer);
-      observedComposer = comp;
-      if (comp) resizeObserver.observe(comp);
+      const side = document.querySelector<HTMLElement>('[data-floating-sidepanel-avoid="true"]');
+      if (comp !== observedComposer) {
+        if (observedComposer) resizeObserver.unobserve(observedComposer);
+        observedComposer = comp;
+        if (comp) resizeObserver.observe(comp);
+      }
+      if (side !== observedSidePanel) {
+        if (observedSidePanel) resizeObserver.unobserve(observedSidePanel);
+        observedSidePanel = side;
+        if (side) resizeObserver.observe(side);
+      }
       measure();
     };
 
     resizeObserver.observe(host);
-    refreshComposer();
-    const mutationObserver = new MutationObserver(refreshComposer);
-    mutationObserver.observe(pane, { childList: true, subtree: true });
+    refreshAvoidElements();
+    const paneObserver = new MutationObserver(refreshAvoidElements);
+    paneObserver.observe(pane, { childList: true, subtree: true });
+    const bodyObserver = new MutationObserver(refreshAvoidElements);
+    bodyObserver.observe(document.body, { childList: true });
 
     return () => {
       resizeObserver.disconnect();
-      mutationObserver.disconnect();
+      paneObserver.disconnect();
+      bodyObserver.disconnect();
     };
   }, [applyPanelRect, commitPanelRect]);
 
@@ -256,7 +244,9 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
         },
         size,
       );
-      applyPanelRect(placeFloatingBrowserRect(next, size, composerBoundsRef.current));
+      applyPanelRect(
+        placeFloatingBrowserRect(next, size, composerBoundsRef.current, sidePanelBoundsRef.current),
+      );
     };
 
     document.body.style.cursor = cursor;
@@ -319,7 +309,9 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
       }
       const size = hostSize(host);
       const next = moveFloatingBrowserRect(startRect, delta, size);
-      applyPanelRect(placeFloatingBrowserRect(next, size, composerBoundsRef.current));
+      applyPanelRect(
+        placeFloatingBrowserRect(next, size, composerBoundsRef.current, sidePanelBoundsRef.current),
+      );
     };
 
     window.addEventListener('pointermove', onMove, true);
@@ -327,8 +319,6 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
     window.addEventListener('pointercancel', onAbort, true);
     activeCleanupRef.current = onAbort;
   };
-
-  const label = hostDisplayLabel(liveState.url || url, liveState.title || title);
 
   return (
     <div
@@ -351,7 +341,6 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
         }}
         className="pointer-events-auto absolute flex flex-col overflow-visible rounded-2xl border border-white/[0.12] bg-[#0d0d10]/95 shadow-[0_18px_48px_rgba(0,0,0,0.68)] backdrop-blur-xl"
       >
-        {/* Non-interactive guest surface */}
         <div className="relative flex-1 min-h-0 overflow-hidden rounded-[inherit] bg-[#08080a] pointer-events-none">
           <CdpBrowserSurface
             threadId={threadId}
@@ -362,34 +351,17 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
             isFocused={false}
             previewOnly
             hideErrorOverlay
-            onStateChange={(s) =>
-              setLiveState({
-                url: s.url || url,
-                title: s.title || '',
-                loading: s.loading,
-              })
-            }
             className="w-full h-full pointer-events-none"
           />
         </div>
 
-        {/* Non-interactive drag-to-move shield (prevents direct page clicks until docked) */}
         <div
           role="presentation"
-          title="Drag to move preview · Use top-right menu to dock to sidebar"
+          title="Drag to move preview"
           onPointerDown={(e) => startDrag(e, false)}
           className="absolute inset-0 z-40 rounded-[inherit] cursor-grab active:cursor-grabbing"
         />
 
-        {/* Subtle top-left live URL / activity pill */}
-        <div className="pointer-events-none absolute left-2 top-2 z-50 max-w-[65%] flex items-center gap-1.5 rounded-full bg-[#121216]/85 border border-white/10 px-2.5 py-1 text-[11px] font-medium text-white/80 backdrop-blur-md">
-          {(agentActive || liveState.loading) && (
-            <span className="w-1.5 h-1.5 rounded-full bg-white/85 animate-pulse shrink-0" />
-          )}
-          <span className="truncate">{label}</span>
-        </div>
-
-        {/* Top-right 3-dots control pill: dock back to sidebar or close */}
         <div ref={controlsRef} className="pointer-events-auto absolute right-2 top-2 z-[70]">
           <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#141418]/92 p-0.5 text-white/75 shadow-md backdrop-blur-xl">
             <button
