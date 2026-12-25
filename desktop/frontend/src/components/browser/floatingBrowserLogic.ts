@@ -210,6 +210,34 @@ export function moveFloatingBrowserRect(
   );
 }
 
+function resist(value: number, min: number, max: number, room: number): number {
+  if (value >= min && value <= max) return value;
+  const edge = value < min ? min : max;
+  const over = Math.abs(value - edge);
+  const give = (over * room * 0.55) / (room + 0.55 * over);
+  return value < min ? edge - give : edge + give;
+}
+
+export function dragFloatingBrowserRect(
+  rect: FloatingBrowserRect,
+  delta: { x: number; y: number },
+  host: FloatingBrowserHostSize,
+): FloatingBrowserRect {
+  const left = rect.left + delta.x;
+  const top = rect.top + delta.y;
+  const maxLeft = Math.max(FLOATING_BROWSER_MARGIN_PX, host.width - FLOATING_BROWSER_MARGIN_PX - rect.width);
+  const maxTop = Math.max(FLOATING_BROWSER_TOP_INSET_PX, host.height - FLOATING_BROWSER_MARGIN_PX - rect.height);
+  return {
+    ...rect,
+    left: resist(left, FLOATING_BROWSER_MARGIN_PX, maxLeft, rect.width),
+    top: resist(top, FLOATING_BROWSER_TOP_INSET_PX, maxTop, rect.height),
+  };
+}
+
+export function throwDistance(velocity: number): number {
+  return (velocity / 1000) * (0.994 / (1 - 0.994));
+}
+
 export function resizeFloatingBrowserRect(
   rect: FloatingBrowserRect,
   input: { edge: FloatingBrowserResizeEdge; deltaX: number; deltaY: number },

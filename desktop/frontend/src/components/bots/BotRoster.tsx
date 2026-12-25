@@ -62,7 +62,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
 
   return (
     <aside className={`w-[244px] shrink-0 h-full flex flex-col border-r ${hairline} ${panelBg} relative`}>
-      <div className="px-3.5 pt-3 pb-2.5 flex items-center gap-1.5 relative">
+      <div className="px-3.5 pt-[42px] pb-2.5 flex items-center gap-1.5 relative">
         <div className={`flex-1 h-[30px] rounded-[9px] px-2.5 flex items-center gap-2 ${inputBg}`}>
           <Search size={13} className={muted} />
           <TextField

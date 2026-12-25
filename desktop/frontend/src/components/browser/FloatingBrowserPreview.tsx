@@ -1,3 +1,4 @@
+import { animate } from 'motion/react';
 import { IconButton } from '../../kit';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CdpBrowserSurface } from './CdpBrowserSurface';
@@ -9,7 +10,9 @@ import {
   floatingBrowserResizeCursor,
   initialFloatingBrowserRect,
   isFloatingBrowserDragGesture,
+  dragFloatingBrowserRect,
   moveFloatingBrowserRect,
+  throwDistance,
   placeFloatingBrowserRect,
   resizeFloatingBrowserRect,
   type FloatingBrowserComposerBounds,
@@ -268,6 +271,38 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
     activeCleanupRef.current = finish;
   };
 
+  const glide = (host: HTMLElement, vx: number, vy: number) => {
+    const from = panelRectRef.current;
+    const size = hostSize(host);
+    const target = placeFloatingBrowserRect(
+      moveFloatingBrowserRect(from, { x: throwDistance(vx), y: throwDistance(vy) }, size),
+      size,
+      composerBoundsRef.current,
+    );
+    if (target.width === 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      commitPanelRect(target, host);
+      return;
+    }
+    interactingRef.current = true;
+    const live = { ...from };
+    const spring = { type: 'spring' as const, stiffness: 210, damping: 25, mass: 1, restDelta: 0.3, restSpeed: 4 };
+    const runs = [
+      animate(from.left, target.left, { ...spring, velocity: vx, onUpdate: (v) => applyPanelRect(Object.assign(live, { left: v })) }),
+      animate(from.top, target.top, { ...spring, velocity: vy, onUpdate: (v) => applyPanelRect(Object.assign(live, { top: v })) }),
+    ];
+    const stop = () => {
+      for (const run of runs) run.stop();
+      interactingRef.current = false;
+      if (activeCleanupRef.current === stop) activeCleanupRef.current = null;
+    };
+    activeCleanupRef.current = stop;
+    void Promise.all(runs).then(() => {
+      if (activeCleanupRef.current !== stop) return;
+      stop();
+      commitPanelRect(target, host);
+    });
+  };
+
   const startDrag = (event: React.PointerEvent<HTMLElement>, toggleMenuOnTap = false) => {
     const host = hostRef.current;
     if (!host || event.button !== 0) return;
@@ -279,7 +314,8 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
 
     const startX = event.clientX;
     const startY = event.clientY;
-    const startRect = panelRectRef.current;
+    const startRect = { ...panelRectRef.current };
+    const trail: { x: number; y: number; t: number }[] = [];
     const prevCursor = document.body.style.cursor;
     const prevSelect = document.body.style.userSelect;
     let finished = false;
@@ -295,7 +331,14 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
       document.body.style.userSelect = prevSelect;
       if (activeCleanupRef.current === onAbort) activeCleanupRef.current = null;
       if (didDragRef.current) {
-        commitPanelRect(panelRectRef.current, host);
+        const now = performance.now();
+        const recent = trail.filter((p) => now - p.t < 90);
+        const first = recent[0];
+        const last = recent[recent.length - 1];
+        const span = first && last ? (last.t - first.t) / 1000 : 0;
+        const vx = span > 0.008 ? (last.x - first.x) / span : 0;
+        const vy = span > 0.008 ? (last.y - first.y) / span : 0;
+        glide(host, vx, vy);
         return;
       }
       if (allowTap && toggleMenuOnTap) {
@@ -319,8 +362,9 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
         document.body.style.userSelect = 'none';
       }
       const size = hostSize(host);
-      const next = moveFloatingBrowserRect(startRect, delta, size);
-      applyPanelRect(placeFloatingBrowserRect(next, size, composerBoundsRef.current));
+      trail.push({ x: moveEvent.clientX, y: moveEvent.clientY, t: performance.now() });
+      if (trail.length > 24) trail.shift();
+      applyPanelRect(dragFloatingBrowserRect(startRect, delta, size));
     };
 
     window.addEventListener('pointermove', onMove, true);

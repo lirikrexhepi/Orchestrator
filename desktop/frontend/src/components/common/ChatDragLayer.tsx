@@ -8,7 +8,8 @@ import { useTheme } from '../../themes';
 const CARD_WIDTH = 232;
 const GRAB_X = 30;
 const GRAB_Y = 26;
-const BASE_TILT = -3;
+const BASE_TILT = -2;
+const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
 type Phase = 'drag' | 'drop' | 'cancel';
 
@@ -23,6 +24,7 @@ interface Motion {
   opacity: number;
   phase: Phase;
   frame: number;
+  last: number;
   homeX: number;
   homeY: number;
   startedAt: number;
@@ -70,24 +72,27 @@ export const ChatDragLayer: React.FC = () => {
   });
 
   useEffect(() => {
-    const step = () => {
+    const step = (now: number) => {
       const s = state.current;
       const el = cardRef.current;
       if (!s) return;
       if (el) {
-        const follow = s.phase === 'drag' ? 0.34 : 0.22;
+        const dt = s.last ? Math.min(0.05, (now - s.last) / 1000) : 1 / 120;
+        s.last = now;
+        const settled = now - s.startedAt > 140;
+        const follow = s.phase === 'drag' ? (settled ? 1 : ease(38, dt)) : ease(15, dt);
         const tx = s.phase === 'cancel' ? s.homeX : s.tx;
         const ty = s.phase === 'cancel' ? s.homeY : s.ty;
         s.x += (tx - s.x) * follow;
         s.y += (ty - s.y) * follow;
-        const vx = s.x - s.px;
+        const vx = (s.x - s.px) / dt;
         s.px = s.x;
-        const tilt = s.phase === 'drag' ? BASE_TILT + Math.max(-9, Math.min(9, vx * 0.45)) : 0;
-        s.rot += (tilt - s.rot) * 0.16;
+        const tilt = s.phase === 'drag' ? BASE_TILT + Math.max(-7, Math.min(7, vx * 0.006)) : 0;
+        s.rot += (tilt - s.rot) * ease(11, dt);
         const scaleTarget = s.phase === 'drag' ? 1 : s.phase === 'drop' ? 0.4 : 0.9;
         const opacityTarget = s.phase === 'drag' ? 1 : 0;
-        s.scale += (scaleTarget - s.scale) * (s.phase === 'drop' ? 0.24 : 0.2);
-        s.opacity += (opacityTarget - s.opacity) * (s.phase === 'drag' ? 0.3 : 0.2);
+        s.scale += (scaleTarget - s.scale) * ease(15, dt);
+        s.opacity += (opacityTarget - s.opacity) * ease(s.phase === 'drag' ? 24 : 14, dt);
         el.style.transform = `translate3d(${s.x - GRAB_X}px, ${s.y - GRAB_Y}px, 0) rotate(${s.rot}deg) scale(${s.scale})`;
         el.style.opacity = String(s.opacity);
         if (s.phase !== 'drag' && s.opacity < 0.02) {
@@ -136,6 +141,7 @@ export const ChatDragLayer: React.FC = () => {
         opacity: 0,
         phase: 'drag',
         frame: 0,
+        last: 0,
         homeX: startX,
         homeY: startY,
         startedAt: performance.now(),
@@ -163,8 +169,8 @@ export const ChatDragLayer: React.FC = () => {
   const payload = card?.payload;
   const project = folderName(payload?.projectPath);
   const surface = isLight
-    ? 'bg-white border-black/[0.08] text-[#111] shadow-[0_22px_48px_-12px_rgba(0,0,0,0.35),0_2px_6px_rgba(0,0,0,0.06)]'
-    : 'bg-[#1b1b1e] border-white/10 text-white shadow-[0_24px_56px_-12px_rgba(0,0,0,0.85)]';
+    ? 'text-[#111]'
+    : 'text-white';
   const muted = isLight ? 'text-black/50' : 'text-white/50';
   const chip = isLight ? 'bg-black/[0.05] text-black/60' : 'bg-white/[0.08] text-white/60';
   const hint = isLight ? 'bg-[#0A84FF] text-white' : 'bg-[#0A84FF] text-white';
@@ -186,7 +192,7 @@ export const ChatDragLayer: React.FC = () => {
         display: payload ? 'block' : 'none',
       }}
     >
-      <div className={`rounded-2xl border px-3.5 py-3 font-(family-name:--app-font) ${surface}`}>
+      <div className={`lg-frost rounded-2xl px-3.5 py-3 font-(family-name:--app-font) ${surface}`}>
         <div className="flex items-center gap-2">
           <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center">
             {payload && renderChatIcon(payload.driver, payload.model, isLight, 'w-[17px] h-[17px]')}

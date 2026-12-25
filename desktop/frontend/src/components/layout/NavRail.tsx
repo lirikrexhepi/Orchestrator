@@ -132,11 +132,11 @@ export const NavRail: React.FC<NavRailProps> = ({
 
   return (
     <aside
-      className="w-[60px] h-full shrink-0 flex flex-col items-center justify-between pl-2 pt-3 pb-3 select-none z-30"
+      className="w-[60px] h-full shrink-0 flex flex-col items-center justify-between pl-2 pt-[42px] pb-3 select-none z-30"
     >
       <Pane
         radius={20}
-        className="w-[46px] max-h-[calc(100vh-110px)] py-[9px] px-[5px] flex flex-col items-center gap-1.5 overflow-y-auto no-scrollbar"
+        className="w-[46px] max-h-[calc(100vh-142px)] py-[9px] px-[5px] flex flex-col items-center gap-1.5 overflow-y-auto no-scrollbar"
       >
         {/* Home / New Chat icon */}
         <IconButton

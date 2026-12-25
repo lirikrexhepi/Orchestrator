@@ -1,5 +1,5 @@
-import { useSurface } from './OverContent'
-import { forwardRef, type ButtonHTMLAttributes } from 'react'
+import { useSurface, useTone } from './OverContent'
+import { forwardRef, type CSSProperties, type ButtonHTMLAttributes } from 'react'
 import { Glass } from '@lirikrexhepi/liquid-glass/react'
 
 export type ButtonVariant = 'plain' | 'ghost' | 'soft' | 'solid' | 'accent' | 'danger' | 'float'
@@ -29,6 +29,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   )
 })
 
+const ROUND = { cornerShape: 'round' } as CSSProperties
+
 export interface IconButtonProps extends ButtonProps {
   size: number
   radius?: number
@@ -44,7 +46,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       variant={variant}
       tone={tone}
       className={`flex items-center justify-center ${className ?? ''}`}
-      style={{ width: size, height: size, borderRadius: radius ?? size / 2, ...style }}
+      style={{ ...(radius === undefined || radius >= size / 2 ? ROUND : null), width: size, height: size, borderRadius: radius ?? size / 2, ...style }}
       {...rest}
     />
   )
@@ -60,5 +62,6 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
   ref,
 ) {
   const surface = useSurface()
-  return <Glass ref={ref} as="button" surface={surface} type={type} radius={radius} data-gel="" data-tone={tone} className={className ? `k-btn ${className}` : 'k-btn'} {...rest} />
+  const glass = useTone()
+  return <Glass ref={ref} as="button" surface={surface} tone={glass} type={type} radius={radius} data-gel="" data-tone={tone} className={className ? `k-btn ${className}` : 'k-btn'} {...rest} />
 })

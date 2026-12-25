@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { useCallback, useRef, type PointerEvent, type ReactNode } from 'react'
+import { AnimatePresence, motion, useDragControls } from 'motion/react'
+import { squircle } from '@lirikrexhepi/liquid-glass/react'
 
 export interface WindowProps {
   open: boolean
@@ -14,9 +15,9 @@ export interface WindowProps {
 
 const MOTION = {
   center: {
-    initial: { scale: 0.94, y: 14, opacity: 0 },
-    animate: { scale: 1, y: 0, opacity: 1 },
-    exit: { scale: 0.96, y: 8, opacity: 0, transition: { duration: 0.14 } },
+    initial: { scale: 0.94, opacity: 0 },
+    animate: { scale: 1, opacity: 1 },
+    exit: { scale: 0.96, opacity: 0, transition: { duration: 0.14 } },
     transition: { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.9 },
   },
   right: {
@@ -27,11 +28,24 @@ const MOTION = {
   },
 }
 
+const HEADER = 60
+const CONTROLS = 'button, a, input, textarea, select, [role="button"], [role="switch"], [contenteditable]'
+
 export function Window({ open, onClose, label, radius = 26, layer = 60, side = 'center', className = '', children }: WindowProps) {
+  const shape = useCallback((node: HTMLDivElement | null) => (node ? squircle(node, radius) : undefined), [radius])
+  const area = useRef<HTMLDivElement>(null)
+  const drag = useDragControls()
+  const movable = side === 'center'
+  const grab = (event: PointerEvent<HTMLDivElement>) => {
+    if (!movable || event.button !== 0 || (event.target as Element).closest(CONTROLS)) return
+    if (event.clientY - event.currentTarget.getBoundingClientRect().top > HEADER) return
+    drag.start(event)
+  }
   return (
     <AnimatePresence>
       {open && (
         <motion.div
+          ref={area}
           className={`k-scrim fixed inset-0 flex items-center pointer-events-auto ${side === 'right' ? 'justify-end p-4' : 'justify-center'}`}
           style={{ zIndex: layer }}
           initial={{ opacity: 0 }}
@@ -42,9 +56,17 @@ export function Window({ open, onClose, label, radius = 26, layer = 60, side = '
           }}
         >
           <motion.div
+            ref={shape}
             role="dialog"
             aria-label={label}
             {...MOTION[side]}
+            drag={movable}
+            dragListener={false}
+            dragControls={drag}
+            dragConstraints={area}
+            dragElastic={0.14}
+            dragMomentum={false}
+            onPointerDown={grab}
             className={`k-window lg-frost overflow-hidden font-(family-name:--app-font) select-none ${className}`}
             style={{ borderRadius: radius }}
           >
