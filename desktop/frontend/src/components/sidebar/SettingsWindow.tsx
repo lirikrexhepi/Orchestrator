@@ -1,4 +1,4 @@
-import { Button, IconButton } from '../../kit';
+import { Button, IconButton, Segments, Window } from '../../kit';
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, SlidersHorizontal, Cpu, Palette, Smartphone, ScrollText, Bot } from '../common/icons';
@@ -65,55 +65,22 @@ export function SettingsWindow({
   }, [section, open]);
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          key="settings-window"
-          className="fixed inset-0 z-[60] flex items-center justify-center pointer-events-auto"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.16 } }}
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) onClose();
-          }}
-          style={{ backgroundColor: isLight ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.35)' }}
-        >
-          <motion.div
-            initial={{ scale: 0.94, y: 14, opacity: 0 }}
-            animate={{ scale: 1, y: 0, opacity: 1 }}
-            exit={{ scale: 0.96, y: 8, opacity: 0, transition: { duration: 0.14 } }}
-            transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.9 }}
-            className={`w-[min(880px,calc(100vw-120px))] h-[min(640px,calc(100vh-180px))] rounded-[28px] overflow-hidden flex font-(family-name:--app-font) select-none border ${
-              isLight ? 'border-black/10' : 'border-white/[0.08]'
-            }`}
-            style={{
-              backgroundColor: isLight ? 'rgba(255,255,255,0.96)' : isGlass ? 'rgba(10,14,26,0.72)' : 'rgba(8,8,9,0.96)',
-              boxShadow: isLight
-                ? '0 30px 80px rgba(0,0,0,0.18), 0 6px 20px rgba(0,0,0,0.08)'
-                : '0 30px 90px rgba(0,0,0,0.75), 0 6px 24px rgba(0,0,0,0.5)',
-              backdropFilter: isGlass ? 'blur(18px) saturate(150%)' : undefined,
-            }}
-          >
+    <Window open={open} onClose={onClose} label="Settings" radius={28} className="w-[min(880px,calc(100vw-120px))] h-[min(640px,calc(100vh-180px))] flex p-px">
             <nav className={`w-[210px] shrink-0 flex flex-col gap-0.5 p-3 pt-5 border-r ${isLight ? 'border-black/[0.06]' : 'border-white/[0.06]'}`}>
               <span className={`text-[15px] font-semibold tracking-tight px-3 pb-4 ${fg}`}>Settings</span>
+              <Segments active={section} axis="y" className="flex flex-col gap-0.5">
               {SECTIONS.map((item) => {
                 const active = item.id === section;
                 return (
                   <Button
                     key={item.id}
+                    data-segment={item.id}
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => setSection(item.id)}
-                    variant="ghost"
-                    tone="muted"
-                    selected={active}
+                    variant={active ? 'plain' : 'ghost'}
+                    tone={active ? 'strong' : 'muted'}
                     className="relative h-[36px] px-3 rounded-[11px] flex items-center gap-2.5 text-[13px] tracking-tight"
                   >
-                    {active && (
-                      <motion.span
-                        layoutId="settings-nav-pill"
-                        className={`absolute inset-0 rounded-[11px] ${isLight ? 'bg-black/[0.07]' : 'bg-white/[0.09]'}`}
-                        transition={{ type: 'spring', stiffness: 520, damping: 40 }}
-                      />
-                    )}
                     <span className="relative flex items-center gap-2.5">
                       {item.icon}
                       {item.label}
@@ -121,6 +88,7 @@ export function SettingsWindow({
                   </Button>
                 );
               })}
+              </Segments>
             </nav>
 
             <div className="flex-1 min-w-0 flex flex-col">
@@ -174,10 +142,7 @@ export function SettingsWindow({
                 </div>
               </ScrollArea>
             </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    </Window>
   );
 }
 

@@ -1,5 +1,5 @@
-import { Button } from '../../kit';
-import React, { useEffect, useState } from 'react';
+import { Button, ContextMenu } from '../../kit';
+import React, { useEffect, useState, useMemo } from 'react';
 import { MaterialIcon } from './icons';
 import { openArtifact } from '../overlay/artifactStore';
 
@@ -30,25 +30,10 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
   const [copiedAction, setCopiedAction] = useState<'image' | 'path' | null>(null);
 
   useEffect(() => {
-    if (!menu) return;
-    setCopiedAction(null);
-    const close = () => onClose();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('click', close);
-    window.addEventListener('contextmenu', close);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('click', close);
-      window.removeEventListener('contextmenu', close);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [menu, onClose]);
+    if (menu) setCopiedAction(null);
+  }, [menu]);
 
-  if (!menu) return null;
-
-  const source = menu.dataUrl || menu.path || '';
+  const source = menu?.dataUrl || menu?.path || '';
   const actions = getAppArtifactActions();
 
   const handleCopyImage = async (e: React.MouseEvent) => {
@@ -66,35 +51,32 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
 
   const handleCopyPath = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!menu.path) return;
-    await navigator.clipboard.writeText(menu.path);
+    if (!menu?.path) return;
+    await navigator.clipboard.writeText(menu?.path);
     setCopiedAction('path');
     setTimeout(onClose, 250);
   };
 
   const handleReveal = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!menu.path) return;
-    await actions?.RevealInExplorer?.(menu.path);
+    if (!menu?.path) return;
+    await actions?.RevealInExplorer?.(menu?.path);
     onClose();
   };
 
   const handleOpen = (e: React.MouseEvent) => {
     e.stopPropagation();
-    openArtifact({ path: menu.path, dataUrl: menu.dataUrl, title: menu.title });
+    openArtifact({ path: menu?.path, dataUrl: menu?.dataUrl, title: menu?.title });
     onClose();
   };
 
-  const left = Math.min(menu.x, window.innerWidth - 196);
-  const top = Math.min(menu.y, window.innerHeight - 160);
+  const at = useMemo(
+    () => (menu ? { x: Math.min(menu.x, window.innerWidth - 196), y: Math.min(menu.y, window.innerHeight - 160) } : null),
+    [menu],
+  );
 
   return (
-    <div
-      style={{ left, top }}
-      onClick={(e) => e.stopPropagation()}
-      onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[120] min-w-[176px] p-1 rounded-[11px] bg-[#141414]/95 backdrop-blur-xl border border-white/12 shadow-[0_14px_36px_rgba(0,0,0,0.6)] flex flex-col gap-0.5 text-[12px] text-white/85 select-none"
-    >
+    <ContextMenu at={at} onClose={onClose} layer={120} radius={11} className="min-w-[176px] p-[5px] flex flex-col gap-0.5 text-[12px] text-white/85">
       <Button
         onClick={handleOpen}
         variant="ghost"
@@ -105,7 +87,7 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
         <span>Open in Viewer</span>
       </Button>
 
-      {menu.isImage && source && actions?.CopyImageToClipboard && (
+      {menu?.isImage && source && actions?.CopyImageToClipboard && (
         <Button
           onClick={handleCopyImage}
           variant="ghost"
@@ -117,7 +99,7 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
         </Button>
       )}
 
-      {menu.path && (
+      {menu?.path && (
         <>
           <Button
             onClick={handleCopyPath}
@@ -140,6 +122,6 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
           </Button>
         </>
       )}
-    </div>
+    </ContextMenu>
   );
 };

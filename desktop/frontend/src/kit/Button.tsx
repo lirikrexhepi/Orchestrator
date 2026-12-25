@@ -1,4 +1,5 @@
 import { forwardRef, type ButtonHTMLAttributes } from 'react'
+import { Glass } from '@lirikrexhepi/liquid-glass/react'
 
 export type ButtonVariant = 'plain' | 'ghost' | 'soft' | 'solid' | 'accent' | 'danger' | 'float'
 export type ButtonTone = 'inherit' | 'faint' | 'muted' | 'normal' | 'strong'
@@ -46,4 +47,16 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       {...rest}
     />
   )
+})
+
+export interface GlassButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  tone?: ButtonTone
+  radius?: number
+}
+
+export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(function GlassButton(
+  { tone = 'inherit', radius, type = 'button', className, ...rest },
+  ref,
+) {
+  return <Glass ref={ref} as="button" type={type} radius={radius} data-gel="" data-tone={tone} className={className ? `k-btn ${className}` : 'k-btn'} {...rest} />
 })

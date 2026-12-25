@@ -1,4 +1,4 @@
-import { Button, IconButton } from '../../kit';
+import { Button, IconButton, Window } from '../../kit';
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Check, Copy, MaterialIcon, X } from '../common/icons';
@@ -421,36 +421,17 @@ export const ArtifactViewer: React.FC = () => {
   useSuppressNativeBrowser(Boolean(target));
 
   return (
-    <AnimatePresence>
-      {target && (
-        <motion.div
-          key="artifact-viewer-backdrop"
-          className="fixed inset-0 z-[90] flex items-center justify-end p-4 pointer-events-auto"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.14 } }}
-          style={{ backgroundColor: isLight ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.45)' }}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) closeArtifact();
-          }}
-        >
-          <motion.div
-            initial={{ x: 48, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: 32, opacity: 0, transition: { duration: 0.16, ease: [0.23, 1, 0.32, 1] } }}
-            transition={{ duration: 0.26, ease: [0.32, 0.72, 0, 1] }}
-            className={`w-[min(820px,calc(100vw-88px))] h-[calc(100vh-32px)] rounded-[20px] overflow-hidden border ${
-              isLight ? 'border-black/10' : 'border-white/[0.08]'
-            }`}
-            style={{
-              boxShadow: isLight ? '0 24px 64px rgba(0,0,0,0.14)' : '0 28px 80px rgba(0,0,0,0.72)',
-            }}
-          >
-            <ArtifactPane />
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <Window
+      open={Boolean(target)}
+      onClose={closeArtifact}
+      label="Artifact"
+      radius={20}
+      layer={90}
+      side="right"
+      className="w-[min(820px,calc(100vw-88px))] h-[calc(100vh-32px)] p-px"
+    >
+      <ArtifactPane />
+    </Window>
   );
 };
 

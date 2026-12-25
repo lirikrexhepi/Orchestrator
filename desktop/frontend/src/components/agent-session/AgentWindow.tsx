@@ -1,8 +1,7 @@
-import { IconButton } from '../../kit';
+import { GlassButton, IconButton, Pane } from '../../kit';
 import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { LiquidGlass } from '../../liquid-glass';
 import { useTheme } from '../../themes';
 import { ActivityOverview } from '../activity/ActivityOverview';
 import { AgentSessionFeed, VirtualFeedOptions } from './AgentSessionFeed';
@@ -112,9 +111,17 @@ export interface AgentWindowProps {
   style?: React.CSSProperties;
 }
 
-const PANEL_STYLE: React.CSSProperties = {
-  boxShadow:
-    '0 28px 64px -12px rgba(0, 0, 0, 0.65), 0 4px 16px rgba(0, 0, 0, 0.35), inset 0 0.5px 0.5px rgba(255, 255, 255, 0.22)',
+const FEED_FADE =
+  'linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.4) 20px, black 80px, black calc(100% - var(--composer, 40px) - 64px), rgba(0, 0, 0, 0.35) calc(100% - var(--composer, 40px) - 10px), transparent calc(100% - var(--composer, 40px) + 14px))';
+
+const Shell: React.FC<{ fullscreen: boolean; className: string; children: React.ReactNode }> = ({ fullscreen, className, children }) => {
+  const body = <div className="relative z-10 w-full h-full">{children}</div>;
+  if (fullscreen) return <div className={className}>{body}</div>;
+  return (
+    <Pane radius={24} kind="panel" className={className}>
+      {body}
+    </Pane>
+  );
 };
 
 const FEED_SCROLL_STYLE: React.CSSProperties = {
@@ -830,35 +837,9 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
       } ${className}`}
       style={style}
     >
-      <LiquidGlass
-        variant="panel"
-        surface="squircle"
-        radius={isFullscreen ? 0 : 24}
-        bezelWidth={18}
-        glassThickness={24}
-        refractionScale={0.8}
-        blur={0.55}
-        disableRefraction={isGrid || isFullscreen || currentTheme.glass.mode === 'stealth'}
-        specularOpacity={isLight ? 0.3 : 0.65}
-        specularSaturation={6}
-        lightAngle={-45}
-        tint={isFullscreen ? 'transparent' : 'var(--theme-panel-bg)'}
-        shadow={isLight ? 'subtle' : 'apple'}
-        border={
-          isLight
-            ? (isFullscreen ? 'none' : '1px solid var(--theme-panel-border, rgba(0, 0, 0, 0.08))')
-            : (isFullscreen ? 'none' : '1px solid var(--theme-panel-border, rgba(255, 255, 255, 0.12))')
-        }
-        className={`w-full h-full ${immersive || hideChatChrome ? 'p-0' : isFullscreen ? 'p-4 pt-[60px]' : 'p-4'} ${isLight ? 'text-[#030303]' : 'text-white'} shadow-2xl relative box-border transition-all duration-200 ease-out ${
-          isGrid
-            ? (isLight
-                ? 'group-hover/card:border-black/25 group-hover/card:shadow-[0_20px_48px_-12px_rgba(0,0,0,0.2),0_0_0_1px_rgba(0,0,0,0.1)]'
-                : 'group-hover/card:border-white/35 group-hover/card:shadow-[0_28px_64px_-12px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.15)]')
-            : ''
-        }`}
-        style={isFullscreen ? { boxShadow: 'none' } : isLight ? {
-          boxShadow: '0 20px 48px -12px rgba(0, 0, 0, 0.12), 0 4px 16px rgba(0, 0, 0, 0.06), inset 0 0.5px 0.5px rgba(255, 255, 255, 0.9)',
-        } : PANEL_STYLE}
+      <Shell
+        fullscreen={isFullscreen}
+        className={`w-full h-full relative box-border ${immersive || hideChatChrome ? 'p-0' : isFullscreen ? 'p-4 pt-[60px]' : 'p-4'} ${isLight ? 'text-[#030303]' : 'text-white'}`}
       >
         <div className="flex flex-col h-full w-full min-h-0 overflow-hidden">
           {/* Top Grab Accent Handle (signature Lovable pill) - Draggable to resize card with stepped jumping */}
@@ -880,7 +861,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
             {/* Floating dimensions pill during resize */}
             {isDraggingResize && (
               <div
-                className={`absolute -top-7 px-2.5 py-0.5 rounded-full text-[10.5px] font-mono font-medium tracking-tight shadow-xl border backdrop-blur-md pointer-events-none whitespace-nowrap animate-in fade-in duration-100 ${
+                className={`absolute -top-7 px-2.5 py-0.5 rounded-full text-[10.5px] font-mono font-medium tracking-tight lg-frost pointer-events-none whitespace-nowrap animate-in fade-in duration-100 ${
                   isLight
                     ? 'bg-black/85 text-white border-black/10'
                     : 'bg-[#18181b]/95 text-white/95 border-white/20 shadow-[0_4px_16px_rgba(0,0,0,0.6)]'
@@ -981,19 +962,19 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
 
               {/* Minimalist Close Button for Fullscreen: Fixed directly above the docked workspace card */}
               {onClose && isFullscreen && !hideChatChrome && createPortal(
-                <IconButton
+                <GlassButton
                   onClick={(e) => {
                     e.stopPropagation();
                     onClose();
                   }}
                   title="Close chat"
                   aria-label="Close chat"
-                  size={28}
-                  variant="soft"
-                  className="fixed right-6 top-[48px] z-50 pointer-events-auto"
+                  tone="muted"
+                  radius={14}
+                  className="fixed right-6 top-[48px] z-50 pointer-events-auto w-[28px] h-[28px] flex items-center justify-center"
                 >
                   <X size={14} strokeWidth={2} />
-                </IconButton>,
+                </GlassButton>,
                 document.body
               )}
 
@@ -1043,10 +1024,8 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                   : insetForDock(getTabStyle('chat'))),
                 ...(isFullscreen
                   ? {
-                      maskImage:
-                        'linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.4) 20px, black 80px, black calc(100% - 130px), rgba(0, 0, 0, 0.3) calc(100% - 40px), transparent 100%)',
-                      WebkitMaskImage:
-                        'linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.4) 20px, black 80px, black calc(100% - 130px), rgba(0, 0, 0, 0.3) calc(100% - 40px), transparent 100%)',
+                      maskImage: FEED_FADE,
+                      WebkitMaskImage: FEED_FADE,
                     }
                   : {}),
               }}
@@ -1266,7 +1245,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
           </div>
 
         </div>
-      </LiquidGlass>
+      </Shell>
     </div>
   );
 };

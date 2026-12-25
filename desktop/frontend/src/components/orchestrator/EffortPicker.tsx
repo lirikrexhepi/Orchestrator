@@ -2,7 +2,6 @@ import { Button } from '../../kit';
 import React from 'react';
 import { motion } from 'motion/react';
 import { useOrchestratorStore } from './useOrchestratorStore';
-import { LiquidGlass } from '../../liquid-glass';
 import { ThinkingEffort, ThinkingMode } from './types';
 import { useTheme } from '../../themes';
 import { hasConfigurableOptions } from './orchestratorData';
@@ -59,29 +58,7 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
   };
 
   return (
-    <LiquidGlass
-      variant="panel"
-      surface="squircle"
-      radius={18}
-      bezelWidth={16}
-      glassThickness={28}
-      refractionScale={0.5}
-      blur={0.5}
-      specularOpacity={isLight ? 0.3 : 0.06}
-      specularSaturation={6}
-      lightAngle={-45}
-      tint="var(--theme-input-bg, rgba(10, 10, 10, 0.96))"
-      shadow={isLight ? 'subtle' : 'apple'}
-      border="1px solid var(--theme-input-border, rgba(255, 255, 255, 0.08))"
-      className={`w-[230px] p-3 shadow-2xl ${isLight ? 'text-black' : 'text-white'}`}
-      frost={24}
-      frostSaturation={isLight ? 110 : 130}
-      style={{
-        boxShadow: isLight
-          ? '0 20px 48px -6px rgba(0, 0, 0, 0.15), 0 6px 18px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9)'
-          : '0 24px 50px -6px rgba(0, 0, 0, 0.82), 0 8px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.09)',
-      }}
-    >
+    <div className={`w-[230px] p-[13px] ${isLight ? 'text-black' : 'text-white'}`}>
       {/* Header with Model Logo & Name (14px) */}
       <div className="flex items-center gap-2.5 px-0.5 pb-1">
         {iconSrc && (
@@ -243,6 +220,6 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
           </div>
         </>
       )}
-    </LiquidGlass>
+    </div>
   );
 };

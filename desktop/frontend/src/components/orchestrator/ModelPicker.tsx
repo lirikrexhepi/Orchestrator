@@ -3,7 +3,6 @@ import { Check, MaterialIcon } from '../common/icons';
 import React, { useEffect, useState, useRef } from 'react';
 import { motion } from 'motion/react';
 import { useOrchestratorStore } from './useOrchestratorStore';
-import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 import { ScrollArea } from '../common/ScrollArea';
 import { AIModel, CLIProvider } from './types';
 import { providerIcon } from './providerIcons';
@@ -355,30 +354,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
   const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';
 
   return (
-    <GlassSquircle
-      radius={18}
-      fill={isLight ? 'rgba(255, 255, 255, 0.96)' : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)'}
-      frost={16}
-      border={{
-        strokeWidth: 1,
-        align: 'inside',
-        gradient: isLight
-          ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.05) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.16) 100%)'
-          : 'linear-gradient(135deg, rgba(255, 255, 255, 0.40) 0%, rgba(255, 255, 255, 0.08) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.06) 75%, rgba(255, 255, 255, 0.28) 100%)',
-      }}
-      onClick={(e) => e.stopPropagation()}
-      style={{
-        width: 250,
-        borderRadius: 18,
-        padding: 8,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
-        boxShadow: isLight
-          ? '0 16px 40px rgba(0, 0, 0, 0.12)'
-          : '0 20px 48px rgba(0, 0, 0, 0.70)',
-      }}
-    >
+    <div className="w-[250px] p-2 flex flex-col gap-1.5" onClick={(e) => e.stopPropagation()}>
       {/* Model List */}
       <ModelRows
         models={currentModels}
@@ -468,6 +444,6 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
           {store.isLoadingProviders ? 'Loading providers...' : 'No providers detected'}
         </div>
       )}
-    </GlassSquircle>
+    </div>
   );
 };

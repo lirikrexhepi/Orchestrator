@@ -1,4 +1,4 @@
-import { Button, IconButton } from '../../kit';
+import { Button, GlassButton, GlassRoot, IconButton } from '../../kit';
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, type Variants } from 'motion/react';
 import { ChevronLeft, ChevronRight } from '../common/icons';
@@ -25,7 +25,6 @@ import { GlassInput } from '../layout/GlassInput';
 import { parseSwitchNotice } from '../agent-session/NoticeDivider';
 import { DynamicIsland, DynamicIslandNotification, extractChatHistoryItems, renderChatIcon } from '../common/DynamicIsland';
 import { TitleBar } from '../common/TitleBar';
-import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 import { useWebBookmarks, type WebBookmark } from '../agent-session/useWebBookmarks';
 import { BookmarkModal } from '../agent-session/BookmarkModal';
 import { ArtifactViewer } from '../overlay/ArtifactViewer';
@@ -954,50 +953,33 @@ export const Scene: React.FC<SceneProps> = () => {
     if (!target || sidePillMode === 'hidden') return null;
     if (sidePillMode === 'compact') {
       return (
-        <IconButton
+        <GlassButton
           key={`compact-${side}`}
           onClick={target.onClick}
           title={`${target.title} (${target.subtitle})`}
           aria-label={`${target.title} (${target.subtitle})`}
-          size={32}
-          variant="float"
-          className={`fixed bottom-[34px] z-30 pointer-events-auto ${side === 'left' ? 'left-[60px]' : 'right-4'}`}
+          tone="muted"
+          radius={16}
+          className={`fixed bottom-[34px] ${side === 'left' ? 'left-[60px]' : 'right-4'} z-30 pointer-events-auto w-[32px] h-[32px] flex items-center justify-center`}
         >
           {side === 'left' ? (
             <ChevronLeft size={15} strokeWidth={1.8} />
           ) : (
             <ChevronRight size={15} strokeWidth={1.8} />
           )}
-        </IconButton>
+        </GlassButton>
       );
     }
 
     return (
-      <Button
+      <GlassButton
         key={`full-${side}`}
         onClick={target.onClick}
         title={target.title}
         aria-label={target.title}
-        className={`fixed bottom-7 z-30 pointer-events-auto group flex ${side === 'left' ? 'left-[64px]' : 'right-6'}`}
+        radius={18}
+        className={`fixed bottom-7 ${side === 'left' ? 'left-[64px]' : 'right-6'} z-30 pointer-events-auto group inline-flex items-center gap-2.5 px-3.5 py-2 min-h-[46px] w-fit max-w-[260px]`}
       >
-        <GlassSquircle
-          radius={18}
-          fill={isLight ? 'rgba(255, 255, 255, 0.72)' : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)'}
-          frost={16}
-          border={{
-            strokeWidth: 1,
-            align: 'inside',
-            gradient: isLight
-              ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.05) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.16) 100%)'
-              : 'linear-gradient(135deg, rgba(255, 255, 255, 0.40) 0%, rgba(255, 255, 255, 0.08) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.06) 75%, rgba(255, 255, 255, 0.28) 100%)',
-          }}
-          style={{
-            boxShadow: isLight
-              ? '0 6px 20px rgba(0, 0, 0, 0.08)'
-              : '0 8px 24px rgba(0, 0, 0, 0.45)',
-          }}
-          className="inline-flex items-center gap-2.5 px-3.5 py-2 min-h-[46px] w-fit max-w-[260px]"
-        >
           <div className="shrink-0 flex items-center justify-center w-[18px] h-[18px]">
             {renderChatIcon(target.driver, target.model, isLight, 'w-[15px] h-[15px]')}
           </div>
@@ -1029,8 +1011,7 @@ export const Scene: React.FC<SceneProps> = () => {
               {side === 'left' && <span>{target.subtitle}</span>}
             </span>
           </div>
-        </GlassSquircle>
-      </Button>
+      </GlassButton>
     );
   };
 
@@ -1053,22 +1034,7 @@ export const Scene: React.FC<SceneProps> = () => {
         backgroundColor: isLight ? '#f4f4f7' : '#070709',
       }}
     >
-      {/* Subtle Full-Width Wallpaper Layer behind floating NavRail pill and main workspace */}
-      {wallpaper.selected && (
-        <div
-          className="absolute inset-0 pointer-events-none z-0 overflow-hidden transition-opacity duration-700"
-          style={{
-            backgroundImage: `url(${wallpaper.selected.url})`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-            maskImage:
-              'linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.08) 100%)',
-            WebkitMaskImage:
-              'linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.08) 100%)',
-          }}
-        />
-      )}
-      {/* Left Floating Navigation Pill */}
+      <GlassRoot theme={currentTheme} wallpaper={wallpaper.selected?.url}>
       <NavRail
         activeView={activeView}
         appMode={appMode}
@@ -1390,11 +1356,10 @@ export const Scene: React.FC<SceneProps> = () => {
               quotaBanner &&
               quotaBanner.threadId === activeTask.threadId && (
                 <div
-                  className={`mb-2 px-3.5 py-2 rounded-[12px] flex items-center justify-between gap-3 text-[12px] border backdrop-blur-xl ${
-                    isLight
-                      ? 'bg-white/90 border-black/10 text-black/85'
-                      : 'bg-[#141518]/92 border-white/[0.08] text-white/85'
+                  className={`lg-frost mb-2 px-[15px] py-[9px] rounded-[12px] flex items-center justify-between gap-3 text-[12px] ${
+                    isLight ? 'text-black/85' : 'text-white/85'
                   }`}
+                  data-size="small"
                 >
                   <span className="truncate">
                     {quotaBanner.scheduled ? 'Scheduled to resume' : 'Usage limit reached'} · Resets{' '}
@@ -1575,6 +1540,7 @@ export const Scene: React.FC<SceneProps> = () => {
 
       {/* Fallback Artifact Drawer only when not in docked chat split view */}
       {(appMode === 'bots' || activeView !== 'chat') && <ArtifactViewer />}
+      </GlassRoot>
     </div>
   );
 };

@@ -3,6 +3,8 @@ import {createRoot} from 'react-dom/client'
 import '@fontsource-variable/geist/wght.css'
 import '@fontsource-variable/geist-mono/wght.css'
 import './index.css'
+import '@lirikrexhepi/liquid-glass/style.css'
+import './kit/kit.css'
 import { initFonts } from './fonts'
 
 import App from './App'
@@ -10,10 +12,7 @@ import App from './App'
 void initFonts()
 
 const preloadPanels = () => {
-    void Promise.all([
-        import('./components/sidebar/SettingsPanel'),
-        import('./components/sidebar/SettingsWindow'),
-    ])
+    void import('./components/sidebar/SettingsWindow')
 }
 
 requestAnimationFrame(() => {

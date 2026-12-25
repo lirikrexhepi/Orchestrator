@@ -1,8 +1,7 @@
-import { Button, IconButton } from '../../kit';
+import { Button, IconButton, usePane } from '../../kit';
 import { MaterialIcon } from './icons';
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { GlassBorder } from '../../ui/glass/GlassBorder';
 import { ProjectsState, Project } from '../orchestrator/useProjects';
 import { DynamicIslandWaveform } from './DynamicIslandWaveform';
 import { ClaudeChatsView, ProjectChatsView, ProjectsView, islandTone } from './IslandLists';
@@ -751,6 +750,8 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
     mass: 0.8,
   };
 
+  usePane(islandRef, mode === 'idle' ? {} : null);
+
   const isListMode = mode === 'project-chats' || mode === 'claude-chats' || mode === 'projects';
   const isAutoHeightMode = isListMode || mode === 'usage';
   const targetWidth =
@@ -782,31 +783,12 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
         borderRadius: targetRadius,
       }}
       transition={springTransition}
-      className={`relative z-[70] overflow-hidden select-none pointer-events-auto ${className}`}
+      className={`k-island relative z-[70] overflow-hidden select-none pointer-events-auto ${mode !== 'idle' ? 'lg-frost' : ''} ${className}`}
       style={{
         ['--wails-draggable' as string]: 'no-drag',
         transformOrigin: 'top center',
-        background: isLight
-          ? 'rgba(255, 255, 255, 0.94)'
-          : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)',
-        boxShadow: isLight
-          ? '0 8px 24px rgba(0, 0, 0, 0.08)'
-          : '0 10px 32px rgba(0, 0, 0, 0.65)',
       }}
     >
-      {/* Liquid Glass Specular Rim Border */}
-      <GlassBorder
-        radius={targetRadius}
-        width={targetWidth}
-        height={targetHeight}
-        strokeWidth={1}
-        align="inside"
-        gradient={
-          isLight
-            ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.06) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.18) 100%)'
-            : 'linear-gradient(135deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.10) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.08) 75%, rgba(255, 255, 255, 0.32) 100%)'
-        }
-      />
 
       <div ref={contentRef} className="w-full relative z-10" style={{ height: isAutoHeightMode ? 'auto' : '100%' }}>
       <AnimatePresence mode="wait" initial={false}>

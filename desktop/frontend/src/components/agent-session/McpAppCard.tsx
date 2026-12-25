@@ -302,8 +302,8 @@ export const McpAppCard: React.FC<McpAppCardProps> = ({
 
       {/* Fullscreen Zoom Modal (T3Code-style popout) */}
       {isFullscreen && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-8 animate-in fade-in duration-200">
-          <div className="w-full max-w-5xl h-[85vh] bg-[#0d0d0f] border border-white/[0.12] rounded-[24px] shadow-2xl flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4 sm:p-8 animate-in fade-in duration-200">
+          <div className="w-full max-w-5xl h-[85vh] k-window lg-frost p-px rounded-[24px] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3 border-b border-white/[0.08] bg-white/[0.02]">
               <div className="flex items-center gap-2">
                 <span className="text-[13px] font-medium text-white/90">

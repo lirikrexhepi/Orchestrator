@@ -1,6 +1,5 @@
-import { Button, IconButton, TextArea } from '../../kit';
+import { Button, IconButton, Pane, Popover, TextArea } from '../../kit';
 import React, { useState, useRef, useEffect } from 'react';
-import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 import { Paperclip, Square, ChevronDown, Plus, MaterialIcon } from '../common/icons';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { providerIcon } from '../orchestrator/providerIcons';
@@ -184,15 +183,28 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   const [isProjectPickerOpen, setIsProjectPickerOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelPickerRef = useRef<HTMLDivElement>(null);
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
   const projectPickerRef = useRef<HTMLDivElement>(null);
   const projectButtonRef = useRef<HTMLButtonElement>(null);
 
-  // Close popups on outside click or Escape
+  useEffect(() => {
+    const el = paneRef.current;
+    if (!el) return;
+    const root = document.documentElement.style;
+    const observer = new ResizeObserver(() => root.setProperty('--composer', `${el.offsetHeight + 24}px`));
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.removeProperty('--composer');
+    };
+  }, []);
+
   useEffect(() => {
     if (!isModelPickerOpen && !isProjectPickerOpen) return;
     const handleDown = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (modelPickerRef.current && !modelPickerRef.current.contains(target)) {
+      if (modelPickerRef.current && !modelPickerRef.current.contains(target) && !modelButtonRef.current?.contains(target)) {
         setIsModelPickerOpen(false);
         store.setEffortPickerOpen(false);
       }
@@ -546,28 +558,14 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       onDrop={handleDrop}
     >
       {/* @mention Autocomplete Popup */}
-      {mentionMatch && mentionMatch.candidates.length > 0 && (
-        <div className="absolute bottom-[calc(100%+8px)] left-2 z-50 w-[230px]">
-          <GlassSquircle
-            radius={14}
-            fill={isLight ? 'rgba(255, 255, 255, 0.96)' : 'linear-gradient(135deg, #11100F 0%, #1D1A1A 100%)'}
-            frost={20}
-            border={{
-              strokeWidth: 1,
-              align: 'inside',
-              gradient: isLight
-                ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.05) 50%, rgba(0, 0, 0, 0.15) 100%)'
-                : 'linear-gradient(135deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0.05) 50%, rgba(255, 255, 255, 0.2) 100%)',
-            }}
-            style={{
-              borderRadius: 14,
-              boxShadow: isLight ? '0 10px 30px rgba(0,0,0,0.12)' : '0 12px 36px rgba(0,0,0,0.6)',
-              overflow: 'hidden',
-            }}
-            className="flex flex-col p-1.5 text-[12px]"
-          >
+      <Popover
+        open={Boolean(mentionMatch && mentionMatch.candidates.length > 0)}
+        origin={[0, 1]}
+        className="absolute bottom-[calc(100%+8px)] left-2 z-50 w-[230px]"
+        bodyClassName="flex flex-col p-1.5 text-[12px]"
+      >
             <div className="max-h-[200px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
-              {mentionMatch.candidates.map((opt, idx) => {
+              {mentionMatch?.candidates.map((opt, idx) => {
                 const active = idx === mentionIdx;
                 return (
                   <Button
@@ -594,53 +592,36 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                 );
               })}
             </div>
-          </GlassSquircle>
-        </div>
-      )}
+      </Popover>
 
       {/* Model Picker & Effort Picker Popups */}
-      {!hideModelPicker && isModelPickerOpen && (
+      {!hideModelPicker && (
         <div
           ref={modelPickerRef}
-          className="absolute bottom-[calc(100%+10px)] left-0 z-50 flex items-end gap-2.5 animate-scale-in"
+          className="absolute bottom-[calc(100%+10px)] left-0 z-50 flex items-end gap-2.5"
           onClick={(e) => e.stopPropagation()}
         >
-          <ModelPicker
-            selectedModelId={selectedModelId}
-            onSelectModel={(id, providerId) => {
-              store.selectModel(id, providerId);
-            }}
-            isFloatingPopup
-          />
-          {store.isEffortPickerOpen && (
-            <div className="animate-scale-in">
-              <EffortPicker isFloatingPopup />
-            </div>
-          )}
+          <Popover open={isModelPickerOpen} trigger={modelButtonRef} radius={18}>
+            <ModelPicker
+              selectedModelId={selectedModelId}
+              onSelectModel={(id, providerId) => {
+                store.selectModel(id, providerId);
+              }}
+            />
+          </Popover>
+          <Popover open={isModelPickerOpen && store.isEffortPickerOpen} origin={[0, 1]} radius={18}>
+            <EffortPicker />
+          </Popover>
         </div>
       )}
 
-      {/* Main Glass Input Squircle */}
-      <GlassSquircle
+      <Pane
+        ref={paneRef}
         radius={22}
-        fill={isLight ? 'rgba(255, 255, 255, 0.90)' : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)'}
-        frost={16}
-        border={{
-          strokeWidth: 1,
-          align: 'inside',
-          gradient: isLight
-            ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.06) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.18) 100%)'
-            : 'linear-gradient(135deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.10) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.08) 75%, rgba(255, 255, 255, 0.32) 100%)',
-        }}
+        className="flex flex-col"
         style={{
-          borderRadius: 22,
           padding: inlineCompact ? '8px 10px 8px 16px' : compact ? '10px 14px' : '14px 18px 12px',
-          display: 'flex',
-          flexDirection: 'column',
           gap: compact ? 6 : 10,
-          boxShadow: isLight
-            ? '0 12px 32px rgba(0, 0, 0, 0.06)'
-            : '0 14px 40px rgba(0, 0, 0, 0.55)',
         }}
       >
         {/* Top: Project Selector (Visible only when projects prop is provided, e.g. Home view before sending first chat) */}
@@ -672,31 +653,13 @@ export const GlassInput: React.FC<GlassInputProps> = ({
             )}
 
             {/* Floating Glass Project Picker Menu (opens upwards) */}
-            {isProjectPickerOpen && (
-              <div
-                ref={projectPickerRef}
-                className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[210px]"
-              >
-                <GlassSquircle
-                  radius={14}
-                  fill={isLight ? 'rgba(255, 255, 255, 0.95)' : 'linear-gradient(135deg, #11100F 0%, #1D1A1A 100%)'}
-                  frost={20}
-                  border={{
-                    strokeWidth: 1,
-                    align: 'inside',
-                    gradient: isLight
-                      ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.05) 50%, rgba(0, 0, 0, 0.15) 100%)'
-                      : 'linear-gradient(135deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0.05) 50%, rgba(255, 255, 255, 0.2) 100%)',
-                  }}
-                  style={{
-                    borderRadius: 14,
-                    boxShadow: isLight
-                      ? '0 10px 30px rgba(0,0,0,0.12)'
-                      : '0 12px 36px rgba(0,0,0,0.6)',
-                    overflow: 'hidden',
-                  }}
-                  className="flex flex-col p-1.5 text-[12px]"
-                >
+            <Popover
+              ref={projectPickerRef}
+              open={isProjectPickerOpen}
+              trigger={projectButtonRef}
+              className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[210px]"
+              bodyClassName="flex flex-col p-1.5 text-[12px]"
+            >
                   <div className="px-2 py-1 text-[10.5px] uppercase tracking-wider font-semibold opacity-40">
                     Projects
                   </div>
@@ -765,9 +728,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                     <Plus size={14} className="opacity-70 shrink-0" />
                     <span>Open Folder…</span>
                   </Button>
-                </GlassSquircle>
-              </div>
-            )}
+            </Popover>
           </div>
         )}
 
@@ -831,6 +792,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               <div className="flex items-center gap-1.5">
                 {!hideModelPicker && (
                 <Button
+                  ref={modelButtonRef}
                   onClick={() => {
                     const next = !isModelPickerOpen;
                     setIsModelPickerOpen(next);
@@ -880,7 +842,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
             </div>
           </>
         )}
-      </GlassSquircle>
+      </Pane>
     </div>
   );
 };

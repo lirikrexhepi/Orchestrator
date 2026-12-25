@@ -1,9 +1,7 @@
-import { Button, IconButton } from '../../kit';
+import { Button, IconButton, usePane } from '../../kit';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronLeft, ChevronRight, MaterialIcon, RefreshCw } from './icons';
-import { GlassBorder } from '../../ui/glass/GlassBorder';
 import { session } from '../../../wailsjs/go/models';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import claudeLogo from '../../assets/logo/claude-icon-logo.png';
@@ -610,167 +608,7 @@ export const NotchUsageCard: React.FC<NotchUsageCardProps> = ({ state, isLight =
   );
 };
 
-export interface NotchUsageTriggerProps {
-  usageReport?: session.UsageReport | null;
-  usageError?: string | null;
-  defaultDriver?: UsageDriverName;
-  defaultAccount?: string;
-  isLight?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  className?: string;
-}
-
 const POPOVER_WIDTH = 315;
-const VIEWPORT_MARGIN = 12;
-
-export const NotchUsageTrigger: React.FC<NotchUsageTriggerProps> = ({
-  usageReport,
-  usageError,
-  defaultDriver,
-  defaultAccount,
-  isLight = false,
-  onOpenChange,
-  className,
-}) => {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
-  const onOpenChangeRef = useRef(onOpenChange);
-  onOpenChangeRef.current = onOpenChange;
-  const didMountRef = useRef(false);
-
-  const state = useNotchUsageState({
-    usageReport,
-    usageError,
-    defaultDriver,
-    defaultAccount,
-    isLight,
-    isOpen: open,
-  });
-
-  useEffect(() => {
-    if (!didMountRef.current) {
-      didMountRef.current = true;
-      return;
-    }
-    onOpenChangeRef.current?.(open);
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-
-    const updatePosition = () => {
-      const btn = triggerRef.current;
-      if (!btn) return;
-      const rect = btn.getBoundingClientRect();
-      const left = Math.max(
-        VIEWPORT_MARGIN,
-        Math.min(
-          window.innerWidth - POPOVER_WIDTH - VIEWPORT_MARGIN,
-          rect.left + rect.width / 2 - POPOVER_WIDTH / 2,
-        ),
-      );
-      const top = Math.max(VIEWPORT_MARGIN, rect.bottom + 8);
-      setPosition({ top, left });
-    };
-
-    updatePosition();
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
-    return () => {
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    const handlePointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-
-    window.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [open]);
-
-  return (
-    <>
-      <NotchUsageRingButton
-        ref={triggerRef}
-        driverName={state.driverName}
-        modelName={state.modelTheme.name}
-        usedPercent={state.notchUsedPercent}
-        ringColor={state.notchRingColor}
-        isLight={isLight}
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen((prev) => !prev);
-        }}
-        className={className}
-      />
-      {typeof document !== 'undefined' &&
-        createPortal(
-          <AnimatePresence>
-            {open && (
-              <motion.div
-                ref={popoverRef}
-                key="notch-usage-popover"
-                initial={{ opacity: 0, scale: 0.96, y: -4 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.96, y: -4 }}
-                transition={{ duration: 0.15 }}
-                className="fixed z-[95] w-[315px] rounded-[24px] overflow-hidden select-none pointer-events-auto"
-                style={{
-                  top: position.top,
-                  left: position.left,
-                  ['--wails-draggable' as string]: 'no-drag',
-                  background: isLight
-                    ? 'rgba(255, 255, 255, 0.94)'
-                    : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)',
-                  boxShadow: isLight
-                    ? '0 8px 24px rgba(0, 0, 0, 0.08)'
-                    : '0 10px 32px rgba(0, 0, 0, 0.65)',
-                }}
-              >
-                <GlassBorder
-                  radius={24}
-                  strokeWidth={1}
-                  align="inside"
-                  gradient={
-                    isLight
-                      ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.06) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.18) 100%)'
-                      : 'linear-gradient(135deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.10) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.08) 75%, rgba(255, 255, 255, 0.32) 100%)'
-                  }
-                />
-                <div className="relative z-10 w-full">
-                  <NotchUsageCard state={state} isLight={isLight} onClose={() => setOpen(false)} />
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>,
-          document.body,
-        )}
-    </>
-  );
-};
 
 export interface NotchMorphPillProps {
   children: React.ReactNode;
@@ -882,6 +720,8 @@ export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
     };
   }, [isUsage]);
 
+  usePane(pillRef, isUsage ? null : {});
+
   const targetWidth = isUsage ? POPOVER_WIDTH : compactWidth ?? 'auto';
   const targetHeight = isUsage ? Math.max(contentHeight, 120) : 36;
   const targetRadius = isUsage ? 24 : 18;
@@ -896,30 +736,12 @@ export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
         borderRadius: targetRadius,
       }}
       transition={MORPH_SPRING}
-      className={`relative z-[70] overflow-hidden select-none pointer-events-auto ${className}`}
+      className={`k-island relative z-[70] overflow-hidden select-none pointer-events-auto ${isUsage ? 'lg-frost' : ''} ${className}`}
       style={{
         ['--wails-draggable' as string]: 'no-drag',
         transformOrigin: 'top center',
-        background: isLight
-          ? 'rgba(255, 255, 255, 0.94)'
-          : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)',
-        boxShadow: isLight
-          ? '0 8px 24px rgba(0, 0, 0, 0.08)'
-          : '0 10px 32px rgba(0, 0, 0, 0.65)',
       }}
     >
-      <GlassBorder
-        radius={targetRadius}
-        width={typeof targetWidth === 'number' ? targetWidth : undefined}
-        height={targetHeight}
-        strokeWidth={1}
-        align="inside"
-        gradient={
-          isLight
-            ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.06) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.18) 100%)'
-            : 'linear-gradient(135deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.10) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.08) 75%, rgba(255, 255, 255, 0.32) 100%)'
-        }
-      />
 
       <div ref={contentRef} className="w-full relative z-10" style={{ height: isUsage ? 'auto' : '100%' }}>
         <AnimatePresence mode="wait" initial={false}>

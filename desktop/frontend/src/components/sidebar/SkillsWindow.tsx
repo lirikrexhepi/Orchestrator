@@ -1,4 +1,4 @@
-import { Button, IconButton, TextField } from '../../kit';
+import { Button, IconButton, TextField, Window } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { MaterialIcon, X } from '../common/icons';
@@ -116,39 +116,7 @@ export default function SkillsWindow({
   const muted = isLight ? 'text-black/45' : 'text-white/45';
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          key="skills-window"
-          className="fixed inset-0 z-[60] flex items-center justify-center pointer-events-auto"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.16 } }}
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) onClose();
-          }}
-          style={{ backgroundColor: isLight ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.42)' }}
-        >
-          <motion.div
-            initial={{ scale: 0.94, y: 14, opacity: 0 }}
-            animate={{ scale: 1, y: 0, opacity: 1 }}
-            exit={{ scale: 0.96, y: 8, opacity: 0, transition: { duration: 0.14 } }}
-            transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.9 }}
-            className={`w-[min(960px,calc(100vw-96px))] h-[min(640px,calc(100vh-140px))] rounded-[26px] overflow-hidden flex flex-col font-(family-name:--app-font) select-none border ${
-              isLight ? 'border-black/10' : 'border-white/[0.08]'
-            }`}
-            style={{
-              backgroundColor: isLight
-                ? 'rgba(255,255,255,0.95)'
-                : isGlass
-                  ? 'rgba(10,14,26,0.74)'
-                  : 'rgba(11,11,13,0.96)',
-              boxShadow: isLight
-                ? '0 30px 80px rgba(0,0,0,0.18), 0 6px 20px rgba(0,0,0,0.08)'
-                : '0 30px 90px rgba(0,0,0,0.78), 0 6px 24px rgba(0,0,0,0.5)',
-              backdropFilter: 'blur(20px) saturate(145%)',
-            }}
-          >
+    <Window open={open} onClose={onClose} label="Skills" radius={26} className="w-[min(960px,calc(100vw-96px))] h-[min(640px,calc(100vh-140px))] flex flex-col p-px">
             {/* Header */}
             <div className="px-6 pt-5 pb-3 flex items-center justify-between gap-4">
               <div className="flex items-baseline gap-2.5">
@@ -257,9 +225,6 @@ export default function SkillsWindow({
                 </div>
               )}
             </ScrollArea>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    </Window>
   );
 }

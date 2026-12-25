@@ -350,7 +350,7 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
           height: `${panelRect.height}px`,
           touchAction: 'none',
         }}
-        className="pointer-events-auto absolute flex flex-col overflow-visible rounded-2xl border border-white/[0.12] bg-[#0d0d10]/95 shadow-[0_18px_48px_rgba(0,0,0,0.68)] backdrop-blur-xl"
+        className="pointer-events-auto absolute flex flex-col overflow-visible rounded-2xl p-px lg-frost"
       >
         {/* Non-interactive guest surface */}
         <div className="relative flex-1 min-h-0 overflow-hidden rounded-[inherit] bg-[#08080a] pointer-events-none">
@@ -383,7 +383,7 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
         />
 
         {/* Subtle top-left live URL / activity pill */}
-        <div className="pointer-events-none absolute left-2 top-2 z-50 max-w-[65%] flex items-center gap-1.5 rounded-full bg-[#121216]/85 border border-white/10 px-2.5 py-1 text-[11px] font-medium text-white/80 backdrop-blur-md">
+        <div className="pointer-events-none absolute left-2 top-2 z-50 max-w-[65%] flex items-center gap-1.5 rounded-full lg-frost px-[11px] py-[5px] text-[11px] font-medium text-white/80" data-size="small">
           {(agentActive || liveState.loading) && (
             <span className="w-1.5 h-1.5 rounded-full bg-white/85 animate-pulse shrink-0" />
           )}
@@ -392,7 +392,7 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
 
         {/* Top-right 3-dots control pill: dock back to sidebar or close */}
         <div ref={controlsRef} className="pointer-events-auto absolute right-2 top-2 z-[70]">
-          <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#141418]/92 p-0.5 text-white/75 shadow-md backdrop-blur-xl">
+          <div className="flex items-center gap-0.5 rounded-full lg-frost p-[3px] text-white/75" data-size="small">
             <IconButton
               aria-label="Floating preview options"
               aria-expanded={menuOpen}

@@ -1,4 +1,4 @@
-import { Button } from '../../kit';
+import { Button, Popover } from '../../kit';
 import React, { useEffect, useRef, useState } from 'react';
 import { activity } from '../../../wailsjs/go/models';
 import { Check, ChevronDown } from '../common/icons';
@@ -90,14 +90,13 @@ const Menu: React.FC<{
         <span className="truncate">{current?.label}</span>
         <ChevronDown size={11} strokeWidth={2} className="shrink-0 opacity-60" />
       </Button>
-      {open && (
-        <div
-          className={`absolute left-0 top-[26px] z-20 min-w-[160px] max-h-[240px] overflow-y-auto rounded-[12px] border p-1 backdrop-blur-xl ${
-            isLight
-              ? 'bg-white/[0.97] border-black/[0.08] shadow-[0_12px_32px_rgba(0,0,0,0.14)]'
-              : 'bg-[#1c1c1d]/[0.97] border-white/[0.09] shadow-[0_12px_32px_rgba(0,0,0,0.55)]'
-          }`}
-        >
+      <Popover
+        open={open}
+        origin={[0, 0]}
+        radius={12}
+        className="absolute left-0 top-[26px] z-20 min-w-[160px]"
+        bodyClassName="p-[5px] max-h-[240px] overflow-y-auto"
+      >
           {options.map((option) => (
             <Button
               key={option.id}
@@ -113,8 +112,7 @@ const Menu: React.FC<{
               {option.id === value && <Check size={12} strokeWidth={2} className="shrink-0 opacity-70" />}
             </Button>
           ))}
-        </div>
-      )}
+      </Popover>
     </div>
   );
 };

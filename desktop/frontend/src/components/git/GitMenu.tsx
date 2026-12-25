@@ -1,3 +1,4 @@
+import { Popover } from '../../kit';
 import React, { useEffect, useRef, useState } from 'react';
 
 export interface GitMenuProps {
@@ -47,16 +48,16 @@ export const GitMenu: React.FC<GitMenuProps> = ({
   return (
     <div ref={root} className="relative">
       {trigger(open, toggle)}
-      {open && (
-        <div
-          style={{ width }}
-          className={`absolute top-[calc(100%+6px)] z-50 rounded-xl bg-[#121418]/97 border border-white/[0.09] shadow-[0_18px_48px_rgba(0,0,0,0.6)] backdrop-blur-xl overflow-hidden animate-in fade-in zoom-in-95 duration-100 ${
-            align === 'right' ? 'right-0' : 'left-0'
-          }`}
-        >
-          {children(() => setOpen(false))}
-        </div>
-      )}
+      <Popover
+        open={open}
+        origin={[align === 'right' ? 1 : 0, 0]}
+        radius={12}
+        style={{ width }}
+        className={`absolute top-[calc(100%+6px)] z-50 ${align === 'right' ? 'right-0' : 'left-0'}`}
+        bodyClassName="p-px overflow-hidden"
+      >
+        {children(() => setOpen(false))}
+      </Popover>
     </div>
   );
 };

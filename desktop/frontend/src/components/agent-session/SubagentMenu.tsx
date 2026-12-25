@@ -1,4 +1,4 @@
-import { Button, IconButton } from '../../kit';
+import { Button, IconButton, Pane, Popover } from '../../kit';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LegendList } from '@legendapp/list/react';
@@ -10,7 +10,6 @@ import { OrbitLoader } from './OrbitLoader';
 import { SubagentBlockData, SubagentEntry } from './types';
 import { renderChatIcon } from '../common/DynamicIsland';
 import { subagentTotals } from './threadChanges';
-import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 
 export const KNOWN_DRIVERS = new Set(['claude', 'codex', 'antigravity', 'opencode']);
 
@@ -540,9 +539,6 @@ const AgentList: React.FC<{
   );
 };
 
-const PILL_DARK = 'bg-[#2a2a2a] hover:bg-[#363636] text-white/90 border-white/15';
-const PILL_LIGHT = 'bg-white hover:bg-[#efeff2] text-[#111] border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)]';
-
 export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, driver = 'claude', modelId, dockable = false, workspace, inspector, onOpenAgent }) => {
   const [open, setOpen] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -659,26 +655,7 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
         }}
         className="pointer-events-auto flex flex-col"
       >
-        <GlassSquircle
-          radius={20}
-          fill={isLight ? 'rgba(255, 255, 255, 0.75)' : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)'}
-          frost={16}
-          border={{
-            strokeWidth: 1,
-            align: 'inside',
-            gradient: isLight
-              ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.06) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.18) 100%)'
-              : 'linear-gradient(135deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.10) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.08) 75%, rgba(255, 255, 255, 0.32) 100%)',
-          }}
-          style={{
-            borderRadius: 20,
-            boxShadow: isLight
-              ? '0 10px 30px rgba(0, 0, 0, 0.08)'
-              : '0 14px 40px rgba(0, 0, 0, 0.55)',
-            overflow: 'hidden',
-          }}
-          className={`flex flex-col w-full ${isLight ? 'text-black' : 'text-white'}`}
-        >
+        <Pane kind="panel" radius={20} className={`flex flex-col w-full overflow-hidden ${isLight ? 'text-black' : 'text-white'}`}>
           {selected ? (
             <Transcript agent={selected} now={now} tone={tone} onBack={() => setOpenId(null)} />
           ) : (
@@ -695,7 +672,7 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
               {inspector}
             </div>
           )}
-        </GlassSquircle>
+        </Pane>
       </div>,
       document.body,
     );
@@ -733,49 +710,23 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
         )}
       </Button>
       {createPortal(
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              ref={panelRef}
-              key="subagent-panel"
-              initial={{ opacity: 0, scale: 0.9, y: -8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94, y: -6 }}
-              transition={SPRING}
-              onClick={(event) => event.stopPropagation()}
-              style={{
-                position: 'fixed',
-                top: anchor.top,
-                right: anchor.right,
-                width,
-                maxHeight: `calc(100vh - ${anchor.top + EDGE}px)`,
-                transformOrigin: anchor.side ? 'top left' : 'top right',
-                zIndex: 2000,
-                transition: 'width 220ms cubic-bezier(0.32, 0.72, 0, 1)',
-              }}
-              className="pointer-events-auto flex flex-col"
-            >
-              <GlassSquircle
-                radius={18}
-                fill={isLight ? 'rgba(255, 255, 255, 0.75)' : 'rgba(14, 15, 18, 0.72)'}
-                frost={16}
-                border={{
-                  strokeWidth: 1,
-                  align: 'inside',
-                  light: {
-                    angle: 303,
-                    intensity: 0.38,
-                    backIntensity: 0.22,
-                  },
-                }}
-                style={{
-                  boxShadow: isLight
-                    ? '0 10px 30px rgba(0, 0, 0, 0.08)'
-                    : '0 14px 40px rgba(0, 0, 0, 0.55)',
-                  overflow: 'hidden',
-                }}
-                className={`flex flex-col w-full ${isLight ? 'text-black' : 'text-white'}`}
-              >
+        <Popover
+          ref={panelRef}
+          open={open}
+          trigger={buttonRef}
+          radius={18}
+          onClick={(event) => event.stopPropagation()}
+          style={{
+            position: 'fixed',
+            top: anchor.top,
+            right: anchor.right,
+            width,
+            maxHeight: `calc(100vh - ${anchor.top + EDGE}px)`,
+            zIndex: 2000,
+          }}
+          className="pointer-events-auto"
+          bodyClassName={`flex flex-col w-full overflow-hidden ${isLight ? 'text-black' : 'text-white'}`}
+        >
                 {selected ? (
                   <Transcript agent={selected} now={now} tone={tone} onBack={() => setOpenId(null)} />
                 ) : (
@@ -790,10 +741,7 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
                     {inspector}
                   </ScrollArea>
                 )}
-              </GlassSquircle>
-            </motion.div>
-          )}
-        </AnimatePresence>,
+        </Popover>,
         document.body,
       )}
     </>

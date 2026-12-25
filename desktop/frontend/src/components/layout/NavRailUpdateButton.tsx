@@ -250,13 +250,10 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
             onMouseEnter={handleMouseEnter}
             onMouseLeave={handleMouseLeave}
             style={{ left: cardPos.left, bottom: cardPos.bottom }}
-            className={`fixed z-[95] max-h-[calc(100vh-24px)] overflow-y-auto ${
+            data-size="large"
+            className={`lg-frost fixed z-[95] max-h-[calc(100vh-24px)] overflow-y-auto ${
               releaseBullets.length > 0 ? 'w-[272px]' : 'w-[232px]'
-            } rounded-xl p-3 shadow-2xl backdrop-blur-xl border select-none transition-all duration-150 ${
-              isLight
-                ? 'bg-white/95 border-black/10 text-black shadow-black/15'
-                : 'bg-[#18181b]/95 border-white/10 text-white shadow-black/60'
-            }`}
+            } rounded-xl p-[13px] select-none ${isLight ? 'text-black' : 'text-white'}`}
           >
             {/* Card Header */}
             <div

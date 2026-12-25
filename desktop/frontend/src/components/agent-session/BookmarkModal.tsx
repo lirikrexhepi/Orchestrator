@@ -1,7 +1,6 @@
-import { Button, IconButton, TextField } from '../../kit';
+import { Button, IconButton, Sheet, TextField } from '../../kit';
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Trash2, Check, Globe } from '../common/icons';
-import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 import { useTheme } from '../../themes';
 import { getDomain, getFaviconUrl } from './useWebBookmarks';
 import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
@@ -95,7 +94,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-150"
+      className="k-scrim fixed inset-0 z-[100] flex items-center justify-center p-4 animate-in fade-in duration-150"
       onClick={onClose}
       onKeyDown={handleKeyDown}
     >
@@ -104,26 +103,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
         onKeyDown={(e) => e.stopPropagation()}
         className="w-full max-w-[340px]"
       >
-        <GlassSquircle
-          radius={22}
-          fill={isLight ? 'rgba(255, 255, 255, 0.94)' : 'linear-gradient(135deg, #0B0A09 0%, #191616 100%)'}
-          frost={20}
-          border={{
-            strokeWidth: 1,
-            align: 'inside',
-            gradient: isLight
-              ? 'linear-gradient(135deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.05) 25%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.04) 75%, rgba(0, 0, 0, 0.16) 100%)'
-              : 'linear-gradient(135deg, rgba(255, 255, 255, 0.40) 0%, rgba(255, 255, 255, 0.08) 25%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 55%, rgba(255, 255, 255, 0.06) 75%, rgba(255, 255, 255, 0.28) 100%)',
-          }}
-          style={{
-            borderRadius: 22,
-            padding: '16px 18px',
-            boxShadow: isLight
-              ? '0 16px 40px rgba(0, 0, 0, 0.12)'
-              : '0 20px 48px rgba(0, 0, 0, 0.7)',
-          }}
-          className="flex flex-col gap-3.5 select-none font-(family-name:--app-font)"
-        >
+        <Sheet radius={22} className="px-[18px] py-4 flex flex-col gap-3.5 select-none font-(family-name:--app-font)">
           {/* Header Bar */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -243,7 +223,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
             <Check size={14} strokeWidth={2.5} />
             <span>{isEditing ? 'Save' : 'Add'}</span>
           </Button>
-        </GlassSquircle>
+        </Sheet>
       </div>
     </div>
   );

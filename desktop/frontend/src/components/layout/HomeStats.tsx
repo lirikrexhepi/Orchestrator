@@ -1,4 +1,4 @@
-import { Button } from '../../kit';
+import { Button, Popover } from '../../kit';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { ActivityPeriod, useActivityOverview } from '../activity/useActivityOverview';
@@ -262,14 +262,13 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
                 {projectOptions.find((p) => p.id === project)?.label ?? 'All projects'}
               </Button>
 
-              {isProjectOpen && (
-                <div
-                  className={`absolute left-0 top-[24px] z-50 min-w-[170px] max-h-[220px] overflow-y-auto rounded-[10px] p-1 border backdrop-blur-xl shadow-2xl animate-scale-in ${
-                    isLight
-                      ? 'bg-white/95 border-black/10 text-black'
-                      : 'bg-[#141518]/95 border-white/10 text-white'
-                  }`}
-                >
+              <Popover
+                open={isProjectOpen}
+                origin={[0, 0]}
+                radius={10}
+                className="absolute left-0 top-[24px] z-50 min-w-[170px]"
+                bodyClassName="p-[5px] max-h-[220px] overflow-y-auto"
+              >
                   {projectOptions.map((opt) => (
                     <Button
                       key={opt.id}
@@ -294,8 +293,7 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
                       )}
                     </Button>
                   ))}
-                </div>
-              )}
+              </Popover>
             </div>
           )}
         </div>

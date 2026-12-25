@@ -1,4 +1,4 @@
-import { Button, IconButton, TextField } from '../../kit';
+import { Button, IconButton, Popover, TextField } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserOpenURL, ClipboardSetText, EventsOn } from '../../../wailsjs/runtime/runtime';
 import { BrowserListTabs, ListProjects } from '../../../wailsjs/go/main/App';
@@ -1055,8 +1055,13 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               <MoreHorizontal size={14} strokeWidth={1.9} />
             </IconButton>
 
-            {overflowOpen && (
-              <div className="absolute right-0 top-[32px] z-50 w-[210px] rounded-xl bg-[#141418] border border-white/12 shadow-[0_18px_48px_rgba(0,0,0,0.7)] p-1.5 text-[12px] text-white/85">
+            <Popover
+              open={overflowOpen}
+              origin={[1, 0]}
+              radius={12}
+              className="absolute right-0 top-[32px] z-50 w-[210px]"
+              bodyClassName="p-[7px] text-[12px] text-white/85"
+            >
                 <Button
                   onClick={() => {
                     setOverflowOpen(false);
@@ -1151,8 +1156,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     {viewportPreset === preset.id && <Check size={12} className="text-white/90" />}
                   </Button>
                 ))}
-              </div>
-            )}
+            </Popover>
           </div>
 
           {onCloseBrowser && (
@@ -1528,7 +1532,8 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
           {!isBlank && !activeTab?.error && (tool !== 'interact' || hasAnnotations) && (
             <div
               data-browser-underlay={tool === 'interact' ? '' : undefined}
-              className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[#16171a]/92 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-full lg-frost"
+              data-size="small"
             >
               <IconButton
                 onClick={() => setTool((t) => (t === 'select' ? 'interact' : 'select'))}

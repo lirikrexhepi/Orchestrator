@@ -153,9 +153,7 @@ export const BreakdownHover: React.FC<{
                 bottom: place.bottom,
                 width: POPOVER_WIDTH,
               }}
-              className={`z-[9999] rounded-2xl border px-3.5 py-3 text-[12.5px] shadow-xl font-(family-name:--app-font) ${
-                isLight ? 'border-black/10 bg-white text-black/80 shadow-black/10' : 'border-white/10 bg-[#1c1c20] text-white/85 shadow-black/50'
-              }`}
+              className={`lg-frost z-[9999] rounded-2xl px-[15px] py-[13px] text-[12.5px] font-(family-name:--app-font) ${isLight ? 'text-black/80' : 'text-white/85'}`}
             >
               <div className="flex flex-col">
                 {caption && (

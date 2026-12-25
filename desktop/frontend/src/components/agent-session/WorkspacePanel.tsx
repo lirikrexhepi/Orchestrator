@@ -1,4 +1,4 @@
-import { Button } from '../../kit';
+import { Button, IconButton } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { MaterialIcon } from '../common/icons';
@@ -55,28 +55,24 @@ const Row: React.FC<{
       {trailing}
     </Button>
     {onToggle && (
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className={`-mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full cursor-pointer ${tone.close}`}
-      >
+      <IconButton size={24} onClick={onToggle} aria-expanded={open} className="-mr-1 shrink-0">
         <MaterialIcon name="expand_more" size={15} className={`transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
-      </button>
+      </IconButton>
     )}
   </div>
 );
 
 const SubRow: React.FC<{ tone: Tone; label: string; onClick: () => void; busy?: boolean }> = ({ tone, label, onClick, busy }) => (
-  <button
-    type="button"
+  <Button
     onClick={onClick}
     disabled={busy}
-    className={`flex h-7 w-full items-center gap-2 rounded-[8px] pl-[34px] pr-2 text-left text-[12px] whitespace-nowrap font-(family-name:--app-font) cursor-pointer disabled:opacity-50 ${tone.hover} ${tone.body}`}
+    variant="ghost"
+    tone="normal"
+    className="flex h-7 w-full items-center gap-2 rounded-[8px] pl-[34px] pr-2 text-left text-[12px] whitespace-nowrap font-(family-name:--app-font)"
   >
     <span className="min-w-0 flex-1 truncate">{label}</span>
     {busy && <MaterialIcon name="refresh" size={13} className="animate-spin" />}
-  </button>
+  </Button>
 );
 
 const Reveal: React.FC<{ open: boolean; children: React.ReactNode }> = ({ open, children }) => (
@@ -359,7 +355,7 @@ export const SubagentFullView: React.FC<SubagentFullViewProps> = ({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onBack]);
 
-  const crumb = `min-w-0 truncate whitespace-nowrap cursor-pointer hover:underline ${tone.muted}`;
+  const crumb = 'min-w-0 truncate whitespace-nowrap hover:underline';
 
   return (
     <motion.div
@@ -373,26 +369,27 @@ export const SubagentFullView: React.FC<SubagentFullViewProps> = ({
       <div className={`flex h-10 shrink-0 items-center gap-1.5 border-b px-4 text-[12px] font-(family-name:--app-font) ${tone.divider}`}>
         {projectName && (
           <>
-            <button type="button" onClick={onBack} className={`shrink-0 ${crumb}`}>{projectName}</button>
+            <Button onClick={onBack} tone="faint" className={`shrink-0 ${crumb}`}>{projectName}</Button>
             <span className={tone.faint}>/</span>
           </>
         )}
-        <button type="button" onClick={onBack} className={crumb}>{parentTitle}</button>
+        <Button onClick={onBack} tone="faint" className={crumb}>{parentTitle}</Button>
         <span className={tone.faint}>/</span>
         <span className={`min-w-0 truncate whitespace-nowrap font-medium ${tone.title}`}>{agent.title}</span>
       </div>
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-5 pb-12 pt-4">
-          <button
-            type="button"
+          <Button
             onClick={onBack}
-            className={`mx-auto flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[11px] font-(family-name:--app-font) cursor-pointer ${tone.card} ${tone.muted}`}
+            variant="soft"
+            tone="muted"
+            className="mx-auto flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-[13px] py-[5px] text-[11px] font-(family-name:--app-font)"
           >
             <MaterialIcon name="account_tree" size={12} className="shrink-0" />
             <span className="shrink-0">Subagent of</span>
             <span className={`min-w-0 truncate ${tone.body}`}>{parentTitle}</span>
-          </button>
+          </Button>
 
           {agent.prompt && (
             <div className="flex flex-col items-end gap-1">
@@ -402,13 +399,9 @@ export const SubagentFullView: React.FC<SubagentFullViewProps> = ({
                   <MarkdownText content={agent.prompt} />
                 </div>
                 {agent.prompt.length > 400 && (
-                  <button
-                    type="button"
-                    onClick={() => setFullPrompt((value) => !value)}
-                    className={`mt-1.5 w-full text-right text-[11px] cursor-pointer ${tone.muted}`}
-                  >
+                  <Button onClick={() => setFullPrompt((value) => !value)} tone="faint" className="mt-1.5 w-full text-right text-[11px]">
                     {fullPrompt ? 'Show less' : 'Show full message'}
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
@@ -440,14 +433,10 @@ export const SubagentFullView: React.FC<SubagentFullViewProps> = ({
           <span className={`shrink-0 ${tone.muted}`}>{running ? `Working ${elapsed}` : STATUS_WORD[agent.status]}</span>
           <span className="flex-1" />
           <span className={`shrink-0 ${tone.faint}`}>Runs on its own</span>
-          <button
-            type="button"
-            onClick={onBack}
-            className={`flex shrink-0 items-center gap-1 font-medium cursor-pointer ${tone.title}`}
-          >
+          <Button onClick={onBack} tone="normal" className="flex shrink-0 items-center gap-1 font-medium">
             <MaterialIcon name="arrow_back" size={13} />
             Open parent
-          </button>
+          </Button>
         </div>
       </div>
     </motion.div>

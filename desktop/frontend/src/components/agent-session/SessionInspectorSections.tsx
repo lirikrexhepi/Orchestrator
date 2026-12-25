@@ -95,11 +95,7 @@ const ChecksCapsule: React.FC<{
   return (
     <div
       onMouseLeave={() => setHovered(null)}
-      className={`relative flex items-center gap-1.5 px-2 py-1 rounded-full border transition-colors select-none shrink-0 ${
-        isLight
-          ? 'bg-black/[0.05] border-black/[0.08] shadow-[inset_0_1px_1px_rgba(0,0,0,0.04)]'
-          : 'bg-[#1c1c1f]/90 border-white/[0.08] shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)] backdrop-blur-sm'
-      }`}
+      className={`relative flex items-center gap-1.5 px-[9px] py-[5px] rounded-full select-none shrink-0 ${isLight ? 'bg-black/[0.05]' : 'bg-white/[0.07]'}`}
     >
       {checks.slice(0, 6).map((c, i) => (
         <div
@@ -149,11 +145,8 @@ const ChecksCapsule: React.FC<{
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 2, scale: 0.96 }}
                   transition={{ duration: 0.12 }}
-                  className={`px-2.5 py-1 rounded-[8px] text-[11px] font-medium font-(family-name:--app-font) tracking-tight shadow-xl flex items-center border ${
-                    isLight
-                      ? 'bg-white/95 text-neutral-900 border-black/10 shadow-black/10'
-                      : 'bg-[#222225]/95 text-white/90 border-white/10 shadow-[0_8px_24px_rgba(0,0,0,0.6)] backdrop-blur-md'
-                  }`}
+                  data-size="small"
+                  className={`lg-frost px-[11px] py-[5px] rounded-[8px] text-[11px] font-medium font-(family-name:--app-font) tracking-tight flex items-center ${isLight ? 'text-neutral-900' : 'text-white/90'}`}
                 >
                   <span className="font-mono text-[10.5px] opacity-90 max-w-[240px] truncate">
                     {hovered.check.label || hovered.check.command}
@@ -347,17 +340,18 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                               })}
                             </div>
                             {onOpenChanges && (
-                              <button
-                                type="button"
+                              <Button
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onOpenChanges(group);
                                 }}
-                                className={`flex h-7 shrink-0 items-center gap-1.5 px-2 rounded-[8px] text-[11px] font-medium cursor-pointer transition-colors self-start ${tone.hover} ${tone.muted}`}
+                                variant="ghost"
+                                tone="muted"
+                                className="flex h-7 shrink-0 items-center gap-1.5 px-2 rounded-[8px] text-[11px] font-medium self-start"
                               >
                                 <MaterialIcon name="difference" size={13} />
                                 <span>View diff</span>
-                              </button>
+                              </Button>
                             )}
                           </motion.div>
                         )}
