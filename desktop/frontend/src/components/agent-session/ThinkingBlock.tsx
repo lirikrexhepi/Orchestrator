@@ -12,6 +12,18 @@ export interface ThinkingBlockProps {
   className?: string;
 }
 
+function withInlineCode(text: string): React.ReactNode[] {
+  return text.split(/`([^`\n]+)`/).map((part, index) =>
+    index % 2 === 1 ? (
+      <code key={index} className="font-['Geist_Mono',monospace] text-[11.5px] text-current/70">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
+  );
+}
+
 const ThinkingBlockImpl: React.FC<ThinkingBlockProps> = ({
   isThinking = false,
   thoughtText = '',
@@ -49,11 +61,11 @@ const ThinkingBlockImpl: React.FC<ThinkingBlockProps> = ({
         </div>
         <div
           onClick={() => long && setExpanded((value) => !value)}
-          className={`mt-0.5 text-[13px] leading-[1.65] tracking-tight text-current/90 whitespace-pre-wrap select-text ${
+          className={`mt-0.5 text-[12.5px] leading-[1.6] tracking-tight text-current/50 whitespace-pre-wrap select-text ${
             expanded ? '' : 'line-clamp-2'
           } ${long ? 'cursor-pointer' : ''}`}
         >
-          {text}
+          {withInlineCode(text)}
         </div>
         {long && (
           <button

@@ -201,6 +201,7 @@ type tab struct {
 	closed              bool
 	native              nativeTabBackend
 	lastAgentPing       time.Time
+	chooserGuard        *time.Timer
 	mu                  sync.RWMutex
 }
 
@@ -1062,6 +1063,9 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 	case "Page.javascriptDialogOpening":
 		m.handleDialogOpening(t, params)
 
+	case "Page.fileChooserOpened":
+		m.handleFileChooser(t)
+
 	case "Page.javascriptDialogClosed":
 		m.handleDialogClosed(t, params)
 
@@ -1332,6 +1336,7 @@ func (m *Manager) MarkAgentActivity(id string) {
 	if t.native != nil {
 		t.native.KeepAlive(agentKeepAlive)
 	}
+	m.guardFileChooser(t)
 	now := time.Now()
 	t.mu.Lock()
 	recent := now.Sub(t.lastAgentPing) < time.Second

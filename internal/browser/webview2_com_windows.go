@@ -1294,6 +1294,7 @@ func (wt *webview2Tab) attachListeners() {
 		"Page.frameStoppedLoading",
 		"Page.javascriptDialogOpening",
 		"Page.javascriptDialogClosed",
+		"Page.fileChooserOpened",
 		"Browser.downloadWillBegin",
 		"Browser.downloadProgress",
 		"Page.downloadWillBegin",

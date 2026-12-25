@@ -66,17 +66,11 @@ interface AccountSwitchConfirmProps {
 const AccountSwitchConfirm: React.FC<AccountSwitchConfirmProps> = ({ current, next, onCancel, onConfirm }) => (
   <div
     onClick={(event) => event.stopPropagation()}
-    className="flex flex-col gap-2 rounded-[10px] border border-amber-400/25 bg-amber-400/[0.07] p-2"
+    className="flex flex-col gap-2 px-2 py-1.5"
   >
-    <div className="flex gap-1.5 text-[11.5px] leading-snug font-(family-name:--app-font) text-white/80">
-      <span className="mt-[1px] inline-flex shrink-0 text-amber-400">
-        <MaterialIcon name="warning" size={14} />
-      </span>
-      <span>
-        This chat is using <span className="font-semibold text-white">{current}</span>. Switch it to{' '}
-        <span className="font-semibold text-white">{next}</span>? It restarts on {next} with the conversation handed
-        over.
-      </span>
+    <div className="text-[11.5px] leading-snug font-(family-name:--app-font) text-white/80">
+      Move this chat from <span className="font-medium text-white">{current}</span> to{' '}
+      <span className="font-medium text-white">{next}</span>? The conversation comes along.
     </div>
     <div className="flex justify-end gap-1">
       <button
@@ -89,9 +83,9 @@ const AccountSwitchConfirm: React.FC<AccountSwitchConfirmProps> = ({ current, ne
       <button
         type="button"
         onClick={onConfirm}
-        className="h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-semibold font-(family-name:--app-font) bg-amber-400/90 text-black hover:bg-amber-300 transition-colors cursor-pointer active:scale-[0.97]"
+        className="h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-semibold font-(family-name:--app-font) bg-white text-black hover:bg-white/85 transition-colors cursor-pointer active:scale-[0.97]"
       >
-        Switch to {next}
+        Switch
       </button>
     </div>
   </div>

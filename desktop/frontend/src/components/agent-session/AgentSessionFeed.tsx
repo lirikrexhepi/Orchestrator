@@ -15,7 +15,9 @@ import { ApprovalCard } from './ApprovalCard';
 import { McpAppCard } from './McpAppCard';
 import { SecretRequestCard } from './SecretRequestCard';
 import { MediaBlock } from './MediaBlock';
-import { MarkdownText } from './MarkdownText';
+import { FileLocatorContext, MarkdownText } from './MarkdownText';
+import { locateFile } from './filePaths';
+import { midTaskReplyIds } from './midTask';
 import { SubagentFeedRow } from './WorkspacePanel';
 import { NoticeDivider } from './NoticeDivider';
 import { MessageTimestamp } from './MessageTimestamp';
@@ -73,6 +75,7 @@ type Handlers = Omit<AgentSessionFeedProps, 'blocks' | 'className' | 'isActive' 
 interface FeedBlockProps {
   block: AgentStreamBlock;
   isLatestText: boolean;
+  isReply: boolean;
   isActive: boolean;
   defaultDriver?: string;
   defaultModel?: string;
@@ -172,6 +175,7 @@ const BrowserScreenshotPreview = React.memo(function BrowserScreenshotPreview({
 const FeedBlock = React.memo(function FeedBlock({
   block,
   isLatestText,
+  isReply,
   isActive,
   defaultDriver,
   defaultModel,
@@ -207,8 +211,17 @@ const FeedBlock = React.memo(function FeedBlock({
       );
       return (
         <div className={`text-[12.5px] font-normal font-(family-name:--app-font) ${tone} leading-relaxed pl-0.5 select-text`}>
-          <MarkdownText content={block.content} />
-          {cursor}
+          {isReply ? (
+            <div className="w-fit max-w-full rounded-[18px] rounded-bl-[6px] bg-current/[0.09] px-4 py-1.5 mb-1">
+              <MarkdownText content={block.content} />
+              {cursor}
+            </div>
+          ) : (
+            <>
+              <MarkdownText content={block.content} />
+              {cursor}
+            </>
+          )}
           {stamp}
         </div>
       );
@@ -430,6 +443,11 @@ const AgentSessionFeedImpl: React.FC<AgentSessionFeedProps> = ({
     return null;
   }, [blocks, isWorking]);
 
+  const replyIds = React.useMemo(() => midTaskReplyIds(blocks), [blocks]);
+  const blocksRef = React.useRef(blocks);
+  blocksRef.current = blocks;
+  const locate = useCallback((file: string) => locateFile(blocksRef.current, file), []);
+
   const segments = React.useMemo(
     () => buildFeedSegments(blocks, isWorking),
     [blocks, isWorking]
@@ -441,6 +459,7 @@ const AgentSessionFeedImpl: React.FC<AgentSessionFeedProps> = ({
         key={block.id}
         block={block}
         isLatestText={block.id === lastTextId}
+        isReply={replyIds.has(block.id)}
         isActive={isActive}
         defaultDriver={driver}
         defaultModel={modelId}
@@ -596,12 +615,13 @@ const AgentSessionFeedImpl: React.FC<AgentSessionFeedProps> = ({
   const itemClassName = virtual?.itemClassName;
   const workspaceCwd = handlerProps.workspaceCwd;
   const extraData = useMemo(
-    () => ({ segments, lastTextId, drawLines, isActive, driver, modelId, itemClassName, workspaceCwd }),
-    [segments, lastTextId, drawLines, isActive, driver, modelId, itemClassName, workspaceCwd],
+    () => ({ segments, replyIds, lastTextId, drawLines, isActive, driver, modelId, itemClassName, workspaceCwd }),
+    [segments, replyIds, lastTextId, drawLines, isActive, driver, modelId, itemClassName, workspaceCwd],
   );
 
   if (virtual) {
     return (
+      <FileLocatorContext.Provider value={locate}>
       <TimelineAnimateContext.Provider value={drawLines}>
         <LegendList
           ref={listRef}
@@ -645,16 +665,19 @@ const AgentSessionFeedImpl: React.FC<AgentSessionFeedProps> = ({
           }
         />
       </TimelineAnimateContext.Provider>
+      </FileLocatorContext.Provider>
     );
   }
 
   return (
-    <TimelineAnimateContext.Provider value={drawLines}>
+    <FileLocatorContext.Provider value={locate}>
+      <TimelineAnimateContext.Provider value={drawLines}>
     <div className={`flex flex-col ${className}`}>
       {segments.map((segment, index) => renderRow(segment, index, segments, 'feed-segment w-full'))}
       <div className="h-[200px] shrink-0 pointer-events-none" aria-hidden="true" />
     </div>
     </TimelineAnimateContext.Provider>
+      </FileLocatorContext.Provider>
   );
 };
 

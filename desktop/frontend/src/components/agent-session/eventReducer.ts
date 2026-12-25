@@ -1,4 +1,5 @@
 import { domain } from '../../../wailsjs/go/models';
+import { runsInOwnThread } from './delegates';
 import { AgentStreamBlock, UserMessageFile } from './types';
 import { ToolGroupItem } from './ToolGroup';
 import { DiffLine } from './EditTool';
@@ -1628,7 +1629,7 @@ export function settleAllBlocks(blocks: AgentStreamBlock[], failed = false): Age
         return b;
       }
       case 'subagent': {
-        if (!failed && b.isAsync && b.status === 'running') {
+        if (b.status === 'running' && ((!failed && b.isAsync) || runsInOwnThread(b))) {
           return b;
         }
         const isRunning = b.status === 'running';

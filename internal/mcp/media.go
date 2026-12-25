@@ -48,7 +48,7 @@ type MediaBackend interface {
 
 var showMediaTool = Tool{
 	Name:        "show_media",
-	Description: "Attach image/video in chat.",
+	Description: "Show images/videos, not via HTML.",
 	InputSchema: ToolInputSchema{
 		Type: "object",
 		Properties: map[string]PropertySchema{

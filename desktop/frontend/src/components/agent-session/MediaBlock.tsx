@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MaterialIcon, X } from '../common/icons';
+import { openArtifact } from '../overlay/artifactStore';
 import { formatMediaSize, isVideoMedia, MediaItemData } from './media';
 
 interface MediaAppBindings {
@@ -78,6 +79,7 @@ const MediaItemView = React.memo(function MediaItemView({
   useEffect(() => {
     setFailed(false);
     setUrl(null);
+    if (video) return;
     const resolve = mediaBindings()?.ResolveShownMedia;
     if (!resolve || !item.id) {
       setFailed(true);
@@ -96,7 +98,25 @@ const MediaItemView = React.memo(function MediaItemView({
     return () => {
       cancelled = true;
     };
-  }, [threadId, item.id]);
+  }, [threadId, item.id, video]);
+
+  if (video) {
+    const size = formatMediaSize(item.size);
+    return (
+      <button
+        type="button"
+        title={item.path}
+        onClick={() => openArtifact({ path: item.path, title: item.name })}
+        className="group/video inline-flex items-center gap-2 py-1 text-[12.5px] text-current/80 hover:text-current transition-colors cursor-pointer"
+      >
+        <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-current/[0.1] group-hover/video:bg-current/[0.16] transition-colors">
+          <MaterialIcon name="play_arrow" size={15} />
+        </span>
+        <span className="truncate max-w-[320px] underline underline-offset-2 decoration-current/30">{item.name}</span>
+        {size && <span className="text-[11px] tabular-nums text-current/40">{size}</span>}
+      </button>
+    );
+  }
 
   if (failed) {
     const size = formatMediaSize(item.size);
@@ -105,7 +125,7 @@ const MediaItemView = React.memo(function MediaItemView({
         title={item.path}
         className="inline-flex items-center gap-1.5 py-1 text-[11.5px] text-current/40 select-none"
       >
-        <MaterialIcon name={video ? 'movie' : 'image'} size={14} className="shrink-0" />
+        <MaterialIcon name="image" size={14} className="shrink-0" />
         <span className="truncate max-w-[260px]">{item.name}</span>
         {size && <span className="text-[10.5px] tabular-nums text-current/30">{size}</span>}
       </div>
@@ -115,22 +135,9 @@ const MediaItemView = React.memo(function MediaItemView({
   if (!url) {
     return (
       <div className="inline-flex items-center gap-1.5 py-1 text-[11.5px] text-current/35 select-none">
-        <MaterialIcon name={video ? 'movie' : 'image'} size={14} className="shrink-0" />
+        <MaterialIcon name="image" size={14} className="shrink-0" />
         <span className="truncate max-w-[220px]">{item.name}</span>
       </div>
-    );
-  }
-
-  if (video) {
-    return (
-      <video
-        src={url}
-        controls
-        preload="metadata"
-        aria-label={caption || item.name}
-        onError={() => setFailed(true)}
-        className="block max-w-[420px] max-h-[280px] rounded-lg bg-black/30 outline-none"
-      />
     );
   }
 

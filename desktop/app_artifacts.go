@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"composer/internal/domain"
+	"composer/internal/mcp"
 )
 
 const maxArtifactTextBytes = 512 * 1024
@@ -257,6 +258,14 @@ func pathWithinRoot(candidate, root string) bool {
 	return strings.HasPrefix(cClean, rClean)
 }
 
+func viewableMedia(abs string) bool {
+	if strings.HasPrefix(abs, `\\`) {
+		return false
+	}
+	_, err := mcp.ValidateMediaFileWithLimits(abs, "", 0, 0)
+	return err == nil
+}
+
 func (a *App) resolveSafeArtifactPath(rawPath, projectCwd string) (string, os.FileInfo, error) {
 	cleaned := stripFileURIAndAnchor(rawPath)
 	if cleaned == "" {
@@ -285,7 +294,7 @@ func (a *App) resolveSafeArtifactPath(rawPath, projectCwd string) (string, os.Fi
 			break
 		}
 	}
-	if !allowed {
+	if !allowed && !viewableMedia(abs) {
 		return "", nil, errors.New("path is outside allowed artifact directories")
 	}
 

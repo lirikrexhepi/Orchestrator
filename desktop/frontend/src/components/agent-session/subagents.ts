@@ -1,6 +1,7 @@
 import { RuntimeEvent, editBlockFields } from './eventReducer';
 import { AgentStreamBlock, SubagentBlockData, SubagentEntry } from './types';
 import { isEditToolName } from './threadChanges';
+import { onActivity, outlivesParentTurn } from './delegates';
 
 const KNOWN_DRIVERS = new Set(['claude', 'codex', 'antigravity', 'opencode']);
 
@@ -474,8 +475,7 @@ export function trackSubagents(blocks: AgentStreamBlock[], event: RuntimeEvent):
       if (!parent || !tool) return blocks;
       return update(blocks, parent, event.at, (agent) => ({
         ...agent,
-        status: agent.status === 'completed' ? 'running' : agent.status,
-        endedAt: agent.status === 'completed' ? undefined : agent.endedAt,
+        ...onActivity(agent),
         toolCount: Math.max(agent.toolCount ?? 0, tool.toolCount ?? 0) || agent.toolCount,
         tokens: Math.max(agent.tokens ?? 0, tool.tokens ?? 0) || agent.tokens,
       }));
@@ -485,8 +485,7 @@ export function trackSubagents(blocks: AgentStreamBlock[], event: RuntimeEvent):
       if (!parent || !event.text) return blocks;
       return update(blocks, parent, event.at, (agent) => ({
         ...agent,
-        status: agent.status === 'completed' ? 'running' : agent.status,
-        endedAt: agent.status === 'completed' ? undefined : agent.endedAt,
+        ...onActivity(agent),
         entries: setEntry(agent.entries, { id: `t-${event.itemId || event.seq}`, kind: 'text', text: event.text ?? '', at: event.at }),
       }));
     }
@@ -496,8 +495,7 @@ export function trackSubagents(blocks: AgentStreamBlock[], event: RuntimeEvent):
       const entry = mergeSubagentToolEntry(tool, event.at, false);
       return update(blocks, parent, event.at, (agent) => ({
         ...agent,
-        status: agent.status === 'completed' ? 'running' : agent.status,
-        endedAt: agent.status === 'completed' ? undefined : agent.endedAt,
+        ...onActivity(agent),
         entries: setEntry(agent.entries, entry),
       }));
     }
@@ -525,9 +523,11 @@ export function trackSubagents(blocks: AgentStreamBlock[], event: RuntimeEvent):
     case 'turn.failed':
     case 'turn.completed': {
       const stopped = event.kind !== 'turn.completed' || event.stopReason === 'cancelled';
-      if (!stopped || !blocks.some((block) => block.type === 'subagent' && block.status === 'running')) return blocks;
+      const halts = (block: AgentStreamBlock): block is SubagentBlockData =>
+        block.type === 'subagent' && block.status === 'running' && !outlivesParentTurn(block, event.kind);
+      if (!stopped || !blocks.some(halts)) return blocks;
       return blocks.map((block) =>
-        block.type === 'subagent' && block.status === 'running'
+        halts(block)
           ? { ...block, status: 'stopped', endedAt: event.at }
           : block,
       );
