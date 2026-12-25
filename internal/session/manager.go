@@ -27,6 +27,7 @@ type Manager struct {
 	// live sessions; they are stopped on shutdown.
 	retired  []provider.Adapter
 	threads  map[string]*record
+	asleep   map[string]bool
 	history  map[string][]domain.RuntimeEvent
 
 	// recorder persists transcripts. Optional: a manager without one behaves
@@ -145,6 +146,7 @@ func NewManager(registry *provider.Registry) *Manager {
 		bus:            NewBus(),
 		adapters:       make(map[adapterKey]provider.Adapter),
 		threads:        make(map[string]*record),
+		asleep:         make(map[string]bool),
 		history:        make(map[string][]domain.RuntimeEvent),
 		handoffs:       make(map[string]string),
 		secretToolIDs:  make(map[string]bool),
@@ -234,6 +236,10 @@ func (m *Manager) record(event domain.RuntimeEvent) {
 	// Assigning Seq and appending to m.history under the same lock guarantees
 	// HistorySnapshot's lastSeq never jumps ahead of an unappended event.
 	m.mu.Lock()
+	if event.Kind == domain.EventSessionStopped && m.asleep[event.ThreadID] {
+		m.mu.Unlock()
+		return
+	}
 	// Adapters report their own events and do not all know their driver kind, so
 	// the manager fills it in from the thread's session. Consumers that group by
 	// CLI (usage totals, diagnostics) depend on this being present.
@@ -475,6 +481,7 @@ func (m *Manager) Start(ctx context.Context, kind domain.DriverKind, in domain.S
 	// synchronously on some drivers, and record() stamps the driver from this
 	// map. Registering afterwards would leave those first events unattributed.
 	m.mu.Lock()
+	delete(m.asleep, in.ThreadID)
 	m.threads[in.ThreadID] = &record{
 		session: domain.Session{ThreadID: in.ThreadID, Driver: kind, Account: account, Cwd: in.Cwd, Model: in.Model},
 		adapter: adapter,

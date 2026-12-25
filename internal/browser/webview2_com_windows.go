@@ -1810,3 +1810,9 @@ func (c *webview2CDPCaller) Send(sessionID, method string, params any) error {
 	defer cancel()
 	return c.Call(ctx, sessionID, method, params, nil)
 }
+
+func (wt *webview2Tab) Suspended() bool {
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	return wt.suspended && !wt.closed
+}

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"composer/internal/logger"
@@ -200,6 +201,12 @@ type tab struct {
 	subscribers         map[chan tabEvent]struct{}
 	closed              bool
 	native              nativeTabBackend
+	nativeMu            sync.RWMutex
+	wakeMu              sync.Mutex
+	asleep              atomic.Bool
+	shown               atomic.Bool
+	initScripts         atomic.Int32
+	lastUsed            atomic.Int64
 	lastAgentPing       time.Time
 	chooserGuard        *time.Timer
 	mu                  sync.RWMutex
@@ -338,8 +345,12 @@ func (m *Manager) tabCaller(id string) (*tab, cdpCaller, error) {
 	if !ok || t == nil {
 		return nil, nil, ErrTabNotFound
 	}
-	if t.native != nil {
-		return t, t.native.Caller(), nil
+	t.touch()
+	if err := m.wake(t, true); err != nil {
+		return nil, nil, err
+	}
+	if t.nativeTab() != nil {
+		return t, t.nativeTab().Caller(), nil
 	}
 	if cdp == nil {
 		return nil, nil, ErrBrowserClosed
@@ -701,7 +712,8 @@ func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, 
 			_ = nativeTab.Close()
 			return SessionInfo{}, ErrBrowserClosed
 		}
-		t.native = nativeTab
+		t.setNative(nativeTab)
+		t.touch()
 		m.tabs[tabID] = t
 		m.mu.Unlock()
 
@@ -1163,8 +1175,8 @@ func (m *Manager) Navigate(ctx context.Context, id, url string) error {
 	t.mu.Unlock()
 	m.broadcastState(t)
 
-	if t.native != nil {
-		if navErr := t.native.Navigate(ctx, url); navErr != nil {
+	if t.nativeTab() != nil {
+		if navErr := t.nativeTab().Navigate(ctx, url); navErr != nil {
 			t.mu.Lock()
 			t.loading = false
 			t.mu.Unlock()
@@ -1203,8 +1215,8 @@ func (m *Manager) Back(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if t.native != nil {
-		return t.native.Back(ctx)
+	if t.nativeTab() != nil {
+		return t.nativeTab().Back(ctx)
 	}
 	return m.moveHistory(ctx, id, -1)
 }
@@ -1215,8 +1227,8 @@ func (m *Manager) Forward(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if t.native != nil {
-		return t.native.Forward(ctx)
+	if t.nativeTab() != nil {
+		return t.nativeTab().Forward(ctx)
 	}
 	return m.moveHistory(ctx, id, 1)
 }
@@ -1260,8 +1272,8 @@ func (m *Manager) Reload(ctx context.Context, id string) error {
 	t.mu.Unlock()
 	m.broadcastState(t)
 
-	if t.native != nil {
-		return t.native.Reload(ctx)
+	if t.nativeTab() != nil {
+		return t.nativeTab().Reload(ctx)
 	}
 	return cdp.Call(ctx, t.sessionID, "Page.reload", map[string]any{"ignoreCache": false}, nil)
 }
@@ -1276,8 +1288,8 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 	t.loading = false
 	t.mu.Unlock()
 	m.broadcastState(t)
-	if t.native != nil {
-		return t.native.Stop(ctx)
+	if t.nativeTab() != nil {
+		return t.nativeTab().Stop(ctx)
 	}
 	return cdp.Call(ctx, t.sessionID, "Page.stopLoading", nil, nil)
 }
@@ -1301,6 +1313,15 @@ func (m *Manager) SetViewport(id string, b NativeBounds) error {
 	if !ok || t == nil {
 		return ErrTabNotFound
 	}
+	if b.Visible || t.shown.Load() {
+		t.touch()
+	}
+	t.shown.Store(b.Visible)
+	if b.Visible {
+		if err := m.wake(t, false); err != nil {
+			return err
+		}
+	}
 	t.mu.Lock()
 	if t.width < minViewportWidth {
 		t.width = defaultViewportWidth
@@ -1318,8 +1339,8 @@ func (m *Manager) SetViewport(id string, b NativeBounds) error {
 		b.Width = preservedW
 		b.Height = preservedH
 	}
-	if t.native != nil {
-		return t.native.SetBounds(b)
+	if t.nativeTab() != nil {
+		return t.nativeTab().SetBounds(b)
 	}
 	return nil
 }
@@ -1333,8 +1354,12 @@ func (m *Manager) MarkAgentActivity(id string) {
 	if !ok || t == nil {
 		return
 	}
-	if t.native != nil {
-		t.native.KeepAlive(agentKeepAlive)
+	t.touch()
+	if err := m.wake(t, true); err != nil {
+		return
+	}
+	if t.nativeTab() != nil {
+		t.nativeTab().KeepAlive(agentKeepAlive)
 	}
 	m.guardFileChooser(t)
 	now := time.Now()
@@ -1363,8 +1388,8 @@ func (m *Manager) OpenDevTools(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if t.native != nil {
-		return t.native.OpenDevTools(ctx)
+	if t.nativeTab() != nil {
+		return t.nativeTab().OpenDevTools(ctx)
 	}
 	return nil
 }
@@ -1409,7 +1434,7 @@ func (m *Manager) Resize(ctx context.Context, id string, width, height int, dpr 
 	subCount := len(t.subscribers)
 	paused := t.paused
 	sessID := t.sessionID
-	isNative := t.native != nil
+	isNative := t.nativeTab() != nil
 	t.mu.Unlock()
 
 	if isNative || !changed {
@@ -1447,7 +1472,7 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) error {
 	subCount := len(t.subscribers)
 	params := screencastParams(t.width, t.height, t.dpr)
 	sessID := t.sessionID
-	isNative := t.native != nil
+	isNative := t.nativeTab() != nil
 	t.mu.Unlock()
 
 	if isNative {
@@ -1538,7 +1563,7 @@ func (m *Manager) DispatchMouse(ctx context.Context, id string, ev MouseEvent) e
 }
 
 func (m *Manager) maybeRefreshTabCursor(t *tab, x, y float64) {
-	if t == nil || t.native != nil {
+	if t == nil || t.nativeTab() != nil {
 		return
 	}
 	t.mu.Lock()
@@ -1736,8 +1761,8 @@ func (m *Manager) Close(id string) error {
 	cdp := m.cdp
 	m.mu.Unlock()
 
-	if t.native != nil {
-		_ = t.native.Close()
+	if t.nativeTab() != nil {
+		_ = t.nativeTab().Close()
 	} else if cdp != nil {
 		cdp.UnregisterSession(t.sessionID)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -1804,7 +1829,7 @@ func (m *Manager) CloseAll() {
 	m.mu.Unlock()
 
 	for _, t := range tabs {
-		if t.native == nil && cdp != nil {
+		if t.nativeTab() == nil && cdp != nil {
 			cdp.UnregisterSession(t.sessionID)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			_ = cdp.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.targetID}, nil)
@@ -1859,7 +1884,7 @@ func (m *Manager) Subscribe(id string) (SessionInfo, []byte, chan tabEvent, func
 	subCount := len(t.subscribers)
 	paused := t.paused
 	sessID := t.sessionID
-	isNative := t.native != nil
+	isNative := t.nativeTab() != nil
 	scParams := screencastParams(t.width, t.height, t.dpr)
 	t.mu.Unlock()
 

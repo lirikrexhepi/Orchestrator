@@ -55,11 +55,13 @@ func (a *App) ListHistory() []history.Meta {
 // LoadHistory reopens one session in full: metadata, the orchestrator
 // transcript, and every agent's transcript.
 func (a *App) LoadHistory(workspaceID string) (history.Session, error) {
-	return a.historyStore.Load(workspaceID)
+	session, err := a.historyStore.Load(workspaceID)
+	return history.TrimForDisplay(session), err
 }
 
 func (a *App) LoadHistoryTail(workspaceID string, maxBytes int) (history.Session, error) {
-	return a.historyStore.LoadTail(workspaceID, maxBytes)
+	session, err := a.historyStore.LoadTail(workspaceID, maxBytes)
+	return history.TrimForDisplay(session), err
 }
 
 // DeleteHistory removes a stored session permanently.

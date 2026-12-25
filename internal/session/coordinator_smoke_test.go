@@ -154,7 +154,7 @@ func TestCoordinatorAutoPermissions(t *testing.T) {
 		{domain.DriverClaude, "claude", "claude-haiku-4-5", nil},
 		// The picker always sends the catalog's default effort, which agy
 		// requires for tiered families.
-		{domain.DriverAntigravity, "agy", "gemini-3.7-flash", domain.ModelOptions{domain.OptionEffort: "low"}},
+		{domain.DriverAntigravity, "agy", "gemini-helium", domain.ModelOptions{domain.OptionEffort: "low"}},
 	} {
 		t.Run(string(tc.driver), func(t *testing.T) {
 			if _, ok := shell.LookPath(tc.binary, env); !ok {
@@ -207,7 +207,7 @@ func TestAntigravityToolExecution(t *testing.T) {
 
 	turnID, err := coordinator.Send(ctx, Config{
 		Driver:     string(domain.DriverAntigravity),
-		Model:      "gemini-3.7-flash",
+		Model:      "gemini-helium",
 		Options:    domain.ModelOptions{domain.OptionEffort: "medium"},
 		Permission: domain.PermissionBypass,
 		Cwd:        `C:\Users\PC\Projects`,

@@ -1610,12 +1610,20 @@ func (a *Adapter) StopAll(ctx context.Context) error {
 	a.sessions = make(map[string]*session)
 	a.mu.Unlock()
 
+	var stopping sync.WaitGroup
 	for _, s := range sessions {
-		s.conn.Close(nil)
-		s.cancel()
-		if s.proc != nil {
-			_ = s.proc.Shutdown(2 * time.Second)
-		}
+		stopping.Add(1)
+		go func() {
+			defer stopping.Done()
+			s.conn.Close(nil)
+			s.cancel()
+			if s.proc != nil {
+				_ = s.proc.Shutdown(2 * time.Second)
+			}
+		}()
+	}
+	stopping.Wait()
+	for _, s := range sessions {
 		a.emit.Emit(domain.RuntimeEvent{
 			Kind:     domain.EventSessionStopped,
 			ThreadID: s.threadID,

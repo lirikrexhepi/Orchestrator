@@ -1243,6 +1243,7 @@ func (m *Manager) AddInitScript(ctx context.Context, id, source string, runNow b
 	}, &res); err != nil {
 		return "", err
 	}
+	t.initScripts.Add(1)
 	if runNow {
 		if _, err := m.Evaluate(ctx, id, source); err != nil {
 			return res.Identifier, fmt.Errorf("registered as %s, but running it on the current page failed: %w", res.Identifier, err)
