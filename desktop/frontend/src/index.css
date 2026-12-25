@@ -30,8 +30,6 @@ body,
 
 /* Modern Minimalistic Arrowless Scrollbar */
 * {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -67,8 +65,6 @@ body,
 /* Custom Scrollbar Utility */
 .custom-scrollbar,
 .modern-scroll-area {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
 }
 
 .custom-scrollbar::-webkit-scrollbar,
@@ -346,7 +342,6 @@ body,
 }
 
 [data-theme='light'] * {
-  scrollbar-color: rgba(0, 0, 0, 0.20) transparent;
 }
 
 [data-theme='light'] ::marker {

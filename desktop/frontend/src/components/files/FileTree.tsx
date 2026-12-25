@@ -32,7 +32,7 @@ const Row = memo<RowProps>(({ entry, depth, open, selected, status, onClick }) =
       onClick={onClick}
       variant="ghost"
       selected={selected}
-      className="w-full h-[24px] flex items-center gap-1.5 pr-2 rounded-[6px] text-left"
+      className="w-full h-[24px] flex items-center gap-1.5 pr-2 rounded-[10px] text-left"
       style={{ paddingLeft: 4 + depth * INDENT }}
     >
       <span className="w-[14px] shrink-0 flex items-center justify-center text-white/40">

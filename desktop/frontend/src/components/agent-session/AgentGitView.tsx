@@ -92,7 +92,7 @@ const Pill: React.FC<{
     onClick={onClick}
     variant="soft"
     selected={open}
-    className="h-[34px] pl-2.5 pr-2 rounded-[10px] flex items-center gap-2 min-w-0 max-w-[230px]"
+    className="h-[34px] pl-2.5 pr-2 rounded-full flex items-center gap-2 min-w-0 max-w-[230px]"
   >
     <span className="text-white/55 shrink-0 flex">{icon}</span>
     <span className="flex flex-col items-start min-w-0 leading-none">
@@ -115,7 +115,7 @@ const MenuRow: React.FC<{
     variant="ghost"
     tone="normal"
     selected={active}
-    className="w-full text-left px-2.5 py-1.5 rounded-[8px] flex items-center gap-2"
+    className="w-full text-left px-2.5 py-1.5 rounded-[10px] flex items-center gap-2"
   >
     {children}
   </Button>
@@ -199,7 +199,7 @@ const ThreadRow = React.memo<{
       variant="ghost"
       tone="normal"
       selected={selected}
-      className="w-full text-left px-2 py-1.5 rounded-[8px] flex items-center gap-2"
+      className="w-full text-left px-2 py-1.5 rounded-[10px] flex items-center gap-2"
     >
       <img src={fileIconForPath(change.path)} alt="" draggable={false} className="w-[14px] h-[14px] shrink-0" />
       <div className="flex-1 min-w-0">
@@ -520,7 +520,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                 }}
                 variant="soft"
                 tone="strong"
-                className="h-[30px] rounded-[8px] text-[12px] font-medium font-(family-name:--app-font)"
+                className="h-[30px] rounded-full text-[12px] font-medium font-(family-name:--app-font)"
               >
                 Leave them on {lane?.branch}
               </Button>
@@ -531,7 +531,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                   close();
                 }}
                 variant="accent"
-                className="h-[30px] rounded-[8px] text-[12px] font-semibold font-(family-name:--app-font)"
+                className="h-[30px] rounded-full text-[12px] font-semibold font-(family-name:--app-font)"
               >
                 Bring them to {pendingBranch}
               </Button>
@@ -617,7 +617,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
             disabled={busy}
             onClick={() => void syncState.run()}
             variant="soft"
-            className="h-[34px] px-3 rounded-[10px] disabled:opacity-60 flex items-center gap-2"
+            className="h-[34px] px-3 rounded-full disabled:opacity-60 flex items-center gap-2"
           >
             <span className={`text-white/80 flex ${syncBusy ? 'animate-spin' : ''}`}>
               {syncBusy ? <Loader2 size={14} /> : syncState.icon}
@@ -635,7 +635,6 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
               if (leftTab === 'files') void tree.refresh();
             }}
             size={34}
-            radius={10}
             variant="soft"
           >
             <RefreshCw size={14} className={git.isLoading ? 'animate-spin' : ''} />
@@ -651,7 +650,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
               variant="ghost"
               tone="muted"
               selected={leftTab === 'thread'}
-              className={`flex-1 py-1 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'thread' ? 'font-semibold' : ''}`}
+              className={`flex-1 py-1 rounded-full text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'thread' ? 'font-semibold' : ''}`}
             >
               Thread {threadChanges.length > 0 && `(${threadChanges.length})`}
             </Button>
@@ -663,7 +662,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
               variant="ghost"
               tone="muted"
               selected={leftTab === 'worktree'}
-              className={`flex-1 py-1 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'worktree' ? 'font-semibold' : ''}`}
+              className={`flex-1 py-1 rounded-full text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'worktree' ? 'font-semibold' : ''}`}
             >
               Worktree {changedFiles.length > 0 && `(${changedFiles.length})`}
             </Button>
@@ -675,11 +674,11 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
               variant="ghost"
               tone="muted"
               selected={leftTab === 'commits'}
-              className={`flex-1 py-1 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'commits' ? 'font-semibold' : ''}`}
+              className={`flex-1 py-1 rounded-full text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'commits' ? 'font-semibold' : ''}`}
             >
               History
             </Button>
-            <Button onClick={() => setLeftTab('files')} variant="ghost" tone="muted" selected={leftTab === 'files'} className={`flex-1 py-1 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'files' ? 'font-semibold' : ''}`}>
+            <Button onClick={() => setLeftTab('files')} variant="ghost" tone="muted" selected={leftTab === 'files'} className={`flex-1 py-1 rounded-full text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'files' ? 'font-semibold' : ''}`}>
               Files
             </Button>
           </div>
@@ -775,7 +774,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                     variant="ghost"
                     tone="normal"
                     selected={isSelected}
-                    className="w-full text-left px-2 py-1.5 rounded-[8px] flex flex-col gap-0.5 mb-0.5"
+                    className="w-full text-left px-2 py-1.5 rounded-[10px] flex flex-col gap-0.5 mb-0.5"
                   >
                     <div className={`text-[12px] font-medium truncate ${FONT} ${c.onBase ? 'text-white/50' : ''}`}>
                       {c.subject}
@@ -801,7 +800,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                   if (event.key === 'Enter' && !commitDisabled) void submitCommit();
                 }}
                 placeholder="Commit message"
-                className="h-[30px] px-2.5 rounded-[8px] text-[12px] select-text font-(family-name:--app-font)"
+                className="h-[30px] px-3 rounded-full text-[12px] select-text font-(family-name:--app-font)"
               />
               {showDescription && (
                 <TextArea
@@ -817,7 +816,6 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                   title={showDescription ? 'Hide description' : 'Add description'}
                   onClick={() => setShowDescription((value) => !value)}
                   size={28}
-                  radius={8}
                   variant="soft"
                   selected={showDescription}
                   className="shrink-0"
@@ -828,7 +826,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                   disabled={commitDisabled}
                   onClick={() => void submitCommit()}
                   variant="accent"
-                  className="flex-1 min-w-0 h-[28px] rounded-[8px] text-[12px] font-semibold flex items-center justify-center gap-1.5 font-(family-name:--app-font)"
+                  className="flex-1 min-w-0 h-[28px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1.5 font-(family-name:--app-font)"
                 >
                   {actions.busy === 'commit' && <Loader2 size={13} className="animate-spin" />}
                   <span className="truncate px-2">
@@ -868,7 +866,6 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                       title="Copy diff"
                       onClick={() => void copyThreadDiff()}
                       size={24}
-                      radius={7}
                       className="shrink-0"
                     >
                       {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
@@ -915,7 +912,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                           variant="ghost"
                           tone="muted"
                           selected={treeMode === mode}
-                          className="h-[20px] px-2 rounded-[5px] text-[10.5px] font-medium font-(family-name:--app-font)"
+                          className="h-[20px] px-2 rounded-full text-[10.5px] font-medium font-(family-name:--app-font)"
                         >
                           {mode === 'diff' ? 'Diff' : 'File'}
                         </Button>
@@ -954,7 +951,6 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                     title="Copy diff"
                     onClick={() => void copyDiff()}
                     size={24}
-                    radius={7}
                     className="shrink-0"
                   >
                     {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}

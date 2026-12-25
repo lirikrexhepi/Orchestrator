@@ -679,7 +679,7 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
             onClick={retry}
             variant="soft"
             tone="normal"
-            className="px-[15px] py-[7px] rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
+            className="px-[15px] py-[7px] rounded-full text-[12px] font-medium flex items-center gap-1.5"
           >
             <RefreshCw size={13} />
             <span>Retry</span>

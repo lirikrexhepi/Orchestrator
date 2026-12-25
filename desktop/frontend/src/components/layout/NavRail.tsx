@@ -91,13 +91,13 @@ export const NavRail: React.FC<NavRailProps> = ({
       aria-label={isBots ? 'Switch to Agent Mode' : 'Switch to Bot Mode'}
       title={isBots ? 'Switch to Agent Mode' : 'Switch to Bot Mode'}
       onClick={toggleAppMode}
-      radius={20}
-      className="w-[44px] h-[80px] p-[4px]"
+      radius={23}
+      className="w-[46px] h-[82px] p-[5px]"
     >
       <Segments active={isBots ? 'bots' : 'agents'} axis="y" className="flex flex-col items-center">
         <span
           data-segment="agents"
-          className={`w-[36px] h-[36px] rounded-[14px] flex items-center justify-center transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+          className={`w-[36px] h-[36px] rounded-full flex items-center justify-center transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
             !isBots ? 'scale-100 opacity-100' : 'scale-[0.86] opacity-55'
           }`}
         >
@@ -105,7 +105,7 @@ export const NavRail: React.FC<NavRailProps> = ({
         </span>
         <span
           data-segment="bots"
-          className={`relative w-[36px] h-[36px] rounded-[14px] flex items-center justify-center transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+          className={`relative w-[36px] h-[36px] rounded-full flex items-center justify-center transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
             isBots ? 'scale-100 opacity-100' : 'scale-[0.86] opacity-75'
           }`}
         >
@@ -135,14 +135,13 @@ export const NavRail: React.FC<NavRailProps> = ({
       className="w-[60px] h-full shrink-0 flex flex-col items-center justify-between pl-2 pt-[42px] pb-3 select-none z-30"
     >
       <Pane
-        radius={20}
-        className="w-[46px] max-h-[calc(100vh-142px)] py-[9px] px-[5px] flex flex-col items-center gap-1.5 overflow-y-auto no-scrollbar"
+        radius={23}
+        className="w-[46px] max-h-[calc(100vh-142px)] py-[6px] px-[5px] flex flex-col items-center gap-1.5 overflow-y-auto no-scrollbar"
       >
         {/* Home / New Chat icon */}
         <IconButton
           onClick={onHomeClick}
           size={34}
-          radius={10}
           selected={activeView === 'home' && cardMode === 'chat'}
           title="Home / New Chat (Ctrl+N)"
           aria-label="Home / New Chat"
@@ -154,7 +153,6 @@ export const NavRail: React.FC<NavRailProps> = ({
         <IconButton
           onClick={onProjectsClick}
           size={34}
-          radius={10}
           title="Projects"
           aria-label="Projects"
         >
@@ -167,7 +165,6 @@ export const NavRail: React.FC<NavRailProps> = ({
         <IconButton
           onClick={() => onModeSelect?.('chat')}
           size={34}
-          radius={10}
           selected={cardMode === 'chat' && activeView === 'chat'}
           title="Chat"
           aria-label="Chat"
@@ -179,7 +176,6 @@ export const NavRail: React.FC<NavRailProps> = ({
         <IconButton
           onClick={() => onModeSelect?.('browser')}
           size={34}
-          radius={10}
           selected={cardMode === 'browser'}
           className="relative"
           title={hasActiveBrowser ? 'Web Browser (active session)' : 'Web Browser'}
@@ -195,7 +191,6 @@ export const NavRail: React.FC<NavRailProps> = ({
         <IconButton
           onClick={() => onModeSelect?.('terminal')}
           size={34}
-          radius={10}
           selected={cardMode === 'terminal'}
           title="Terminal"
           aria-label="Terminal"
@@ -213,7 +208,6 @@ export const NavRail: React.FC<NavRailProps> = ({
             }
           }}
           size={34}
-          radius={10}
           selected={cardMode === 'changes'}
           title="Git Repository"
           aria-label="Git Repository"
@@ -227,7 +221,6 @@ export const NavRail: React.FC<NavRailProps> = ({
         <IconButton
           onClick={onSkillsClick}
           size={34}
-          radius={10}
           selected={isSkillsOpen}
           title="Skills"
           aria-label="Skills"
@@ -239,7 +232,6 @@ export const NavRail: React.FC<NavRailProps> = ({
         <IconButton
           onClick={onMcpClick}
           size={34}
-          radius={10}
           selected={isMcpOpen}
           title="MCP Servers"
           aria-label="MCP Servers"
@@ -268,7 +260,6 @@ export const NavRail: React.FC<NavRailProps> = ({
                     }}
                     title={`${bm.title}\n${bm.url}${bm.project ? `\n(Project: ${bm.project})` : '\n(Universal)'}\nRight-click to edit`}
                     size={34}
-                    radius={10}
                     tone="inherit"
                     selected={Boolean(isCurrent)}
                     className="relative group"
@@ -299,7 +290,6 @@ export const NavRail: React.FC<NavRailProps> = ({
                   title="Add Web Bookmark"
                   aria-label="Add Web Bookmark"
                   size={34}
-                  radius={10}
                 >
                   <Plus size={18} strokeWidth={1.75} />
                 </IconButton>
@@ -319,7 +309,6 @@ export const NavRail: React.FC<NavRailProps> = ({
         <IconButton
           onClick={onSettingsClick}
           size={34}
-          radius={10}
           selected={isSettingsOpen}
           className="relative"
           title={hasAppUpdate && appUpdateVersion ? `Settings · Update v${appUpdateVersion} available` : 'Settings'}

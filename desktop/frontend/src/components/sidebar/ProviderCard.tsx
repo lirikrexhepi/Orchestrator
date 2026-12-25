@@ -220,7 +220,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                         void accounts.rename(provider.id, row.accountId!);
                       }}
                     >
-                      <TextField autoFocus value={accounts.renameText} onChange={(event) => accounts.setRenameText(event.target.value)} className="h-[28px] flex-1 min-w-0 px-2.5 rounded-[8px] text-[12px]" />
+                      <TextField autoFocus value={accounts.renameText} onChange={(event) => accounts.setRenameText(event.target.value)} className="h-[28px] flex-1 min-w-0 px-3 rounded-full text-[12px]" />
                       <Button type="submit" disabled={accounts.busy || !accounts.renameText.trim()} tone="muted" className="text-[11.5px] font-medium tracking-tight">
                         Save
                       </Button>
@@ -385,7 +385,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                   placeholder="Account name, e.g. Personal"
                   value={accounts.name}
                   onChange={(event) => accounts.setName(event.target.value)}
-                  className="h-[28px] flex-1 min-w-0 px-2.5 rounded-[8px] text-[12px]"
+                  className="h-[28px] flex-1 min-w-0 px-3 rounded-full text-[12px]"
                 />
                 <Button
                   type="submit"
@@ -431,7 +431,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                       type="password"
                       value={accounts.apiKey}
                       onChange={(event) => accounts.setApiKey(event.target.value)}
-                      className="h-[28px] flex-1 min-w-0 px-2.5 rounded-[8px] text-[12px]"
+                      className="h-[28px] flex-1 min-w-0 px-3 rounded-full text-[12px]"
                     />
                   )}
                 </div>

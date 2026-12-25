@@ -64,7 +64,7 @@ export const UserTurnMenu: React.FC<UserTurnMenuProps> = ({ turnId, getDelete, c
                 onClick={onDelete}
                 disabled={busy}
                 variant="ghost"
-                className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left"
+                className="flex w-full items-start gap-2.5 rounded-[10px] px-2.5 py-2 text-left"
               >
                 <span className="mt-[1px] inline-flex text-rose-500">
                   <MaterialIcon name={busy ? 'hourglass_empty' : 'delete'} size={15} />

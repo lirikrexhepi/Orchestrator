@@ -257,3 +257,63 @@
 .k-lights:hover path {
   opacity: 1;
 }
+
+.k-slider {
+  appearance: none;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.k-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    rgba(var(--ink), 0.8) calc(11px + (100% - 22px) * var(--at)),
+    rgba(var(--ink), 0.16) calc(11px + (100% - 22px) * var(--at))
+  );
+}
+
+.k-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 22px;
+  height: 15px;
+  margin-top: -5px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  transition: scale 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.k-slider:active::-webkit-slider-thumb {
+  scale: 1.18;
+}
+
+.k-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2.5px rgba(var(--ink), 0.4);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb,
+.custom-scrollbar::-webkit-scrollbar-thumb,
+.modern-scroll-area::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: transparent content-box;
+}
+
+:hover::-webkit-scrollbar-thumb {
+  background: rgba(var(--ink), 0.24) content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background: rgba(var(--ink), 0.42) content-box;
+}

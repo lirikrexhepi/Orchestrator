@@ -978,7 +978,7 @@ export const Scene: React.FC<SceneProps> = () => {
         onClick={target.onClick}
         title={target.title}
         aria-label={target.title}
-        radius={18}
+        radius={23}
         className={`fixed bottom-7 ${side === 'left' ? 'left-[64px]' : 'right-6'} z-30 pointer-events-auto group inline-flex items-center gap-2.5 px-3.5 py-2 min-h-[46px] w-fit max-w-[260px]`}
       >
           <div className="shrink-0 flex items-center justify-center w-[18px] h-[18px]">
@@ -1035,7 +1035,7 @@ export const Scene: React.FC<SceneProps> = () => {
         backgroundColor: isLight ? '#f4f4f7' : '#070709',
       }}
     >
-      <GlassRoot theme={currentTheme} wallpaper={wallpaper.selected?.url}>
+      <GlassRoot theme={currentTheme} wallpaper={wallpaper.selected?.url} dim={wallpaper.dim}>
       <OverContent on={appMode === 'bots'}>
         <NavRail
           activeView={activeView}

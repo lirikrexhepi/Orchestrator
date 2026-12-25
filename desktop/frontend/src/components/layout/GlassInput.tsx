@@ -577,7 +577,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                     variant="ghost"
                     tone="normal"
                     selected={active}
-                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left ${active ? 'font-medium' : ''}`}
+                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[10px] text-left ${active ? 'font-medium' : ''}`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       {opt.icon ? (
@@ -617,7 +617,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
 
       <Pane
         ref={paneRef}
-        radius={22}
+        radius={26}
         className="flex flex-col"
         style={{
           padding: inlineCompact ? '8px 10px 8px 16px' : compact ? '10px 14px' : '14px 18px 12px',
@@ -633,7 +633,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               title="Select Project (Ctrl+;)"
               variant="ghost"
               tone="muted"
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[8px] text-[12px] font-medium"
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[12px] font-medium"
             >
               <MaterialIcon name={projects.active?.missing ? 'folder_off' : 'folder'} size={14} className="opacity-70" />
               <span className={`truncate max-w-[200px] ${projects.active?.missing ? 'opacity-65' : ''}`}>
@@ -672,7 +672,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                       variant="ghost"
                       tone="normal"
                       selected={!projects.active}
-                      className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left ${projects.active ? '' : 'font-semibold'}`}
+                      className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[10px] text-left ${projects.active ? '' : 'font-semibold'}`}
                     >
                       <span className="flex items-center gap-2 truncate">
                         <MaterialIcon name="chat" size={14} className="opacity-70 shrink-0" />
@@ -699,7 +699,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                             variant="ghost"
                             tone="normal"
                             selected={isCurrent}
-                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left ${isCurrent ? 'font-semibold' : ''}`}
+                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[10px] text-left ${isCurrent ? 'font-semibold' : ''}`}
                           >
                             <span className="flex items-center gap-2 truncate">
                               <MaterialIcon name={p.missing ? 'folder_off' : 'folder'} size={14} className="opacity-70 shrink-0" />
@@ -723,7 +723,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                     }}
                     variant="ghost"
                     tone="normal"
-                    className="flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left"
+                    className="flex items-center gap-2 px-2 py-1.5 rounded-[10px] text-left"
                   >
                     <Plus size={14} className="opacity-70 shrink-0" />
                     <span>Open Folder…</span>

@@ -1,4 +1,4 @@
-import { Button, IconButton, Switch } from '../../kit';
+import { Button, IconButton, Switch, Slider } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useEffect, useRef, useState } from 'react';
 import { WallpaperState } from './useWallpaper';
@@ -33,7 +33,7 @@ export function ThemePicker({ isLight }: { isLight: boolean }) {
             variant="soft"
             tone="normal"
             selected={selected}
-            className="h-[34px] px-2.5 rounded-[11px] flex items-center gap-2"
+            className="h-[34px] px-2.5 rounded-full flex items-center gap-2"
           >
             <span className="w-3.5 h-3.5 rounded-full shrink-0" style={{ background: t.previewGradient }} />
             <span className="text-[12px] font-medium tracking-tight truncate">{t.name}</span>
@@ -359,7 +359,12 @@ export function WallpaperPicker({ wallpaper, isLight, columns = 3 }: { wallpaper
       {wallpaper.error && (
         <div className="px-3 py-2 rounded-[10px] bg-amber-500/10 text-[11px] text-amber-100/90">{wallpaper.error}</div>
       )}
-      <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+      <div className={`flex items-center gap-3 px-1 pb-1 text-[12px] ${isLight ? 'text-black/70' : 'text-white/70'}`}>
+        <span className="font-medium shrink-0">{isLight ? 'Fade' : 'Dim'}</span>
+        <Slider value={wallpaper.dim} onChange={wallpaper.setDim} label="Wallpaper dimming" className="flex-1" />
+        <span className="w-9 text-right tabular-nums">{wallpaper.dim}%</span>
+      </div>
+      <div className="grid gap-3 p-1" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
         {wallpaper.wallpapers.map((item) => {
           const selected = wallpaper.selected?.id === item.id;
           return (
@@ -367,7 +372,7 @@ export function WallpaperPicker({ wallpaper, isLight, columns = 3 }: { wallpaper
               <Button
                 title={item.label}
                 onClick={() => wallpaper.select(item.id)}
-                className="w-full aspect-[16/10] rounded-[10px] overflow-hidden"
+                className={`block w-full aspect-[16/10] rounded-[14px] overflow-hidden outline-2 outline-offset-2 ${selected ? (isLight ? 'outline-black/70' : 'outline-white/80') : 'outline-transparent'}`}
               >
                 <img src={item.url} alt={item.label} loading="lazy" draggable={false} className="w-full h-full object-cover" />
               </Button>

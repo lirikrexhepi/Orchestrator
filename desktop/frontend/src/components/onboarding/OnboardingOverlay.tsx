@@ -260,7 +260,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                   <Button
                     onClick={() => goTo(1)}
                     variant="solid"
-                    className="mt-8 h-9 px-5 rounded-[10px] text-[13px] font-medium inline-flex items-center gap-2"
+                    className="mt-8 h-9 px-5 rounded-full text-[13px] font-medium inline-flex items-center gap-2"
                   >
                     <span>Get started</span>
                     <ArrowRight size={14} />
@@ -292,7 +292,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                       disabled={probing}
                       onClick={() => void loadProviders(true)}
                       tone="muted"
-                      className="h-7 px-2.5 rounded-[8px] text-[12px] inline-flex items-center gap-1.5 disabled:opacity-45"
+                      className="h-7 px-2.5 rounded-full text-[12px] inline-flex items-center gap-1.5 disabled:opacity-45"
                     >
                       <RefreshCw size={12} className={probing ? 'animate-spin' : ''} />
                       <span>Re-detect</span>
@@ -481,7 +481,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
               <Button
                 onClick={() => goTo(step + 1)}
                 variant="solid"
-                className="h-8 px-4 rounded-[9px] text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                className="h-8 px-4 rounded-full text-[12.5px] font-medium inline-flex items-center gap-1.5"
               >
                 <span>Continue</span>
                 <ArrowRight size={13} />
@@ -500,7 +500,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                 <Button
                   onClick={() => onComplete('home')}
                   variant="solid"
-                  className="h-8 px-4 rounded-[9px] text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                  className="h-8 px-4 rounded-full text-[12.5px] font-medium inline-flex items-center gap-1.5"
                 >
                   <span>Start chatting</span>
                   <ArrowRight size={13} />

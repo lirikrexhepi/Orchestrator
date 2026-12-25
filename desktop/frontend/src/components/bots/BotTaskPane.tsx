@@ -116,7 +116,6 @@ export const BotTaskPane: React.FC<BotTaskPaneProps> = ({
               onClick={() => onCancelRun(run.id)}
               title="Stop task"
               size={24}
-              radius={6}
               variant="plain"
               tone="faint"
             >
@@ -127,7 +126,6 @@ export const BotTaskPane: React.FC<BotTaskPaneProps> = ({
             onClick={onClose}
             aria-label="Close task inspector"
             size={24}
-            radius={6}
             variant="plain"
             tone="faint"
           >
@@ -160,7 +158,7 @@ export const BotTaskPane: React.FC<BotTaskPaneProps> = ({
                     disabled={worktreeBusy}
                     onClick={() => onMerge(run, false)}
                     variant="solid"
-                    className="h-[23px] px-2 rounded-[6px] text-[11px] font-medium inline-flex items-center gap-1 disabled:opacity-40"
+                    className="h-[23px] px-2 rounded-full text-[11px] font-medium inline-flex items-center gap-1 disabled:opacity-40"
                   >
                     <GitMerge size={10} />
                     <span>Merge</span>
@@ -169,7 +167,7 @@ export const BotTaskPane: React.FC<BotTaskPaneProps> = ({
                     disabled={worktreeBusy}
                     onClick={() => onMerge(run, true)}
                     tone="muted"
-                    className="h-[23px] px-1.5 rounded-[6px] text-[11px] disabled:opacity-40"
+                    className="h-[23px] px-1.5 rounded-full text-[11px] disabled:opacity-40"
                   >
                     Push
                   </Button>
@@ -178,7 +176,7 @@ export const BotTaskPane: React.FC<BotTaskPaneProps> = ({
                     onClick={() => onDiscard(run)}
                     title="Discard worktree"
                     tone="faint"
-                    className="h-[23px] px-1 rounded-[6px] disabled:opacity-40"
+                    className="h-[23px] px-1 rounded-full disabled:opacity-40"
                   >
                     <Trash2 size={11} />
                   </Button>

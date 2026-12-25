@@ -98,11 +98,11 @@ function FileRow({ file, isLight, open, onToggle }: { file: instructions.File; i
               </pre>
               {file.path && (
                 <div className="flex items-center gap-1.5">
-                  <Button variant="soft" tone="normal" className="h-[26px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-medium tracking-tight" onClick={() => void run(OpenPath)}>
+                  <Button variant="soft" tone="normal" className="h-[26px] px-2.5 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium tracking-tight" onClick={() => void run(OpenPath)}>
                     <SquareArrowOutUpRight size={12} strokeWidth={2} />
                     Open
                   </Button>
-                  <Button variant="soft" tone="normal" className="h-[26px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-medium tracking-tight" onClick={() => void run(RevealPath)}>
+                  <Button variant="soft" tone="normal" className="h-[26px] px-2.5 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium tracking-tight" onClick={() => void run(RevealPath)}>
                     <FolderOpen size={12} strokeWidth={2} />
                     Show in folder
                   </Button>
@@ -190,7 +190,6 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
           title="Refresh"
           onClick={() => void load()}
           size={34}
-          radius={11}
           variant="soft"
           tone="normal"
           className="shrink-0"
@@ -233,7 +232,7 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
               onClick={() => setDriver(item.driver)}
               tone="muted"
               selected={selected}
-              className="relative h-[32px] px-2 rounded-[10px] flex items-center justify-center gap-1.5 text-[12px] font-medium tracking-tight"
+              className="relative h-[32px] px-2 rounded-full flex items-center justify-center gap-1.5 text-[12px] font-medium tracking-tight"
             >
               {selected && (
                 <motion.span

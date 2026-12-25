@@ -119,7 +119,6 @@ const MessageTimestampImpl: React.FC<MessageTimestampProps> = ({
           title={copied ? 'Copied!' : 'Copy message'}
           onClick={handleCopy}
           size={18}
-          radius={4}
           tone="faint"
         >
           <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[13px]"/>

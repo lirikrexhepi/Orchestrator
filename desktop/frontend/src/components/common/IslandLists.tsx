@@ -680,7 +680,7 @@ export function ProjectsView({
                 key={chat.filePath}
                 onClick={() => onOpenClaudeSession?.(chat)}
                 variant="ghost"
-                className="w-full flex items-center gap-2.5 h-[32px] pl-[28px] pr-2 rounded-[11px] text-left"
+                className="w-full flex items-center gap-2.5 h-[32px] pl-[28px] pr-2 rounded-[10px] text-left"
               >
                 <span className={`flex-1 min-w-0 truncate text-[12px] tracking-tight ${tone.fg}`}>{chat.title || 'Untitled chat'}</span>
                 {relativeTime && (
@@ -859,7 +859,7 @@ export function ProjectChatsView({
                 }
               }}
               onBlur={() => commitRename(chat)}
-              className="flex-1 min-w-0 h-[26px] px-2 rounded-[8px] text-[12px] font-medium tracking-tight"
+              className="flex-1 min-w-0 h-[26px] px-3 rounded-full text-[12px] font-medium tracking-tight"
             />
             <GlassIconButton
               type="submit"
@@ -984,7 +984,7 @@ export function ProjectChatsView({
               onClick={() => setShowArchived((value) => !value)}
               variant="ghost"
               tone="muted"
-              className="flex items-center gap-1.5 h-[30px] px-2 rounded-[10px] text-[11.5px] font-medium self-start"
+              className="flex items-center gap-1.5 h-[30px] px-2 rounded-full text-[11.5px] font-medium self-start"
             >
               <Archive size={12.5} strokeWidth={1.9} />
               Archived · {archived.length}
@@ -1141,7 +1141,7 @@ export function ClaudeChatsView({
                 }}
                 variant="ghost"
                 selected={active}
-                className={`w-[30px] h-[26px] rounded-[8px] flex items-center justify-center ${active ? '' : source ? 'opacity-45' : ''}`}
+                className={`w-[30px] h-[26px] rounded-full flex items-center justify-center ${active ? '' : source ? 'opacity-45' : ''}`}
               >
                 <img
                   src={providerIcon(entry.id, tone.isLight)}

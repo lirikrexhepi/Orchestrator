@@ -5,6 +5,7 @@ import type { ThemeDefinition } from '../themes'
 export interface GlassRootProps {
   theme: ThemeDefinition
   wallpaper?: string | null
+  dim: number
   children: ReactNode
 }
 
@@ -14,9 +15,10 @@ const LIGHT: Color = [244 / 255, 244 / 255, 247 / 255, 1]
 const TUNING = { light: 1 }
 const DARK: Color = [7 / 255, 7 / 255, 9 / 255, 1]
 
-export function GlassRoot({ theme, wallpaper, children }: GlassRootProps) {
+export function GlassRoot({ theme, wallpaper, dim, children }: GlassRootProps) {
   const light = theme.id === 'light' || theme.id === 'white'
-  const strength: [number, number] = theme.id === 'glass' ? [0.34, 0.42] : light ? [0.1, 0.2] : [0.15, 0.22]
+  const shown = 1 - dim / 100
+  const strength: [number, number] = [shown * 0.75, shown]
   useLayoutEffect(() => {
     document.documentElement.dataset.transparency = 'on'
   }, [])

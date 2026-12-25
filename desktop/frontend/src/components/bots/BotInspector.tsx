@@ -680,7 +680,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               onClick={onClose}
               title="Close details"
               tone="faint"
-              className="absolute top-[38px] right-4 p-1 rounded-[7px]"
+              className="absolute top-[38px] right-4 p-1 rounded-full"
             >
               <X size={14} />
             </Button>
@@ -709,7 +709,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 value={roomDraft.name}
                 onChange={(e) => onRoomDraftChange((r) => ({ ...r, name: e.target.value }))}
                 placeholder="Core Team"
-                className="w-full h-[30px] px-2.5 rounded-[8px]"
+                className="w-full h-[30px] px-3 rounded-full"
               />
             </div>
             <div>
@@ -763,7 +763,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         key={b.id}
                         onClick={() => toggleMember(b.id)}
                         variant="ghost"
-                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[7px] text-left"
+                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[10px] text-left"
                       >
                         <span className="min-w-0 flex items-center gap-2">
                           <span
@@ -801,7 +801,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               <Button
                 onClick={() => onDeleteRoom(selectedRoom.id)}
                 tone="faint"
-                className="h-[30px] px-1 rounded-[8px] flex items-center gap-1 text-[11.5px]"
+                className="h-[30px] px-1 rounded-full flex items-center gap-1 text-[11.5px]"
               >
                 <Trash2 size={13} />
                 <span>Delete</span>
@@ -821,7 +821,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             disabled={saving || !roomDraft.name.trim()}
             onClick={onSaveRoom}
             variant="solid"
-            className="h-[30px] px-4 rounded-[8px] text-[12px] font-medium"
+            className="h-[30px] px-4 rounded-full text-[12px] font-medium"
           >
             {saving ? 'Saving…' : creatingRoom ? 'Create' : 'Save'}
           </Button>
@@ -1021,19 +1021,19 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 value={secretName}
                 onChange={(e) => setSecretName(e.target.value)}
                 placeholder="FALACY_API_KEY"
-                className="w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
+                className="w-full h-[28px] px-3 rounded-full font-mono text-[11px]"
               />
               <TextField
                 type="password"
                 value={secretValue}
                 onChange={(e) => setSecretValue(e.target.value)}
                 placeholder="Secret value"
-                className="w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
+                className="w-full h-[28px] px-3 rounded-full font-mono text-[11px]"
               />
               <Button
                 onClick={() => void handleSaveSecret()}
                 variant="solid"
-                className="h-[26px] px-3 rounded-[7px] text-[11px] font-medium"
+                className="h-[26px] px-3 rounded-full text-[11px] font-medium"
               >
                 Store encrypted
               </Button>
@@ -1072,7 +1072,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             onClick={onClose}
             title="Close details"
             tone="faint"
-            className="absolute top-[38px] right-4 p-1 rounded-[7px]"
+            className="absolute top-[38px] right-4 p-1 rounded-full"
           >
             <X size={14} />
           </Button>
@@ -1081,7 +1081,6 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           onClick={() => setPickingAvatar((v) => !v)}
           title="Change avatar"
           size={48}
-          radius={12}
           tone="inherit"
           selected={pickingAvatar}
           className="group relative mb-2"
@@ -1143,7 +1142,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   title={m.label}
                   variant="ghost"
                   selected={active}
-                  className={`p-1.5 rounded-[8px] ${active ? 'scale-105' : 'opacity-55 hover:opacity-100'}`}
+                  className={`p-1.5 rounded-full ${active ? 'scale-105' : 'opacity-55 hover:opacity-100'}`}
                 >
                   <BotAvatar icon={m.id} size={18} />
                 </Button>
@@ -1186,7 +1185,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 value={draft.name}
                 onChange={(e) => onDraftChange((d) => ({ ...d, name: e.target.value }))}
                 placeholder="Falacy Fixer"
-                className="w-full h-[30px] px-2.5 rounded-[8px]"
+                className="w-full h-[30px] px-3 rounded-full"
               />
             </div>
 
@@ -1197,7 +1196,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 value={draft.role || ''}
                 onChange={(e) => onDraftChange((d) => ({ ...d, role: e.target.value }))}
                 placeholder="e.g. Bug fixer, Release manager"
-                className="w-full h-[30px] px-2.5 rounded-[8px]"
+                className="w-full h-[30px] px-3 rounded-full"
               />
             </div>
 
@@ -1340,7 +1339,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         key={acc.id}
                         onClick={() => toggleAccountId(acc.id)}
                         variant="ghost"
-                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[7px] text-left"
+                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[10px] text-left"
                       >
                         <span className="min-w-0 flex items-center gap-2">
                           <span
@@ -1601,7 +1600,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       maxParallelTasks: Math.min(12, Math.max(1, Number(e.target.value) || 4)),
                     }))
                   }
-                  className="w-full h-[28px] px-2 rounded-[7px] tabular-nums"
+                  className="w-full h-[28px] px-3 rounded-full tabular-nums"
                 />
               </div>
               <div>
@@ -1613,7 +1612,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   placeholder="∞"
                   value={draft.maxTurnsPerRun}
                   onChange={(e) => onDraftChange((d) => ({ ...d, maxTurnsPerRun: Math.max(0, Number(e.target.value) || 0) }))}
-                  className="w-full h-[28px] px-2 rounded-[7px] tabular-nums"
+                  className="w-full h-[28px] px-3 rounded-full tabular-nums"
                 />
               </div>
               <div>
@@ -1624,7 +1623,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   max={60}
                   value={draft.maxRunsPerHour}
                   onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerHour: Number(e.target.value) || 6 }))}
-                  className="w-full h-[28px] px-2 rounded-[7px] tabular-nums"
+                  className="w-full h-[28px] px-3 rounded-full tabular-nums"
                 />
               </div>
               <div>
@@ -1636,7 +1635,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   placeholder="∞"
                   value={draft.maxRunsPerDay ?? 0}
                   onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerDay: Math.max(0, Number(e.target.value) || 0) }))}
-                  className="w-full h-[28px] px-2 rounded-[7px] tabular-nums"
+                  className="w-full h-[28px] px-3 rounded-full tabular-nums"
                 />
               </div>
             </div>
@@ -1716,7 +1715,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       value={routineLabel}
                       onChange={(e) => setRoutineLabel(e.target.value)}
                       placeholder="Label (e.g. Morning brief)"
-                      className="w-full h-[28px] px-2 rounded-[7px]"
+                      className="w-full h-[28px] px-3 rounded-full"
                     />
 
                     {routineKind === 'cron' && (
@@ -1725,7 +1724,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         value={routineCron}
                         onChange={(e) => setRoutineCron(e.target.value)}
                         placeholder="0 8 * * 1-5"
-                        className="w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
+                        className="w-full h-[28px] px-3 rounded-full font-mono text-[11px]"
                       />
                     )}
                     {routineKind === 'falacy_board' && (
@@ -1734,7 +1733,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         value={routineBoard}
                         onChange={(e) => setRoutineBoard(e.target.value)}
                         placeholder="Board name (e.g. falacy)"
-                        className="w-full h-[28px] px-2 rounded-[7px]"
+                        className="w-full h-[28px] px-3 rounded-full"
                       />
                     )}
                     {routineKind === 'shell_check' && (
@@ -1743,7 +1742,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         value={routineCmd}
                         onChange={(e) => setRoutineCmd(e.target.value)}
                         placeholder="Command returning output when work exists"
-                        className="w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
+                        className="w-full h-[28px] px-3 rounded-full font-mono text-[11px]"
                       />
                     )}
                     {routineKind === 'file_watch' && (
@@ -1753,12 +1752,11 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                           value={routineDir}
                           onChange={(e) => setRoutineDir(e.target.value)}
                           placeholder="Folder to watch"
-                          className="flex-1 h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
+                          className="flex-1 h-[28px] px-3 rounded-full font-mono text-[11px]"
                         />
                         <IconButton
                           onClick={() => void handleBrowse(setRoutineDir)}
                           size={28}
-                          radius={7}
                           variant="soft"
                           tone="normal"
                         >
@@ -1775,7 +1773,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                           max={1440}
                           value={routineMins}
                           onChange={(e) => setRoutineMins(Number(e.target.value) || 15)}
-                          className="w-[64px] h-[26px] px-2 rounded-[6px] tabular-nums"
+                          className="w-[64px] h-[26px] px-3 rounded-full tabular-nums"
                         />
                       </div>
                     )}
@@ -1790,7 +1788,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       <Button
                         onClick={() => void handleAddRoutine()}
                         variant="solid"
-                        className="h-[26px] px-3 rounded-[7px] text-[11px] font-medium"
+                        className="h-[26px] px-3 rounded-full text-[11px] font-medium"
                       >
                         Add routine
                       </Button>
@@ -1916,12 +1914,11 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   value={draft.cwd}
                   onChange={(e) => onDraftChange((d) => ({ ...d, cwd: e.target.value }))}
                   placeholder="C:\Users\..."
-                  className="flex-1 h-[30px] px-2.5 rounded-[8px] font-mono text-[11px]"
+                  className="flex-1 h-[30px] px-3 rounded-full font-mono text-[11px]"
                 />
                 <IconButton
                   onClick={() => void handleBrowse((p) => onDraftChange((d) => ({ ...d, cwd: p })))}
                   size={30}
-                  radius={8}
                   variant="soft"
                   tone="normal"
                 >
@@ -1944,7 +1941,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   }))
                 }
                 placeholder="desktop/frontend/**, internal/bots/**"
-                className="w-full h-[28px] px-2.5 rounded-[8px] font-mono text-[11px]"
+                className="w-full h-[28px] px-3 rounded-full font-mono text-[11px]"
               />
             </div>
 
@@ -2141,7 +2138,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           disabled={saving}
           onClick={onSaveBot}
           variant="solid"
-          className="h-[30px] px-3.5 rounded-[8px] text-[12px] font-medium shrink-0"
+          className="h-[30px] px-3.5 rounded-full text-[12px] font-medium shrink-0"
         >
           {saving ? 'Saving…' : creating ? 'Create' : 'Save'}
         </Button>

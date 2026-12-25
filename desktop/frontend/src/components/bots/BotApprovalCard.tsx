@@ -132,7 +132,7 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
               onClick={() => onRespond(input.runId, input.requestId, 'allow', [opt])}
               variant="ghost"
               selected={activeIdx === idx}
-              className="w-full px-2.5 py-1.5 rounded-[8px] flex items-center gap-2.5 text-left text-[12px] disabled:opacity-40"
+              className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center gap-2.5 text-left text-[12px] disabled:opacity-40"
             >
               <span
                 className={`w-[18px] h-[18px] rounded-[5px] flex items-center justify-center text-[10.5px] font-medium shrink-0 ${
@@ -224,7 +224,7 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
           disabled={busy}
           onClick={() => onRespond(input.runId, input.requestId, 'allow', [])}
           variant="solid"
-          className="h-[26px] px-3 rounded-[7px] text-[11.5px] font-medium inline-flex items-center gap-1 disabled:opacity-40"
+          className="h-[26px] px-3 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 disabled:opacity-40"
         >
           <Check size={12} />
           <span>Approve</span>
@@ -235,7 +235,7 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
           onClick={() => onRespond(input.runId, input.requestId, 'deny', [])}
           variant="ghost"
           tone="muted"
-          className="h-[26px] px-2.5 rounded-[7px] text-[11.5px] inline-flex items-center gap-1 disabled:opacity-40"
+          className="h-[26px] px-2.5 rounded-full text-[11.5px] inline-flex items-center gap-1 disabled:opacity-40"
         >
           <X size={12} />
           <span>Deny</span>
@@ -248,7 +248,7 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
             title="Save this exact command as an approval rule for this bot"
             variant="soft"
             tone="normal"
-            className="h-[26px] px-2.5 rounded-[7px] text-[11.5px] inline-flex items-center gap-1.5 disabled:opacity-40"
+            className="h-[26px] px-2.5 rounded-full text-[11.5px] inline-flex items-center gap-1.5 disabled:opacity-40"
           >
             <ShieldCheck size={12} />
             <span>Always allow for {botName}</span>

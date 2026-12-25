@@ -179,7 +179,6 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
         onClick={handleButtonClick}
         aria-label={version ? `Update to v${version}` : 'Update available'}
         size={34}
-        radius={10}
         tone="normal"
         className="relative"
       >
@@ -311,7 +310,7 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                 <Button
                   onClick={handleInstallClick}
                   variant="solid"
-                  className="w-full py-1 px-2.5 rounded-md text-[11px] font-medium"
+                  className="w-full py-1 px-2.5 rounded-[10px] text-[11px] font-medium"
                 >
                   Retry Update
                 </Button>
@@ -370,7 +369,7 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                     }}
                     variant="soft"
                     tone="normal"
-                    className="py-1 px-2 rounded-md text-[11px] font-medium"
+                    className="py-1 px-2 rounded-full text-[11px] font-medium"
                   >
                     Cancel
                   </Button>
@@ -381,7 +380,7 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                     }}
                     variant="ghost"
                     tone="muted"
-                    className="py-1 px-2 rounded-md text-[11px]"
+                    className="py-1 px-2 rounded-full text-[11px]"
                   >
                     Update now
                   </Button>
@@ -420,7 +419,7 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                 <Button
                   onClick={handleInstallClick}
                   variant="solid"
-                  className="w-full py-1 px-2.5 rounded-md text-[11.5px] font-medium flex items-center justify-center gap-1.5"
+                  className="w-full py-1 px-2.5 rounded-[10px] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
                 >
                   <svg
                     width="12"

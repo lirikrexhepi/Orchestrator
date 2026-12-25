@@ -51,7 +51,7 @@ export const GitMenu: React.FC<GitMenuProps> = ({
       <Popover
         open={open}
         origin={[align === 'right' ? 1 : 0, 0]}
-        radius={12}
+        radius={16}
         style={{ width }}
         className={`absolute top-[calc(100%+6px)] z-50 ${align === 'right' ? 'right-0' : 'left-0'}`}
         bodyClassName="p-px overflow-hidden"

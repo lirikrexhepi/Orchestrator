@@ -93,7 +93,7 @@ const Menu: React.FC<{
       <Popover
         open={open}
         origin={[0, 0]}
-        radius={12}
+        radius={16}
         className="absolute left-0 top-[26px] z-20 min-w-[160px]"
         bodyClassName="p-[5px] max-h-[240px] overflow-y-auto"
       >
@@ -106,7 +106,7 @@ const Menu: React.FC<{
               }}
               variant="ghost"
               tone="normal"
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left text-[12px] tracking-tight"
+              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-[10px] text-left text-[12px] tracking-tight"
             >
               <span className="flex-1 truncate">{option.label}</span>
               {option.id === value && <Check size={12} strokeWidth={2} className="shrink-0 opacity-70" />}

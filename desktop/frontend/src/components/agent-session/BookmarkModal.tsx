@@ -171,7 +171,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
                   }
                 }}
                 onKeyDown={handleKeyDown}
-                className="w-full h-[34px] px-3 rounded-[11px] text-[12.5px] font-mono tracking-tight select-text"
+                className="w-full h-[34px] px-3 rounded-full text-[12.5px] font-mono tracking-tight select-text"
               />
             </div>
 
@@ -183,7 +183,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
                 placeholder="Name (optional)"
                 onChange={(e) => setTitle(e.target.value)}
                 onKeyDown={handleKeyDown}
-                className="w-full h-[34px] px-3 rounded-[11px] text-[12.5px] font-medium tracking-tight select-text"
+                className="w-full h-[34px] px-3 rounded-full text-[12.5px] font-medium tracking-tight select-text"
               />
             </div>
           </div>
@@ -199,7 +199,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
               variant="ghost"
               tone="muted"
               selected={scopeType === 'universal'}
-              className="py-1 rounded-[8px] text-[11px] font-medium text-center"
+              className="py-1 rounded-full text-[11px] font-medium text-center"
             >
               Universal
             </Button>
@@ -208,7 +208,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
               variant="ghost"
               tone="muted"
               selected={scopeType === 'project'}
-              className="py-1 rounded-[8px] text-[11px] font-medium text-center truncate px-2"
+              className="py-1 rounded-full text-[11px] font-medium text-center truncate px-2"
             >
               {projectName}
             </Button>
@@ -218,7 +218,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
           <Button
             onClick={() => handleSubmit()}
             variant="solid"
-            className="w-full h-[34px] rounded-[11px] flex items-center justify-center gap-1.5 text-[12.5px] font-semibold"
+            className="w-full h-[34px] rounded-[10px] flex items-center justify-center gap-1.5 text-[12.5px] font-semibold"
           >
             <Check size={14} strokeWidth={2.5} />
             <span>{isEditing ? 'Save' : 'Add'}</span>

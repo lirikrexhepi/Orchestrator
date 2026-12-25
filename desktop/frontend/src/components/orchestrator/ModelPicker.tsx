@@ -39,7 +39,7 @@ const AccountRow: React.FC<AccountRowProps> = ({ accounts, selectedId, onSelect,
             variant="ghost"
             tone="muted"
             selected={selected}
-            className="h-[26px] max-w-full px-[11px] rounded-[8px] text-[12px] font-medium font-(family-name:--app-font) tracking-tight truncate flex items-center gap-1.5"
+            className="h-[26px] max-w-full px-[11px] rounded-full text-[12px] font-medium font-(family-name:--app-font) tracking-tight truncate flex items-center gap-1.5"
           >
             <span>{account.name}</span>
             {account.authMode && (
@@ -81,7 +81,7 @@ const AccountSwitchConfirm: React.FC<AccountSwitchConfirmProps> = ({ current, ne
         onClick={onCancel}
         variant="ghost"
         tone="muted"
-        className="h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-medium font-(family-name:--app-font)"
+        className="h-[24px] px-2.5 rounded-full text-[11.5px] font-medium font-(family-name:--app-font)"
       >
         Cancel
       </Button>
@@ -89,7 +89,7 @@ const AccountSwitchConfirm: React.FC<AccountSwitchConfirmProps> = ({ current, ne
         onClick={onConfirm}
         variant="ghost"
         tone="strong"
-        className="h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-semibold font-(family-name:--app-font) bg-amber-400/90"
+        className="h-[24px] px-2.5 rounded-full text-[11.5px] font-semibold font-(family-name:--app-font) bg-amber-400/90"
       >
         Switch to {next}
       </Button>
@@ -194,7 +194,6 @@ const ModelRows: React.FC<ModelRowsProps> = ({
                 onToggleDefault(model);
               }}
               size={20}
-              radius={6}
               variant="plain"
               tone={isDefault ? 'inherit' : 'faint'}
               className={`${isDefault ? 'opacity-100 text-amber-300/90' : 'opacity-0 group-hover:opacity-100'}`}
@@ -399,7 +398,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
 
       {/* CLI Provider Switcher Bar */}
       {store.providers.length > 0 ? (
-        <div className="relative h-[34px] rounded-[10px] bg-white/[0.04] border border-white/[0.07] p-0.5 flex items-center gap-1">
+        <div className="relative h-[34px] rounded-full bg-white/[0.04] border border-white/[0.07] p-0.5 flex items-center gap-1">
           {store.providers.map((provider) => {
             const isActive = provider.id === selectedProviderId;
 
@@ -411,12 +410,12 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
                   e.stopPropagation();
                   handleSelectProvider(provider.id);
                 }}
-                className={`relative z-10 flex-1 h-full rounded-[8px] flex items-center justify-center ${isActive ? 'opacity-100' : 'opacity-40 hover:opacity-80'}`}
+                className={`relative z-10 flex-1 h-full rounded-full flex items-center justify-center ${isActive ? 'opacity-100' : 'opacity-40 hover:opacity-80'}`}
               >
                 {isActive && (
                   <motion.div
                     layoutId="model-picker-provider-highlight"
-                    className="absolute inset-0 rounded-[8px] bg-white/[0.12] border border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] pointer-events-none"
+                    className="absolute inset-0 rounded-full bg-white/[0.12] border border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] pointer-events-none"
                     transition={{
                       type: 'spring',
                       stiffness: 440,

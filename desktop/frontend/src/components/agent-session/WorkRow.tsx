@@ -116,7 +116,6 @@ export function OutputPanel({ text, prefix }: { text: string; prefix?: string })
         onClick={copy}
         title="Copy"
         size={22}
-        radius={6}
         className="absolute top-1.5 right-1.5 opacity-0 group-hover/out:opacity-100"
       >
         <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[13px]"/>

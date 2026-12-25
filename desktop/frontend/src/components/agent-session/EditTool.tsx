@@ -47,7 +47,6 @@ export const DiffView = React.memo(function DiffView({ lines }: { lines: DiffLin
         onClick={copy}
         title="Copy diff"
         size={22}
-        radius={6}
         className="absolute top-1.5 right-1.5 z-[1] opacity-0 group-hover/out:opacity-100"
       >
         <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[13px]"/>

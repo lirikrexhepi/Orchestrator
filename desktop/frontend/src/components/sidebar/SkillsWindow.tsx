@@ -129,7 +129,6 @@ export default function SkillsWindow({
                   onClick={() => void loadSkills()}
                   title="Refresh skills"
                   size={28}
-                  radius={8}
                 >
                   <MaterialIcon name={loading ? 'hourglass_empty' : 'refresh'} size={15} />
                 </IconButton>
@@ -137,7 +136,6 @@ export default function SkillsWindow({
                   onClick={onClose}
                   title="Close"
                   size={28}
-                  radius={8}
                 >
                   <X size={15} strokeWidth={1.9} />
                 </IconButton>
@@ -175,7 +173,7 @@ export default function SkillsWindow({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Filter skills..."
-                  className="w-full h-7 pl-8 pr-2.5 rounded-[8px] text-[12px]"
+                  className="w-full h-7 pl-8 pr-2.5 rounded-full text-[12px]"
                 />
               </div>
             </div>

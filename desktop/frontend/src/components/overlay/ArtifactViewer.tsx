@@ -219,19 +219,19 @@ export const ArtifactPane: React.FC = () => {
                 onClick={() => setZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
                 variant="ghost"
                 tone="muted"
-                className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium"
+                className="h-[26px] px-2 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium"
                 title="Zoom out"
               >
                 -
               </Button>
-              <Button onClick={() => setZoom(1)} variant="ghost" tone="muted" className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums" title="Reset zoom">
+              <Button onClick={() => setZoom(1)} variant="ghost" tone="muted" className="h-[26px] px-2 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums" title="Reset zoom">
                 {Math.round(zoom * 100)}%
               </Button>
               <Button
                 onClick={() => setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
                 variant="ghost"
                 tone="muted"
-                className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium"
+                className="h-[26px] px-2 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium"
                 title="Zoom in"
               >
                 +
@@ -240,7 +240,7 @@ export const ArtifactPane: React.FC = () => {
           )}
 
           {artifact && (
-            <Button onClick={() => void handleCopy()} variant="ghost" tone="muted" className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium">
+            <Button onClick={() => void handleCopy()} variant="ghost" tone="muted" className="h-[26px] px-2 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium">
               {copied ? <Check size={13} /> : <Copy size={13} />}
               <span>{copied ? 'Copied' : artifact.kind === 'image' ? 'Copy Image' : 'Copy'}</span>
             </Button>
@@ -251,7 +251,7 @@ export const ArtifactPane: React.FC = () => {
               onClick={() => void artifactBindings()?.RevealInExplorer?.(artifact.absPath)}
               variant="ghost"
               tone="muted"
-              className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium"
+              className="h-[26px] px-2 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium"
               title={artifact.absPath}
             >
               <MaterialIcon name="folder_open" size={14} />
@@ -263,7 +263,6 @@ export const ArtifactPane: React.FC = () => {
             onClick={closeArtifact}
             aria-label="Close artifact pane"
             size={26}
-            radius={7}
           >
             <X size={14} />
           </IconButton>

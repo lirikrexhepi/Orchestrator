@@ -305,7 +305,7 @@ const Transcript: React.FC<{
               <Button
                 onClick={() => setBriefOpen((value) => !value)}
                 variant="soft"
-                className="rounded-lg px-[11px] py-[9px] text-left"
+                className="rounded-[10px] px-[11px] py-[9px] text-left"
               >
                 <div className={`text-[9.5px] uppercase tracking-wider font-(family-name:--app-font) ${tone.faint}`}>
                   Brief
@@ -369,7 +369,7 @@ const AgentRow: React.FC<{
         .filter(Boolean)
         .join(' - ')}
       variant="ghost"
-      className={`flex h-8 w-full items-center gap-2.5 rounded-[9px] px-2 text-left ${faded ? 'opacity-70 hover:opacity-100' : ''}`}
+      className={`flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2 text-left ${faded ? 'opacity-70 hover:opacity-100' : ''}`}
     >
       <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
         {renderChatIcon(resolved.driver, resolved.model || modelId, isLight, 'w-4 h-4')}

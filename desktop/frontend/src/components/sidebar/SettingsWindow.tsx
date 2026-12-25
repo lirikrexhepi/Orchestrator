@@ -79,7 +79,7 @@ export function SettingsWindow({
                     onClick={() => setSection(item.id)}
                     variant={active ? 'plain' : 'ghost'}
                     tone={active ? 'strong' : 'muted'}
-                    className="relative h-[36px] px-3 rounded-[11px] flex items-center gap-2.5 text-[13px] tracking-tight"
+                    className="relative h-[36px] px-3 rounded-[10px] flex items-center gap-2.5 text-[13px] tracking-tight"
                   >
                     <span className="relative flex items-center gap-2.5">
                       {item.icon}

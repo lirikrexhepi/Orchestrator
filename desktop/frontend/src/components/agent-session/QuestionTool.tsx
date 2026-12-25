@@ -149,7 +149,6 @@ const QuestionToolImpl: React.FC<QuestionToolProps> = ({
               disabled={page === 0}
               onClick={() => setPage(page - 1)}
               size={18}
-              radius={5}
               tone="inherit"
               className="disabled:opacity-30"
             >
@@ -160,7 +159,6 @@ const QuestionToolImpl: React.FC<QuestionToolProps> = ({
               disabled={isLast || !canAdvance}
               onClick={() => setPage(page + 1)}
               size={18}
-              radius={5}
               tone="inherit"
               className="disabled:opacity-30"
             >

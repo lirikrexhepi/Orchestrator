@@ -139,12 +139,12 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
                 variant="ghost"
                 tone="faint"
                 selected={isSelected}
-                className={`relative z-10 h-[30px] rounded-[8px] text-[12px] font-(family-name:--app-font) flex items-center justify-center ${isSelected ? 'font-medium' : ''}`}
+                className={`relative z-10 h-[30px] rounded-full text-[12px] font-(family-name:--app-font) flex items-center justify-center ${isSelected ? 'font-medium' : ''}`}
               >
                 {isSelected && (
                   <motion.div
                     layoutId="effort-level-highlight"
-                    className={`absolute inset-0 rounded-[8px] pointer-events-none ${
+                    className={`absolute inset-0 rounded-full pointer-events-none ${
                       isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'
                     }`}
                     transition={{
@@ -174,12 +174,12 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
               }}
               tone="faint"
               selected={settings.mode === 'normal'}
-              className={`relative z-10 flex-1 h-full rounded-[7px] text-[12px] font-(family-name:--app-font) flex items-center justify-center ${settings.mode === 'normal' ? 'font-medium' : 'font-normal'}`}
+              className={`relative z-10 flex-1 h-full rounded-full text-[12px] font-(family-name:--app-font) flex items-center justify-center ${settings.mode === 'normal' ? 'font-medium' : 'font-normal'}`}
             >
               {settings.mode === 'normal' && (
                 <motion.div
                   layoutId="thinking-mode-highlight"
-                  className={`absolute inset-0 rounded-[7px] pointer-events-none ${
+                  className={`absolute inset-0 rounded-full pointer-events-none ${
                     isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'
                   }`}
                   transition={{
@@ -199,12 +199,12 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
               }}
               tone="faint"
               selected={settings.mode === 'thinking'}
-              className={`relative z-10 flex-1 h-full rounded-[7px] text-[12px] font-(family-name:--app-font) flex items-center justify-center ${settings.mode === 'thinking' ? 'font-medium' : 'font-normal'}`}
+              className={`relative z-10 flex-1 h-full rounded-full text-[12px] font-(family-name:--app-font) flex items-center justify-center ${settings.mode === 'thinking' ? 'font-medium' : 'font-normal'}`}
             >
               {settings.mode === 'thinking' && (
                 <motion.div
                   layoutId="thinking-mode-highlight"
-                  className={`absolute inset-0 rounded-[7px] pointer-events-none ${
+                  className={`absolute inset-0 rounded-full pointer-events-none ${
                     isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'
                   }`}
                   transition={{

@@ -62,7 +62,6 @@ const PlanToolImpl: React.FC<PlanToolProps> = ({
 
         <IconButton
           size={18}
-          radius={4}
           variant="plain"
           className="shrink-0"
         >
@@ -109,7 +108,7 @@ const PlanToolImpl: React.FC<PlanToolProps> = ({
                 <Button
                   onClick={handleApprove}
                   variant="accent"
-                  className="px-4 py-1.5 rounded-lg text-[12px] font-medium"
+                  className="px-4 py-1.5 rounded-full text-[12px] font-medium"
                 >
                   Submit
                 </Button>

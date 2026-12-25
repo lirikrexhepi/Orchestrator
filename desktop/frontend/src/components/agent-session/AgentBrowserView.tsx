@@ -934,7 +934,6 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               disabled={!action.enabled}
               onClick={action.run}
               size={26}
-              radius={7}
               variant={action.enabled ? 'ghost' : 'plain'}
               tone={action.enabled ? 'normal' : 'faint'}
             >
@@ -989,7 +988,6 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               title={tool === 'interact' ? 'Annotate page for agent' : 'Return to live page'}
               aria-label="Annotate page"
               size={26}
-              radius={7}
               selected={tool !== 'interact'}
             >
               <Pin size={13} strokeWidth={1.85} />
@@ -1001,7 +999,6 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
             aria-label="Open in external browser"
             onClick={handleOpenExternal}
             size={26}
-            radius={7}
           >
             <MaterialIcon name="open_in_new" size={13} />
           </IconButton>
@@ -1018,7 +1015,6 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               title="Minimize to floating preview"
               aria-label="Minimize to floating preview"
               size={26}
-              radius={7}
             >
               <Minimize size={13} strokeWidth={1.85} />
             </IconButton>
@@ -1032,7 +1028,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               variant="ghost"
               tone="muted"
               selected={isSplit}
-              className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11px] font-medium"
+              className="h-[26px] px-2 rounded-full flex items-center gap-1.5 text-[11px] font-medium"
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" />
@@ -1049,7 +1045,6 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               aria-label="Browser options"
               aria-expanded={overflowOpen}
               size={26}
-              radius={7}
               selected={overflowOpen}
             >
               <MoreHorizontal size={14} strokeWidth={1.9} />
@@ -1058,7 +1053,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
             <Popover
               open={overflowOpen}
               origin={[1, 0]}
-              radius={12}
+              radius={16}
               className="absolute right-0 top-[32px] z-50 w-[210px]"
               bodyClassName="p-[7px] text-[12px] text-white/85"
             >
@@ -1068,7 +1063,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     handleRetry();
                   }}
                   variant="ghost"
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] text-left"
                 >
                   <RefreshCw size={13} className="text-white/55" />
                   <span>Hard Reload</span>
@@ -1080,7 +1075,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     setOverflowOpen(false);
                   }}
                   variant="ghost"
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] disabled:opacity-40 text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] disabled:opacity-40 text-left"
                 >
                   {copiedUrl ? <Check size={13} className="text-white" /> : <Copy size={13} className="text-white/55" />}
                   <span>{copiedUrl ? 'Copied URL' : 'Copy URL'}</span>
@@ -1091,7 +1086,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     setOverflowOpen(false);
                   }}
                   variant="ghost"
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] text-left"
                 >
                   <MaterialIcon name="open_in_new" size={13} className="text-white/55" />
                   <span>Open in External Browser</span>
@@ -1107,7 +1102,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       });
                     }}
                     variant="ghost"
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] text-left"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] text-left"
                   >
                     <Minimize size={13} className="text-white/55" />
                     <span>Float Mini Preview</span>
@@ -1121,7 +1116,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       setOverflowOpen(false);
                     }}
                     variant="ghost"
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] disabled:opacity-40 text-left"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] disabled:opacity-40 text-left"
                   >
                     <MaterialIcon name="code" size={13} className="text-white/55" />
                     <span>Open DevTools</span>
@@ -1147,7 +1142,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       setOverflowOpen(false);
                     }}
                     variant="ghost"
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-left"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] text-left"
                   >
                     <span className="flex items-center gap-2 text-white/80">
                       <span className="text-white/50">{preset.icon}</span>
@@ -1165,7 +1160,6 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               title="Close browser"
               aria-label="Close browser"
               size={26}
-              radius={7}
             >
               <X size={14} strokeWidth={2} />
             </IconButton>
@@ -1245,7 +1239,6 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
             title="New tab"
             aria-label="New tab"
             size={24}
-            radius={6}
             className="shrink-0"
           >
             <Plus size={13} strokeWidth={2} />
@@ -1402,7 +1395,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       }
                       variant="soft"
                       tone="normal"
-                      className="px-3.5 py-1.5 rounded-[10px] text-[12px] font-mono flex items-center gap-2"
+                      className="px-3.5 py-1.5 rounded-full text-[12px] font-mono flex items-center gap-2"
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-white/80 animate-pulse" />
                       <span>localhost:{srv.port}</span>
@@ -1419,7 +1412,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       onClick={() => activeTab && navigateTab(activeTab.id, bm.url)}
                       variant="soft"
                       tone="normal"
-                      className="flex items-center gap-2 px-[13px] py-[7px] rounded-[10px] text-[12px] font-medium"
+                      className="flex items-center gap-2 px-[13px] py-[7px] rounded-full text-[12px] font-medium"
                     >
                       <img
                         src={getFaviconUrl(bm.url, bm.favicon)}
@@ -1461,7 +1454,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   onClick={handleRetry}
                   variant="soft"
                   tone="normal"
-                  className="px-[15px] py-[7px] rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
+                  className="px-[15px] py-[7px] rounded-full text-[12px] font-medium flex items-center gap-1.5"
                 >
                   <RefreshCw size={13} />
                   <span>Retry</span>
@@ -1470,7 +1463,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   onClick={handleOpenExternal}
                   variant="soft"
                   tone="normal"
-                  className="px-[15px] py-[7px] rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
+                  className="px-[15px] py-[7px] rounded-full text-[12px] font-medium flex items-center gap-1.5"
                 >
                   <span>Open in Default Browser</span>
                   <MaterialIcon name="open_in_new" className="text-[13px]" />
@@ -1523,7 +1516,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   }
                 }}
                 onBlur={commitTextDraft}
-                className="h-[28px] min-w-[140px] px-2.5 rounded-lg text-[12px] font-medium select-text border-rose-500"
+                className="h-[28px] min-w-[140px] px-3 rounded-full text-[12px] font-medium select-text border-rose-500"
               />
             </div>
           )}

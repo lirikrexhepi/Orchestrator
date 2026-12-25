@@ -134,7 +134,7 @@ const BrowserScreenshotPreview = React.memo(function BrowserScreenshotPreview({
               aria-label="Copy Image"
               variant="float"
               tone="normal"
-              className="h-6 px-[7px] rounded-[6px] flex items-center gap-1 text-[10px] font-medium"
+              className="h-6 px-[7px] rounded-full flex items-center gap-1 text-[10px] font-medium"
             >
               <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[12px]" />
             </Button>
@@ -146,7 +146,6 @@ const BrowserScreenshotPreview = React.memo(function BrowserScreenshotPreview({
               title="Open in Viewer"
               aria-label="Open in Viewer"
               size={24}
-              radius={6}
               variant="float"
               tone="normal"
             >

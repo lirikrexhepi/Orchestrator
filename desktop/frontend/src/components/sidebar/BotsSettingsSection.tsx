@@ -430,20 +430,20 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
                 value={secretName}
                 onChange={(e) => setSecretName(e.target.value)}
                 placeholder="KEY_NAME"
-                className="w-full h-[30px] px-2.5 rounded-[8px] font-mono text-[11.5px]"
+                className="w-full h-[30px] px-3 rounded-full font-mono text-[11.5px]"
               />
               <TextField
                 type="password"
                 value={secretValue}
                 onChange={(e) => setSecretValue(e.target.value)}
                 placeholder="Secret value"
-                className="w-full h-[30px] px-2.5 rounded-[8px] font-mono text-[11.5px]"
+                className="w-full h-[30px] px-3 rounded-full font-mono text-[11.5px]"
               />
               <Button
                 disabled={!secretName.trim() || !secretValue.trim()}
                 onClick={() => void handleSaveSecret()}
                 variant="solid"
-                className="h-[28px] px-3 rounded-[8px] text-[11.5px] font-medium disabled:opacity-40"
+                className="h-[28px] px-3 rounded-full text-[11.5px] font-medium disabled:opacity-40"
               >
                 Save secret
               </Button>

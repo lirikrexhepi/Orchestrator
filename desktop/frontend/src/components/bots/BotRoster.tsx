@@ -63,7 +63,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   return (
     <aside className={`w-[244px] shrink-0 h-full flex flex-col border-r ${hairline} ${panelBg} relative`}>
       <div className="px-3.5 pt-[42px] pb-2.5 flex items-center gap-1.5 relative">
-        <div className={`flex-1 h-[30px] rounded-[9px] px-2.5 flex items-center gap-2 ${inputBg}`}>
+        <div className={`flex-1 h-[30px] rounded-full px-2.5 flex items-center gap-2 ${inputBg}`}>
           <Search size={13} className={muted} />
           <TextField
             type="text"
@@ -79,7 +79,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           variant="ghost"
           tone="normal"
           selected={creating}
-          className="w-[28px] h-[30px] rounded-[9px] flex items-center justify-center relative"
+          className="w-[28px] h-[30px] rounded-full flex items-center justify-center relative"
         >
           <Plus size={15} />
         </Button>
@@ -91,7 +91,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
             variant="ghost"
             tone="muted"
             selected={globalPaused}
-            className="w-[28px] h-[30px] rounded-[9px] flex items-center justify-center relative"
+            className="w-[28px] h-[30px] rounded-full flex items-center justify-center relative"
           >
             {globalPaused ? <Play size={12} /> : <Pause size={12} />}
           </Button>
@@ -210,7 +210,6 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                   title={row.enabled ? 'Pause bot' : 'Resume bot'}
                   aria-label={row.enabled ? `Pause ${row.botName}` : `Resume ${row.botName}`}
                   size={22}
-                  radius={6}
                   variant="plain"
                   tone="faint"
                   selected={!row.enabled}
@@ -247,7 +246,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                 variant="ghost"
                 tone="muted"
                 selected={active}
-                className="w-full px-2.5 py-1.5 rounded-[9px] flex items-center gap-2.5 text-left mb-0.5"
+                className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center gap-2.5 text-left mb-0.5"
               >
                 <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
                   {memberBots.length === 0 ? (
@@ -288,7 +287,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
             onClick={onOpenApps}
             variant="ghost"
             tone="muted"
-            className="w-full h-[30px] px-2.5 rounded-[9px] flex items-center gap-2 text-[12px]"
+            className="w-full h-[30px] px-2.5 rounded-[10px] flex items-center gap-2 text-[12px]"
           >
             <Blocks size={13} className="shrink-0 opacity-75" />
             <span className="truncate">Connect apps</span>

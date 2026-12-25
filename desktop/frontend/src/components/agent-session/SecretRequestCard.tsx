@@ -136,7 +136,7 @@ export const SecretRequestCard: React.FC<SecretRequestCardProps> = ({
             autoComplete="off"
             spellCheck={false}
             disabled={busy}
-            className="w-full h-8 pl-2.5 pr-8 rounded-[8px] text-[12px] font-mono"
+            className="w-full h-8 pl-2.5 pr-8 rounded-full text-[12px] font-mono"
           />
           <Button
             onClick={() => setRevealed((v) => !v)}
@@ -162,7 +162,7 @@ export const SecretRequestCard: React.FC<SecretRequestCardProps> = ({
           type="submit"
           disabled={busy || !value}
           variant="solid"
-          className="h-8 px-3 rounded-[8px] text-[11.5px] font-medium"
+          className="h-8 px-3 rounded-full text-[11.5px] font-medium"
         >
           {busy ? 'Sending...' : 'Submit'}
         </Button>

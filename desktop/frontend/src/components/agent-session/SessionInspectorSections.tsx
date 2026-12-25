@@ -280,7 +280,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                           setExpandedRepos((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                         }
                         variant="ghost"
-                        className="flex h-7 w-full items-center gap-2 px-2 rounded-[8px] text-left"
+                        className="flex h-7 w-full items-center gap-2 px-2 rounded-[10px] text-left"
                       >
                         <MaterialIcon
                           name={group.isGit ? 'account_tree' : 'folder'}
@@ -326,7 +326,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                                       else if (onOpenChanges) onOpenChanges(group);
                                     }}
                                     variant="ghost"
-                                    className="flex h-7 shrink-0 w-full items-center justify-between text-left text-[11.5px] px-2 rounded-[8px]"
+                                    className="flex h-7 shrink-0 w-full items-center justify-between text-left text-[11.5px] px-2 rounded-[10px]"
                                   >
                                     <span className={`truncate flex-1 ${tone.body}`} title={file.path}>
                                       {basename}
@@ -347,7 +347,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                                 }}
                                 variant="ghost"
                                 tone="muted"
-                                className="flex h-7 shrink-0 items-center gap-1.5 px-2 rounded-[8px] text-[11px] font-medium self-start"
+                                className="flex h-7 shrink-0 items-center gap-1.5 px-2 rounded-full text-[11px] font-medium self-start"
                               >
                                 <MaterialIcon name="difference" size={13} />
                                 <span>View diff</span>
@@ -421,7 +421,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                           }))
                         }
                         variant="ghost"
-                        className="flex h-7 w-full items-center gap-2 rounded-[8px] px-2 text-left"
+                        className="flex h-7 w-full items-center gap-2 rounded-[10px] px-2 text-left"
                       >
                         <MaterialIcon name="hub" size={14} className={`${tone.muted} shrink-0`} />
                         <span className={`min-w-0 flex-1 truncate text-[12px] font-medium ${tone.body}`}>

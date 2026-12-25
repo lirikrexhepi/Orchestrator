@@ -265,7 +265,7 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
               <Popover
                 open={isProjectOpen}
                 origin={[0, 0]}
-                radius={10}
+                radius={16}
                 className="absolute left-0 top-[24px] z-50 min-w-[170px]"
                 bodyClassName="p-[5px] max-h-[220px] overflow-y-auto"
               >
@@ -277,7 +277,7 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
                         setIsProjectOpen(false);
                       }}
                       variant="ghost"
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-[12px] tracking-tight"
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[10px] text-[12px] tracking-tight"
                     >
                       <span
                         className={`truncate max-w-[130px] ${

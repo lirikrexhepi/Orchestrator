@@ -240,7 +240,6 @@ const UserChatBubbleImpl: React.FC<UserChatBubbleProps> = ({
               title={copied ? 'Copied!' : 'Copy message'}
               onClick={handleCopy}
               size={16}
-              radius={4}
               tone="faint"
             >
               <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[12px]"/>

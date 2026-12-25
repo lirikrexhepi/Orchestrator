@@ -68,7 +68,7 @@ const SubRow: React.FC<{ tone: Tone; label: string; onClick: () => void; busy?: 
     disabled={busy}
     variant="ghost"
     tone="normal"
-    className="flex h-7 w-full items-center gap-2 rounded-[8px] pl-[34px] pr-2 text-left text-[12px] whitespace-nowrap font-(family-name:--app-font)"
+    className="flex h-7 w-full items-center gap-2 rounded-[10px] pl-[34px] pr-2 text-left text-[12px] whitespace-nowrap font-(family-name:--app-font)"
   >
     <span className="min-w-0 flex-1 truncate">{label}</span>
     {busy && <MaterialIcon name="refresh" size={13} className="animate-spin" />}

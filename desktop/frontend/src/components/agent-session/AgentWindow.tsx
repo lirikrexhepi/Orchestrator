@@ -118,7 +118,7 @@ const Shell: React.FC<{ fullscreen: boolean; className: string; children: React.
   const body = <div className="relative z-10 w-full h-full">{children}</div>;
   if (fullscreen) return <div className={className}>{body}</div>;
   return (
-    <Pane radius={24} kind="panel" className={className}>
+    <Pane radius={26} kind="panel" className={className}>
       {body}
     </Pane>
   );

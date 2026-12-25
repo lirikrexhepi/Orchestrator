@@ -805,7 +805,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                         onClick={() => onSendSetupMessage(`${opt.key}) ${opt.label}`)}
                                         variant="soft"
                                         tone="normal"
-                                        className="px-2.5 py-1 rounded-[9px] text-[12px] flex items-center gap-1.5"
+                                        className="px-2.5 py-1 rounded-full text-[12px] flex items-center gap-1.5"
                                       >
                                         <span className={`text-[11px] font-medium ${muted}`}>{opt.key}</span>
                                         <span>{opt.label}</span>
@@ -839,7 +839,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 disabled={saving}
                                 onClick={() => onCreateFromProposal(parsed)}
                                 variant="solid"
-                                className="h-[28px] px-3.5 rounded-[8px] text-[12px] font-medium shrink-0 disabled:opacity-50"
+                                className="h-[28px] px-3.5 rounded-full text-[12px] font-medium shrink-0 disabled:opacity-50"
                               >
                                 {saving ? 'Creating…' : 'Create bot'}
                               </Button>
@@ -1191,7 +1191,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                     disabled={worktreeActionBusy === run.id}
                                     onClick={() => void handleMerge(run, false)}
                                     variant="solid"
-                                    className="h-[24px] px-2.5 rounded-[7px] text-[11px] font-medium flex items-center gap-1 disabled:opacity-40"
+                                    className="h-[24px] px-2.5 rounded-full text-[11px] font-medium flex items-center gap-1 disabled:opacity-40"
                                   >
                                     <GitMerge size={11} />
                                     <span>Merge</span>
@@ -1200,7 +1200,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                     disabled={worktreeActionBusy === run.id}
                                     onClick={() => void handleMerge(run, true)}
                                     tone="muted"
-                                    className="h-[24px] px-2 rounded-[7px] text-[11px] disabled:opacity-40"
+                                    className="h-[24px] px-2 rounded-full text-[11px] disabled:opacity-40"
                                   >
                                     Merge &amp; push
                                   </Button>
@@ -1208,7 +1208,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                     disabled={worktreeActionBusy === run.id}
                                     onClick={() => void handleDiscard(run)}
                                     tone="faint"
-                                    className="h-[24px] px-1.5 rounded-[7px] text-[11px] flex items-center gap-1 disabled:opacity-40"
+                                    className="h-[24px] px-1.5 rounded-full text-[11px] flex items-center gap-1 disabled:opacity-40"
                                     title="Discard branch & worktree"
                                   >
                                     <Trash2 size={11} />
@@ -1293,7 +1293,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                               <Button
                                 onClick={() => onResolveOfflineNeedsInput(run.id, true)}
                                 variant="solid"
-                                className="h-[26px] px-3 rounded-[7px] text-[11.5px] font-medium flex items-center gap-1"
+                                className="h-[26px] px-3 rounded-full text-[11.5px] font-medium flex items-center gap-1"
                               >
                                 <Check size={12} />
                                 <span>Approve</span>
@@ -1301,7 +1301,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                               <Button
                                 onClick={() => onResolveOfflineNeedsInput(run.id, false)}
                                 tone="faint"
-                                className="h-[26px] px-3 rounded-[7px] text-[11.5px]"
+                                className="h-[26px] px-3 rounded-full text-[11.5px]"
                               >
                                 Skip
                               </Button>

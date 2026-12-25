@@ -147,7 +147,7 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
                 key={opt.id}
                 disabled={submitting}
                 onClick={() => handleSelect(opt.kind || opt.id)}
-                className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium tracking-tight"
+                className="px-3 py-1.5 rounded-full text-[11.5px] font-medium tracking-tight"
               >
                 {opt.name}
               </Button>

@@ -406,7 +406,7 @@ export default function McpServersWindow({
                     onClick={openCustomForm}
                     variant="ghost"
                     tone="muted"
-                    className="h-7 px-2 rounded-[8px] flex items-center gap-1 text-[12px]"
+                    className="h-7 px-2 rounded-full flex items-center gap-1 text-[12px]"
                   >
                     <Plus size={13} />
                     <span>Custom</span>
@@ -416,7 +416,6 @@ export default function McpServersWindow({
                   onClick={() => void loadServers()}
                   title="Refresh"
                   size={28}
-                  radius={8}
                 >
                   <MaterialIcon name={loading ? 'hourglass_empty' : 'refresh'} size={15} />
                 </IconButton>
@@ -424,7 +423,6 @@ export default function McpServersWindow({
                   onClick={onClose}
                   title="Close"
                   size={28}
-                  radius={8}
                 >
                   <X size={15} strokeWidth={1.9} />
                 </IconButton>
@@ -486,7 +484,7 @@ export default function McpServersWindow({
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search apps & servers..."
-                    className="w-full h-7 pl-7 pr-2.5 rounded-[8px] text-[12px]"
+                    className="w-full h-7 pl-7 pr-2.5 rounded-full text-[12px]"
                   />
                 </div>
               </div>
@@ -533,7 +531,7 @@ export default function McpServersWindow({
                             value={customName}
                             onChange={(e) => setCustomName(e.target.value)}
                             placeholder="my-server"
-                            className="w-full h-8 px-2.5 rounded-[8px] text-[12px]"
+                            className="w-full h-8 px-3 rounded-full text-[12px]"
                           />
                         </div>
                         <div>
@@ -563,7 +561,7 @@ export default function McpServersWindow({
                               value={customCommand}
                               onChange={(e) => setCustomCommand(e.target.value)}
                               placeholder="npx"
-                              className="w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px]"
+                              className="w-full h-8 px-3 rounded-full font-mono text-[12px]"
                             />
                           </div>
                           <div>
@@ -573,7 +571,7 @@ export default function McpServersWindow({
                               value={customArgs}
                               onChange={(e) => setCustomArgs(e.target.value)}
                               placeholder="-y @org/server"
-                              className="w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px]"
+                              className="w-full h-8 px-3 rounded-full font-mono text-[12px]"
                             />
                           </div>
                         </div>
@@ -585,7 +583,7 @@ export default function McpServersWindow({
                             value={customUrl}
                             onChange={(e) => setCustomUrl(e.target.value)}
                             placeholder="https://example.com/mcp"
-                            className="w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px]"
+                            className="w-full h-8 px-3 rounded-full font-mono text-[12px]"
                           />
                         </div>
                       )}
@@ -604,7 +602,7 @@ export default function McpServersWindow({
                               setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))
                             }
                             placeholder={field.placeholder}
-                            className="w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px]"
+                            className="w-full h-8 px-3 rounded-full font-mono text-[12px]"
                           />
                         </div>
                       ))}
@@ -663,7 +661,7 @@ export default function McpServersWindow({
                       type="submit"
                       disabled={submitting}
                       variant="solid"
-                      className="h-8 px-4 rounded-[9px] text-[12px] font-medium"
+                      className="h-8 px-4 rounded-full text-[12px] font-medium"
                     >
                       {submitting
                         ? 'Saving...'
@@ -676,7 +674,7 @@ export default function McpServersWindow({
                         disabled={submitting}
                         onClick={() => void handleDisconnectApp()}
                         tone="faint"
-                        className="h-8 px-3 rounded-[9px] text-[12px] disabled:opacity-40"
+                        className="h-8 px-3 rounded-full text-[12px] disabled:opacity-40"
                       >
                         Disconnect
                       </Button>
@@ -719,7 +717,7 @@ export default function McpServersWindow({
                             variant="soft"
                             tone="normal"
                             selected={isConnected}
-                            className={`h-[26px] px-2.5 rounded-[7px] text-[11.5px] shrink-0 ${isConnected ? 'font-medium' : ''}`}
+                            className={`h-[26px] px-2.5 rounded-full text-[11.5px] shrink-0 ${isConnected ? 'font-medium' : ''}`}
                           >
                             {isConnected ? 'Connected' : 'Connect'}
                           </Button>
