@@ -217,7 +217,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   const muted = isLight ? 'text-black/45' : 'text-white/40';
   const subtle = isLight ? 'text-black/65' : 'text-white/60';
   const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
-  const panelBg = isLight ? 'bg-[#f4f4f7]/75' : 'bg-[#0b0b0e]/78';
+  const panelBg = isLight ? 'bg-[#f4f4f7]/75' : 'bg-[#0d0d0f]';
   const inputBg = isLight ? 'bg-black/[0.04] text-black' : 'bg-white/[0.04] text-white/90';
 
   const enabledProviders = useMemo(() => {

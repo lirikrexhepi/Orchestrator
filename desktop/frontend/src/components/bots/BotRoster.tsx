@@ -1,19 +1,13 @@
-import { Button, IconButton, Pane, TextField } from '../../kit';
+import { Button, IconButton, TextField } from '../../kit';
 import React from 'react';
-import { Blocks, Hash, Pause, Play, Plus, Search } from '../common/icons';
-import { ScrollArea } from '../common/ScrollArea';
+import { Blocks, ChevronRight, Hash, Pause, Play, Plus, Search, Settings } from '../common/icons';
 import { BotAvatar } from './BotAvatar';
 import { BotDigestRow, BotModel, BotRoomModel } from './types';
 
 interface BotRosterProps {
-  isLight: boolean;
   bots: BotModel[];
   digest: BotDigestRow[];
   rooms: BotRoomModel[];
-  selectedBotId: string | null;
-  selectedRoomId: string | null;
-  creating: boolean;
-  creatingRoom: boolean;
   globalPaused?: boolean;
   setupDraft?: {
     active: boolean;
@@ -30,17 +24,64 @@ interface BotRosterProps {
   onCreateRoom: () => void;
   onCreateBot: () => void;
   onOpenApps?: () => void;
+  onOpenSettings?: () => void;
 }
 
+
+const DAY_MS = 86_400_000;
+
+function listTime(iso?: string): string {
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime()) || at.getFullYear() < 2000) return '';
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  if (at.getTime() >= midnight) return at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (at.getTime() >= midnight - DAY_MS) return 'Yesterday';
+  if (at.getTime() >= midnight - 6 * DAY_MS) return at.toLocaleDateString([], { weekday: 'long' });
+  return at.toLocaleDateString([], { day: 'numeric', month: 'short' });
+}
+
+function previewOf(row: BotDigestRow): string {
+  if (row.status === 'needs_input') return `Waiting: ${row.needsYou}`;
+  if (!row.enabled) return 'Paused';
+  if (row.status === 'running' && ['', 'running', 'queued', 'Up next'].includes(row.lastDid || '')) return 'Working…';
+  return row.lastDid;
+}
+
+interface ConversationRowProps {
+  avatar: React.ReactNode;
+  title: string;
+  preview: string;
+  time?: string;
+  attention?: boolean;
+  working?: boolean;
+  action?: React.ReactNode;
+  onOpen: () => void;
+}
+
+const ConversationRow: React.FC<ConversationRowProps> = ({ avatar, title, preview, time, attention, working, action, onOpen }) => (
+  <div className="k-chat-row group relative flex items-center">
+    <span
+      className={`absolute left-0.5 h-2 w-2 rounded-full ${attention ? 'bg-[#0a84ff]' : working ? 'bg-white/70 status-dot-working' : 'opacity-0'}`}
+    />
+    <Button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 pl-4 text-left">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#1c1c1e]">{avatar}</span>
+      <span className="k-chat-cell flex h-[66px] min-w-0 flex-1 flex-col justify-center pr-2">
+        <span className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em] text-white">{title}</span>
+          <span className="shrink-0 text-[12.5px] tabular-nums text-white/45">{time}</span>
+          <ChevronRight size={13} className="shrink-0 text-white/25" />
+        </span>
+        <span className="truncate text-[13.5px] leading-[1.4] text-white/50">{preview}</span>
+      </span>
+    </Button>
+    {action && <span className="absolute bottom-2.5 right-1.5">{action}</span>}
+  </div>
+);
+
 export const BotRoster: React.FC<BotRosterProps> = ({
-  isLight,
   bots,
   digest,
   rooms,
-  selectedBotId,
-  selectedRoomId,
-  creating,
-  creatingRoom,
   globalPaused = false,
   setupDraft,
   search,
@@ -52,247 +93,153 @@ export const BotRoster: React.FC<BotRosterProps> = ({
   onCreateRoom,
   onCreateBot,
   onOpenApps,
+  onOpenSettings,
 }) => {
-  const muted = isLight ? 'text-black/45' : 'text-white/40';
-  const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
-  const inputBg = isLight ? 'bg-black/[0.04] text-black' : 'bg-white/[0.04] text-white/90';
-
   const botById = new Map(bots.map((b) => [b.id, b]));
+  const empty = bots.length === 0 && rooms.length === 0 && !setupDraft?.active;
+  const query = search.trim().toLowerCase();
+  const shownRooms = query ? rooms.filter((room) => room.name.toLowerCase().includes(query)) : rooms;
 
   return (
-    <Pane as="aside" radius={23} className="w-[244px] shrink-0 mt-[42px] mb-3 ml-1.5 flex flex-col">
-      <div className="px-2.5 pt-2.5 pb-2 flex items-center gap-1.5 relative">
-        <div className={`flex-1 h-[30px] rounded-full px-2.5 flex items-center gap-2 ${inputBg}`}>
-          <Search size={13} className={muted} />
-          <TextField
-            type="text"
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search bots"
-            variant="plain" className="w-full text-[12px]"
-          />
-        </div>
-        <Button
-          onClick={onCreateBot}
-          title={setupDraft?.active ? 'Resume bot setup' : 'New bot'}
-          variant="ghost"
-          tone="normal"
-          selected={creating}
-          className="w-[28px] h-[30px] rounded-full flex items-center justify-center relative"
-        >
-          <Plus size={15} />
-        </Button>
-        {onToggleGlobalPause && (
-          <Button
+    <div>
+      <div className="flex items-center gap-1 pb-3">
+        <h1 className="flex-1 text-[30px] font-bold leading-tight tracking-[-0.022em] text-white">Bots</h1>
+        {onToggleGlobalPause && bots.length > 0 && (
+          <IconButton
             onClick={onToggleGlobalPause}
+            size={32}
+            selected={globalPaused}
             title={globalPaused ? 'All bots paused · Click to resume' : 'Pause all bots'}
             aria-label={globalPaused ? 'Resume all bots' : 'Pause all bots'}
-            variant="ghost"
-            tone="muted"
-            selected={globalPaused}
-            className="w-[28px] h-[30px] rounded-full flex items-center justify-center relative"
           >
-            {globalPaused ? <Play size={12} /> : <Pause size={12} />}
-          </Button>
+            {globalPaused ? <Play size={15} /> : <Pause size={15} />}
+          </IconButton>
         )}
+        {onOpenApps && (
+          <IconButton onClick={onOpenApps} size={32} title="Connect apps" aria-label="Connect apps">
+            <Blocks size={16} />
+          </IconButton>
+        )}
+        {onOpenSettings && (
+          <IconButton onClick={onOpenSettings} size={32} title="Settings" aria-label="Settings">
+            <Settings size={16} />
+          </IconButton>
+        )}
+        <IconButton onClick={onCreateRoom} size={32} title="New multi-bot room" aria-label="New multi-bot room">
+          <Hash size={16} />
+        </IconButton>
+        <IconButton
+          onClick={onCreateBot}
+          size={32}
+          title={setupDraft?.active ? 'Resume bot setup' : 'New bot'}
+          aria-label={setupDraft?.active ? 'Resume bot setup' : 'New bot'}
+          tone="strong"
+        >
+          <Plus size={18} />
+        </IconButton>
       </div>
 
-      <ScrollArea className="flex-1 min-h-0 px-2 pb-3">
-
-        {setupDraft?.active && (
+      {empty ? (
+        <div className="flex flex-col items-center gap-5 pt-[14vh] text-center">
+          <div className="flex items-center gap-3">
+            {['cat', 'blob', 'star', 'ghost', 'crab'].map((icon) => (
+              <BotAvatar key={icon} icon={icon} size={28} />
+            ))}
+          </div>
+          <div className="text-[17px] font-semibold tracking-[-0.01em] text-white">No bots yet</div>
           <Button
             onClick={onCreateBot}
-            variant="ghost"
-            tone="normal"
-            selected={creating && !creatingRoom}
-            className="w-full px-2.5 py-2 rounded-full flex items-center gap-2.5 text-left mb-0.5"
+            className="k-ios-action h-[38px] rounded-full px-5 text-[14px] font-semibold"
           >
-            <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
-              <BotAvatar
-                icon={setupDraft.icon}
-                seed={setupDraft.name || 'new-bot'}
-                size={22}
-                status={setupDraft.busy ? 'running' : undefined}
-              />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12.5px] font-medium truncate">
-                  {setupDraft.name.trim() || 'New bot'}
-                </span>
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    setupDraft.busy
-                      ? isLight
-                        ? 'bg-black animate-pulse'
-                        : 'bg-white animate-pulse'
-                      : isLight
-                        ? 'bg-black/35'
-                        : 'bg-white/40'
-                  }`}
-                />
-              </div>
-              <div className={`text-[11px] truncate ${muted}`}>
-                {setupDraft.busy ? 'Setting up…' : 'Draft'}
-              </div>
-            </div>
+            Create a bot
           </Button>
-        )}
+        </div>
+      ) : (
+        <>
+          <label className="mb-2 flex h-[36px] items-center gap-2 rounded-[12px] bg-[#1c1c1e] px-3">
+            <Search size={14} className="shrink-0 text-white/45" />
+            <TextField
+              type="text"
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search"
+              aria-label="Search bots"
+              variant="plain"
+              className="w-full text-[14px]"
+            />
+          </label>
 
-        {digest.map((row) => {
-          const active = selectedBotId === row.botId && !creating && !selectedRoomId && !creatingRoom;
-          const isPaused = !row.enabled || row.status === 'paused';
-          const rawSubtitle =
-            row.status === 'needs_input'
-              ? `Waiting: ${row.needsYou}`
-              : row.status === 'running' && (!row.lastDid || row.lastDid === 'running' || row.lastDid === 'queued' || row.lastDid === 'Up next')
-                ? 'Working…'
-                : !row.enabled
-                  ? 'Paused'
-                  : row.lastDid;
-          const subtitle =
-            row.status === 'running' && rawSubtitle && rawSubtitle.length > 24
-              ? `${rawSubtitle.slice(0, 23).trimEnd()}…`
-              : rawSubtitle;
-          return (
-            <div
+          {setupDraft?.active && (
+            <ConversationRow
+              avatar={
+                <BotAvatar
+                  icon={setupDraft.icon}
+                  seed={setupDraft.name || 'new-bot'}
+                  size={26}
+                  status={setupDraft.busy ? 'running' : undefined}
+                />
+              }
+              title={setupDraft.name.trim() || 'New bot'}
+              preview={setupDraft.busy ? 'Setting up…' : 'Draft'}
+              working={setupDraft.busy}
+              onOpen={onCreateBot}
+            />
+          )}
+
+          {digest.map((row) => (
+            <ConversationRow
               key={row.botId}
-              className={`group w-full px-2.5 py-1.5 rounded-full flex items-center gap-1.5 transition-colors mb-0.5 ${
-                active
-                  ? isLight
-                    ? 'bg-black/[0.07] text-black'
-                    : 'bg-white/[0.07] text-white'
-                  : isLight
-                    ? 'text-black/70 hover:bg-black/[0.04]'
-                    : 'text-white/70 hover:bg-white/[0.04]'
-              }`}
-            >
-              <Button
-                onClick={() => onSelectBot(row.botId)}
-                className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
-              >
-                <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
-                  <BotAvatar icon={row.botIcon} seed={row.botId} size={22} status={row.status} showStateBadge />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12.5px] font-medium truncate">{row.botName}</span>
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        row.status === 'running'
-                          ? isLight
-                            ? 'bg-black status-dot-working'
-                            : 'bg-white status-dot-working'
-                          : row.status === 'needs_input'
-                            ? isLight
-                              ? 'bg-black/75'
-                              : 'bg-white/80'
-                            : !isPaused
-                              ? isLight
-                                ? 'bg-black/20'
-                                : 'bg-white/25'
-                              : isLight
-                                ? 'bg-black/10'
-                                : 'bg-white/10'
-                      }`}
-                    />
-                  </div>
-                  <div className={`text-[11px] truncate ${muted}`}>{subtitle}</div>
-                </div>
-              </Button>
-              {onToggleBotEnabled && (
-                <IconButton
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleBotEnabled(row.botId, !row.enabled);
-                  }}
-                  title={row.enabled ? 'Pause bot' : 'Resume bot'}
-                  aria-label={row.enabled ? `Pause ${row.botName}` : `Resume ${row.botName}`}
-                  size={22}
-                  variant="plain"
-                  tone="faint"
-                  selected={!row.enabled}
-                  className={`shrink-0 ${row.enabled ? 'opacity-0 group-hover:opacity-100' : 'opacity-75 hover:opacity-100'}`}
-                >
-                  {row.enabled ? <Pause size={11} /> : <Play size={11} />}
-                </IconButton>
-              )}
-            </div>
-          );
-        })}
+              avatar={<BotAvatar icon={row.botIcon} seed={row.botId} size={26} status={row.status} showStateBadge />}
+              title={row.botName}
+              preview={previewOf(row)}
+              time={listTime(row.lastRunAt)}
+              attention={row.status === 'needs_input'}
+              working={row.status === 'running'}
+              onOpen={() => onSelectBot(row.botId)}
+              action={
+                onToggleBotEnabled && (
+                  <IconButton
+                    onClick={() => onToggleBotEnabled(row.botId, !row.enabled)}
+                    title={row.enabled ? 'Pause bot' : 'Resume bot'}
+                    aria-label={row.enabled ? `Pause ${row.botName}` : `Resume ${row.botName}`}
+                    size={24}
+                    variant="plain"
+                    tone="faint"
+                    selected={!row.enabled}
+                    className={row.enabled ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : ''}
+                  >
+                    {row.enabled ? <Pause size={12} /> : <Play size={12} />}
+                  </IconButton>
+                )
+              }
+            />
+          ))}
 
-        {/* Multi-Bot Rooms */}
-        <div className="pt-3 mt-2 border-t border-white/[0.05]">
-          <div className="px-2.5 pb-1 flex items-center justify-between">
-            <span className={`text-[10.5px] uppercase tracking-wider ${muted}`}>Rooms</span>
-            <Button
-              onClick={onCreateRoom}
-              title="New multi-bot room"
-              tone="faint"
-            >
-              <Plus size={12} />
-            </Button>
-          </div>
-          {rooms.map((room) => {
-            const active = selectedRoomId === room.id && !creatingRoom;
-            const memberBots = room.memberBotIds
-              .map((id) => botById.get(id))
-              .filter((b): b is BotModel => Boolean(b));
+          {shownRooms.map((room) => {
+            const members = room.memberBotIds.map((id) => botById.get(id)).filter((b): b is BotModel => Boolean(b));
             return (
-              <Button
+              <ConversationRow
                 key={room.id}
-                onClick={() => onSelectRoom(room.id)}
-                variant="ghost"
-                tone="muted"
-                selected={active}
-                className="w-full px-2.5 py-1.5 rounded-full flex items-center gap-2.5 text-left mb-0.5"
-              >
-                <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
-                  {memberBots.length === 0 ? (
-                    <Hash size={13} className="opacity-55" />
-                  ) : memberBots.length === 1 ? (
-                    <BotAvatar icon={memberBots[0].icon} seed={memberBots[0].id} size={18} />
-                  ) : memberBots.length === 2 ? (
-                    <div className="w-[24px] h-[24px] flex items-center justify-center gap-[2px]">
-                      {memberBots.map((b) => (
-                        <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={11} />
-                      ))}
-                    </div>
+                avatar={
+                  members.length === 0 ? (
+                    <Hash size={17} className="text-white/55" />
                   ) : (
-                    <div className="w-[24px] h-[24px] grid grid-cols-2 gap-[2px] place-items-center">
-                      {memberBots.slice(0, 4).map((b) => (
-                        <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={10} />
+                    <span className="flex max-w-[30px] flex-wrap items-center justify-center gap-[3px]">
+                      {members.slice(0, 4).map((b) => (
+                        <BotAvatar key={b.id} icon={b.icon} seed={b.id} size={members.length === 1 ? 24 : 13} />
                       ))}
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[12px] font-medium truncate">{room.name}</div>
-                  <div className={`text-[10.5px] truncate ${muted}`}>
-                    {room.memberBotIds.length} {room.memberBotIds.length === 1 ? 'bot' : 'bots'}
-                  </div>
-                </div>
-              </Button>
+                    </span>
+                  )
+                }
+                title={room.name}
+                preview={members.map((b) => b.name).join(', ') || 'No bots'}
+                time={listTime(room.updatedAt)}
+                onOpen={() => onSelectRoom(room.id)}
+              />
             );
           })}
-        </div>
-      </ScrollArea>
-
-      {onOpenApps && (
-        <div
-          className={`shrink-0 px-3 py-2.5 border-t flex items-center ${hairline}`}
-        >
-          <Button
-            onClick={onOpenApps}
-            variant="ghost"
-            tone="muted"
-            className="w-full h-[30px] px-2.5 rounded-full flex items-center gap-2 text-[12px]"
-          >
-            <Blocks size={13} className="shrink-0 opacity-75" />
-            <span className="truncate">Connect apps</span>
-          </Button>
-        </div>
+        </>
       )}
-    </Pane>
+    </div>
   );
 };

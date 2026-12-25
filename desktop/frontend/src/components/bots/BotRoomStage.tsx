@@ -1,10 +1,11 @@
 import { Button } from '../../kit';
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Hash, Square, X } from '../common/icons';
+import { ChevronLeft, Hash, Square, X } from '../common/icons';
 import type { session } from '../../../wailsjs/go/models';
 import { NotchMorphPill, UsageDriverName } from '../common/NotchUsageRing';
 import { ScrollArea } from '../common/ScrollArea';
 import { GlassInput, GlassMentionOption } from '../layout/GlassInput';
+import { ModeDockBar } from '../layout/ModeDock';
 import { useAttachments } from '../common/useAttachments';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { BotAvatar } from './BotAvatar';
@@ -21,6 +22,7 @@ import {
 } from './types';
 
 interface BotRoomStageProps {
+  onBack: () => void;
   isLight: boolean;
   room: BotRoomModel | null;
   creatingRoom: boolean;
@@ -54,6 +56,7 @@ function localDayKey(ms: number): number {
 }
 
 export const BotRoomStage: React.FC<BotRoomStageProps> = ({
+  onBack,
   isLight,
   room,
   creatingRoom,
@@ -76,8 +79,8 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   const fg = isLight ? 'text-black/90' : 'text-white/90';
   const muted = isLight ? 'text-black/45' : 'text-white/40';
   const subtle = isLight ? 'text-black/65' : 'text-white/60';
-  const userBubbleBg = isLight ? 'bg-black text-white' : 'bg-white/[0.11] text-white/95';
-  const botBubbleBg = isLight ? 'bg-black/[0.045] text-black/90' : 'bg-white/[0.04] text-white/90';
+  const userBubbleBg = isLight ? 'bg-black text-white' : 'bg-[#0a84ff] text-white';
+  const botBubbleBg = isLight ? 'bg-black/[0.045] text-black/90' : 'bg-[#26262a] text-white';
 
   const activeRuns = roomRuns.filter((r) => r.status === 'running' || r.status === 'needs_input');
   const activeBotIds = new Set(activeRuns.map((r) => r.botId));
@@ -88,10 +91,24 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
     }
   }, [room?.id, creatingRoom, messages.length, activeRuns.length]);
 
+  const back = (
+      <Button
+        onClick={onBack}
+        title="Back to bots"
+        aria-label="Back to bots"
+        className="k-ios-link absolute left-[84px] top-[5px] z-[70] flex h-[32px] items-center gap-0.5 rounded-full pr-2 text-[15px]"
+        style={{ ['--wails-draggable' as string]: 'no-drag' }}
+      >
+        <ChevronLeft size={20} />
+        Bots
+      </Button>
+  );
+
   if (creatingRoom || !room) {
     return (
-      <main className="flex-1 min-w-0 h-full flex flex-col items-center justify-center p-8 text-center">
-        <div className="max-w-[340px] space-y-2">
+      <main className="k-push flex-1 min-w-0 h-full flex flex-col relative">
+        {back}
+        <div className="flex-1 flex flex-col items-center justify-center gap-2 p-8 text-center">
           <div className="flex items-center justify-center mb-2">
             <Hash size={22} className={muted} />
           </div>
@@ -100,6 +117,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
             Name the room and pick member bots on the right.
           </div>
         </div>
+        <ModeDockBar />
       </main>
     );
   }
@@ -142,7 +160,8 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   }, [memberBots]);
 
   return (
-    <main className="flex-1 min-w-0 h-full flex flex-col relative">
+    <main className="k-push flex-1 min-w-0 h-full flex flex-col relative">
+      {back}
       <div
         className="absolute top-3 left-1/2 -translate-x-1/2 z-[70] pointer-events-auto"
         style={{ ['--wails-draggable' as string]: 'no-drag' }}
@@ -215,7 +234,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                         <BotFileChips files={m.files} isLight={isLight} align="end" />
                         {m.text && (
                           <div
-                            className={`max-w-[78%] px-3.5 py-2 rounded-[16px] rounded-br-[5px] text-[13px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                            className={`max-w-[78%] px-3.5 py-[7px] rounded-[18px] rounded-br-[6px] text-[14px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
                           >
                             {m.text}
                           </div>
@@ -253,7 +272,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                                 return (
                                   <div
                                     key={seg.key}
-                                    className={`px-3.5 py-[7px] ${cornerClass} text-[13px] leading-[1.48] select-text ${botBubbleBg}`}
+                                    className={`px-3.5 py-[7px] ${cornerClass} text-[14px] leading-[1.42] select-text ${botBubbleBg}`}
                                   >
                                     <MarkdownText content={seg.text} />
                                   </div>

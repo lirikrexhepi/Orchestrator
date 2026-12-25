@@ -89,6 +89,7 @@ export interface BotsViewProps {
   usageError?: string | null;
   onUsageOpenChange?: (open: boolean) => void;
   onOpenApps?: () => void;
+  onOpenSettings?: () => void;
   requestedBot?: { id: string; nonce: number } | null;
 }
 
@@ -100,6 +101,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
   usageError = null,
   onUsageOpenChange,
   onOpenApps,
+  onOpenSettings,
   requestedBot = null,
 }) => {
   const activeRef = React.useRef(active);
@@ -492,19 +494,6 @@ export const BotsView: React.FC<BotsViewProps> = ({
     [overview.rooms, selectedRoomId],
   );
 
-  // Default to the first bot when bots exist (overview row was removed from the left sidebar).
-  useEffect(() => {
-    if (
-      !selectedBotId &&
-      !selectedRoomId &&
-      !creating &&
-      !creatingRoom &&
-      overview.bots.length > 0
-    ) {
-      setSelectedBotId(overview.bots[0].id);
-    }
-  }, [selectedBotId, selectedRoomId, creating, creatingRoom, overview.bots]);
-
   useEffect(() => {
     if (selectedRoom && !creatingRoom) {
       setRoomDraft(selectedRoom);
@@ -818,17 +807,21 @@ export const BotsView: React.FC<BotsViewProps> = ({
     }
   }, [overview.globalPaused, refreshGlobal]);
 
-  return (
-    <div className="flex-1 min-h-0 flex overflow-hidden font-(family-name:--app-font)">
+  const goHome = () => {
+    setCreating(false);
+    setCreatingRoom(false);
+    setShowRoomInspector(false);
+    setPendingTemplate(null);
+    setSelectedRoomId(null);
+    setSelectedBotId(null);
+    setErrorMsg(null);
+  };
+
+  const home = (
       <BotRoster
-        isLight={isLight}
         bots={overview.bots}
         digest={filteredDigest}
         rooms={overview.rooms}
-        selectedBotId={selectedBotId}
-        selectedRoomId={selectedRoomId}
-        creating={creating}
-        creatingRoom={creatingRoom}
         globalPaused={overview.globalPaused}
         setupDraft={{
           active: hasSetupDraft,
@@ -873,10 +866,16 @@ export const BotsView: React.FC<BotsViewProps> = ({
         }}
         onCreateBot={handleCreateBot}
         onOpenApps={onOpenApps}
+        onOpenSettings={onOpenSettings}
       />
+  );
 
+  return (
+    <div className="k-flat flex-1 min-h-0 flex overflow-hidden font-(family-name:--app-font)">
       {creatingRoom || selectedRoom ? (
         <BotRoomStage
+          key={selectedRoom?.id ?? 'new-room'}
+          onBack={goHome}
           isLight={isLight}
           room={selectedRoom}
           creatingRoom={creatingRoom}
@@ -915,6 +914,9 @@ export const BotsView: React.FC<BotsViewProps> = ({
         />
       ) : (
         <BotStage
+          key={creating ? 'setup' : (selectedBot?.id ?? 'home')}
+          home={home}
+          onBack={goHome}
           isLight={isLight}
           overview={overview}
           selectedBot={selectedBot}

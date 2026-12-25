@@ -19,7 +19,6 @@ import { NavRailUpdateButton } from './NavRailUpdateButton';
 
 export interface NavRailProps {
   activeView: 'home' | 'chat';
-  appMode?: 'agents' | 'bots';
   onHomeClick: () => void;
   onProjectsClick: () => void;
   onSettingsClick: () => void;
@@ -50,7 +49,6 @@ export interface NavRailProps {
 
 export const NavRail: React.FC<NavRailProps> = ({
   activeView,
-  appMode = 'agents',
   onHomeClick,
   onProjectsClick,
   onSettingsClick,
@@ -75,8 +73,6 @@ export const NavRail: React.FC<NavRailProps> = ({
 }) => {
   const dividerClass = `w-3.5 h-[1px] my-0.5 ${isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`;
 
-  const isBots = appMode === 'bots';
-
   return (
     <aside
       className="w-[60px] h-full shrink-0 flex flex-col items-center justify-between pl-2 pt-[42px] pb-3 select-none z-30"
@@ -88,14 +84,12 @@ export const NavRail: React.FC<NavRailProps> = ({
         <IconButton
           onClick={onHomeClick}
           size={34}
-          selected={!isBots && activeView === 'home' && cardMode === 'chat'}
+          selected={activeView === 'home' && cardMode === 'chat'}
           title="Home / New Chat (Ctrl+N)"
           aria-label="Home / New Chat"
         >
           <House size={18} strokeWidth={1.75} />
         </IconButton>
-        {!isBots && (
-          <>
 
         {/* Workspaces / Folder icon -> triggers Dynamic Island projects view */}
         <IconButton
@@ -163,8 +157,6 @@ export const NavRail: React.FC<NavRailProps> = ({
           <GitBranch size={18} strokeWidth={1.75} />
         </IconButton>
 
-          </>
-        )}
         <div className={dividerClass} />
 
         {/* Skills modal trigger */}
@@ -190,7 +182,7 @@ export const NavRail: React.FC<NavRailProps> = ({
         </IconButton>
 
         {/* Bookmarks Section */}
-        {!isBots && (bookmarks.length > 0 || onAddBookmark) && (
+        {(bookmarks.length > 0 || onAddBookmark) && (
           <div className="flex flex-col items-center w-full">
             <div className={`${dividerClass} mx-auto my-1`} />
 

@@ -357,3 +357,64 @@
   border-width: 2px;
   background: rgba(var(--ink), 0.42) content-box;
 }
+
+.k-flat {
+  background: #000000;
+  color: #ffffff;
+  --ink: 255, 255, 255;
+}
+
+.k-flat .lg-frost {
+  background: #1c1c1e;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+.k-flat .lg-frost::after {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.k-chat-row + .k-chat-row .k-chat-cell {
+  box-shadow: 0 -1px 0 rgba(255, 255, 255, 0.09);
+}
+
+.k-ios-link {
+  color: #0a84ff;
+}
+
+.k-ios-link:active {
+  opacity: 0.5;
+}
+
+.k-ios-action {
+  background: #0a84ff;
+  color: #ffffff;
+}
+
+.k-push {
+  animation: k-push 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.k-pop {
+  --k-from: -28px;
+  animation: k-push 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes k-push {
+  from {
+    opacity: 0;
+    transform: translateX(var(--k-from, 36px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .k-push,
+  .k-pop {
+    --k-from: 0px;
+  }
+}
+
+.k-flat [aria-label='Send']:not(:disabled) {
+  background: #0a84ff;
+  color: #ffffff;
+}

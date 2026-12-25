@@ -63,7 +63,7 @@ export const BotTaskPane: React.FC<BotTaskPaneProps> = ({
   const muted = isLight ? 'text-black/45' : 'text-white/40';
   const subtle = isLight ? 'text-black/65' : 'text-white/60';
   const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
-  const panelBg = isLight ? 'bg-[#f4f4f7]/80' : 'bg-[#101012]/92';
+  const panelBg = isLight ? 'bg-[#f4f4f7]/80' : 'bg-[#0d0d0f]';
   const isLive = run.status === 'running' || run.status === 'needs_input';
 
   const runParked = parkedInputs.filter((p) => p.runId === run.id);

@@ -200,7 +200,7 @@ export const Scene: React.FC<SceneProps> = () => {
   const cardModeRef = useRef(cardMode);
   cardModeRef.current = cardMode;
 
-  // Track active bot runs for the bottom-left Bot Mode indicator dot
+  // Track active bot runs for the bottom-left mode switcher dot
   useEffect(() => {
     const refreshBotsIndicator = () => {
       const fn = (window as unknown as { go?: { main?: { App?: { GetBotsOverview?: () => Promise<{ digest?: Array<{ status: string }> }> } } } })?.go?.main?.App?.GetBotsOverview;
@@ -1051,10 +1051,10 @@ export const Scene: React.FC<SceneProps> = () => {
     >
       <ModeDockContext.Provider value={modeDock}>
       <GlassRoot theme={currentTheme} wallpaper={wallpaper.selected?.url} dim={wallpaper.dim}>
+      {appMode === 'agents' && (
       <OverContent on={false}>
         <NavRail
           activeView={activeView}
-          appMode={appMode}
           onHomeClick={() => {
             if (appMode !== 'agents') {
               closeArtifact();
@@ -1104,6 +1104,7 @@ export const Scene: React.FC<SceneProps> = () => {
           onAddBookmark={handleAddBookmark}
         />
       </OverContent>
+      )}
 
       {/* Main Workspace Area */}
       <div ref={workspaceRef} className="relative flex-1 h-full overflow-hidden flex flex-col z-10">
@@ -1196,6 +1197,7 @@ export const Scene: React.FC<SceneProps> = () => {
             >
               <BotsErrorBoundary isLight={isLight} onExitBots={() => setAppMode('agents')}>
                 <Suspense fallback={null}>
+                  <OverContent>
                   <BotsView
                     isLight={isLight}
                     active={appMode === 'bots'}
@@ -1204,8 +1206,10 @@ export const Scene: React.FC<SceneProps> = () => {
                     usageError={usage.error}
                     onUsageOpenChange={setIsBotUsageOpen}
                     onOpenApps={() => setIsMcpOpen(true)}
+                    onOpenSettings={() => setIsSettingsOpen(true)}
                     requestedBot={requestedBot}
                   />
+                  </OverContent>
                 </Suspense>
               </BotsErrorBoundary>
             </div>

@@ -82,6 +82,18 @@ export function useModeDock() {
   return { dock, lift: open ? 24 : 0 };
 }
 
+export const ModeDockBar: React.FC<{ className?: string }> = ({ className = '' }) => {
+  const { dock, lift } = useModeDock();
+  return (
+    <div
+      className={`relative w-full shrink-0 transition-[height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${className}`}
+      style={{ height: 24 + lift }}
+    >
+      <div className="absolute inset-x-0 top-0 h-0">{dock}</div>
+    </div>
+  );
+};
+
 const ModeButton: React.FC<{ mode: AppMode; label: string; state: ModeDockState; children: React.ReactNode }> = ({
   mode,
   label,

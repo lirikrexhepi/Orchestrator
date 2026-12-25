@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   GitBranch,
   GitMerge,
@@ -15,6 +16,7 @@ import type { session } from '../../../wailsjs/go/models';
 import { NotchMorphPill, UsageDriverName } from '../common/NotchUsageRing';
 import { ScrollArea } from '../common/ScrollArea';
 import { GlassInput } from '../layout/GlassInput';
+import { ModeDockBar } from '../layout/ModeDock';
 import { useAttachments } from '../common/useAttachments';
 import { MarkdownText } from '../agent-session/MarkdownText';
 import { openArtifact } from '../overlay/artifactStore';
@@ -66,6 +68,8 @@ function stripBotConfigJson(text: string, streaming = false): string {
 }
 
 interface BotStageProps {
+  home: React.ReactNode;
+  onBack: () => void;
   isLight: boolean;
   overview: BotsOverviewModel;
   selectedBot: BotModel | null;
@@ -258,6 +262,8 @@ function extractLetteredOptions(text: string): Array<{ key: string; label: strin
 }
 
 export const BotStage: React.FC<BotStageProps> = ({
+  home,
+  onBack,
   isLight,
   overview,
   selectedBot,
@@ -485,12 +491,24 @@ export const BotStage: React.FC<BotStageProps> = ({
 
   return (
     <div className="flex-1 min-w-0 h-full flex overflow-hidden">
-    <main className="flex-1 min-w-0 h-full flex flex-col relative">
+    <main className={`flex-1 min-w-0 h-full flex flex-col relative ${selectedBot || creating ? 'k-push' : 'k-pop'}`}>
+      {(selectedBot || creating) && (
+      <Button
+        onClick={onBack}
+        title="Back to bots"
+        aria-label="Back to bots"
+        className="k-ios-link absolute left-[84px] top-[5px] z-[70] flex h-[32px] items-center gap-0.5 rounded-full pr-2 text-[15px]"
+        style={{ ['--wails-draggable' as string]: 'no-drag' }}
+      >
+        <ChevronLeft size={20} />
+        Bots
+      </Button>
+      )}
       {selectedBot && !creating && (
         <>
           {selectedBot.allowBrowser && (
             <div
-              className="absolute top-[19px] left-7 z-[70] flex items-center gap-3 text-[12px]"
+              className="absolute top-[19px] right-7 z-[70] flex items-center gap-3 text-[12px]"
               style={{ ['--wails-draggable' as string]: 'no-drag' }}
             >
               <Button
@@ -545,7 +563,7 @@ export const BotStage: React.FC<BotStageProps> = ({
         </>
       )}
       <ScrollArea className="flex-1 min-h-0">
-        <div className={`max-w-[720px] mx-auto px-7 space-y-6 ${selectedBot && !creating ? 'pt-[60px] pb-6' : 'pt-14 pb-6'}`}>
+        <div className={`max-w-[720px] mx-auto px-7 space-y-6 ${selectedBot && !creating ? 'pt-[64px] pb-6' : 'pt-[60px] pb-6'}`}>
           {!selectedBot && !creating && (errorMsg || worktreeError) && (
             <div className={`flex items-center justify-between gap-2 text-[12px] px-1 py-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
               <span>{errorMsg || worktreeError}</span>
@@ -579,88 +597,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
           {!selectedBot && !creating ? (
             <>
-              {/* Minimal Digest Table (Bot | Did | Needs you) — only show headers once bots exist */}
-              <div>
-                {overview.digest.length > 0 && (
-                  <div className={`grid grid-cols-[145px_1fr_110px_64px] gap-4 pb-2 text-[11.5px] items-center ${muted}`}>
-                    <span>bot</span>
-                    <span>did</span>
-                    <span>needs you</span>
-                    <span className="text-right">
-                      {onToggleGlobalPause && (
-                        <Button
-                          onClick={onToggleGlobalPause}
-                          tone="faint"
-                          selected={overview.globalPaused}
-                          className={`${overview.globalPaused ? 'font-medium' : ''}`}
-                        >
-                          {overview.globalPaused ? 'Resume all' : 'Pause all'}
-                        </Button>
-                      )}
-                    </span>
-                  </div>
-                )}
-                <div className={`divide-y ${isLight ? 'divide-black/[0.05]' : 'divide-white/[0.05]'}`}>
-                  {overview.digest.length === 0 ? (
-                    <div className="py-14 flex flex-col items-center text-center space-y-3">
-                      <div className="flex items-center gap-3">
-                        <BotAvatar icon="cat" size={26} />
-                        <BotAvatar icon="blob" size={26} />
-                        <BotAvatar icon="star" size={26} />
-                        <BotAvatar icon="ghost" size={26} />
-                        <BotAvatar icon="crab" size={26} />
-                      </div>
-                      <div className={`text-[13.5px] font-medium ${fg}`}>your own team of bots</div>
-                      <div className={`text-[12px] max-w-[340px] ${muted}`}>
-                        click <span className={fg}>+</span> on the left to create your first bot.
-                      </div>
-                    </div>
-                  ) : (
-                    overview.digest.map((row) => (
-                      <div
-                        key={row.botId}
-                        className={`group w-full grid grid-cols-[145px_1fr_110px_64px] gap-4 py-2.5 items-center text-left text-[12.5px] transition-colors ${
-                          isLight ? 'hover:bg-black/[0.03]' : 'hover:bg-white/[0.03]'
-                        }`}
-                      >
-                        <Button
-                          onClick={() => onSelectBot(row.botId)}
-                          tone="normal"
-                          className="font-medium truncate text-left"
-                        >
-                          {row.botName}
-                        </Button>
-                        <Button
-                          onClick={() => onSelectBot(row.botId)}
-                          tone="muted"
-                          className="truncate text-left"
-                        >
-                          {!row.enabled ? 'Paused' : row.lastDid}
-                        </Button>
-                        <Button
-                          onClick={() => onSelectBot(row.botId)}
-                          tone={row.needsYou !== 'No' ? 'normal' : 'faint'}
-                          className="truncate text-left"
-                        >
-                          {row.needsYou}
-                        </Button>
-                        <div className="text-right">
-                          {onToggleBotEnabled && (
-                            <Button
-                              onClick={() => onToggleBotEnabled(row.botId, !row.enabled)}
-                              tone="faint"
-                              selected={!row.enabled}
-                              className={`text-[11.5px] ${row.enabled ? 'opacity-0 group-hover:opacity-100' : 'font-medium opacity-100'}`}
-                            >
-                              {row.enabled ? 'Pause' : 'Resume'}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
+              {home}
 
               {/* Quota-Reset Auto-Resume Queue */}
               {overview.quotaQueue.length > 0 && (
@@ -776,8 +713,8 @@ export const BotStage: React.FC<BotStageProps> = ({
                           {msg.role === 'user' ? (
                             <div className="flex flex-col items-end gap-1">
                               <div
-                                className={`max-w-[80%] px-3.5 py-2 rounded-[16px] text-[13px] leading-relaxed select-text whitespace-pre-wrap ${
-                                  isLight ? 'bg-black/[0.06] text-black/90' : 'bg-white/[0.08] text-white/90'
+                                className={`max-w-[80%] px-3.5 py-[7px] rounded-[18px] rounded-br-[6px] text-[14px] leading-[1.42] select-text whitespace-pre-wrap ${
+                                  isLight ? 'bg-black/[0.06] text-black/90' : 'bg-[#0a84ff] text-white'
                                 }`}
                               >
                                 {msg.text}
@@ -911,10 +848,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                       const hasInterim = turn.earlierSegments.length > 0;
                       const userBubbleBg = isLight
                         ? 'bg-black text-white'
-                        : 'bg-white/[0.12] text-white/95';
+                        : 'bg-[#0a84ff] text-white';
                       const botBubbleBg = isLight
                         ? 'bg-black/[0.055] text-black/90'
-                        : 'bg-[#1c1c1f] text-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]';
+                        : 'bg-[#26262a] text-white';
 
                       return (
                         <div key={run.id} className="space-y-3">
@@ -930,7 +867,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                               <BotFileChips files={turn.userFiles} isLight={isLight} align="end" />
                               {turn.userPrompt && (
                                 <div
-                                  className={`max-w-[min(560px,78%)] px-3.5 py-2 rounded-[18px] text-[14px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                                  className={`max-w-[min(560px,78%)] px-3.5 py-[7px] rounded-[18px] rounded-br-[6px] text-[14px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
                                 >
                                   {turn.userPrompt}
                                 </div>
@@ -1517,6 +1454,7 @@ export const BotStage: React.FC<BotStageProps> = ({
           </div>
         </div>
       )}
+      {!selectedBot && !creating && <ModeDockBar />}
     </main>
 
     {selectedBot && !creating && inspectedRun && (
