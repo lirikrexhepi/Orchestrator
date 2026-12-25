@@ -1,0 +1,181 @@
+:root[data-theme='light'],
+:root[data-theme='white'] {
+  --ink: 0, 0, 0;
+  --lg-lit: 2.2;
+}
+
+:root {
+  --lg-accent: rgba(255, 255, 255, 0.9);
+  --lg-fill: rgba(20, 20, 22, 0.94);
+  --lg-blur: 14px;
+}
+
+:root[data-glass='light'] {
+  --lg-accent: rgba(0, 0, 0, 0.82);
+  --lg-fill: rgba(255, 255, 255, 0.95);
+}
+
+:root[data-theme='glass'] {
+  --lg-fill: rgba(24, 26, 34, 0.8);
+  --lg-blur: 22px;
+}
+
+@layer components {
+  .k-btn {
+    cursor: pointer;
+    user-select: none;
+    outline: none;
+    color: rgba(var(--ink), var(--k-rest));
+    transition:
+      background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .k-btn[data-tone='faint'] {
+    --k-rest: 0.4;
+    --k-over: 0.8;
+  }
+
+  .k-btn[data-tone='muted'] {
+    --k-rest: 0.56;
+    --k-over: 1;
+  }
+
+  .k-btn[data-tone='normal'] {
+    --k-rest: 0.85;
+    --k-over: 1;
+  }
+
+  .k-btn[data-tone='strong'] {
+    --k-rest: 1;
+    --k-over: 1;
+  }
+
+  .k-btn[data-tone='inherit'] {
+    color: inherit;
+  }
+
+  .k-btn[data-variant='soft'] {
+    background-color: rgba(var(--ink), 0.08);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  }
+
+  .k-btn[data-variant='solid'] {
+    background-color: rgb(var(--ink));
+    color: #0b0b0d;
+  }
+
+  :root[data-glass='light'] .k-btn[data-variant='solid'] {
+    background-color: rgb(12, 12, 14);
+    color: #ffffff;
+  }
+
+  .k-btn[data-variant='accent'] {
+    background-color: #007aff;
+    color: #ffffff;
+  }
+
+  .k-btn[data-variant='danger'] {
+    background-color: rgba(244, 63, 94, 0.18);
+    color: #fda4af;
+  }
+
+  :root[data-glass='light'] .k-btn[data-variant='danger'] {
+    background-color: rgba(225, 29, 72, 0.1);
+    color: #be123c;
+  }
+
+  .k-btn[data-variant='float'] {
+    background-color: rgba(22, 22, 24, 0.8);
+    box-shadow: var(--lg-rim), var(--lg-shadow-small);
+  }
+
+  :root[data-glass='light'] .k-btn[data-variant='float'] {
+    background-color: rgba(255, 255, 255, 0.88);
+  }
+
+  @media (hover: hover) {
+    .k-btn:not([data-tone='inherit'], [data-variant='solid'], [data-variant='accent'], [data-variant='danger'], :disabled):hover {
+      color: rgba(var(--ink), var(--k-over));
+    }
+
+    .k-btn[data-variant='ghost']:not(:disabled):hover {
+      background-color: rgba(var(--ink), 0.07);
+    }
+
+    .k-btn[data-variant='soft']:not(:disabled):hover {
+      background-color: rgba(var(--ink), 0.14);
+    }
+
+    .k-btn[data-variant='solid']:not(:disabled):hover {
+      opacity: 0.9;
+    }
+
+    .k-btn[data-variant='accent']:not(:disabled):hover {
+      background-color: #0a84ff;
+    }
+
+    .k-btn[data-variant='danger']:not(:disabled):hover {
+      background-color: rgba(244, 63, 94, 0.28);
+    }
+
+    .k-btn[data-variant='float']:not(:disabled):hover {
+      background-color: rgba(38, 38, 41, 0.9);
+    }
+
+    :root[data-glass='light'] .k-btn[data-variant='float']:not(:disabled):hover {
+      background-color: rgb(255, 255, 255);
+    }
+  }
+
+  .k-btn[data-selected] {
+    --k-rest: 1;
+    --k-over: 1;
+  }
+
+  .k-btn[data-selected]:not([data-variant='plain'], [data-variant='solid'], [data-variant='accent']) {
+    background-color: rgba(var(--ink), 0.13);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  }
+
+  .k-btn:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  .k-btn:focus-visible {
+    box-shadow: 0 0 0 1.5px rgba(var(--ink), 0.45);
+  }
+
+  .k-field {
+    outline: none;
+    color: rgba(var(--ink), 0.92);
+    transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .k-field::placeholder {
+    color: rgba(var(--ink), 0.35);
+  }
+
+  .k-field[data-variant='soft'] {
+    background-color: rgba(var(--ink), 0.055);
+    box-shadow: inset 0 0.5px 1px rgba(0, 0, 0, 0.16);
+  }
+
+  .k-field[data-variant='soft']:focus {
+    background-color: rgba(var(--ink), 0.085);
+  }
+}
+
+.k-switch[aria-checked='true'] {
+  --lg-thumb: #101012;
+}
+
+.k-switch[aria-checked='false'] {
+  --lg-thumb: #d2d2d6;
+}
+
+:root[data-glass='light'] .k-switch {
+  --lg-thumb: #ffffff;
+}

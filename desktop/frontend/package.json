@@ -15,6 +15,7 @@
     "@hugeicons/core-free-icons": "^4.3.5",
     "@hugeicons/react": "^1.1.10",
     "@legendapp/list": "3.3.3",
+    "@lirikrexhepi/liquid-glass": "file:../../../../../AppData/Local/Temp/lgkit/lirikrexhepi-liquid-glass-0.1.0.tgz",
     "@tailwindcss/typography": "^0.5.20",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
