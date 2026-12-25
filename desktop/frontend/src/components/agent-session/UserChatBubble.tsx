@@ -73,7 +73,7 @@ const UserImageThumbnail: React.FC<ThumbnailProps> = ({ file, onOpen }) => {
 
   if (loading) {
     return (
-      <div className="w-20 h-20 rounded-[10px] bg-white/15 animate-pulse flex items-center justify-center border border-white/20">
+      <div className="w-20 h-20 rounded-[10px] bg-white/10 animate-pulse flex items-center justify-center">
         <MaterialIcon name="image" className="text-[18px] text-white/50"/>
       </div>
     );
@@ -85,9 +85,9 @@ const UserImageThumbnail: React.FC<ThumbnailProps> = ({ file, onOpen }) => {
     return (
       <div
         title={file.path}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/20 border border-white/30 text-white text-[11.5px] max-w-[280px] shadow-sm"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 text-white/90 text-[11.5px] max-w-[280px]"
       >
-        <MaterialIcon name="forum" className="text-[15px] text-sky-200 shrink-0" />
+        <MaterialIcon name="forum" className="text-[15px] text-white/60 shrink-0" />
         <span className="truncate font-medium">{name}</span>
       </div>
     );
@@ -97,7 +97,7 @@ const UserImageThumbnail: React.FC<ThumbnailProps> = ({ file, onOpen }) => {
     return (
       <div
         title={file.path}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/20 border border-white/25 text-white text-[11px] max-w-[220px]"
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 text-white/90 text-[11px] max-w-[220px]"
       >
         <MaterialIcon name="draft" className="text-[14px] text-white/80 shrink-0"/>
         <span className="truncate">{name}</span>
@@ -205,7 +205,7 @@ const UserChatBubbleImpl: React.FC<UserChatBubbleProps> = ({
   return (
     <>
       <div className={`self-end ml-auto flex flex-col items-end gap-1 max-w-[80%] w-fit ${className}`}>
-        <div className="w-fit max-w-full rounded-[18px] bg-[#007AFF] px-4 py-2.5 text-[12.5px] font-(family-name:--app-font) text-white shadow-[0_4px_14px_rgba(0,122,255,0.35)] leading-relaxed select-text font-medium break-words text-left">
+        <div className="chat-bubble-user w-fit max-w-full px-4 py-2.5 text-[13px] font-(family-name:--app-font) leading-relaxed select-text break-words text-left">
           {/* Attached images/files rendered at the TOP */}
           {files.length > 0 && (
             <div className={`flex flex-wrap gap-2 ${cleanText ? 'mb-2.5' : ''}`}>
