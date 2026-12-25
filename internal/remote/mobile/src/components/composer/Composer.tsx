@@ -16,6 +16,7 @@ interface ComposerProps {
   placeholder: string
   model?: ReactNode
   above?: ReactNode
+  onStop?: () => void
   onCreate?: (text: string, files: FileRef[]) => Promise<boolean>
 }
 
@@ -45,7 +46,7 @@ const BUTTON = 36
 const TAP_MS = 350
 const TAP_SLOP = 10
 
-export function Composer({ threadId, placeholder, model, above, onCreate }: ComposerProps) {
+export function Composer({ threadId, placeholder, model, above, onCreate, onStop }: ComposerProps) {
   const thread = useStore((s) => (threadId ? s.threads[threadId] : undefined))
   const pcDown = useStore((s) => s.pcDown)
   const [text, setText] = useState('')
@@ -59,7 +60,7 @@ export function Composer({ threadId, placeholder, model, above, onCreate }: Comp
   })
   const liveText = dictation.listening && dictation.draft ? (text.trim() ? `${text.trimEnd()} ${dictation.draft}` : dictation.draft) : text
 
-  const busy = Boolean(thread?.busy)
+  const busy = Boolean(thread?.busy || onStop)
   const waiting = thread?.blocks.some(
     (b) => (b.type === 'approval_request' && b.status === 'pending') || (b.type === 'tool_question' && !b.answered),
   )
@@ -214,7 +215,7 @@ export function Composer({ threadId, placeholder, model, above, onCreate }: Comp
           {dictation.listening ? <VoiceWave active activity={dictation.activity} /> : <Mic {...ICON} aria-hidden />}
         </GlassCircle>
         {busy && !canSend ? (
-          <GlassCircle size={BUTTON} border={false} fill="var(--fg)" onClick={() => threadId && void interrupt(threadId)} aria-label="Stop responding" className="composer-go">
+          <GlassCircle size={BUTTON} border={false} fill="var(--fg)" onClick={() => (onStop ? onStop() : threadId && void interrupt(threadId))} aria-label="Stop responding" className="composer-go">
             <Square size={13} fill="currentColor" aria-hidden />
           </GlassCircle>
         ) : (

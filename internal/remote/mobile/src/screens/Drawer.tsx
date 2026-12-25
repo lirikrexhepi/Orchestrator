@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronRight, FolderGit2, MessageCirclePlus, Plus, Settings } from '../icons'
+import { Bot, ChevronRight, FolderGit2, MessageCirclePlus, Plus, Settings } from '../icons'
 import { providerIcon } from '../components/providerIcons'
 import { api } from '../api'
 import AddProjectSheet from './AddProjectSheet'
@@ -31,13 +31,16 @@ function bucket(at?: number): string {
 interface DrawerProps {
   current: string | null
   project: string | null
+  bots: boolean
+  openBots: () => void
   go: (id: string | null) => void
   openProject: (path: string) => void
 }
 
-export default function Drawer({ current, project, go, openProject }: DrawerProps) {
+export default function Drawer({ current, project, bots, go, openProject, openBots }: DrawerProps) {
   const summaries = useStore((s) => s.summaries)
   const loaded = useStore((s) => s.summariesLoaded)
+  const botList = useStore((s) => s.bots)
   const connection = useStore((s) => s.connection)
   const [settings, setSettings] = useState(false)
   const [allSettings, setAllSettings] = useState(false)
@@ -98,6 +101,13 @@ export default function Drawer({ current, project, go, openProject }: DrawerProp
         {connection !== 'live' ? <span className="dw-status">{connection === 'offline' ? 'Offline' : 'Connecting'}</span> : null}
       </div>
       <div className="dw-scroll">
+        <section className="dw-section">
+          <button className="dw-project" aria-current={bots} onClick={openBots}>
+            <Bot size={24} strokeWidth={ICON_STROKE} aria-hidden />
+            <span className="dw-project-name">Bots</span>
+            {botList?.bots.some((b) => b.status === 'needs_input') ? <span className="bot-badge" aria-label="A bot needs you" /> : null}
+          </button>
+        </section>
         <section className="dw-section">
           <div className="dw-section-head">
             <span>Projects</span>

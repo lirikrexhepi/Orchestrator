@@ -1,4 +1,7 @@
-import type { FileRef, ManagedDevServer, ModelChoice, MonitorStatus, PcDiagnostics, PreviewInfo, Project, ProviderInfo, RuntimeEvent, ServerGroup, ThreadSummary } from './types'
+import type { FileRef, ManagedDevServer, ModelChoice, MonitorStatus, PcDiagnostics, PreviewInfo, Project, ProviderInfo, RuntimeEvent, ServerGroup, ThreadSummary,
+  BotChat,
+  BotList,
+} from './types'
 import type { Checkout, DiffFile, FileContent, FolderListing, Place, TreeEntry, TreeStatus } from './workspaceTypes'
 
 const q = (params: Record<string, string>) => new URLSearchParams(params).toString()
@@ -127,6 +130,8 @@ export function isNetworkError(e: unknown): boolean {
   return !(e && typeof e === 'object' && 'status' in e)
 }
 
+export type BotTarget = { bot: string } | { room: string }
+
 export interface ThreadPage {
   events: RuntimeEvent[]
   lastSeq: number
@@ -153,6 +158,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ threadId, text, files, choice }),
     }),
+  bots: () => request<BotList>('/api/bots'),
+  botChat: (target: BotTarget) => request<BotChat>(`/api/bots/chat?${new URLSearchParams(target as Record<string, string>)}`),
+  botAction: (action: 'send' | 'respond' | 'enabled' | 'stop', body: Record<string, unknown>) =>
+    request(`/api/bots/${action}`, { method: 'POST', body: JSON.stringify(body) }),
   interrupt: (threadId: string) =>
     request('/api/interrupt', { method: 'POST', body: JSON.stringify({ threadId }) }),
   endAgent: (threadId: string) =>

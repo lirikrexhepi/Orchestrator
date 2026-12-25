@@ -51,6 +51,7 @@ type Hooks struct {
 	PowerOff func() error
 	// Workspace backs the phone's project explorer, diffs and folder picker.
 	Workspace WorkspaceHooks
+	Bots      BotHooks
 }
 
 // SetHooks installs the app-level hooks.

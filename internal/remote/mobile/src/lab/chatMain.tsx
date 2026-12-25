@@ -54,7 +54,7 @@ function SwipeShell() {
   return (
     <div className="shell" ref={shell} {...handlers}>
       <nav className="drawer" aria-hidden={!open}>
-        <Drawer current="lab-1" project={null} go={() => setOpen(false)} openProject={() => undefined} />
+        <Drawer bots={false} openBots={() => undefined} current="lab-1" project={null} go={() => setOpen(false)} openProject={() => undefined} />
       </nav>
       <main className="main">
         <Chat threadId="lab-thread" openDrawer={() => setOpen(true)} go={() => undefined} />
@@ -70,7 +70,7 @@ createRoot(document.getElementById('root')!).render(
     <div className="shell" style={location.hash === '#drawer' ? ({ '--p': 1 } as CSSProperties) : undefined}>
       {location.hash === '#drawer' ? (
         <nav className="drawer">
-          <Drawer current="lab-1" project={null} go={() => undefined} openProject={() => undefined} />
+          <Drawer bots={false} openBots={() => undefined} current="lab-1" project={null} go={() => undefined} openProject={() => undefined} />
         </nav>
       ) : null}
       <main className="main">

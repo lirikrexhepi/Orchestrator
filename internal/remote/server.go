@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"composer/internal/domain"
@@ -37,6 +38,8 @@ type Server struct {
 	upgrader     websocket.Upgrader
 	transcripts  transcriptCache
 	epoch        int64
+	botsDirty    atomic.Bool
+	botRuns      botLineCache
 	manager      *session.Manager
 	coordinator  *session.Coordinator
 	orchestrator *session.Constructor
@@ -284,6 +287,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/pc/diagnostics", s.requireAuth(s.handleDiagnostics))
 	mux.HandleFunc("/api/pc/stats", s.requireAuth(s.handlePCStats))
 	mux.HandleFunc("/api/phone/logs", s.requireAuth(s.handlePhoneLogs))
+	mux.HandleFunc("/api/bots", s.requireAuth(s.handleBots))
+	mux.HandleFunc("/api/bots/chat", s.requireAuth(s.handleBotChat))
+	mux.HandleFunc("/api/bots/", s.requireAuth(s.handleBotAction))
 	mux.HandleFunc("/api/ws", s.handleWebSocket)
 	mux.HandleFunc("/api/system/shutdown", s.requireAuth(s.handleSystemShutdown))
 	mux.HandleFunc("/api/push/key", s.requireAuth(s.handlePushKey))
@@ -886,12 +892,9 @@ func (s *Server) broadcastEvents(events <-chan domain.RuntimeEvent) {
 	defer ticker.Stop()
 	batch := make([]domain.RuntimeEvent, 0, 128)
 
-	flush := func() {
-		if len(batch) == 0 {
-			return
-		}
-		payload, err := json.Marshal(ServerMessage{Type: "events", Events: batch})
-		batch = make([]domain.RuntimeEvent, 0, 128)
+	var pinged time.Time
+	push := func(message ServerMessage) {
+		payload, err := json.Marshal(message)
 		if err != nil {
 			return
 		}
@@ -910,6 +913,16 @@ func (s *Server) broadcastEvents(events <-chan domain.RuntimeEvent) {
 				s.mu.Unlock()
 				_ = client.Close()
 			}
+		}
+	}
+	flush := func() {
+		if len(batch) > 0 {
+			push(ServerMessage{Type: "events", Events: batch})
+			batch = make([]domain.RuntimeEvent, 0, 128)
+		}
+		if time.Since(pinged) > botPingInterval && s.botsDirty.Swap(false) {
+			pinged = time.Now()
+			push(ServerMessage{Type: "bots"})
 		}
 	}
 

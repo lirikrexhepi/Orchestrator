@@ -16,6 +16,7 @@ import { readLocal, readThread, writeLocal, writeThread } from './cache'
 import { setBadge } from './push'
 import type { AgentStreamBlock } from './feed/types'
 import type {
+  BotList,
   FileRef,
   ModelChoice,
   ProviderInfo,
@@ -76,6 +77,8 @@ interface State {
   pcDown: boolean
   /** Model picked on the phone for a thread's next sends; overrides its summary. */
   choices: Record<string, ModelChoice>
+  bots: BotList | null
+  botsTick: number
 }
 
 const PROVIDERS_CACHE_KEY = 'orchestrator_providers_cache'
@@ -100,6 +103,7 @@ function withDriver(list: string[], driver: string): string[] {
   return [...list.filter((d) => d !== driver), driver]
 }
 
+const BOTS_CACHE_KEY = 'orchestrator_bots_cache'
 const SUMMARIES_CACHE_KEY = 'orchestrator_summaries_cache'
 const initialSummaries = readLocal<ThreadSummary[]>(SUMMARIES_CACHE_KEY, []).map((s) => ({ ...s, busy: false }))
 
@@ -113,6 +117,8 @@ let state: State = {
   connection: 'connecting',
   pcDown: false,
   choices: loadChoices(),
+  bots: readLocal<BotList | null>(BOTS_CACHE_KEY, null),
+  botsTick: 0,
 }
 
 const listeners = new Set<() => void>()
@@ -446,6 +452,22 @@ export async function refreshSummaries() {
   }
 }
 
+export async function refreshBots() {
+  try {
+    const bots = await api.bots()
+    if (!Array.isArray(bots?.bots)) return
+    writeLocal(BOTS_CACHE_KEY, bots)
+    set({ bots })
+  } catch {
+    return
+  }
+}
+
+function botsChanged() {
+  set({ botsTick: state.botsTick + 1 })
+  if (document.visibilityState === 'visible') void refreshBots()
+}
+
 export async function loadProviders(refresh = false) {
   if (state.providersLoading) return
   if (!refresh && state.providersLoaded && state.providers.length > 0) return
@@ -635,6 +657,7 @@ function connect() {
     void flushPhoneLogs()
     // Anything missed while disconnected comes back through fresh snapshots.
     void refreshSummaries()
+    botsChanged()
     resyncThreads()
   }
   socket.onmessage = (event) => {
@@ -644,7 +667,8 @@ function connect() {
     } catch {
       return
     }
-    if (msg.type === 'events' && msg.events) applyEvents(msg.events)
+    if (msg.type === 'bots') botsChanged()
+    else if (msg.type === 'events' && msg.events) applyEvents(msg.events)
     else if (msg.type === 'event' && msg.event) applyEvents([msg.event])
   }
   socket.onclose = (event) => {
