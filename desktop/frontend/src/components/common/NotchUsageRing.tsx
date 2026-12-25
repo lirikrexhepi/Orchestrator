@@ -672,7 +672,7 @@ export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
     const el = compactEl;
     if (!el) return;
     const measure = () => {
-      const next = el.offsetWidth;
+      const next = Math.max(128, el.offsetWidth);
       setCompactWidth((prev) => (prev === next ? prev : next));
     };
     measure();

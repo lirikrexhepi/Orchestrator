@@ -791,9 +791,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
       ? 315
       : notification
       ? 320
-      : anyBusyTask
-      ? 144
-      : 100;
+      : 196;
   const targetHeight = isAutoHeightMode ? Math.max(contentHeight, mode === 'usage' ? 120 : 60) : 36;
   const targetRadius = mode === 'idle' ? 17 : 24;
   const viewMotion = {
