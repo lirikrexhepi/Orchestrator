@@ -619,16 +619,25 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
     [handClaudeChats],
   );
 
+  const browsing = mode === 'projects';
+  const listing = browsing || mode === 'project-chats' || mode === 'claude-chats';
+
   const chatCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const project of projects?.projects ?? []) {
-      counts[project.id] = extractChatHistoryItems(historyEntries || [], project.path).length;
+    if (!browsing) return counts;
+    for (const meta of historyEntries || []) {
+      const chats = extractChatHistoryItems([meta]).length;
+      if (chats === 0) continue;
+      for (const project of projects?.projects ?? []) {
+        if (matchesProject(meta, project.path)) counts[project.id] = (counts[project.id] ?? 0) + chats;
+      }
     }
     return counts;
-  }, [projects?.projects, historyEntries]);
+  }, [browsing, projects?.projects, historyEntries]);
 
   const runningThreadIds = useMemo(() => {
     const ids = new Set<string>();
+    if (!listing) return ids;
     for (const task of activeTasks) {
       const isWorking =
         task.isBusy !== undefined
@@ -645,10 +654,13 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
       ids.add(root);
     }
     return ids;
-  }, [activeTasks]);
+  }, [listing, activeTasks]);
+
+  const savedChats = useMemo(() => (browsing ? extractChatHistoryItems(historyEntries || []) : []), [browsing, historyEntries]);
 
   const recentChats = useMemo(() => {
-    const fromHistory = extractChatHistoryItems(historyEntries || [], undefined, { archived: 'exclude' });
+    if (!browsing) return [];
+    const fromHistory = savedChats;
     const historyThreadIds = new Set(fromHistory.map((h) => h.threadId));
     const activeUnsaved: ChatHistoryItem[] = [];
     for (const t of activeTasks || []) {
@@ -676,7 +688,23 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
       }
     }
     return combined.slice(0, 3);
-  }, [historyEntries, activeTasks, activeWorkspaceId, projects?.projects]);
+  }, [browsing, savedChats, activeTasks, activeWorkspaceId, projects?.projects]);
+
+  const viewedProject = useMemo(
+    () =>
+      (selectedProject ? projects?.projects.find((p) => p.id === selectedProject.id) ?? selectedProject : null) ||
+      projects?.active ||
+      projects?.projects?.[0] ||
+      ({ id: 'default', name: 'Past Chats', path: '', isGit: false, addedAt: 0 } as Project),
+    [selectedProject, projects?.projects, projects?.active],
+  );
+  const projectLists = useMemo(() => {
+    if (mode !== 'project-chats') return { groups: [], archived: [] };
+    return {
+      groups: groupChatHistoryItems(extractChatHistoryItems(historyEntries || [], viewedProject.path || '')),
+      archived: extractChatHistoryItems(historyEntries || [], viewedProject.path || '', { archived: 'only' }),
+    };
+  }, [mode, historyEntries, viewedProject.path]);
 
   const getChatProjectName = (chat: ChatHistoryItem) => {
     if (chat.projectPath && projects?.projects) {
@@ -763,7 +791,9 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
       ? 315
       : notification
       ? 320
-      : 196;
+      : anyBusyTask
+      ? 144
+      : 100;
   const targetHeight = isAutoHeightMode ? Math.max(contentHeight, mode === 'usage' ? 120 : 60) : 36;
   const targetRadius = mode === 'idle' ? 17 : 24;
   const viewMotion = {
@@ -962,31 +992,13 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
           </motion.div>
         )}
 
-        {mode === 'project-chats' && (() => {
-          const viewedProject =
-            (selectedProject
-              ? projects?.projects.find((p) => p.id === selectedProject.id) ?? selectedProject
-              : null) ||
-            projects?.active ||
-            (projects?.projects && projects.projects.length > 0
-              ? projects.projects[0]
-              : ({ id: 'default', name: 'Past Chats', path: '', isGit: false, addedAt: Date.now() } as Project));
-          return (
+        {mode === 'project-chats' && (
           <motion.div key="project-chats-view" {...viewMotion} className="w-full">
             <ProjectChatsView
               tone={tone}
               project={viewedProject}
-              groups={groupChatHistoryItems(
-                extractChatHistoryItems(
-                  historyEntries || [],
-                  viewedProject.path || '',
-                ),
-              )}
-              archived={extractChatHistoryItems(
-                historyEntries || [],
-                viewedProject.path || '',
-                { archived: 'only' },
-              )}
+              groups={projectLists.groups}
+              archived={projectLists.archived}
               runningThreadIds={runningThreadIds}
               renderIcon={(chat) => renderOverlappingChatIcons(chat, isLight)}
               subtitle={formatChatSubtitle}
@@ -1020,8 +1032,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
               onSetArchived={(chat, archived) => onSetChatArchived?.(chat.workspaceId, chat.threadId, archived)}
             />
           </motion.div>
-          );
-        })()}
+        )}
 
         {mode === 'claude-chats' && (
           <motion.div key="claude-chats-view" {...viewMotion} className="w-full">

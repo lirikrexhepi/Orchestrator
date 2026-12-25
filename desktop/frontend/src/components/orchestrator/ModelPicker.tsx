@@ -1,6 +1,6 @@
 import { Button, IconButton, Segmented, Segments, Steps, Switch } from '../../kit';
 import { ChevronLeft, MaterialIcon } from '../common/icons';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useOrchestratorStore } from './useOrchestratorStore';
 import { ScrollArea } from '../common/ScrollArea';
@@ -11,7 +11,10 @@ import { GetProviderSettings, UpdateProviderSettings } from '../../../wailsjs/go
 import { domain } from '../../../wailsjs/go/models';
 import { hasConfigurableOptions, toModelOptions } from './orchestratorData';
 
-const VIEW_HEIGHT = 184;
+const ROW = 36;
+const ROW_GAP = 2;
+const MAX_HEIGHT = 184;
+const ACCOUNT_HEIGHT = 128;
 const SLIDE = { type: 'spring', bounce: 0, duration: 0.36 } as const;
 const PAGES = {
   enter: (deep: boolean) => ({ x: deep ? '100%' : '-28%', opacity: 0 }),
@@ -47,6 +50,14 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: given
   const sessionAccount = session && session.providerId === providerId ? session.account || 'default' : null;
   const configured = optionsFor ? models.find((model) => model.id === optionsFor) : undefined;
   const page = nextAccount ? 'account' : configured ? 'options' : 'models';
+
+  const [optionsHeight, setOptionsHeight] = useState(96);
+  const height =
+    page === 'account'
+      ? ACCOUNT_HEIGHT
+      : page === 'options'
+        ? Math.min(MAX_HEIGHT, optionsHeight)
+        : Math.min(MAX_HEIGHT, Math.max(1, models.length) * (ROW + ROW_GAP) - ROW_GAP);
 
   useEffect(() => {
     const cached = (store.accountModels[`${providerId}:${account}`]?.length ?? 0) > 0;
@@ -104,7 +115,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: given
 
   return (
     <div className="w-[300px] p-[6px] flex flex-col gap-[6px] font-(family-name:--app-font)" onClick={(event) => event.stopPropagation()}>
-      <div className="relative overflow-hidden rounded-[18px]" style={{ height: VIEW_HEIGHT }}>
+      <motion.div className="relative overflow-hidden rounded-[18px]" initial={false} animate={{ height }} transition={SLIDE}>
         <AnimatePresence initial={false} custom={page !== 'models'}>
           <motion.div
             key={page}
@@ -126,7 +137,11 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: given
                 }}
               />
             ) : page === 'options' && configured ? (
-              <OptionsPage model={configured} onBack={() => setOptionsFor(null)} />
+              <OptionsPage
+                model={configured}
+                icon={providerIcon(configured.providerId, isLight) || configured.icon || provider?.icon}
+                onHeight={setOptionsHeight}
+                onBack={() => setOptionsFor(null)} />
             ) : (
               <ScrollArea key={`${providerId}:${account}`} className={`no-scrollbar h-full ${models.length > 5 ? 'k-fade' : ''}`}>
                 {models.length === 0 ? (
@@ -157,11 +172,14 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: given
             )}
           </motion.div>
         </AnimatePresence>
-      </div>
+      </motion.div>
 
+      {accounts.length > 1 && (
       <Segmented
         key={`${providerId}:${accounts.length}`}
         label="Account"
+        height={26}
+        className="self-center max-w-full [&_[data-segment]]:basis-auto! [&_[data-segment]]:px-2.5! [&_[data-segment]]:text-[11px]!"
         value={account || 'default'}
         onChange={pickAccount}
         options={accounts.map((entry) => ({
@@ -169,12 +187,13 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: given
           title: `Account: ${entry.name}`,
           label: (
             <span className="truncate">
-              {accounts.length === 1 ? `${entry.name} account` : entry.name}
+              {entry.name}
               {'authMode' in entry && entry.authMode === 'api_key' ? ' · API' : ''}
             </span>
           ),
         }))}
       />
+      )}
 
       {store.providers.length > 0 ? (
         <Segmented
@@ -219,7 +238,8 @@ const ModelRow: React.FC<ModelRowProps> = ({ model, icon, selected, isDefault, e
   return (
     <div data-segment={model.id} className="group relative h-[36px] shrink-0 rounded-full flex items-center">
       <Button
-        onClick={onPick}
+        onClick={selected && configurable ? onOptions : onPick}
+        title={selected && configurable ? 'Thinking and options' : undefined}
         aria-pressed={selected}
         variant={selected ? 'plain' : 'ghost'}
         tone={selected ? 'strong' : 'muted'}
@@ -231,33 +251,42 @@ const ModelRow: React.FC<ModelRowProps> = ({ model, icon, selected, isDefault, e
         </span>
       </Button>
       <div className="relative ml-auto pr-[5px] flex items-center gap-0.5 pointer-events-none">
+        {selected && configurable && (
+          <span className="flex items-center gap-0.5 text-[12px] tracking-tight" style={{ color: 'rgba(var(--ink), 0.55)' }}>
+            {model.effortLevels?.length ? effort || 'Default' : 'Options'}
+            <MaterialIcon name="chevron_right" size={14} />
+          </span>
+        )}
         <IconButton
           title={isDefault ? 'Default model · click to unset' : 'Make default'}
           onClick={onDefault}
           size={26}
           tone={isDefault ? 'normal' : 'faint'}
-          className={`pointer-events-auto ${isDefault ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
+          className={`pointer-events-auto ${isDefault || selected ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
         >
           <MaterialIcon name={isDefault ? 'star' : 'star_border'} size={14} />
         </IconButton>
-        {selected && configurable && (
-          <Button
-            onClick={onOptions}
-            title="Thinking and options"
-            variant="ghost"
-            tone="muted"
-            className="pointer-events-auto h-[26px] rounded-full pl-2.5 pr-1.5 flex items-center gap-0.5 text-[12px] tracking-tight"
-          >
-            {model.effortLevels?.length ? effort || 'Default' : 'Options'}
-            <MaterialIcon name="chevron_right" size={14} />
-          </Button>
-        )}
       </div>
     </div>
   );
 };
 
-const OptionsPage: React.FC<{ model: AIModel; onBack: () => void }> = ({ model, onBack }) => {
+const OptionsPage: React.FC<{ model: AIModel; icon?: string; onHeight: (height: number) => void; onBack: () => void }> = ({
+  model,
+  icon,
+  onHeight,
+  onBack,
+}) => {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = body.current;
+    if (!node) return;
+    const measure = () => onHeight(node.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [onHeight]);
   const store = useOrchestratorStore();
   const settings = store.getCurrentModelSettings(model.id, model.providerId);
   const levels = model.effortLevels ?? [];
@@ -266,11 +295,13 @@ const OptionsPage: React.FC<{ model: AIModel; onBack: () => void }> = ({ model, 
   );
   return (
     <ScrollArea className="no-scrollbar h-full">
-      <div className="h-[36px] flex items-center gap-1">
+      <div ref={body} className="pb-1">
+      <div className="h-[36px] flex items-center gap-1 pr-3">
         <IconButton title="Back to models" onClick={onBack} size={32} autoFocus>
           <ChevronLeft size={16} strokeWidth={2} />
         </IconButton>
-        <span className="truncate text-[13px] font-medium tracking-tight">{model.name}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-tight">{model.name}</span>
+        {icon && <img src={icon} alt="" className="w-[17px] h-[17px] object-contain shrink-0" draggable={false} />}
       </div>
       <div className="flex flex-col gap-3 pt-1.5">
         {levels.length > 0 && (
@@ -316,6 +347,7 @@ const OptionsPage: React.FC<{ model: AIModel; onBack: () => void }> = ({ model, 
             />
           </div>
         )}
+      </div>
       </div>
     </ScrollArea>
   );

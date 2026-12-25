@@ -641,7 +641,7 @@ export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
   const [mode, setMode] = useState<'idle' | 'usage'>('idle');
   const pillRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const compactRef = useRef<HTMLDivElement>(null);
+  const [compactEl, setCompactEl] = useState<HTMLDivElement | null>(null);
   const [compactWidth, setCompactWidth] = useState<number | null>(null);
   const [contentHeight, setContentHeight] = useState(0);
   const onOpenChangeRef = useRef(onOpenChange);
@@ -669,18 +669,17 @@ export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
   }, [isUsage]);
 
   useLayoutEffect(() => {
-    if (mode !== 'idle') return;
-    const el = compactRef.current;
+    const el = compactEl;
     if (!el) return;
     const measure = () => {
-      const next = Math.max(128, Math.ceil(el.getBoundingClientRect().width));
+      const next = el.offsetWidth;
       setCompactWidth((prev) => (prev === next ? prev : next));
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [mode, children]);
+  }, [compactEl]);
 
   useLayoutEffect(() => {
     if (mode !== 'usage') return;
@@ -748,7 +747,7 @@ export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
           {mode === 'idle' ? (
             <motion.div
               key="compact"
-              ref={compactRef}
+              ref={setCompactEl}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
