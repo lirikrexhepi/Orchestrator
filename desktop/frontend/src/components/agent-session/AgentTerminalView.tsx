@@ -557,7 +557,7 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
                 onClick={() => void handleRestart()}
                 variant="soft"
                 tone="normal"
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] text-[11px] font-medium"
+                className="flex items-center gap-1.5 px-[11px] py-[5px] rounded-[7px] text-[11px] font-medium"
                 title="Restart session in same directory"
               >
                 <RotateCw size={11} strokeWidth={2} />
@@ -570,7 +570,7 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
               disabled={!activeSession}
               variant="soft"
               tone="normal"
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] text-[11px] font-medium"
+              className="flex items-center gap-1.5 px-[11px] py-[5px] rounded-[7px] text-[11px] font-medium"
               title="Send selection or recent output to active chat"
             >
               <Send size={11} strokeWidth={2} />
@@ -602,7 +602,7 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
                 disabled={!threadId}
                 onClick={() => void handleNewTab()}
                 variant="soft"
-                className="px-3 py-1.5 rounded-[8px] text-xs font-medium disabled:opacity-40"
+                className="px-[13px] py-[7px] rounded-[8px] text-xs font-medium disabled:opacity-40"
               >
                 Open Terminal
               </Button>

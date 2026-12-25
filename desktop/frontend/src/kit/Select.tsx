@@ -73,7 +73,7 @@ export function Select({ value, options, disabled = false, placeholder = 'Select
         onClick={toggle}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className="w-full h-[26px] px-2.5 rounded-[8px] flex items-center justify-between gap-1.5 text-left"
+        className="w-full h-[26px] px-[11px] rounded-[8px] flex items-center justify-between gap-1.5 text-left"
       >
         <span className="text-[11.5px] font-medium font-(family-name:--app-font) tracking-tight truncate flex-1">{label}</span>
         <MaterialIcon name="expand_more" className="text-[14px] shrink-0 opacity-50" />

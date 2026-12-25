@@ -172,7 +172,7 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
         onClick={handleCopy}
         variant={copied ? 'plain' : 'soft'}
         tone={copied ? 'inherit' : 'muted'}
-        className={`absolute top-2 right-2 h-[22px] px-1.5 rounded-[6px] flex items-center gap-1 ${copied ? 'opacity-100 bg-emerald-500/25 text-emerald-300 border-emerald-500/40' : 'opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100'}`}
+        className={`absolute top-2 right-2 h-[22px] px-[7px] rounded-[6px] flex items-center gap-1 ${copied ? 'opacity-100 bg-emerald-500/25 text-emerald-300 border-emerald-500/40' : 'opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100'}`}
       >
         <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[13px]"/>
         <span className="text-[10px] font-(family-name:--app-font) font-medium leading-none">

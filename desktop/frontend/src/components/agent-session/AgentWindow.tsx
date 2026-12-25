@@ -112,7 +112,7 @@ export interface AgentWindowProps {
 }
 
 const FEED_FADE =
-  'linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.4) 20px, black 80px, black calc(100% - var(--composer, 40px) - 64px), rgba(0, 0, 0, 0.35) calc(100% - var(--composer, 40px) - 10px), transparent calc(100% - var(--composer, 40px) + 14px))';
+  'linear-gradient(black, black) right / 14px 100% no-repeat, linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.4) 20px, black 80px, black calc(100% - var(--composer, 40px) - 64px), rgba(0, 0, 0, 0.35) calc(100% - var(--composer, 40px) - 10px), transparent calc(100% - var(--composer, 40px) + 14px))';
 
 const Shell: React.FC<{ fullscreen: boolean; className: string; children: React.ReactNode }> = ({ fullscreen, className, children }) => {
   const body = <div className="relative z-10 w-full h-full">{children}</div>;
@@ -1024,8 +1024,8 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                   : insetForDock(getTabStyle('chat'))),
                 ...(isFullscreen
                   ? {
-                      maskImage: FEED_FADE,
-                      WebkitMaskImage: FEED_FADE,
+                      mask: FEED_FADE,
+                      WebkitMask: FEED_FADE,
                     }
                   : {}),
               }}

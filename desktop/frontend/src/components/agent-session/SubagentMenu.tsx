@@ -1,4 +1,4 @@
-import { Button, IconButton, Pane, Popover } from '../../kit';
+import { Button, IconButton, Popover, Sheet } from '../../kit';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LegendList } from '@legendapp/list/react';
@@ -305,7 +305,7 @@ const Transcript: React.FC<{
               <Button
                 onClick={() => setBriefOpen((value) => !value)}
                 variant="soft"
-                className="rounded-lg px-2.5 py-2 text-left"
+                className="rounded-lg px-[11px] py-[9px] text-left"
               >
                 <div className={`text-[9.5px] uppercase tracking-wider font-(family-name:--app-font) ${tone.faint}`}>
                   Brief
@@ -655,7 +655,7 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
         }}
         className="pointer-events-auto flex flex-col"
       >
-        <Pane kind="panel" radius={20} className={`flex flex-col w-full overflow-hidden ${isLight ? 'text-black' : 'text-white'}`}>
+        <Sheet radius={20} className={`flex flex-col w-full overflow-hidden ${isLight ? 'text-black' : 'text-white'}`}>
           {selected ? (
             <Transcript agent={selected} now={now} tone={tone} onBack={() => setOpenId(null)} />
           ) : (
@@ -672,7 +672,7 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
               {inspector}
             </div>
           )}
-        </Pane>
+        </Sheet>
       </div>,
       document.body,
     );
@@ -692,7 +692,7 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
         aria-expanded={open}
         variant="float"
         tone="normal"
-        className="pointer-events-auto relative flex h-[28px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium tabular-nums font-(family-name:--app-font)"
+        className="pointer-events-auto relative flex h-[28px] shrink-0 items-center gap-1.5 rounded-full px-[13px] text-[12px] font-medium tabular-nums font-(family-name:--app-font)"
       >
         {agents.length > 0 ? (
           <>

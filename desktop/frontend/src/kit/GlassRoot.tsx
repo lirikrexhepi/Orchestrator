@@ -15,7 +15,7 @@ const DARK: Color = [7 / 255, 7 / 255, 9 / 255, 1]
 
 export function GlassRoot({ theme, wallpaper, children }: GlassRootProps) {
   const light = theme.id === 'light' || theme.id === 'white'
-  const strength: [number, number] = theme.id === 'glass' ? [0.42, 0.55] : [0, 0.08]
+  const strength: [number, number] = theme.id === 'glass' ? [0.26, 0.36] : [0, 0.08]
   return (
     <GlassProvider dark={!light} backdrop={{ image: wallpaper, color: light ? LIGHT : DARK, strength }}>
       {children}

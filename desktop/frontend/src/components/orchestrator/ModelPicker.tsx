@@ -39,7 +39,7 @@ const AccountRow: React.FC<AccountRowProps> = ({ accounts, selectedId, onSelect,
             variant="ghost"
             tone="muted"
             selected={selected}
-            className="h-[26px] max-w-full px-2.5 rounded-[8px] text-[12px] font-medium font-(family-name:--app-font) tracking-tight truncate flex items-center gap-1.5"
+            className="h-[26px] max-w-full px-[11px] rounded-[8px] text-[12px] font-medium font-(family-name:--app-font) tracking-tight truncate flex items-center gap-1.5"
           >
             <span>{account.name}</span>
             {account.authMode && (

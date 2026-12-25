@@ -1419,7 +1419,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       onClick={() => activeTab && navigateTab(activeTab.id, bm.url)}
                       variant="soft"
                       tone="normal"
-                      className="flex items-center gap-2 px-3 py-1.5 rounded-[10px] text-[12px] font-medium"
+                      className="flex items-center gap-2 px-[13px] py-[7px] rounded-[10px] text-[12px] font-medium"
                     >
                       <img
                         src={getFaviconUrl(bm.url, bm.favicon)}
@@ -1461,7 +1461,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   onClick={handleRetry}
                   variant="soft"
                   tone="normal"
-                  className="px-3.5 py-1.5 rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
+                  className="px-[15px] py-[7px] rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
                 >
                   <RefreshCw size={13} />
                   <span>Retry</span>
@@ -1470,7 +1470,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   onClick={handleOpenExternal}
                   variant="soft"
                   tone="normal"
-                  className="px-3.5 py-1.5 rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
+                  className="px-[15px] py-[7px] rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
                 >
                   <span>Open in Default Browser</span>
                   <MaterialIcon name="open_in_new" className="text-[13px]" />
