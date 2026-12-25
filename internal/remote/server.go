@@ -35,6 +35,8 @@ type Server struct {
 	httpServer   *http.Server
 	clients      map[*websocket.Conn]bool
 	upgrader     websocket.Upgrader
+	transcripts  transcriptCache
+	epoch        int64
 	manager      *session.Manager
 	coordinator  *session.Coordinator
 	orchestrator *session.Constructor
@@ -93,7 +95,9 @@ func NewServer(
 		recorder:     recorder,
 		history:      historyStore,
 		phoneLogs:    newPhoneLogStore(""),
+		epoch:        time.Now().UnixMilli(),
 		upgrader: websocket.Upgrader{
+			EnableCompression: true,
 			CheckOrigin: func(r *http.Request) bool {
 				return true // Allows mobile phone connecting over local LAN, Tailscale, or Cloudflare tunnel
 			},
@@ -124,7 +128,7 @@ func (s *Server) Start(ctx context.Context) error {
 	s.registerRoutes(mux)
 
 	s.httpServer = &http.Server{
-		Handler:      corsMiddleware(mux),
+		Handler:      corsMiddleware(compressMiddleware(mux)),
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 30 * time.Second,
 	}
@@ -373,42 +377,31 @@ func (s *Server) storedTranscript(threadID string) ([]domain.RuntimeEvent, bool)
 	return []domain.RuntimeEvent{}, true
 }
 
-func (s *Server) threadSnapshot(threadID string) ([]domain.RuntimeEvent, uint64) {
-	live, lastSeq := s.manager.HistorySnapshot(threadID)
-	if len(live) == 0 {
-		return s.threadHistory(threadID), 0
-	}
-	stored, _ := s.storedTranscript(threadID)
-	return joinTranscripts(stored, live), lastSeq
-}
-
 func joinTranscripts(stored, live []domain.RuntimeEvent) []domain.RuntimeEvent {
 	if len(stored) == 0 || len(live) == 0 {
 		return live
 	}
-	first := live[0]
-	cut := -1
-	for i, event := range stored {
-		if event.Kind == first.Kind && event.TurnID == first.TurnID && event.ItemID == first.ItemID && event.At == first.At {
-			cut = i
-			break
-		}
-	}
-	if cut < 0 {
-		cut = len(stored)
-		for i, event := range stored {
-			if event.At >= first.At {
-				cut = i
-				break
-			}
-		}
-	}
+	cut := storedPrefix(stored, live[0])
 	if cut == 0 {
 		return live
 	}
 	out := make([]domain.RuntimeEvent, 0, cut+len(live))
 	out = append(out, stored[:cut]...)
 	return append(out, live...)
+}
+
+func storedPrefix(stored []domain.RuntimeEvent, first domain.RuntimeEvent) int {
+	for i, event := range stored {
+		if event.Kind == first.Kind && event.TurnID == first.TurnID && event.ItemID == first.ItemID && event.At == first.At {
+			return i
+		}
+	}
+	for i, event := range stored {
+		if event.At >= first.At {
+			return i
+		}
+	}
+	return len(stored)
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
@@ -932,6 +925,7 @@ func (s *Server) broadcastEvents(events <-chan domain.RuntimeEvent) {
 				event.Kind == domain.EventSessionStopped {
 				go s.updateAwake()
 			}
+			event = slimEvent(event)
 			if n := len(batch); n > 0 && event.Delta && continuesItem(batch[n-1], event) {
 				batch[n-1].Text += event.Text
 				batch[n-1].Seq = event.Seq

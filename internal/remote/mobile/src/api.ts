@@ -127,13 +127,25 @@ export function isNetworkError(e: unknown): boolean {
   return !(e && typeof e === 'object' && 'status' in e)
 }
 
+export interface ThreadPage {
+  events: RuntimeEvent[]
+  lastSeq: number
+  start?: number
+  turns?: number
+  version?: string
+  unchanged?: boolean
+}
+
 export const api = {
   status: () => request<{ authenticated?: boolean; canPowerOff?: boolean }>('/api/status'),
   shutdownPC: () =>
     request<{ ok?: boolean }>('/api/system/shutdown', { method: 'POST', body: JSON.stringify({ confirm: 'shutdown' }) }),
   threads: () => request<ThreadSummary[]>('/api/threads'),
-  thread: (threadId: string) =>
-    request<{ events: RuntimeEvent[]; lastSeq: number }>(`/api/thread/${encodeURIComponent(threadId)}`),
+  thread: (threadId: string, page: { turns: number; before?: number; from?: number; version?: string }) => {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(page)) if (value !== undefined && value !== '') query.set(key, String(value))
+    return request<ThreadPage>(`/api/thread/${encodeURIComponent(threadId)}?${query}`)
+  },
   projects: () => request<Project[]>('/api/projects'),
   models: (refresh = false) => request<ProviderInfo[]>(`/api/models${refresh ? '?refresh=1' : ''}`),
   send: (threadId: string, text: string, files: FileRef[], choice?: ModelChoice) =>

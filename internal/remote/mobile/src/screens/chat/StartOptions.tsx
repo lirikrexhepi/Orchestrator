@@ -1,35 +1,26 @@
-import { ChevronRight, FolderGit2, Zap } from '../../icons'
-import { GlassSwitch } from '../../ui'
+import { ChevronDown, FolderGit2, Zap } from '../../icons'
 import { ProjectIcon } from '../../components/ProjectIcon'
 
 interface StartOptionsProps {
-  projectName?: string
+  projectName: string
   projectId?: string
   onProject: () => void
   autoApprove: boolean
   onAutoApprove: (next: boolean) => void
 }
 
-const ICON = { size: 22, strokeWidth: 1.75 } as const
-
 export function StartOptions({ projectName, projectId, onProject, autoApprove, onAutoApprove }: StartOptionsProps) {
   return (
-    <div className="start-options">
-      <button className="start-row" onClick={onProject}>
-        <ProjectIcon
-          projectId={projectId}
-          size={22}
-          fallback={<FolderGit2 {...ICON} className="start-icon" aria-hidden />}
-        />
-        <span className="start-label">Project</span>
-        <span className="start-value">{projectName ?? 'Choose'}</span>
-        <ChevronRight size={16} strokeWidth={2} className="start-chevron" aria-hidden />
+    <div className="start-chips">
+      <button className="start-chip" onClick={onProject} aria-label={`Project: ${projectName}. Change`}>
+        <ProjectIcon projectId={projectId} size={17} fallback={<FolderGit2 size={17} strokeWidth={1.75} aria-hidden />} />
+        <span>{projectName}</span>
+        <ChevronDown size={14} strokeWidth={2} aria-hidden />
       </button>
-      <div className="start-row" role="group">
-        <Zap {...ICON} className="start-icon" aria-hidden />
-        <span className="start-label">Run without asking</span>
-        <GlassSwitch checked={autoApprove} onChange={onAutoApprove} label="Run without asking" />
-      </div>
+      <button className="start-chip" role="switch" aria-checked={autoApprove} aria-label="Run without asking" onClick={() => onAutoApprove(!autoApprove)}>
+        <Zap size={16} strokeWidth={1.75} aria-hidden />
+        <span>{autoApprove ? 'Runs without asking' : 'Asks first'}</span>
+      </button>
     </div>
   )
 }

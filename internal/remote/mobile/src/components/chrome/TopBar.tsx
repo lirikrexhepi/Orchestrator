@@ -1,27 +1,37 @@
 import type { ReactNode } from 'react'
-import { Menu, MessageCirclePlus, Play } from '../../icons'
-import { BarButton } from './BarButton'
+import { Menu, type IconComponent } from '../../icons'
+import { ICON_STROKE } from './BarButton'
 
-interface TopBarProps {
-  model: ReactNode
-  onMenu: () => void
-  onNew: () => void
-  onPreview?: () => void
-  children?: ReactNode
+interface PlainButtonProps {
+  icon: IconComponent
+  label: string
+  onClick: () => void
 }
 
-export function TopBar({ model, onMenu, onNew, onPreview, children }: TopBarProps) {
+export function PlainButton({ icon: Icon, label, onClick }: PlainButtonProps) {
+  return (
+    <button className="plain-btn" onClick={onClick} aria-label={label}>
+      <Icon size={24} strokeWidth={ICON_STROKE} aria-hidden />
+    </button>
+  )
+}
+
+interface TopBarProps {
+  onMenu: () => void
+  menuIcon?: IconComponent
+  menuLabel?: string
+  children?: ReactNode
+  end?: ReactNode
+}
+
+export function TopBar({ onMenu, menuIcon = Menu, menuLabel = 'Open chats', children, end }: TopBarProps) {
   return (
     <header className="topbar">
       <div className="topbar-row">
-        <BarButton icon={Menu} label="Open chats" onClick={onMenu} />
-        {model}
-        <div className="topbar-end">
-          {onPreview ? <BarButton icon={Play} label="Preview the site" onClick={onPreview} /> : null}
-          <BarButton icon={MessageCirclePlus} label="New chat" onClick={onNew} />
-        </div>
+        <PlainButton icon={menuIcon} label={menuLabel} onClick={onMenu} />
+        <div className="topbar-mid">{children}</div>
+        {end ?? <span className="plain-btn" aria-hidden />}
       </div>
-      {children}
     </header>
   )
 }

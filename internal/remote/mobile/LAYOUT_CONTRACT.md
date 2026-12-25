@@ -6,13 +6,15 @@ Only ~34 px of that was the iPhone home-indicator safe area. The rest was two
 real bugs, fixed in `5144dd7` (single-row composer) and `8c095d0` (shell height).
 Do not reintroduce them.
 
-## 1. Composer is single-row
+## 1. Composer: text on top, one tight control row
 
-`Composer.tsx` lays out attach, textarea, mic and send/stop side by side in one
-`.composer-surface` pill (`flex-direction: row`, `align-items: flex-end`).
-Never stack the textarea above a button row again: that alone puts ~52 px of
-dead space under the text field (button row) plus the safe-area gap, which is
-exactly the "80-100 px unused at the bottom" complaint.
+The user asked for this layout on 25 Dec 2026, replacing the single-row pill.
+`.composer-surface` holds the textarea and one `.composer-row` (attach, model,
+mic, send/stop). The model control lives here and nowhere else, so the top bar
+stays bare. Keep the whole surface at 90 px or less when empty: 8 px padding,
+36 px text, 2 px gap, 36 px controls. The controls are the bottom edge; never
+put empty space or a second row below them. Tap areas are extended with
+`::before`, not with taller buttons.
 
 ## 2. Shell height: only trust visualViewport while the keyboard is open
 
@@ -34,7 +36,7 @@ animations keyed on `data-kb-follow` are unchanged.
 `grow()` in `Composer.tsx` takes the grow path (set the larger height directly,
 CSS `transition: height 200ms ease-out` glides it) and only resets to
 `height = auto` when content SHRANK. Resetting to `auto` on every keystroke
-makes voice dictation visibly flicker. Textarea default `min-height` is 40 px.
+makes voice dictation visibly flicker. Textarea default `min-height` is 36 px.
 
 ## 4. Service-worker cache version is stamped at build time
 

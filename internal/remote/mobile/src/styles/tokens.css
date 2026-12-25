@@ -4,7 +4,8 @@
 
   --chat-bg: #111111;
   --glass-control: #414141;
-  --composer-fill: linear-gradient(to bottom left, #3c3c3c, #474747);
+  --composer-fill: #222224;
+  --bubble: #2a2a2c;
   --placeholder: #989595;
   --input-font-size: 16px;
   --send: #21629f;
@@ -90,7 +91,8 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
   --effort-active: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 60%), #e3e3e8;
   --chat-bg: #f2f2f4;
   --glass-control: #e6e6ea;
-  --composer-fill: linear-gradient(to bottom left, #ffffff, #f3f3f6);
+  --composer-fill: #ffffff;
+  --bubble: #e4e4e9;
   --placeholder: #8a8a8e;
   --voice-live: #d6453a;
   --voice-ring: rgba(214, 69, 58, 0.4);

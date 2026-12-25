@@ -326,18 +326,6 @@ func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.threadSummaries())
 }
 
-// handleThread returns a thread's transcript plus the highest seq it holds,
-// so the phone applies only live events that come after the snapshot.
-func (s *Server) handleThread(w http.ResponseWriter, r *http.Request) {
-	threadID := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/thread/"), "/")
-	if threadID == "" {
-		writeError(w, http.StatusBadRequest, errors.New("missing thread id"))
-		return
-	}
-	events, lastSeq := s.threadSnapshot(threadID)
-	writeJSON(w, http.StatusOK, map[string]any{"events": events, "lastSeq": lastSeq})
-}
-
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	hooks := s.currentHooks()
 	if hooks.Providers == nil {

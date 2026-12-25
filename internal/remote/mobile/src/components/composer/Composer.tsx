@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type PointerEvent, type TouchEvent } from 'react'
-import { Clock3, Mic, Paperclip, Send, Square } from '../../icons'
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type TouchEvent } from 'react'
+import { ArrowUp, Clock3, Mic, Plus, Square } from '../../icons'
 import { VoiceWave } from './VoiceWave'
-import { GlassCircle, GlassSquircle, SEND_NUDGE } from '../../ui'
+import { GlassCircle, GlassSquircle } from '../../ui'
 import { interrupt, removeQueued, send, useStore } from '../../store'
 import { PcDownNotice } from '../status/PcDownNotice'
 import { AttachmentStrip } from './AttachmentStrip'
@@ -14,11 +14,13 @@ import type { FileRef } from '../../types'
 interface ComposerProps {
   threadId?: string
   placeholder: string
+  model?: ReactNode
+  above?: ReactNode
   onCreate?: (text: string, files: FileRef[]) => Promise<boolean>
 }
 
 const MAX_INPUT_HEIGHT = 132
-const MIN_INPUT_HEIGHT = 40
+const MIN_INPUT_HEIGHT = 36
 const MIRRORED = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch', 'letterSpacing', 'lineHeight', 'paddingTop', 'paddingBottom', 'paddingLeft', 'paddingRight', 'borderTopWidth', 'borderBottomWidth', 'boxSizing', 'wordBreak', 'overflowWrap', 'whiteSpace', 'tabSize', 'textTransform', 'wordSpacing'] as const
 
 let mirror: HTMLTextAreaElement | null = null
@@ -38,12 +40,12 @@ function contentHeight(el: HTMLTextAreaElement): number {
   mirror.value = el.value
   return mirror.scrollHeight
 }
-const ICON = { size: 24, strokeWidth: 1.75 } as const
-const BUTTON = 44
+const ICON = { size: 22, strokeWidth: 1.75 } as const
+const BUTTON = 36
 const TAP_MS = 350
 const TAP_SLOP = 10
 
-export function Composer({ threadId, placeholder, onCreate }: ComposerProps) {
+export function Composer({ threadId, placeholder, model, above, onCreate }: ComposerProps) {
   const thread = useStore((s) => (threadId ? s.threads[threadId] : undefined))
   const pcDown = useStore((s) => s.pcDown)
   const [text, setText] = useState('')
@@ -149,10 +151,8 @@ export function Composer({ threadId, placeholder, onCreate }: ComposerProps) {
       {attachments.error ? <div className="hint composer-error">{attachments.error}</div> : null}
       <PcDownNotice placement="dock" />
       {thread ? <SubagentPill subagents={thread.subagents ?? []} blocks={thread.blocks} busy={busy} /> : null}
-      <GlassSquircle radius={30} fill="var(--composer-fill)" className="composer-surface" onPointerDown={focusField}>
-        <button className="composer-attach" onClick={attachments.open} disabled={attachments.uploading} aria-label="Attach a file">
-          <Paperclip {...ICON} className={attachments.uploading ? 'spin' : undefined} aria-hidden />
-        </button>
+      {above}
+      <GlassSquircle radius={28} fill="var(--composer-fill)" className="composer-surface" onPointerDown={focusField}>
         <input
           ref={attachments.input}
           className="composer-file"
@@ -196,25 +196,33 @@ export function Composer({ threadId, placeholder, onCreate }: ComposerProps) {
             }
           }}
         />
+        <div className="composer-row">
+        <button className="composer-tool" onClick={attachments.open} disabled={attachments.uploading} aria-label="Attach a file">
+          <Plus {...ICON} className={attachments.uploading ? 'spin' : undefined} aria-hidden />
+        </button>
+        {model}
+        <span className="composer-gap" />
         <GlassCircle
           size={BUTTON}
-          fill={dictation.listening ? 'var(--voice-live)' : 'var(--voice)'}
+          border={false}
+          fill={dictation.listening ? 'var(--voice-live)' : 'transparent'}
           onClick={onMic}
           aria-label={dictation.listening ? 'Stop dictation' : 'Dictate'}
           aria-pressed={dictation.listening}
-          className={dictation.listening ? 'composer-mic listening on-accent' : 'composer-mic on-accent'}
+          className={dictation.listening ? 'composer-mic listening on-accent' : 'composer-mic'}
         >
           {dictation.listening ? <VoiceWave active activity={dictation.activity} /> : <Mic {...ICON} aria-hidden />}
         </GlassCircle>
         {busy && !canSend ? (
-          <GlassCircle size={BUTTON} fill="var(--send)" onClick={() => threadId && void interrupt(threadId)} aria-label="Stop responding" className="on-accent">
-            <Square size={16} fill="currentColor" aria-hidden />
+          <GlassCircle size={BUTTON} border={false} fill="var(--fg)" onClick={() => threadId && void interrupt(threadId)} aria-label="Stop responding" className="composer-go">
+            <Square size={13} fill="currentColor" aria-hidden />
           </GlassCircle>
         ) : (
-          <GlassCircle size={BUTTON} fill="var(--send)" onClick={submit} disabled={!canSend} aria-label={busy ? 'Queue message' : 'Send'} className="composer-send on-accent">
-            <Send {...ICON} style={SEND_NUDGE} aria-hidden />
+          <GlassCircle size={BUTTON} border={false} fill="var(--fg)" onClick={submit} disabled={!canSend} aria-label={busy ? 'Queue message' : 'Send'} className="composer-send composer-go">
+            <ArrowUp size={20} strokeWidth={2.25} aria-hidden />
           </GlassCircle>
         )}
+        </div>
       </GlassSquircle>
     </div>
   )
