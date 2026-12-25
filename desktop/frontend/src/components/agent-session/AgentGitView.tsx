@@ -11,6 +11,7 @@ import { repoPath } from '../files/status';
 import { useProjectTree } from '../files/useProjectTree';
 import { fileIconForPath } from '../common/fileIcon';
 import { changeDiffFile, changeDiffText, ThreadFileChange } from './threadChanges';
+import { formatChangedPath } from './changedPath';
 import { BreakdownHover } from './ChangeBreakdown';
 import {
   ArrowDown,
@@ -180,22 +181,17 @@ const FileRow = React.memo<FileRowProps>(({ file, selected, onSelect, onToggle, 
 });
 FileRow.displayName = 'GitFileRow';
 
-function splitPath(path: string): { dir: string; base: string } {
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  const base = parts.pop() || path;
-  return { dir: parts.length ? `${parts.slice(-2).join('/')}/` : '', base };
-}
-
 const ThreadRow = React.memo<{
   change: ThreadFileChange;
+  workspaceCwd?: string;
   selected: boolean;
   onSelect: () => void;
-}>(({ change, selected, onSelect }) => {
-  const { dir, base } = splitPath(change.path);
+}>(({ change, workspaceCwd, selected, onSelect }) => {
+  const { dir, base, full } = formatChangedPath(change.path, workspaceCwd);
   return (
     <Button
       onClick={onSelect}
-      title={change.path}
+      title={full}
       variant="ghost"
       tone="normal"
       selected={selected}
@@ -702,6 +698,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                   <ThreadRow
                     key={change.key}
                     change={change}
+                    workspaceCwd={lane?.path || targetRepoPath}
                     selected={selectedChange?.key === change.key}
                     onSelect={() => setThreadKey(change.key)}
                   />

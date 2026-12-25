@@ -169,7 +169,7 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
         ? botUsageStats.totalRuns7d
         : botUsageStats.totalRunsAll
     : 0;
-  const totalCacheRead7d = botUsageStats?.totalCacheReadTokens7d ?? 0;
+  const totalCacheRead7d = botUsageStats?.totalCacheRead7d ?? 0;
   const totalInput7d = botUsageStats?.totalInputTokens7d ?? 0;
   const cacheHitPct =
     usageWindow === '7d' && totalCacheRead7d > 0 && totalCacheRead7d + totalInput7d > 0

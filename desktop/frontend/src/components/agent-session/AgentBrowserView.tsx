@@ -1,7 +1,7 @@
 import { Button, IconButton, Popover, TextField } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserOpenURL, ClipboardSetText, EventsOn } from '../../../wailsjs/runtime/runtime';
-import { BrowserListTabs, ListProjects } from '../../../wailsjs/go/main/App';
+import { BrowserClose, BrowserListTabs, ListProjects } from '../../../wailsjs/go/main/App';
 import { servers } from '../../../wailsjs/go/models';
 import {
   Check,
@@ -365,6 +365,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
 
   const [tabs, setTabs] = useState<BrowserTabItem[]>(() => [makeTab(initialDefaultUrl, 'default')]);
   const [activeTabId, setActiveTabId] = useState<string>('default');
+  const [tabsHydrated, setTabsHydrated] = useState<boolean>(() => !threadId || threadId === 'global');
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -488,14 +489,23 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
   );
 
   useEffect(() => {
-    if (!threadId || threadId === 'global') return;
+    if (!threadId || threadId === 'global') {
+      setTabsHydrated(true);
+      return;
+    }
     let active = true;
+    setTabsHydrated(false);
     BrowserListTabs(threadId)
       .then((list) => {
         if (!active || !Array.isArray(list) || list.length === 0) return;
-        adoptBackendTab(list[list.length - 1]);
+        for (const item of list) {
+          adoptBackendTab(item);
+        }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setTabsHydrated(true);
+      });
 
     const off = EventsOn(
       'browser:agent_tab_opened',
@@ -646,6 +656,10 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
 
   const handleCloseTab = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
+    const target = tabs.find((t) => t.id === id);
+    if (target?.sessionId) {
+      void BrowserClose(target.sessionId).catch(() => {});
+    }
     setTabs((prev) => {
       if (prev.length <= 1) {
         const blank = makeTab('about:blank', prev[0]?.id || 'default');
@@ -1322,7 +1336,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
           )}
 
           {/* Mounted CdpBrowserSurface per non-blank tab (hidden via CSS when inactive to preserve live state) */}
-          {tabs.map((tab) => {
+          {tabsHydrated && tabs.map((tab) => {
             if (!tab.url || tab.url === 'about:blank') return null;
             const isTabActive = tab.id === activeTab?.id;
             return (

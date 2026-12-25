@@ -1,8 +1,16 @@
 import { Button, IconButton, Select, Switch, TextArea, TextField } from '../../kit';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Folder, Hash, KeyRound, Plus, Trash2, X } from '../common/icons';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Folder, Hash, KeyRound, Plus, Trash2, X } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
 import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
+import { INSPECTOR_TABS, InspectorTab } from './botInspectorHelpers';
+import {
+  computeCacheHitPct7d,
+  extractReadableMemoryNote,
+  formatApproxUsage,
+  formatBotUsagePair,
+  formatMemoryEntryTitle,
+} from './botUsageHelpers';
 import {
   buildScopedModelOptions,
   isModelUnsupportedOnAccounts,
@@ -44,13 +52,6 @@ const RESPONDER_MODE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'mentions', label: 'Mentions only' },
 ];
 
-function formatTokens(n: number): string {
-  if (!n) return '0';
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
-  return String(n);
-}
-
 interface BotInspectorProps {
   isLight: boolean;
   creating: boolean;
@@ -71,6 +72,7 @@ interface BotInspectorProps {
   onToggleGlobalPause: () => void;
   usageDrivers: UsageDriverSnapshot[];
   botUsageStats?: BotUsageSummary | null;
+  botWindowUsageByBotId?: Record<string, number>;
   triggers: BotTriggerModel[];
   memoryFile: string;
   memoryEntries: BotMemoryEntryModel[];
@@ -110,6 +112,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   onToggleGlobalPause,
   usageDrivers,
   botUsageStats = null,
+  botWindowUsageByBotId = {},
   triggers,
   memoryFile,
   memoryEntries,
@@ -128,7 +131,8 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
   onRefresh,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'details' | 'routines' | 'workspace' | 'memory'>('details');
+  const [tab, setTab] = useState<InspectorTab>('identity');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pickingAvatar, setPickingAvatar] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -171,6 +175,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
   useEffect(() => {
     setEditingName(false);
+    setAdvancedOpen(false);
     setConfirmClear(false);
     if (confirmClearTimerRef.current !== null) {
       window.clearTimeout(confirmClearTimerRef.current);
@@ -433,8 +438,6 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
       ) ?? usageDrivers.find((d) => d.driver.toLowerCase() === draft.driver.toLowerCase());
     return (match?.limits || []).filter((l) => typeof l.usedPercent === 'number').slice(0, 2);
   }, [usageDrivers, draft.driver, selectedAccountIds]);
-
-  const memBytes = useMemo(() => new TextEncoder().encode(memDraft).length, [memDraft]);
 
   const commitNameEdit = () => {
     const trimmed = nameDraft.trim();
@@ -845,16 +848,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           ? botUsageStats.totalRuns7d
           : botUsageStats.totalRunsAll
       : 0;
-    const totalCacheRead7d = botUsageStats?.totalCacheReadTokens7d ?? 0;
-    const totalInput7d = botUsageStats?.totalInputTokens7d ?? 0;
-    const cacheHitPct =
-      usageWindow === '7d' && totalCacheRead7d > 0 && totalCacheRead7d + totalInput7d > 0
-        ? Math.round((totalCacheRead7d / (totalCacheRead7d + totalInput7d)) * 100)
-        : null;
+    const cacheHitPct = usageWindow === '7d' ? computeCacheHitPct7d(botUsageStats) : null;
     const getBotTokens = (b: NonNullable<typeof botUsageStats>['bots'][number]) =>
       usageWindow === 'today' ? b.tokensToday : usageWindow === '7d' ? b.tokens7d : b.tokensTotal;
-    const getBotRuns = (b: NonNullable<typeof botUsageStats>['bots'][number]) =>
-      usageWindow === 'today' ? b.runsToday : usageWindow === '7d' ? b.runs7d : b.runsTotal;
     const maxBotTokens = botUsageStats
       ? Math.max(1, ...botUsageStats.bots.slice(0, 6).map(getBotTokens))
       : 1;
@@ -930,7 +926,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             </div>
             <div className={`flex items-center justify-between text-[11px] tabular-nums ${muted}`}>
               <span>
-                {formatTokens(totalTokensForWindow)} · {totalRunsForWindow} runs
+                {formatApproxUsage(totalTokensForWindow)} · {totalRunsForWindow} runs
               </span>
               {cacheHitPct !== null && <span>{cacheHitPct}% cached</span>}
             </div>
@@ -940,14 +936,16 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               <div className="space-y-2">
                 {botUsageStats.bots.slice(0, 6).map((b) => {
                   const tokens = getBotTokens(b);
-                  const runsCount = getBotRuns(b);
                   const pct = tokens > 0 ? Math.max(2, Math.round((tokens / maxBotTokens) * 100)) : 0;
+                  const win5h = botWindowUsageByBotId[b.botId] || 0;
                   return (
                     <div key={b.botId} className="space-y-1">
                       <div className="flex items-center justify-between text-[11px] gap-2">
                         <span className={`truncate ${subtle}`}>{b.botName}</span>
                         <span className={`tabular-nums shrink-0 ${muted}`}>
-                          {formatTokens(tokens)} · {runsCount}
+                          {usageWindow === '7d'
+                            ? formatBotUsagePair(win5h, b.tokens7d)
+                            : formatApproxUsage(tokens)}
                         </span>
                       </div>
                       <div className={`h-[3px] w-full rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
@@ -973,7 +971,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       {a.driver} · {a.account}
                     </span>
                     <span className={`tabular-nums shrink-0 ${muted}`}>
-                      {formatTokens(a.tokens7d)}
+                      {formatApproxUsage(a.tokens7d)}
                     </span>
                   </div>
                 ))}
@@ -1070,9 +1068,10 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
         {onClose && (
           <Button
             onClick={onClose}
-            title="Close details"
+            title="Close"
+            style={{ ['--wails-draggable' as string]: 'no-drag' }}
             tone="faint"
-            className="absolute top-[38px] right-4 p-1 rounded-full"
+            className="absolute top-[38px] right-4 z-[70] p-1 rounded-full"
           >
             <X size={14} />
           </Button>
@@ -1151,252 +1150,499 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           </div>
         )}
 
-        {/* Typography-driven tabs (zero pill boxes or borders) */}
         <div className="flex items-center gap-4 mt-3.5 text-[12px]">
-          {(['details', 'routines', 'workspace', 'memory'] as const).map((t) => (
+          {INSPECTOR_TABS.map((t) => (
             <Button
-              key={t}
-              onClick={() => setTab(t)}
+              key={t.id}
+              onClick={() => setTab(t.id)}
               tone="faint"
-              selected={tab === t}
-              className={`capitalize ${tab === t ? 'font-medium' : ''}`}
+              selected={tab === t.id}
+              className={`${tab === t.id ? 'font-medium' : ''}`}
             >
-              {t}
+              {t.label}
             </Button>
           ))}
         </div>
       </div>
 
       <ScrollArea className="flex-1 min-h-0 px-5 pb-4">
-        {tab === 'details' && (
-          <div className="space-y-3.5 text-[12px]">
-            <div className="flex items-center justify-between">
-              <span className={subtle}>Enabled</span>
-              <Switch size="medium"
-                checked={draft.enabled}
-                onChange={(v) => onDraftChange((d) => ({ ...d, enabled: v }))}
-              />
-            </div>
-
-            <div>
-              <label className={`block mb-1 text-[11px] ${muted}`}>Name</label>
-              <TextField
-                type="text"
-                value={draft.name}
-                onChange={(e) => onDraftChange((d) => ({ ...d, name: e.target.value }))}
-                placeholder="Falacy Fixer"
-                className="w-full h-[30px] px-3 rounded-full"
-              />
-            </div>
-
-            <div>
-              <label className={`block mb-1 text-[11px] ${muted}`}>Role</label>
-              <TextField
-                type="text"
-                value={draft.role || ''}
-                onChange={(e) => onDraftChange((d) => ({ ...d, role: e.target.value }))}
-                placeholder="e.g. Bug fixer, Release manager"
-                className="w-full h-[30px] px-3 rounded-full"
-              />
-            </div>
-
-            <div>
-              <div className={`mb-1 text-[11px] ${muted}`}>Talking style</div>
-              <div className="flex items-center gap-3.5 text-[12px]">
-                {TALKING_STYLES.map((style) => {
-                  const active = (draft.talkingStyle || '') === style.id;
-                  return (
-                    <Button
-                      key={style.id}
-                      onClick={() =>
-                        onDraftChange((d) => ({
-                          ...d,
-                          talkingStyle: (d.talkingStyle || '') === style.id ? '' : style.id,
-                        }))
-                      }
-                      tone="faint"
-                      selected={active}
-                      className={`${active ? 'font-medium' : ''}`}
-                    >
-                      {style.label}
-                    </Button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label className={`block mb-1 text-[11px] ${muted}`}>Instructions</label>
-              <TextArea
-                rows={4}
-                value={draft.systemPrompt}
-                onChange={(e) => onDraftChange((d) => ({ ...d, systemPrompt: e.target.value }))}
-                placeholder="Describe this bot's job..."
-                className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed"
-              />
-            </div>
-
-            {/* Dynamic Provider & Model Pickers */}
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Provider</label>
-                <Select
-                  value={draft.driver}
-                  options={providerOptions}
-                  onChange={(v) =>
-                    onDraftChange((d) => ({
-                      ...d,
-                      driver: v,
-                      model: '',
-                      account: '',
-                      accountIds: [],
-                    }))
-                  }
-                  className="w-full"
+        {tab === 'identity' && (
+          <div className="space-y-4 text-[12px]">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className={subtle}>Enabled</span>
+                <Switch size="medium"
+                  checked={draft.enabled}
+                  onChange={(v) => onDraftChange((d) => ({ ...d, enabled: v }))}
                 />
               </div>
+
               <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Model</label>
-                <Select
-                  value={draft.model}
-                  options={modelOptions}
-                  onChange={(v) => onDraftChange((d) => ({ ...d, model: v }))}
-                  className="w-full"
+                <label className={`block mb-1 text-[11px] ${muted}`}>Name</label>
+                <TextField
+                  type="text"
+                  value={draft.name}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, name: e.target.value }))}
+                  placeholder="Falacy Fixer"
+                  className="w-full h-[30px] px-3 rounded-full"
                 />
               </div>
-            </div>
 
-            {primaryModelUnsupported && (
-              <div className={`text-[11px] ${isLight ? 'text-black/60' : 'text-white/55'}`}>
-                Not available on selected account.
-              </div>
-            )}
-
-            {draft.driver === 'antigravity' && (draft.model || '').startsWith('gemini-pro-orchestrator') && (
               <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Executor</label>
-                <Select
-                  value={draft.executorModel || ''}
-                  options={EXECUTOR_OPTIONS}
-                  onChange={(v) => onDraftChange((d) => ({ ...d, executorModel: v }))}
-                  className="w-full"
+                <label className={`block mb-1 text-[11px] ${muted}`}>Role</label>
+                <TextField
+                  type="text"
+                  value={draft.role || ''}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, role: e.target.value }))}
+                  placeholder="e.g. Bug fixer, Release manager"
+                  className="w-full h-[30px] px-3 rounded-full"
                 />
               </div>
-            )}
 
-            {activeQuotaLimits.length > 0 && (
-              <div className="space-y-2 pt-0.5">
-                {activeQuotaLimits.map((lim) => {
-                  const used = Math.max(0, Math.min(100, Math.round(lim.usedPercent ?? 0)));
-                  return (
-                    <div key={lim.window} className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className={muted}>{lim.window}</span>
-                        <span className={`tabular-nums ${subtle}`}>{used}% used</span>
-                      </div>
-                      <div className={`h-[3px] rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
-                        <div
-                          className={`h-full rounded-full ${isLight ? 'bg-black/60' : 'bg-white/65'}`}
-                          style={{ width: `${used}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Single / Multi-account selector when provider has configured accounts */}
-            {activeAccounts.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className={`text-[11px] ${muted}`}>
-                    Accounts
-                    {selectedAccountIds.length > 1
-                      ? ` · rotating ${selectedAccountIds.length}`
-                      : selectedAccountIds.length === 0
-                        ? ' · default'
-                        : ''}
-                  </span>
-                  {activeAccounts.length > 1 && (
-                    <Button
-                      onClick={toggleAllAccounts}
-                      tone="faint"
-                      selected={activeAccounts.every((a) => selectedAccountIds.includes(a.id))}
-                      className={`text-[11px] ${activeAccounts.every((a) => selectedAccountIds.includes(a.id)) ? 'font-medium' : ''}`}
-                    >
-                      All accounts
-                    </Button>
-                  )}
-                </div>
-                <div className="space-y-0.5">
-                  {activeAccounts.map((acc) => {
-                    const checked = selectedAccountIds.includes(acc.id);
-                    const label = acc.name || acc.id;
-                    const secondary = acc.name && acc.id && acc.id !== acc.name ? acc.id : '';
+              <div>
+                <div className={`mb-1 text-[11px] ${muted}`}>Talking style</div>
+                <div className="flex items-center gap-3.5 text-[12px]">
+                  {TALKING_STYLES.map((style) => {
+                    const active = (draft.talkingStyle || '') === style.id;
                     return (
                       <Button
-                        key={acc.id}
-                        onClick={() => toggleAccountId(acc.id)}
-                        variant="ghost"
-                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-full text-left"
+                        key={style.id}
+                        onClick={() =>
+                          onDraftChange((d) => ({
+                            ...d,
+                            talkingStyle: (d.talkingStyle || '') === style.id ? '' : style.id,
+                          }))
+                        }
+                        tone="faint"
+                        selected={active}
+                        className={`${active ? 'font-medium' : ''}`}
                       >
-                        <span className="min-w-0 flex items-center gap-2">
-                          <span
-                            className={`w-3.5 h-3.5 rounded-[4px] flex items-center justify-center shrink-0 transition-colors ${
-                              checked
-                                ? isLight
-                                  ? 'bg-black text-white'
-                                  : 'bg-white text-[#0b0b0d]'
-                                : isLight
-                                  ? 'bg-black/[0.08] text-transparent'
-                                  : 'bg-white/[0.09] text-transparent'
-                            }`}
-                          >
-                            <Check size={10} strokeWidth={2.5} />
-                          </span>
-                          <span className={`truncate ${checked ? `${fg} font-medium` : subtle}`}>
-                            {label}
-                          </span>
-                          {secondary && (
-                            <span className={`truncate text-[10.5px] ${muted}`}>{secondary}</span>
-                          )}
-                        </span>
-                        <span className={`text-[10.5px] shrink-0 ${checked ? fg : muted}`}>
-                          {checked ? 'Selected' : selectedAccountIds.length === 0 ? 'Auto' : 'Off'}
-                        </span>
+                        {style.label}
                       </Button>
                     );
                   })}
                 </div>
               </div>
-            )}
 
-            {/* Fallback Provider / Account Failover */}
-            <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Quota fallback</label>
-                <Select
-                  value={effectiveFallbackDriver}
-                  options={fallbackDriverOptions}
-                  onChange={(v) => {
-                    const nextProv = providers.find((p) => p.driver === v);
-                    const nextAccs = nextProv?.accounts || [];
-                    let nextFallbackAcc = '';
-                    if (v && v === draft.driver && nextAccs.length > 0) {
-                      const other = nextAccs.find((a) => !selectedAccountIds.includes(a.id));
-                      nextFallbackAcc = other?.id || nextAccs[0].id;
-                    }
-                    onDraftChange((d) => ({
-                      ...d,
-                      fallbackDriver: v,
-                      fallbackAccount: nextFallbackAcc,
-                      fallbackModel: '',
-                    }));
-                  }}
-                  className="w-full"
+                <label className={`block mb-1 text-[11px] ${muted}`}>Instructions</label>
+                <TextArea
+                  rows={4}
+                  value={draft.systemPrompt}
+                  onChange={(e) => onDraftChange((d) => ({ ...d, systemPrompt: e.target.value }))}
+                  placeholder="Describe this bot's job..."
+                  className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed"
                 />
               </div>
+            </div>
+
+            <div className={`pt-3.5 border-t ${hairline} space-y-3`}>
+              <div className={`text-[11px] font-medium ${subtle}`}>Runs on</div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={`block mb-1 text-[11px] ${muted}`}>Provider</label>
+                  <Select
+                    value={draft.driver}
+                    options={providerOptions}
+                    onChange={(v) =>
+                      onDraftChange((d) => ({
+                        ...d,
+                        driver: v,
+                        model: '',
+                        account: '',
+                        accountIds: [],
+                      }))
+                    }
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <label className={`block mb-1 text-[11px] ${muted}`}>Model</label>
+                  <Select
+                    value={draft.model}
+                    options={modelOptions}
+                    onChange={(v) => onDraftChange((d) => ({ ...d, model: v }))}
+                    className="w-full"
+                  />
+                </div>
+              </div>
+
+              {primaryModelUnsupported && (
+                <div className={`text-[11px] ${isLight ? 'text-black/60' : 'text-white/55'}`}>
+                  Not available on selected account.
+                </div>
+              )}
+
+              {activeAccounts.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className={`text-[11px] ${muted}`}>
+                      Account
+                      {selectedAccountIds.length > 1
+                        ? ` · rotating ${selectedAccountIds.length}`
+                        : selectedAccountIds.length === 0
+                          ? ' · default'
+                          : ''}
+                    </span>
+                    {activeAccounts.length > 1 && (
+                      <Button
+                        onClick={toggleAllAccounts}
+                        tone="faint"
+                        selected={activeAccounts.every((a) => selectedAccountIds.includes(a.id))}
+                        className={`text-[11px] ${activeAccounts.every((a) => selectedAccountIds.includes(a.id)) ? 'font-medium' : ''}`}
+                      >
+                        All accounts
+                      </Button>
+                    )}
+                  </div>
+                  <div className="space-y-0.5">
+                    {activeAccounts.map((acc) => {
+                      const checked = selectedAccountIds.includes(acc.id);
+                      const label = acc.name || acc.id;
+                      const secondary = acc.name && acc.id && acc.id !== acc.name ? acc.id : '';
+                      return (
+                        <Button
+                          key={acc.id}
+                          onClick={() => toggleAccountId(acc.id)}
+                          variant="ghost"
+                          className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-full text-left"
+                        >
+                          <span className="min-w-0 flex items-center gap-2">
+                            <span
+                              className={`w-3.5 h-3.5 rounded-[4px] flex items-center justify-center shrink-0 transition-colors ${
+                                checked
+                                  ? isLight
+                                    ? 'bg-black text-white'
+                                    : 'bg-white text-[#0b0b0d]'
+                                  : isLight
+                                    ? 'bg-black/[0.08] text-transparent'
+                                    : 'bg-white/[0.09] text-transparent'
+                              }`}
+                            >
+                              <Check size={10} strokeWidth={2.5} />
+                            </span>
+                            <span className={`truncate ${checked ? `${fg} font-medium` : subtle}`}>
+                              {label}
+                            </span>
+                            {secondary && (
+                              <span className={`truncate text-[10.5px] ${muted}`}>{secondary}</span>
+                            )}
+                          </span>
+                          <span className={`text-[10.5px] shrink-0 ${checked ? fg : muted}`}>
+                            {checked ? 'Selected' : selectedAccountIds.length === 0 ? 'Auto' : 'Off'}
+                          </span>
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {activeQuotaLimits.length > 0 && (
+                <div className="space-y-2 pt-0.5">
+                  {activeQuotaLimits.map((lim) => {
+                    const used = Math.max(0, Math.min(100, Math.round(lim.usedPercent ?? 0)));
+                    return (
+                      <div key={lim.window} className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className={muted}>{lim.window}</span>
+                          <span className={`tabular-nums ${subtle}`}>{used}% used</span>
+                        </div>
+                        <div className={`h-[3px] rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
+                          <div
+                            className={`h-full rounded-full ${isLight ? 'bg-black/60' : 'bg-white/65'}`}
+                            style={{ width: `${used}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {selectedBot &&
+              botUsageStats &&
+              (() => {
+                const entry = botUsageStats.bots.find((b) => b.botId === selectedBot.id);
+                const tokens5h = botWindowUsageByBotId[selectedBot.id] || 0;
+                const tokens7d = entry?.tokens7d || 0;
+                if (!entry && tokens5h <= 0) return null;
+                return (
+                  <div className={`pt-3 border-t ${hairline} flex items-center justify-between gap-2 text-[11px] ${muted}`}>
+                    <span>Usage</span>
+                    <span className={`tabular-nums ${subtle}`}>
+                      {formatBotUsagePair(tokens5h, tokens7d)}
+                    </span>
+                  </div>
+                );
+              })()}
+
+            <div className={`pt-3.5 border-t ${hairline}`}>
+              <Button
+                aria-expanded={advancedOpen}
+                onClick={() => setAdvancedOpen((v) => !v)}
+                tone="muted"
+                className="w-full flex items-center justify-between py-0.5"
+              >
+                <span className="text-[11.5px] font-medium">Advanced</span>
+                {advancedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </Button>
+
+              {advancedOpen && (
+                <div className="space-y-4 pt-3">
+                  {draft.driver === 'antigravity' && (draft.model || '').startsWith('gemini-pro-orchestrator') && (
+                    <div>
+                      <label className={`block mb-1 text-[11px] ${muted}`}>Executor</label>
+                      <Select
+                        value={draft.executorModel || ''}
+                        options={EXECUTOR_OPTIONS}
+                        onChange={(v) => onDraftChange((d) => ({ ...d, executorModel: v }))}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  <div className="space-y-2.5">
+                    <div className={`text-[11px] ${subtle}`}>Backup</div>
+                    <div>
+                      <label className={`block mb-1 text-[11px] ${muted}`}>If out of usage</label>
+                      <Select
+                        value={effectiveFallbackDriver}
+                        options={fallbackDriverOptions}
+                        onChange={(v) => {
+                          const nextProv = providers.find((p) => p.driver === v);
+                          const nextAccs = nextProv?.accounts || [];
+                          let nextFallbackAcc = '';
+                          if (v && v === draft.driver && nextAccs.length > 0) {
+                            const other = nextAccs.find((a) => !selectedAccountIds.includes(a.id));
+                            nextFallbackAcc = other?.id || nextAccs[0].id;
+                          }
+                          onDraftChange((d) => ({
+                            ...d,
+                            fallbackDriver: v,
+                            fallbackAccount: nextFallbackAcc,
+                            fallbackModel: '',
+                          }));
+                        }}
+                        className="w-full"
+                      />
+                    </div>
+
+                    {effectiveFallbackDriver && (
+                      <div className="space-y-2.5">
+                        {(fallbackAccountOptions.length > 0 || (fallbackProvider && fallbackProvider.models.length > 0)) && (
+                          <div
+                            className={`grid gap-2 ${
+                              fallbackAccountOptions.length > 0 && fallbackProvider && fallbackProvider.models.length > 0
+                                ? 'grid-cols-2'
+                                : 'grid-cols-1'
+                            }`}
+                          >
+                            {fallbackAccountOptions.length > 0 && (
+                              <div>
+                                <label className={`block mb-1 text-[11px] ${muted}`}>Backup account</label>
+                                <Select
+                                  value={draft.fallbackAccount || ''}
+                                  options={fallbackAccountOptions}
+                                  onChange={(v) =>
+                                    onDraftChange((d) => ({
+                                      ...d,
+                                      fallbackAccount: v,
+                                      fallbackModel: reconcileModelForAccounts(
+                                        fallbackProvider,
+                                        v ? [v] : [],
+                                        d.fallbackModel,
+                                      ),
+                                    }))
+                                  }
+                                  className="w-full"
+                                />
+                              </div>
+                            )}
+                            {fallbackProvider && fallbackProvider.models.length > 0 && (
+                              <div>
+                                <label className={`block mb-1 text-[11px] ${muted}`}>Backup model</label>
+                                <Select
+                                  value={draft.fallbackModel}
+                                  options={fallbackModelOptions}
+                                  onChange={(v) => onDraftChange((d) => ({ ...d, fallbackModel: v }))}
+                                  className="w-full"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {fallbackModelUnsupported && (
+                          <div className={`text-[11px] ${isLight ? 'text-black/60' : 'text-white/55'}`}>
+                            Not available on selected account.
+                          </div>
+                        )}
+                        <div>
+                          <label className={`block mb-1 text-[11px] ${muted}`}>Backup instructions</label>
+                          <TextArea
+                            rows={3}
+                            value={draft.fallbackInstructions || ''}
+                            onChange={(e) =>
+                              onDraftChange((d) => ({ ...d, fallbackInstructions: e.target.value }))
+                            }
+                            placeholder="Optional instructions when using backup…"
+                            className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className={`pt-3 border-t ${hairline} space-y-2.5`}>
+                    <div className={`text-[11px] ${subtle}`}>Helper tasks</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className={`block mb-1 text-[11px] ${muted}`}>Provider</label>
+                        <Select
+                          value={draft.subagentDriver || ''}
+                          options={subagentDriverOptions}
+                          onChange={(v) =>
+                            onDraftChange((d) => ({
+                              ...d,
+                              subagentDriver: v,
+                              subagentModel: '',
+                              subagentAccounts: [],
+                            }))
+                          }
+                          className="w-full"
+                        />
+                      </div>
+                      <div>
+                        <label className={`block mb-1 text-[11px] ${muted}`}>Model</label>
+                        <Select
+                          value={draft.subagentModel || ''}
+                          options={subagentModelOptions}
+                          onChange={(v) => onDraftChange((d) => ({ ...d, subagentModel: v }))}
+                          className="w-full"
+                        />
+                      </div>
+                    </div>
+                    {subagentAccounts.length > 0 && (
+                      <div className="space-y-1">
+                        <div className={`text-[10.5px] ${muted}`}>Account order</div>
+                        <div className="space-y-1">
+                          {[
+                            ...selectedSubagentAccounts
+                              .map((id) => subagentAccounts.find((a) => a.id === id))
+                              .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+                            ...subagentAccounts.filter((a) => !selectedSubagentAccounts.includes(a.id)),
+                          ].map((acc) => {
+                            const selIdx = selectedSubagentAccounts.indexOf(acc.id);
+                            const checked = selIdx >= 0;
+                            return (
+                              <div key={acc.id} className="flex items-center justify-between gap-2 text-[11px]">
+                                <Button
+                                  onClick={() => toggleSubagentAccount(acc.id)}
+                                  tone={checked ? 'normal' : 'faint'}
+                                  className="flex items-center gap-1.5 min-w-0"
+                                >
+                                  <Check size={11} className={checked ? 'opacity-90' : 'opacity-0'} />
+                                  {checked && <span className={`tabular-nums ${muted}`}>{selIdx + 1}.</span>}
+                                  <span className="truncate">{acc.name || acc.id}</span>
+                                </Button>
+                                {checked && selectedSubagentAccounts.length > 1 && (
+                                  <span className="flex items-center gap-1 shrink-0">
+                                    <Button
+                                      disabled={selIdx === 0}
+                                      onClick={() => moveSubagentAccount(selIdx, -1)}
+                                      tone="faint"
+                                      className="disabled:opacity-20"
+                                      title="Move up"
+                                    >
+                                      <ArrowUp size={11} />
+                                    </Button>
+                                    <Button
+                                      disabled={selIdx === selectedSubagentAccounts.length - 1}
+                                      onClick={() => moveSubagentAccount(selIdx, 1)}
+                                      tone="faint"
+                                      className="disabled:opacity-20"
+                                      title="Move down"
+                                    >
+                                      <ArrowDown size={11} />
+                                    </Button>
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className={`pt-3 border-t ${hairline} space-y-2`}>
+                    <div className={`text-[11px] ${subtle}`}>Limits</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className={`block mb-1 text-[11px] ${muted}`}>Parallel tasks</label>
+                        <TextField
+                          type="number"
+                          min={1}
+                          max={12}
+                          value={draft.maxParallelTasks ?? 4}
+                          onChange={(e) =>
+                            onDraftChange((d) => ({
+                              ...d,
+                              maxParallelTasks: Math.min(12, Math.max(1, Number(e.target.value) || 4)),
+                            }))
+                          }
+                          className="w-full h-[28px] px-3 rounded-full tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className={`block mb-1 text-[11px] ${muted}`}>Max turns</label>
+                        <TextField
+                          type="number"
+                          min={0}
+                          max={500}
+                          placeholder="∞"
+                          value={draft.maxTurnsPerRun}
+                          onChange={(e) => onDraftChange((d) => ({ ...d, maxTurnsPerRun: Math.max(0, Number(e.target.value) || 0) }))}
+                          className="w-full h-[28px] px-3 rounded-full tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className={`block mb-1 text-[11px] ${muted}`}>Runs / hr</label>
+                        <TextField
+                          type="number"
+                          min={1}
+                          max={60}
+                          value={draft.maxRunsPerHour}
+                          onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerHour: Number(e.target.value) || 6 }))}
+                          className="w-full h-[28px] px-3 rounded-full tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className={`block mb-1 text-[11px] ${muted}`}>Runs / day</label>
+                        <TextField
+                          type="number"
+                          min={0}
+                          max={200}
+                          placeholder="∞"
+                          value={draft.maxRunsPerDay ?? 0}
+                          onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerDay: Math.max(0, Number(e.target.value) || 0) }))}
+                          className="w-full h-[28px] px-3 rounded-full tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === 'abilities' && (
+          <div className="space-y-4 text-[12px]">
+            <div className="space-y-3">
+              <div className={`text-[11px] font-medium ${subtle}`}>Permissions</div>
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Approval</label>
                 <Select
@@ -1411,240 +1657,118 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   className="w-full"
                 />
               </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className={fg}>Can message other chats</span>
+                <Switch size="medium"
+                  checked={draft.controlWithoutAsking !== false}
+                  onChange={(v) => onDraftChange((d) => ({ ...d, controlWithoutAsking: v }))}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className={fg}>Browser access</span>
+                <Switch size="medium"
+                  checked={Boolean(draft.allowBrowser)}
+                  onChange={(v) => onDraftChange((d) => ({ ...d, allowBrowser: v }))}
+                />
+              </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <div className={fg}>Control chats without asking</div>
-              <Switch size="medium"
-                checked={draft.controlWithoutAsking !== false}
-                onChange={(v) => onDraftChange((d) => ({ ...d, controlWithoutAsking: v }))}
-              />
-            </div>
-
-            {effectiveFallbackDriver && (
-              <div className="space-y-3">
-                {(fallbackAccountOptions.length > 0 || (fallbackProvider && fallbackProvider.models.length > 0)) && (
-                  <div
-                    className={`grid gap-2 ${
-                      fallbackAccountOptions.length > 0 && fallbackProvider && fallbackProvider.models.length > 0
-                        ? 'grid-cols-2'
-                        : 'grid-cols-1'
-                    }`}
+            <div className={`pt-3.5 border-t ${hairline} space-y-3`}>
+              <div className={`text-[11px] font-medium ${subtle}`}>Workspace</div>
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Mode</label>
+                <Select
+                  value={draft.kind}
+                  options={[
+                    { value: 'repo', label: 'Repo worktree' },
+                    { value: 'workspace', label: 'Workspace folder' },
+                    { value: 'general', label: 'General' },
+                  ]}
+                  onChange={(v) =>
+                    onDraftChange((d) => ({ ...d, kind: v as 'repo' | 'workspace' | 'general' }))
+                  }
+                  className="w-full"
+                />
+              </div>
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Folder</label>
+                <div className="flex items-center gap-1.5">
+                  <TextField
+                    type="text"
+                    value={draft.cwd}
+                    onChange={(e) => onDraftChange((d) => ({ ...d, cwd: e.target.value }))}
+                    placeholder="C:\Users\..."
+                    className="flex-1 h-[30px] px-3 rounded-full font-mono text-[11px]"
+                  />
+                  <IconButton
+                    onClick={() => void handleBrowse((p) => onDraftChange((d) => ({ ...d, cwd: p })))}
+                    size={30}
+                    variant="soft"
+                    tone="normal"
                   >
-                    {fallbackAccountOptions.length > 0 && (
-                      <div>
-                        <label className={`block mb-1 text-[11px] ${muted}`}>Fallback account</label>
-                        <Select
-                          value={draft.fallbackAccount || ''}
-                          options={fallbackAccountOptions}
-                          onChange={(v) =>
-                            onDraftChange((d) => ({
-                              ...d,
-                              fallbackAccount: v,
-                              fallbackModel: reconcileModelForAccounts(
-                                fallbackProvider,
-                                v ? [v] : [],
-                                d.fallbackModel,
-                              ),
-                            }))
-                          }
-                          className="w-full"
-                        />
-                      </div>
-                    )}
-                    {fallbackProvider && fallbackProvider.models.length > 0 && (
-                      <div>
-                        <label className={`block mb-1 text-[11px] ${muted}`}>Fallback model</label>
-                        <Select
-                          value={draft.fallbackModel}
-                          options={fallbackModelOptions}
-                          onChange={(v) => onDraftChange((d) => ({ ...d, fallbackModel: v }))}
-                          className="w-full"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-                {fallbackModelUnsupported && (
-                  <div className={`text-[11px] ${isLight ? 'text-black/60' : 'text-white/55'}`}>
-                    Not available on selected account.
-                  </div>
-                )}
-                <div>
-                  <label className={`block mb-1 text-[11px] ${muted}`}>Fallback instructions</label>
-                  <TextArea
-                    rows={3}
-                    value={draft.fallbackInstructions || ''}
-                    onChange={(e) =>
-                      onDraftChange((d) => ({ ...d, fallbackInstructions: e.target.value }))
-                    }
-                    placeholder="Optional instructions when running on fallback…"
-                    className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed"
-                  />
+                    <Folder size={13} />
+                  </IconButton>
                 </div>
               </div>
-            )}
+              <div>
+                <label className={`block mb-1 text-[11px] ${muted}`}>Allowed paths</label>
+                <TextField
+                  type="text"
+                  value={(draft.scopePaths || []).join(', ')}
+                  onChange={(e) =>
+                    onDraftChange((d) => ({
+                      ...d,
+                      scopePaths: e.target.value
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    }))
+                  }
+                  placeholder="desktop/frontend/**, internal/bots/**"
+                  className="w-full h-[28px] px-3 rounded-full font-mono text-[11px]"
+                />
+              </div>
+            </div>
 
-            {/* Subagent Routing & Ordered Drain-First Account Priority */}
-            <div className="space-y-2.5 pt-1">
-              <div className={`text-[11px] ${muted}`}>Subagent routing</div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className={`block mb-1 text-[11px] ${muted}`}>Subagent provider</label>
-                  <Select
-                    value={draft.subagentDriver || ''}
-                    options={subagentDriverOptions}
-                    onChange={(v) =>
-                      onDraftChange((d) => ({
-                        ...d,
-                        subagentDriver: v,
-                        subagentModel: '',
-                        subagentAccounts: [],
-                      }))
-                    }
-                    className="w-full"
-                  />
-                </div>
-                <div>
-                  <label className={`block mb-1 text-[11px] ${muted}`}>Subagent model</label>
-                  <Select
-                    value={draft.subagentModel || ''}
-                    options={subagentModelOptions}
-                    onChange={(v) => onDraftChange((d) => ({ ...d, subagentModel: v }))}
-                    className="w-full"
-                  />
-                </div>
-              </div>
-              {subagentAccounts.length > 0 && (
-                <div className="space-y-1">
-                  <div className={`text-[10.5px] ${muted}`}>
-                    Subagent accounts (drain #1 first)
-                  </div>
-                  <div className="space-y-1">
-                    {[
-                      ...selectedSubagentAccounts
-                        .map((id) => subagentAccounts.find((a) => a.id === id))
-                        .filter((a): a is NonNullable<typeof a> => Boolean(a)),
-                      ...subagentAccounts.filter((a) => !selectedSubagentAccounts.includes(a.id)),
-                    ].map((acc) => {
-                      const selIdx = selectedSubagentAccounts.indexOf(acc.id);
-                      const checked = selIdx >= 0;
-                      return (
-                        <div key={acc.id} className="flex items-center justify-between gap-2 text-[11px]">
-                          <Button
-                            onClick={() => toggleSubagentAccount(acc.id)}
-                            tone={checked ? 'normal' : 'faint'}
-                            className="flex items-center gap-1.5 min-w-0"
-                          >
-                            <Check size={11} className={checked ? 'opacity-90' : 'opacity-0'} />
-                            {checked && <span className={`tabular-nums ${muted}`}>{selIdx + 1}.</span>}
-                            <span className="truncate">{acc.name || acc.id}</span>
-                          </Button>
-                          {checked && selectedSubagentAccounts.length > 1 && (
-                            <span className="flex items-center gap-1 shrink-0">
-                              <Button
-                                disabled={selIdx === 0}
-                                onClick={() => moveSubagentAccount(selIdx, -1)}
-                                tone="faint"
-                                className="disabled:opacity-20"
-                                title="Prioritize earlier"
-                              >
-                                <ArrowUp size={11} />
-                              </Button>
-                              <Button
-                                disabled={selIdx === selectedSubagentAccounts.length - 1}
-                                onClick={() => moveSubagentAccount(selIdx, 1)}
-                                tone="faint"
-                                className="disabled:opacity-20"
-                                title="Demote later"
-                              >
-                                <ArrowDown size={11} />
-                              </Button>
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+            <div className={`pt-3.5 border-t ${hairline} space-y-1.5`}>
+              <div className={`text-[11px] font-medium ${subtle}`}>Saved keys</div>
+              {secretNames.length === 0 ? (
+                <div className={`text-[11px] ${muted}`}>None configured</div>
+              ) : (
+                <div className="space-y-1 pt-0.5">
+                  {secretNames.map((name) => {
+                    const allowed = (draft.allowedSecrets || []).includes(name);
+                    return (
+                      <Button
+                        key={name}
+                        onClick={() =>
+                          onDraftChange((d) => {
+                            const cur = d.allowedSecrets || [];
+                            return {
+                              ...d,
+                              allowedSecrets: allowed ? cur.filter((s) => s !== name) : [...cur, name],
+                            };
+                          })
+                        }
+                        className="w-full flex items-center justify-between py-1 text-left"
+                      >
+                        <span className={`font-mono text-[11px] ${allowed ? fg : muted}`}>{name}</span>
+                        <span className={`text-[11px] ${allowed ? `${fg} font-medium` : muted}`}>
+                          {allowed ? 'Allowed' : 'Off'}
+                        </span>
+                      </Button>
+                    );
+                  })}
                 </div>
               )}
             </div>
 
-            {selectedBot &&
-              botUsageStats &&
-              (() => {
-                const entry = botUsageStats.bots.find((b) => b.botId === selectedBot.id);
-                if (!entry) return null;
-                return (
-                  <div className={`flex items-center justify-between text-[11px] pt-1 ${muted}`}>
-                    <span>Bot tokens</span>
-                    <span className={`tabular-nums ${subtle}`}>
-                      {entry.runsToday} today ({formatTokens(entry.tokensToday)}) · {formatTokens(entry.tokens7d)} 7d
-                    </span>
-                  </div>
-                );
-              })()}
-
-            {/* Sentinel & Parallel Limits */}
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Parallel tasks</label>
-                <TextField
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={draft.maxParallelTasks ?? 4}
-                  onChange={(e) =>
-                    onDraftChange((d) => ({
-                      ...d,
-                      maxParallelTasks: Math.min(12, Math.max(1, Number(e.target.value) || 4)),
-                    }))
-                  }
-                  className="w-full h-[28px] px-3 rounded-full tabular-nums"
-                />
-              </div>
-              <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Max turns</label>
-                <TextField
-                  type="number"
-                  min={0}
-                  max={500}
-                  placeholder="∞"
-                  value={draft.maxTurnsPerRun}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, maxTurnsPerRun: Math.max(0, Number(e.target.value) || 0) }))}
-                  className="w-full h-[28px] px-3 rounded-full tabular-nums"
-                />
-              </div>
-              <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Runs / hr</label>
-                <TextField
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={draft.maxRunsPerHour}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerHour: Number(e.target.value) || 6 }))}
-                  className="w-full h-[28px] px-3 rounded-full tabular-nums"
-                />
-              </div>
-              <div>
-                <label className={`block mb-1 text-[11px] ${muted}`}>Runs / day</label>
-                <TextField
-                  type="number"
-                  min={0}
-                  max={200}
-                  placeholder="∞"
-                  value={draft.maxRunsPerDay ?? 0}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerDay: Math.max(0, Number(e.target.value) || 0) }))}
-                  className="w-full h-[28px] px-3 rounded-full tabular-nums"
-                />
-              </div>
-            </div>
-
-            {/* Saved Per-Bot Exact-Command Approval Rules */}
             {selectedBot && !creating && (selectedBot.approvalRules?.length || 0) > 0 && (
-              <div className={`pt-3 border-t ${hairline} space-y-1.5`}>
-                <div className={`text-[11px] ${muted}`}>
-                  Saved command rules ({selectedBot.approvalRules?.length})
+              <div className={`pt-3.5 border-t ${hairline} space-y-1.5`}>
+                <div className={`text-[11px] font-medium ${subtle}`}>
+                  Saved approvals ({selectedBot.approvalRules?.length})
                 </div>
                 <div className="space-y-1">
                   {selectedBot.approvalRules!.map((rule) => (
@@ -1661,7 +1785,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       {onRemoveApprovalRule && (
                         <Button
                           onClick={() => void onRemoveApprovalRule(selectedBot.id, rule.command)}
-                          title="Remove rule"
+                          title="Remove"
                           tone="faint"
                           className="shrink-0"
                         >
@@ -1676,13 +1800,12 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           </div>
         )}
 
-        {tab === 'routines' && (
+        {tab === 'schedule' && (
           <div className="space-y-4 text-[12px]">
-            {/* Explicit Per-Bot Routines / Zero-Token Triggers */}
             {selectedBot && !creating && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className={muted}>Routines &amp; zero-token triggers</span>
+                  <span className={subtle}>Routines</span>
                   <Button
                     onClick={() => setAddingRoutine((v) => !v)}
                     tone="normal"
@@ -1703,7 +1826,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         { value: 'file_watch', label: 'Folder watch' },
                         { value: 'shell_check', label: 'Shell check' },
                         { value: 'interval', label: 'Interval' },
-                        { value: 'smart_idle', label: 'Smart idle' },
+                        { value: 'smart_idle', label: 'Quiet hours' },
                         { value: 'on_boot', label: 'On startup' },
                       ]}
                       onChange={(v) => setRoutineKind(v as BotTriggerModel['kind'])}
@@ -1797,7 +1920,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 )}
 
                 {triggers.length === 0 ? (
-                  <div className={`text-[11px] ${muted}`}>No custom routines yet.</div>
+                  <div className={`text-[11px] ${muted}`}>No routines yet.</div>
                 ) : (
                   <div className="space-y-1.5">
                     {triggers.map((tr) => (
@@ -1839,24 +1962,23 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
             )}
 
-            {/* Policy Switches */}
-            <div className={`space-y-3 pt-2 border-t ${hairline}`}>
+            <div className={`space-y-3 pt-3 border-t ${hairline}`}>
               <div className="flex items-center justify-between">
-                <div className={fg}>Smart idle windows</div>
+                <div className={fg}>Quiet hours</div>
                 <Switch size="medium"
                   checked={draft.schedule.smartIdle}
                   onChange={(v) => onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, smartIdle: v } }))}
                 />
               </div>
               <div className="flex items-center justify-between">
-                <div className={fg}>Resume at quota reset</div>
+                <div className={fg}>Resume after reset</div>
                 <Switch size="medium"
                   checked={draft.schedule.onQuotaReset}
                   onChange={(v) => onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, onQuotaReset: v } }))}
                 />
               </div>
               <div className="flex items-center justify-between">
-                <div className={fg}>Yield while chatting</div>
+                <div className={fg}>Pause while I chat</div>
                 <Switch size="medium"
                   checked={draft.schedule.yieldToInteractive}
                   onChange={(v) =>
@@ -1867,7 +1989,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className={muted}>Quota reserve floor</span>
+                  <span className={muted}>Keep free</span>
                   <span className={`tabular-nums ${fg}`}>{draft.schedule.quotaReservePct}%</span>
                 </div>
                 <input
@@ -1886,221 +2008,140 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 />
               </div>
             </div>
-          </div>
-        )}
 
-        {tab === 'workspace' && (
-          <div className="space-y-3.5 text-[12px]">
-            <div>
-              <label className={`block mb-1 text-[11px] ${muted}`}>Isolation mode</label>
-              <Select
-                value={draft.kind}
-                options={[
-                  { value: 'repo', label: 'Repo worktree' },
-                  { value: 'workspace', label: 'Workspace folder' },
-                  { value: 'general', label: 'General' },
-                ]}
-                onChange={(v) =>
-                  onDraftChange((d) => ({ ...d, kind: v as 'repo' | 'workspace' | 'general' }))
-                }
-                className="w-full"
-              />
-            </div>
-            <div>
-              <label className={`block mb-1 text-[11px] ${muted}`}>Target folder</label>
-              <div className="flex items-center gap-1.5">
-                <TextField
-                  type="text"
-                  value={draft.cwd}
-                  onChange={(e) => onDraftChange((d) => ({ ...d, cwd: e.target.value }))}
-                  placeholder="C:\Users\..."
-                  className="flex-1 h-[30px] px-3 rounded-full font-mono text-[11px]"
-                />
-                <IconButton
-                  onClick={() => void handleBrowse((p) => onDraftChange((d) => ({ ...d, cwd: p })))}
-                  size={30}
-                  variant="soft"
-                  tone="normal"
-                >
-                  <Folder size={13} />
-                </IconButton>
-              </div>
-            </div>
-            <div>
-              <label className={`block mb-1 text-[11px] ${muted}`}>Scope paths</label>
-              <TextField
-                type="text"
-                value={(draft.scopePaths || []).join(', ')}
-                onChange={(e) =>
-                  onDraftChange((d) => ({
-                    ...d,
-                    scopePaths: e.target.value
-                      .split(',')
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                  }))
-                }
-                placeholder="desktop/frontend/**, internal/bots/**"
-                className="w-full h-[28px] px-3 rounded-full font-mono text-[11px]"
-              />
-            </div>
-
-            <div className={`pt-3 border-t ${hairline} space-y-3`}>
-              <div className="flex items-center justify-between gap-3">
-                <div className={fg}>Browser access</div>
-                <Switch size="medium"
-                  checked={Boolean(draft.allowBrowser)}
-                  onChange={(v) => onDraftChange((d) => ({ ...d, allowBrowser: v }))}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className={fg}>Vault secrets</div>
-                {secretNames.length === 0 ? (
-                  <div className={`text-[11px] ${muted}`}>None configured</div>
-                ) : (
-                  <div className="space-y-1 pt-0.5">
-                    {secretNames.map((name) => {
-                      const allowed = (draft.allowedSecrets || []).includes(name);
-                      return (
-                        <Button
-                          key={name}
-                          onClick={() =>
-                            onDraftChange((d) => {
-                              const cur = d.allowedSecrets || [];
-                              return {
-                                ...d,
-                                allowedSecrets: allowed ? cur.filter((s) => s !== name) : [...cur, name],
-                              };
-                            })
-                          }
-                          className="w-full flex items-center justify-between py-1 text-left"
-                        >
-                          <span className={`font-mono text-[11px] ${allowed ? fg : muted}`}>{name}</span>
-                          <span className={`text-[11px] ${allowed ? `${fg} font-medium` : muted}`}>
-                            {allowed ? 'Allowed' : 'Off'}
-                          </span>
-                        </Button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
+            <div className={`pt-3.5 border-t ${hairline}`}>{presenceSection}</div>
           </div>
         )}
 
         {tab === 'memory' && (
           <div className="space-y-4 text-[12px]">
-            {selectedBot && !creating && (
-              <div className="space-y-2">
-                {selectedBot.kind !== 'repo' && (
-                  <div className="space-y-1.5 pb-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-[11px] truncate ${muted}`}>
-                        {selectedBot.sessionId
-                          ? `Context: ${Math.round((selectedBot.sessionTokens || 0) / 1000)}k / ${Math.round((selectedBot.compactionThreshold || 60000) / 1000)}k tokens`
-                          : 'No active thread yet'}
-                      </span>
-                      {selectedBot.sessionId && (
-                        <div className="flex items-center gap-3 shrink-0 text-[11px]">
-                          <Button
-                            disabled={compacting}
-                            onClick={() => {
-                              setCompacting(true);
-                              void botsApi()
-                                ?.CompactBotSession?.(selectedBot.id)
-                                .finally(() => {
-                                  setCompacting(false);
-                                  onRefresh();
-                                });
-                            }}
-                            tone="normal"
-                            className="font-medium disabled:opacity-40 hover:opacity-75"
-                          >
-                            {compacting ? 'Compacting…' : 'Compact now'}
-                          </Button>
-                          <Button
-                            onClick={() =>
-                              void botsApi()
-                                ?.ResetBotSession?.(selectedBot.id)
-                                .then(() => onRefresh())
-                            }
-                            tone="faint"
-                          >
-                            Reset
-                          </Button>
-                        </div>
-                      )}
+            {selectedBot && !creating ? (
+              <div className="space-y-4">
+                {selectedBot.kind !== 'repo' && selectedBot.sessionId && (
+                  <div className="flex items-center justify-between gap-2 pb-1">
+                    <span className={`text-[11px] ${muted}`}>Conversation</span>
+                    <div className="flex items-center gap-3 shrink-0 text-[11px]">
+                      <Button
+                        disabled={compacting}
+                        onClick={() => {
+                          setCompacting(true);
+                          void botsApi()
+                            ?.CompactBotSession?.(selectedBot.id)
+                            .finally(() => {
+                              setCompacting(false);
+                              onRefresh();
+                            });
+                        }}
+                        tone="normal"
+                        className="font-medium disabled:opacity-40 hover:opacity-75"
+                      >
+                        {compacting ? 'Compacting…' : 'Compact'}
+                      </Button>
+                      <Button
+                        onClick={() =>
+                          void botsApi()
+                            ?.ResetBotSession?.(selectedBot.id)
+                            .then(() => onRefresh())
+                        }
+                        tone="faint"
+                      >
+                        Reset
+                      </Button>
                     </div>
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={muted}>Isolated memory.md</span>
-                    <span className={`text-[10.5px] tabular-nums shrink-0 ${muted}`}>
-                      {`${(memBytes / 1024).toFixed(1)} / 12 KB`}
-                    </span>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={subtle}>Notes</span>
+                    {memDirty && (
+                      <Button
+                        onClick={handleSaveMemory}
+                        tone="normal"
+                        className="text-[11px] font-medium shrink-0"
+                      >
+                        Save
+                      </Button>
+                    )}
                   </div>
-                  {memDirty && (
-                    <Button
-                      onClick={handleSaveMemory}
-                      tone="normal"
-                      className="text-[11px] font-medium shrink-0"
-                    >
-                      Save memory
-                    </Button>
-                  )}
+                  <TextArea
+                    rows={7}
+                    value={memDraft}
+                    onChange={(e) => {
+                      setMemDraft(e.target.value);
+                      setMemDirty(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveMemory();
+                      }
+                    }}
+                    placeholder="Notes this bot remembers across runs…"
+                    className="w-full p-2.5 rounded-[8px] text-[11.5px] leading-relaxed resize-none"
+                  />
                 </div>
-                <TextArea
-                  rows={6}
-                  value={memDraft}
-                  onChange={(e) => {
-                    setMemDraft(e.target.value);
-                    setMemDirty(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSaveMemory();
-                    }
-                  }}
-                  className="w-full p-2.5 rounded-[8px] font-mono text-[11px] resize-none"
-                />
+
                 {(memoryEntries.length > 0 || pendingDeletes.length > 0) && (
-                  <div className="space-y-1 pt-1">
-                    <div className={`text-[11px] ${muted}`}>Handoff notes &amp; ledger</div>
-                    {memoryEntries
-                      .filter((ent) => !pendingDeletes.includes(ent.key))
-                      .map((ent) => (
-                        <div key={ent.key} className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className={`font-mono truncate ${subtle}`}>{ent.key}</span>
+                  <div className={`pt-3.5 border-t ${hairline} space-y-2`}>
+                    <div className={`text-[11px] ${subtle}`}>Saved notes</div>
+                    <div className="space-y-2">
+                      {memoryEntries
+                        .filter((ent) => !pendingDeletes.includes(ent.key))
+                        .map((ent) => {
+                          const title = formatMemoryEntryTitle(ent.key);
+                          const preview = extractReadableMemoryNote(ent.valueJson);
+                          const dateText = ent.updatedAt
+                            ? new Date(ent.updatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })
+                            : '';
+                          return (
+                            <div
+                              key={ent.key}
+                              className={`flex items-start justify-between gap-2 py-2 px-2.5 rounded-[9px] ${
+                                isLight ? 'bg-black/[0.03]' : 'bg-white/[0.03]'
+                              }`}
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className={`text-[11.5px] font-medium truncate ${fg}`}>{title}</span>
+                                  {dateText && (
+                                    <span className={`text-[10.5px] shrink-0 tabular-nums ${muted}`}>{dateText}</span>
+                                  )}
+                                </div>
+                                {preview && (
+                                  <div className={`text-[11px] leading-snug break-words ${muted}`}>{preview}</div>
+                                )}
+                              </div>
+                              <Button
+                                onClick={() => scheduleMemoryKeyDelete(ent.key)}
+                                aria-label={`Delete ${title}`}
+                                tone="faint"
+                                className="shrink-0 mt-0.5"
+                              >
+                                <X size={12} />
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      {pendingDeletes.map((key) => (
+                        <div key={key} className={`flex items-center justify-between gap-2 text-[11px] ${muted}`}>
+                          <span className="truncate">{`Deleted ${formatMemoryEntryTitle(key)}`}</span>
                           <Button
-                            onClick={() => scheduleMemoryKeyDelete(ent.key)}
-                            tone="faint"
+                            onClick={() => undoMemoryKeyDelete(key)}
+                            tone="normal"
+                            className="shrink-0 font-medium"
                           >
-                            <X size={12} />
+                            Undo
                           </Button>
                         </div>
                       ))}
-                    {pendingDeletes.map((key) => (
-                      <div key={key} className={`flex items-center justify-between gap-2 text-[11px] ${muted}`}>
-                        <span className="truncate font-mono">{`Deleted ${key}`}</span>
-                        <Button
-                          onClick={() => undoMemoryKeyDelete(key)}
-                          tone="normal"
-                          className="shrink-0 font-medium"
-                        >
-                          Undo
-                        </Button>
-                      </div>
-                    ))}
+                    </div>
                   </div>
                 )}
               </div>
+            ) : (
+              <div className={`text-[11.5px] ${muted}`}>Save this bot to edit notes.</div>
             )}
-
-            <div className={`pt-3 border-t ${hairline}`}>{presenceSection}</div>
           </div>
         )}
       </ScrollArea>

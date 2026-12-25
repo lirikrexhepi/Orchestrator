@@ -371,7 +371,7 @@ func (r *Recorder) Record(threadID string, event domain.RuntimeEvent) {
 	// that started the turn or the resume id that makes it resumable.
 	switch event.Kind {
 	case domain.EventTurnCompleted, domain.EventTurnFailed, domain.EventSessionStopped,
-		domain.EventUserMessage, domain.EventSessionStarted, domain.EventNotice:
+		domain.EventUserMessage, domain.EventSessionStarted, domain.EventNotice, domain.EventMedia:
 		_ = r.store.Flush(workspaceID)
 		if event.Kind == domain.EventTurnCompleted || event.Kind == domain.EventTurnFailed || event.Kind == domain.EventSessionStopped {
 			r.flushMeta(workspaceID)

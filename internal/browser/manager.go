@@ -190,10 +190,82 @@ type tab struct {
 	lastNetworkActivity time.Time
 	domReady            bool
 	loadComplete        bool
+	dialogPolicy        DialogPolicy
+	pendingDialog       *DialogEvent
+	dialogEvents        []DialogEvent
+	dialogCursor        int
+	downloadDir         string
+	downloads           []DownloadEntry
+	pendingDownloads    []DownloadEntry
 	subscribers         map[chan tabEvent]struct{}
-	native         nativeTabBackend
-	lastAgentPing  time.Time
-	mu             sync.RWMutex
+	closed              bool
+	native              nativeTabBackend
+	lastAgentPing       time.Time
+	chooserGuard        *time.Timer
+	mu                  sync.RWMutex
+}
+
+func (t *tab) sendEvent(ev tabEvent) {
+	if t == nil {
+		return
+	}
+	t.mu.RLock()
+	if t.closed || t.subscribers == nil {
+		t.mu.RUnlock()
+		return
+	}
+	for ch := range t.subscribers {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+	t.mu.RUnlock()
+}
+
+func (t *tab) sendFrame(jpegBytes []byte) bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	if t.closed || t.subscribers == nil || len(t.subscribers) == 0 || t.paused {
+		t.lastFrame = nil
+		t.mu.Unlock()
+		return false
+	}
+	t.lastFrame = jpegBytes
+	for ch := range t.subscribers {
+		select {
+		case ch <- tabEvent{isBinary: true, binary: jpegBytes}:
+		default:
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- tabEvent{isBinary: true, binary: jpegBytes}:
+			default:
+			}
+		}
+	}
+	t.mu.Unlock()
+	return true
+}
+
+func (t *tab) closeSubscribers() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	if !t.closed {
+		t.closed = true
+		for ch := range t.subscribers {
+			close(ch)
+		}
+		t.subscribers = nil
+		t.lastFrame = nil
+	}
+	t.mu.Unlock()
 }
 
 func (t *tab) info() SessionInfo {
@@ -218,6 +290,7 @@ func (t *tab) info() SessionInfo {
 // or falls back to a headless Chromium instance multiplexed via CDP.
 type Manager struct {
 	profileDir     string
+	downloadRoot   string
 	isTempProfile  bool
 	anchorTargetID string
 
@@ -415,18 +488,9 @@ func (m *Manager) ensureChromiumLocked(ctx context.Context) error {
 		for _, t := range openTabs {
 			t.mu.Lock()
 			t.loading = false
-			subs := make([]chan tabEvent, 0, len(t.subscribers))
-			for ch := range t.subscribers {
-				subs = append(subs, ch)
-			}
 			t.mu.Unlock()
 			m.broadcastState(t)
-			for _, ch := range subs {
-				select {
-				case ch <- tabEvent{err: errMsg}:
-				default:
-				}
-			}
+			t.sendEvent(tabEvent{err: errMsg})
 		}
 	}()
 
@@ -644,6 +708,7 @@ func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, 
 		_ = nativeTab.Caller().Call(ctx, "", "Page.addScriptToEvaluateOnNewDocument", map[string]any{
 			"source": threeHelperInitScript,
 		}, nil)
+		_ = m.configureDownloadBehavior(ctx, nativeTab.Caller(), "", threadID)
 
 		if initialURL != "" && initialURL != "about:blank" {
 			go func() {
@@ -728,6 +793,7 @@ func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, 
 	_ = m.cdp.Call(ctx, t.sessionID, "Page.enable", nil, nil)
 	_ = m.cdp.Call(ctx, t.sessionID, "Runtime.enable", nil, nil)
 	_ = m.cdp.Call(ctx, t.sessionID, "Network.enable", nil, nil)
+	_ = m.configureDownloadBehaviorLocked(ctx, m.cdp, t.sessionID, threadID)
 	_ = m.cdp.Call(ctx, t.sessionID, "Network.setUserAgentOverride", map[string]any{
 		"userAgent":      desktopChromeUserAgent,
 		"acceptLanguage": "en-US,en;q=0.9",
@@ -761,18 +827,7 @@ func (m *Manager) Open(ctx context.Context, threadID, initialURL string, width, 
 			navCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			if navErr := m.Navigate(navCtx, tabID, initialURL); navErr != nil {
-				t.mu.RLock()
-				subs := make([]chan tabEvent, 0, len(t.subscribers))
-				for ch := range t.subscribers {
-					subs = append(subs, ch)
-				}
-				t.mu.RUnlock()
-				for _, ch := range subs {
-					select {
-					case ch <- tabEvent{err: navErr.Error()}:
-					default:
-					}
-				}
+				t.sendEvent(tabEvent{err: navErr.Error()})
 			}
 		}()
 	}
@@ -818,35 +873,7 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 			return
 		}
 
-		t.mu.Lock()
-		if len(t.subscribers) == 0 || t.paused {
-			t.lastFrame = nil
-			t.mu.Unlock()
-			return
-		}
-		t.lastFrame = jpegBytes
-		subscribers := make([]chan tabEvent, 0, len(t.subscribers))
-		for ch := range t.subscribers {
-			subscribers = append(subscribers, ch)
-		}
-		t.mu.Unlock()
-
-		for _, ch := range subscribers {
-			select {
-			case ch <- tabEvent{isBinary: true, binary: jpegBytes}:
-			default:
-				// Channel full: evict oldest queued event and deliver the newest frame
-				// so viewers always render the freshest image instead of falling behind.
-				select {
-				case <-ch:
-				default:
-				}
-				select {
-				case ch <- tabEvent{isBinary: true, binary: jpegBytes}:
-				default:
-				}
-			}
-		}
+		t.sendFrame(jpegBytes)
 
 	case "Page.frameNavigated":
 		var ev struct {
@@ -1032,6 +1059,21 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 		if err := json.Unmarshal(params, &ev); err == nil {
 			t.recordNetworkFailed(ev.RequestID, ev.Type, ev.ErrorText, ev.Canceled)
 		}
+
+	case "Page.javascriptDialogOpening":
+		m.handleDialogOpening(t, params)
+
+	case "Page.fileChooserOpened":
+		m.handleFileChooser(t)
+
+	case "Page.javascriptDialogClosed":
+		m.handleDialogClosed(t, params)
+
+	case "Browser.downloadWillBegin", "Page.downloadWillBegin":
+		m.handleDownloadWillBegin(t, params)
+
+	case "Browser.downloadProgress", "Page.downloadProgress":
+		m.handleDownloadProgress(t, params)
 	}
 }
 
@@ -1075,19 +1117,7 @@ func (m *Manager) refreshNavHistory(t *tab) {
 
 func (m *Manager) broadcastState(t *tab) {
 	info := t.info()
-	t.mu.RLock()
-	subscribers := make([]chan tabEvent, 0, len(t.subscribers))
-	for ch := range t.subscribers {
-		subscribers = append(subscribers, ch)
-	}
-	t.mu.RUnlock()
-
-	for _, ch := range subscribers {
-		select {
-		case ch <- tabEvent{state: info}:
-		default:
-		}
-	}
+	t.sendEvent(tabEvent{state: info})
 }
 
 func (m *Manager) pushFallbackFrame(t *tab) {
@@ -1118,24 +1148,7 @@ func (m *Manager) pushFallbackFrame(t *tab) {
 	if err != nil || len(jpegBytes) == 0 {
 		return
 	}
-	t.mu.Lock()
-	if len(t.subscribers) == 0 || t.paused {
-		t.lastFrame = nil
-		t.mu.Unlock()
-		return
-	}
-	t.lastFrame = jpegBytes
-	subscribers := make([]chan tabEvent, 0, len(t.subscribers))
-	for ch := range t.subscribers {
-		subscribers = append(subscribers, ch)
-	}
-	t.mu.Unlock()
-	for _, ch := range subscribers {
-		select {
-		case ch <- tabEvent{isBinary: true, binary: jpegBytes}:
-		default:
-		}
-	}
+	t.sendFrame(jpegBytes)
 }
 
 // Navigate tells a tab to navigate to a URL.
@@ -1274,6 +1287,13 @@ func (m *Manager) SetBounds(id string, x, y, width, height int, visible bool) er
 	return m.SetViewport(id, fullClip(x, y, width, height, visible))
 }
 
+const (
+	defaultViewportWidth  = 1280
+	defaultViewportHeight = 800
+	minViewportWidth      = 200
+	minViewportHeight     = 160
+)
+
 func (m *Manager) SetViewport(id string, b NativeBounds) error {
 	m.mu.Lock()
 	t, ok := m.tabs[id]
@@ -1281,11 +1301,22 @@ func (m *Manager) SetViewport(id string, b NativeBounds) error {
 	if !ok || t == nil {
 		return ErrTabNotFound
 	}
-	if b.Width > 0 && b.Height > 0 {
-		t.mu.Lock()
-		t.width = clamp(b.Width, 1, 7680)
-		t.height = clamp(b.Height, 1, 4320)
-		t.mu.Unlock()
+	t.mu.Lock()
+	if t.width < minViewportWidth {
+		t.width = defaultViewportWidth
+	}
+	if t.height < minViewportHeight {
+		t.height = defaultViewportHeight
+	}
+	if b.Visible && b.Width >= minViewportWidth && b.Height >= minViewportHeight {
+		t.width = clamp(b.Width, minViewportWidth, 7680)
+		t.height = clamp(b.Height, minViewportHeight, 4320)
+	}
+	preservedW, preservedH := t.width, t.height
+	t.mu.Unlock()
+	if !b.Visible || b.Width < minViewportWidth || b.Height < minViewportHeight {
+		b.Width = preservedW
+		b.Height = preservedH
 	}
 	if t.native != nil {
 		return t.native.SetBounds(b)
@@ -1305,6 +1336,7 @@ func (m *Manager) MarkAgentActivity(id string) {
 	if t.native != nil {
 		t.native.KeepAlive(agentKeepAlive)
 	}
+	m.guardFileChooser(t)
 	now := time.Now()
 	t.mu.Lock()
 	recent := now.Sub(t.lastAgentPing) < time.Second
@@ -1713,13 +1745,7 @@ func (m *Manager) Close(id string) error {
 		cancel()
 	}
 
-	t.mu.Lock()
-	for ch := range t.subscribers {
-		close(ch)
-	}
-	t.subscribers = nil
-	t.lastFrame = nil
-	t.mu.Unlock()
+	t.closeSubscribers()
 
 	if remaining == 0 {
 		m.mu.Lock()
@@ -1784,13 +1810,7 @@ func (m *Manager) CloseAll() {
 			_ = cdp.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.targetID}, nil)
 			cancel()
 		}
-		t.mu.Lock()
-		for ch := range t.subscribers {
-			close(ch)
-		}
-		t.subscribers = nil
-		t.lastFrame = nil
-		t.mu.Unlock()
+		t.closeSubscribers()
 	}
 
 	if nativeHost != nil {
@@ -1817,6 +1837,10 @@ func (m *Manager) Subscribe(id string) (SessionInfo, []byte, chan tabEvent, func
 	eventCh := make(chan tabEvent, 32)
 
 	t.mu.Lock()
+	if t.closed || t.subscribers == nil {
+		t.mu.Unlock()
+		return SessionInfo{}, nil, nil, nil, ErrTabNotFound
+	}
 	t.subscribers[eventCh] = struct{}{}
 	initialInfo := SessionInfo{
 		ID:           t.id,
@@ -1850,6 +1874,10 @@ func (m *Manager) Subscribe(id string) (SessionInfo, []byte, chan tabEvent, func
 
 	cancel := func() {
 		t.mu.Lock()
+		if t.closed || t.subscribers == nil {
+			t.mu.Unlock()
+			return
+		}
 		delete(t.subscribers, eventCh)
 		remaining := len(t.subscribers)
 		if remaining == 0 {

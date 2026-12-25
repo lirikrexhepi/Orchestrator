@@ -1,5 +1,5 @@
 import { Button } from '../../kit';
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Hash, Square, X } from '../common/icons';
 import type { session } from '../../../wailsjs/go/models';
 import { NotchMorphPill, UsageDriverName } from '../common/NotchUsageRing';
@@ -8,6 +8,8 @@ import { GlassInput, GlassMentionOption } from '../layout/GlassInput';
 import { ModeDockBar } from '../layout/ModeDock';
 import { useAttachments } from '../common/useAttachments';
 import { MarkdownText } from '../agent-session/MarkdownText';
+import { MediaBlock } from '../agent-session/MediaBlock';
+import { normalizeMediaBatch, type MediaBatchData } from '../agent-session/media';
 import { BotAvatar } from './BotAvatar';
 import { BotFileChips } from './BotFileChips';
 import { formatSeparatorTime, splitConversationalBubbles } from './botThreadLogic';
@@ -19,6 +21,7 @@ import {
   BotRoomModel,
   BotRunModel,
   RunEventModel,
+  botsApi,
 } from './types';
 
 interface BotRoomStageProps {
@@ -75,6 +78,8 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   onCancelRun,
 }) => {
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const [loadedRoomTranscripts, setLoadedRoomTranscripts] = useState<Record<string, RunEventModel[]>>({});
+  const fetchedRoomRunsRef = useRef<Set<string>>(new Set());
 
   const fg = isLight ? 'text-black/90' : 'text-white/90';
   const muted = isLight ? 'text-black/45' : 'text-white/40';
@@ -84,6 +89,31 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
 
   const activeRuns = roomRuns.filter((r) => r.status === 'running' || r.status === 'needs_input');
   const activeBotIds = new Set(activeRuns.map((r) => r.botId));
+
+  useEffect(() => {
+    const api = botsApi();
+    if (!api?.GetBotRunTranscript || !room) return;
+    const missing = messages
+      .map((m) => m.runId || '')
+      .filter((rid) => rid && !liveEventsByRun[rid] && !fetchedRoomRunsRef.current.has(rid));
+    if (missing.length === 0) return;
+    const unique = Array.from(new Set(missing));
+    for (const rid of unique) fetchedRoomRunsRef.current.add(rid);
+    Promise.all(
+      unique.map((rid) =>
+        api
+          .GetBotRunTranscript!(rid)
+          .then((evs) => ({ rid, evs: Array.isArray(evs) ? evs : [] }))
+          .catch(() => ({ rid, evs: [] as RunEventModel[] })),
+      ),
+    ).then((pairs) => {
+      setLoadedRoomTranscripts((prev) => {
+        const next = { ...prev };
+        for (const p of pairs) next[p.rid] = p.evs;
+        return next;
+      });
+    });
+  }, [room?.id, messages, liveEventsByRun]);
 
   useEffect(() => {
     if (room && !creatingRoom) {
@@ -234,7 +264,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                         <BotFileChips files={m.files} isLight={isLight} align="end" />
                         {m.text && (
                           <div
-                            className={`max-w-[78%] px-3.5 py-[7px] rounded-[18px] rounded-br-[6px] text-[14px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                            className={`max-w-[78%] min-w-0 px-3.5 py-[7px] rounded-[18px] rounded-br-[6px] text-[14px] leading-[1.42] whitespace-pre-wrap select-text [overflow-wrap:anywhere] ${userBubbleBg}`}
                           >
                             {m.text}
                           </div>
@@ -244,14 +274,32 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                         )}
                       </div>
                     ) : m.senderKind === 'system' ? (
-                      <div className={`text-[12px] px-1 select-text ${muted}`}>{m.text}</div>
+                      <div className={`text-[12px] px-1 select-text [overflow-wrap:anywhere] ${muted}`}>{m.text}</div>
                     ) : (() => {
                       const bubbles = splitConversationalBubbles({
                         key: m.id,
                         text: m.text,
                         at: createdMs,
                       });
-                      if (bubbles.length === 0) return null;
+                      const runEvents = m.runId ? liveEventsByRun[m.runId] || loadedRoomTranscripts[m.runId] || [] : [];
+                      const mediaBatches: MediaBatchData[] = [];
+                      const seenMediaIds = new Set<string>();
+                      for (const ev of runEvents) {
+                        if (ev.kind !== 'media' || !ev.media) continue;
+                        const batch = normalizeMediaBatch(ev.media);
+                        if (!batch) continue;
+                        const fresh = batch.items.filter((item) => {
+                          if (seenMediaIds.has(item.id)) return false;
+                          seenMediaIds.add(item.id);
+                          return true;
+                        });
+                        if (fresh.length > 0) {
+                          mediaBatches.push(batch.caption ? { items: fresh, caption: batch.caption } : { items: fresh });
+                        }
+                      }
+                      const roomRun = m.runId ? roomRuns.find((r) => r.id === m.runId) : undefined;
+                      const mediaThreadId = roomRun?.threadId || (m.runId ? `bot-${m.runId}` : '');
+                      if (bubbles.length === 0 && mediaBatches.length === 0) return null;
                       return (
                         <div className="flex justify-start">
                           <div className="max-w-[84%] space-y-1.5 min-w-0">
@@ -265,19 +313,27 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                                 {m.senderName}
                               </span>
                             </div>
-                            <div className="flex flex-col items-start gap-1">
+                            <div className="flex flex-col items-start gap-1 min-w-0 max-w-full">
                               {bubbles.map((seg, bIdx) => {
                                 const isLast = bIdx === bubbles.length - 1;
                                 const cornerClass = isLast ? 'rounded-[18px] rounded-bl-[6px]' : 'rounded-[18px]';
                                 return (
                                   <div
                                     key={seg.key}
-                                    className={`px-3.5 py-[7px] ${cornerClass} text-[14px] leading-[1.42] select-text ${botBubbleBg}`}
+                                    className={`max-w-full min-w-0 px-3.5 py-[7px] ${cornerClass} text-[14px] leading-[1.42] select-text [overflow-wrap:anywhere] ${botBubbleBg}`}
                                   >
                                     <MarkdownText content={seg.text} />
                                   </div>
                                 );
                               })}
+                              {mediaBatches.map((batch, mIdx) => (
+                                <MediaBlock
+                                  key={`${m.id}-media-${mIdx}`}
+                                  threadId={mediaThreadId}
+                                  items={batch.items}
+                                  caption={batch.caption}
+                                />
+                              ))}
                             </div>
                             {timeLabel && (
                               <div className={`text-[10.5px] px-1 tabular-nums ${muted}`}>

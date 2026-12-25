@@ -76,8 +76,8 @@ func (m *mockBackend) RequestSecret(ctx context.Context, callerID string, req Se
 
 func TestTokenBudgetsAndSchemas(t *testing.T) {
 	tools := AllTools()
-	if len(tools) != 29 {
-		t.Fatalf("expected 29 tools, got %d", len(tools))
+	if len(tools) != 32 {
+		t.Fatalf("expected 32 tools, got %d", len(tools))
 	}
 
 	for _, tool := range tools {
@@ -106,8 +106,8 @@ func TestTokenBudgetsAndSchemas(t *testing.T) {
 	}
 	t.Logf("tools/list exact serialized byte count: %d bytes", len(listBytes))
 
-	if len(listBytes) >= 11600 {
-		t.Errorf("tools/list exceeds 11,600 bytes budget: got %d bytes", len(listBytes))
+	if len(listBytes) >= 12200 {
+		t.Errorf("tools/list exceeds 12,200 bytes budget: got %d bytes", len(listBytes))
 	}
 }
 

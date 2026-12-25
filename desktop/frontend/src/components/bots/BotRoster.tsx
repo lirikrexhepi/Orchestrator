@@ -109,8 +109,8 @@ export const BotRoster: React.FC<BotRosterProps> = ({
             onClick={onToggleGlobalPause}
             size={32}
             selected={globalPaused}
-            title={globalPaused ? 'All bots paused · Click to resume' : 'Pause all bots'}
-            aria-label={globalPaused ? 'Resume all bots' : 'Pause all bots'}
+            title={globalPaused ? 'Resume routines' : 'Pause routines (direct messages still run)'}
+            aria-label={globalPaused ? 'Resume routines' : 'Pause routines'}
           >
             {globalPaused ? <Play size={15} /> : <Pause size={15} />}
           </IconButton>

@@ -38,12 +38,14 @@ export const FLOATING_BROWSER_MAX_SIZE: FloatingBrowserSize = {
 
 export const FLOATING_BROWSER_DRAG_THRESHOLD_PX = 4;
 
-export interface FloatingBrowserComposerBounds {
+export interface FloatingBrowserAvoidBounds {
   left: number;
   right: number;
   top: number;
   bottom: number;
 }
+
+export type FloatingBrowserComposerBounds = FloatingBrowserAvoidBounds;
 
 interface Constraints {
   minWidth: number;
@@ -291,32 +293,65 @@ export function floatingBrowserResizeCursor(edge: FloatingBrowserResizeEdge): st
   return 'nwse-resize';
 }
 
+function overlapsAvoidBounds(
+  panel: FloatingBrowserRect,
+  bounds: FloatingBrowserAvoidBounds | null | undefined,
+  margin: number,
+): boolean {
+  if (!bounds) return false;
+  return !(
+    panel.left + panel.width <= bounds.left - margin ||
+    panel.left >= bounds.right + margin ||
+    panel.top + panel.height <= bounds.top - margin ||
+    panel.top >= bounds.bottom + margin
+  );
+}
+
 export function placeFloatingBrowserRect(
   rect: FloatingBrowserRect,
   host: FloatingBrowserHostSize,
-  composer: FloatingBrowserComposerBounds | null,
+  composer: FloatingBrowserAvoidBounds | null,
+  sidePanel: FloatingBrowserAvoidBounds | null = null,
 ): FloatingBrowserRect {
   const panel = clampFloatingBrowserRect(rect, host);
   const margin = FLOATING_BROWSER_MARGIN_PX;
-  if (
-    !composer ||
-    panel.left + panel.width <= composer.left - margin ||
-    panel.left >= composer.right + margin ||
-    panel.top + panel.height <= composer.top - margin ||
-    panel.top >= composer.bottom + margin
-  ) {
+  if (!overlapsAvoidBounds(panel, composer, margin) && !overlapsAvoidBounds(panel, sidePanel, margin)) {
     return panel;
   }
 
-  const above = Math.floor(composer.top - margin - panel.height);
-  if (above >= FLOATING_BROWSER_TOP_INSET_PX) return { ...panel, top: above };
-  const below = Math.ceil(composer.bottom + margin);
-  if (below + panel.height <= host.height - margin) return { ...panel, top: below };
+  const candidates: FloatingBrowserRect[] = [];
+  if (sidePanel) {
+    const leftOfPanel = Math.floor(sidePanel.left - margin - panel.width);
+    candidates.push({ ...panel, left: leftOfPanel, top: panel.top });
+    if (composer) {
+      candidates.push({ ...panel, left: leftOfPanel, top: Math.floor(composer.top - margin - panel.height) });
+    }
+    candidates.push({ ...panel, left: panel.left, top: Math.ceil(sidePanel.bottom + margin) });
+    candidates.push({ ...panel, left: leftOfPanel, top: FLOATING_BROWSER_TOP_INSET_PX });
+  }
+  if (composer) {
+    candidates.push({ ...panel, left: panel.left, top: Math.floor(composer.top - margin - panel.height) });
+    candidates.push({ ...panel, left: margin, top: Math.floor(composer.top - margin - panel.height) });
+    candidates.push({ ...panel, left: panel.left, top: Math.ceil(composer.bottom + margin) });
+  }
+  candidates.push({ ...panel, left: margin, top: Math.floor(host.height - margin - panel.height) });
 
-  const availableHeight = Math.floor(composer.top);
-  return availableHeight > FLOATING_BROWSER_TOP_INSET_PX + margin
-    ? clampFloatingBrowserRect(panel, { width: host.width, height: availableHeight })
-    : { ...panel, width: 0, height: 0 };
+  for (const raw of candidates) {
+    const placed = clampFloatingBrowserRect(raw, host);
+    if (!overlapsAvoidBounds(placed, composer, margin) && !overlapsAvoidBounds(placed, sidePanel, margin)) {
+      return placed;
+    }
+  }
+
+  const availableWidth = sidePanel ? Math.floor(sidePanel.left) : host.width;
+  const availableHeight = composer ? Math.floor(composer.top) : host.height;
+  if (availableWidth > margin * 2 && availableHeight > FLOATING_BROWSER_TOP_INSET_PX + margin) {
+    const shrunk = clampFloatingBrowserRect(panel, { width: availableWidth, height: availableHeight });
+    if (!overlapsAvoidBounds(shrunk, composer, margin) && !overlapsAvoidBounds(shrunk, sidePanel, margin)) {
+      return shrunk;
+    }
+  }
+  return { ...panel, width: 0, height: 0 };
 }
 
 export function isFloatingBrowserDragGesture(

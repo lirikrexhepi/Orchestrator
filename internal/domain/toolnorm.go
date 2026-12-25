@@ -153,7 +153,7 @@ func orchestratorMCPTool(name string) string {
 		base = strings.TrimPrefix(base, "orchestrator_")
 	}
 	switch base {
-	case "orchestrator_capabilities", "delegate_task", "list_threads", "read_thread", "send_to_thread", "stop_thread":
+	case "orchestrator_capabilities", "delegate_task", "list_threads", "read_thread", "send_to_thread", "stop_thread", "show_media":
 		return base
 	default:
 		return ""
@@ -234,6 +234,8 @@ func NormalizeToolCall(tool *ToolCall) {
 					}
 				case "read_thread", "send_to_thread", "stop_thread":
 					tool.Target = findFirstString(lowered, []string{"threadid", "thread_id", "targetthreadid", "target_thread_id", "id"})
+				case "show_media":
+					tool.Target = findFirstString(lowered, []string{"path", "caption"})
 				case "orchestrator_capabilities", "list_threads":
 					tool.Target = ""
 				}
@@ -306,6 +308,8 @@ func NormalizeToolCall(tool *ToolCall) {
 				tool.Summary = "Messaged thread"
 			case "stop_thread":
 				tool.Summary = "Stopped thread"
+			case "show_media":
+				tool.Summary = "Shown media"
 			}
 		} else if lowered != nil {
 			sum := findFirstString(lowered, []string{"toolsummary", "tool_summary", "description", "title"})

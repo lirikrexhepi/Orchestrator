@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"composer/internal/domain"
+	"composer/internal/mcp"
 )
 
 const maxArtifactTextBytes = 512 * 1024
@@ -44,12 +45,13 @@ type ArtifactInfo struct {
 }
 
 type artifactMediaServer struct {
-	app      *App
-	token    string
-	baseURL  string
-	listener net.Listener
-	httpSrv  *http.Server
-	mu       sync.RWMutex
+	app        *App
+	token      string
+	baseURL    string
+	listener   net.Listener
+	httpSrv    *http.Server
+	shownMedia map[string]string
+	mu         sync.RWMutex
 }
 
 func newArtifactMediaServer(app *App) *artifactMediaServer {
@@ -79,6 +81,7 @@ func (s *artifactMediaServer) Start() error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/media", s.handleMedia)
+	mux.HandleFunc("/shown-media", s.handleShownMedia)
 	s.httpSrv = &http.Server{Handler: mux}
 
 	go func() {
@@ -255,6 +258,14 @@ func pathWithinRoot(candidate, root string) bool {
 	return strings.HasPrefix(cClean, rClean)
 }
 
+func viewableMedia(abs string) bool {
+	if strings.HasPrefix(abs, `\\`) {
+		return false
+	}
+	_, err := mcp.ValidateMediaFileWithLimits(abs, "", 0, 0)
+	return err == nil
+}
+
 func (a *App) resolveSafeArtifactPath(rawPath, projectCwd string) (string, os.FileInfo, error) {
 	cleaned := stripFileURIAndAnchor(rawPath)
 	if cleaned == "" {
@@ -283,7 +294,7 @@ func (a *App) resolveSafeArtifactPath(rawPath, projectCwd string) (string, os.Fi
 			break
 		}
 	}
-	if !allowed {
+	if !allowed && !viewableMedia(abs) {
 		return "", nil, errors.New("path is outside allowed artifact directories")
 	}
 

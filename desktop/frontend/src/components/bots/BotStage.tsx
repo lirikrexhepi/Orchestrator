@@ -19,6 +19,7 @@ import { GlassInput } from '../layout/GlassInput';
 import { ModeDockBar } from '../layout/ModeDock';
 import { useAttachments } from '../common/useAttachments';
 import { MarkdownText } from '../agent-session/MarkdownText';
+import { MediaBlock } from '../agent-session/MediaBlock';
 import { openArtifact } from '../overlay/artifactStore';
 import { BotAvatar } from './BotAvatar';
 import { BotApprovalCard } from './BotApprovalCard';
@@ -713,7 +714,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                           {msg.role === 'user' ? (
                             <div className="flex flex-col items-end gap-1">
                               <div
-                                className={`max-w-[80%] px-3.5 py-[7px] rounded-[18px] rounded-br-[6px] text-[14px] leading-[1.42] select-text whitespace-pre-wrap ${
+                                className={`max-w-[80%] min-w-0 px-3.5 py-[7px] rounded-[18px] rounded-br-[6px] text-[14px] leading-[1.42] select-text [overflow-wrap:anywhere] whitespace-pre-wrap ${
                                   isLight ? 'bg-black/[0.06] text-black/90' : 'bg-[#0a84ff] text-white'
                                 }`}
                               >
@@ -730,7 +731,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                               </div>
                               <div className="min-w-0 flex-1 space-y-2">
                                 {displayText && (
-                                  <div className={`text-[13px] leading-relaxed select-text ${fg}`}>
+                                  <div className={`text-[13px] leading-relaxed select-text min-w-0 [overflow-wrap:anywhere] ${fg}`}>
                                     <MarkdownText content={displayText} />
                                   </div>
                                 )}
@@ -795,7 +796,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                           <div className="pt-0.5 shrink-0">
                             <BotAvatar icon={draft.icon} seed={draft.name || 'new-bot'} size={20} status="running" />
                           </div>
-                          <div className={`min-w-0 flex-1 text-[13px] leading-relaxed select-text ${fg}`}>
+                          <div className={`min-w-0 flex-1 text-[13px] leading-relaxed select-text [overflow-wrap:anywhere] ${fg}`}>
                             {streamingDisplay ? (
                               <MarkdownText content={streamingDisplay} />
                             ) : (
@@ -867,7 +868,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                               <BotFileChips files={turn.userFiles} isLight={isLight} align="end" />
                               {turn.userPrompt && (
                                 <div
-                                  className={`max-w-[min(560px,78%)] px-3.5 py-[7px] rounded-[18px] rounded-br-[6px] text-[14px] leading-[1.42] whitespace-pre-wrap select-text ${userBubbleBg}`}
+                                  className={`max-w-[min(560px,78%)] min-w-0 px-3.5 py-[7px] rounded-[18px] rounded-br-[6px] text-[14px] leading-[1.42] whitespace-pre-wrap select-text [overflow-wrap:anywhere] ${userBubbleBg}`}
                                 >
                                   {turn.userPrompt}
                                 </div>
@@ -908,7 +909,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   {turn.earlierSegments.map((seg) => (
                                     <div key={seg.key} className="flex justify-start">
                                       <div
-                                        className={`max-w-[min(560px,78%)] px-3.5 py-2 rounded-[18px] text-[13px] leading-[1.42] select-text ${botBubbleBg} opacity-80`}
+                                        className={`max-w-[min(560px,78%)] min-w-0 px-3.5 py-2 rounded-[18px] text-[13px] leading-[1.42] select-text [overflow-wrap:anywhere] ${botBubbleBg} opacity-80`}
                                       >
                                         <MarkdownText content={seg.text} />
                                       </div>
@@ -920,23 +921,31 @@ export const BotStage: React.FC<BotStageProps> = ({
                           )}
 
                           {/* Stacked DuskBot-style Reply Bubbles */}
-                          {(turn.visibleBubbles.length > 0 || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
-                            <div className="group flex flex-col items-start gap-1">
+                          {(turn.visibleBubbles.length > 0 || turn.mediaBatches.length > 0 || run.status === 'failed' || run.status === 'cancelled' || run.status === 'waiting_quota' || run.status === 'queued') && (
+                            <div className="group flex flex-col items-start gap-1 min-w-0">
                               {turn.visibleBubbles.map((seg, bIdx) => {
                                 const isLast = bIdx === turn.visibleBubbles.length - 1;
                                 const cornerClass = isLast ? 'rounded-[18px] rounded-bl-[6px]' : 'rounded-[18px]';
                                 return (
                                   <div
                                     key={seg.key}
-                                    className={`max-w-[min(560px,78%)] px-3.5 py-[7px] ${cornerClass} text-[14px] leading-[1.42] select-text ${botBubbleBg}`}
+                                    className={`max-w-[min(560px,78%)] min-w-0 px-3.5 py-[7px] ${cornerClass} text-[14px] leading-[1.42] select-text [overflow-wrap:anywhere] ${botBubbleBg}`}
                                   >
                                     <MarkdownText content={seg.text} />
                                   </div>
                                 );
                               })}
+                              {turn.mediaBatches.map((batch, mIdx) => (
+                                <MediaBlock
+                                  key={`${run.id}-media-${mIdx}`}
+                                  threadId={run.threadId}
+                                  items={batch.items}
+                                  caption={batch.caption}
+                                />
+                              ))}
                               {run.status === 'failed' && (
                                 <div
-                                  className={`max-w-[min(560px,78%)] px-3.5 py-2 rounded-[14px] text-[12.5px] leading-snug select-text ${
+                                  className={`max-w-[min(560px,78%)] min-w-0 px-3.5 py-2 rounded-[14px] text-[12.5px] leading-snug select-text [overflow-wrap:anywhere] ${
                                     isLight ? 'bg-black/[0.06] text-black/80' : 'bg-white/[0.05] text-white/75'
                                   }`}
                                 >
@@ -1109,7 +1118,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                           {turn.rollupText && (
                             <div className="flex justify-start">
                               <div
-                                className={`max-w-[84%] px-3.5 py-2 rounded-[14px] text-[12px] leading-relaxed select-text ${botBubbleBg}`}
+                                className={`max-w-[84%] min-w-0 px-3.5 py-2 rounded-[14px] text-[12px] leading-relaxed select-text [overflow-wrap:anywhere] ${botBubbleBg}`}
                               >
                                 <MarkdownText content={turn.rollupText} />
                               </div>

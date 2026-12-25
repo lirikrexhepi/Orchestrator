@@ -5,6 +5,7 @@ import { openArtifact } from '../overlay/artifactStore';
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown, { Components, defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { viewableFile } from './filePaths';
 import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
 
 interface ArtifactEndpoint {
@@ -22,6 +23,7 @@ function getArtifactEndpoint(): Promise<ArtifactEndpoint | null> {
 }
 
 const MarkdownBaseDirContext = React.createContext<string | undefined>(undefined);
+export const FileLocatorContext = React.createContext<((file: string) => string) | undefined>(undefined);
 
 function isDrivePath(p: string): boolean {
   return /^[a-zA-Z]:[\\/]/.test(p);
@@ -324,10 +326,29 @@ const MarkdownLink: React.FC<{ children?: React.ReactNode; href?: string }> = ({
         }
         if (/^(https?:|mailto:)/i.test(href)) void BrowserOpenURL(href);
       }}
-      className="text-white/90 hover:text-white underline underline-offset-2 decoration-white/30"
+      className="text-white/90 hover:text-white underline underline-offset-2 decoration-white/30 [overflow-wrap:anywhere] break-words"
     >
       {children}
     </a>
+  );
+};
+
+const FileCode: React.FC<{ file: string }> = ({ file }) => {
+  const baseDir = useContext(MarkdownBaseDirContext);
+  const locate = useContext(FileLocatorContext);
+  return (
+    <button
+      type="button"
+      title={`Open ${file}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        const path = resolveLocalArtifactPath(locate?.(file) ?? file, baseDir);
+        openArtifact({ path, title: file.split(/[\\/]/).pop() });
+      }}
+      className="markdown-inline-code px-[5px] py-[1.5px] rounded-[5px] font-['Geist_Mono',monospace] text-[11.5px] tracking-tight font-normal box-decoration-clone text-left underline underline-offset-2 decoration-current/30 hover:decoration-current/80 transition-colors cursor-pointer [overflow-wrap:anywhere]"
+    >
+      {file}
+    </button>
   );
 };
 
@@ -362,6 +383,8 @@ const COMPONENTS: Components = {
     // Fenced blocks carry a language class; bare inline code does not.
     const isBlock = Boolean(className?.startsWith('language-'));
     if (!isBlock) {
+      const file = typeof children === 'string' && !children.includes('\n') ? viewableFile(children) : null;
+      if (file) return <FileCode file={file} />;
       return (
         <code
           className="markdown-inline-code px-[5px] py-[1.5px] rounded-[5px] font-['Geist_Mono',monospace] text-[11.5px] tracking-tight font-normal box-decoration-clone"

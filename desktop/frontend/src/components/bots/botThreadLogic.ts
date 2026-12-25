@@ -1,4 +1,5 @@
 import type { BotDelegationModel, BotFileRef, BotRunModel, RunEventModel } from './types';
+import { normalizeMediaBatch, type MediaBatchData } from '../agent-session/media';
 import { friendlyLiveStatus, type FriendlyLiveActivity } from './stepWords';
 
 export interface BotMessageSegment {
@@ -14,6 +15,7 @@ export interface BotThreadTurn {
   userFiles: BotFileRef[];
   earlierSegments: BotMessageSegment[];
   visibleBubbles: BotMessageSegment[];
+  mediaBatches: MediaBatchData[];
   finalSegment: BotMessageSegment | null;
   isLive: boolean;
   liveStep: string | null;
@@ -301,6 +303,8 @@ export function buildBotThreadTurns(input: {
 
     const reactions: string[] = [];
     const seenReactions = new Set<string>();
+    const mediaBatches: MediaBatchData[] = [];
+    const seenMediaIds = new Set<string>();
     let lastEventAt = 0;
     for (const ev of events) {
       if (typeof ev.at === 'number' && ev.at > lastEventAt) {
@@ -311,6 +315,18 @@ export function buildBotThreadTurns(input: {
         if (val && !seenReactions.has(val)) {
           seenReactions.add(val);
           reactions.push(val);
+        }
+      } else if (ev.kind === 'media' && ev.media) {
+        const batch = normalizeMediaBatch(ev.media);
+        if (batch) {
+          const fresh = batch.items.filter((item) => {
+            if (seenMediaIds.has(item.id)) return false;
+            seenMediaIds.add(item.id);
+            return true;
+          });
+          if (fresh.length > 0) {
+            mediaBatches.push(batch.caption ? { items: fresh, caption: batch.caption } : { items: fresh });
+          }
         }
       }
     }
@@ -325,6 +341,7 @@ export function buildBotThreadTurns(input: {
       userFiles,
       earlierSegments,
       visibleBubbles,
+      mediaBatches,
       finalSegment,
       isLive,
       liveStep,

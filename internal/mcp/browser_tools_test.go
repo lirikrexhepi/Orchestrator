@@ -318,3 +318,64 @@ func TestBrowserAutomationParityTools(t *testing.T) {
 		t.Fatalf("unexpected run args: code=%q timeout=%d", fb.runCode, fb.runTimeout)
 	}
 }
+
+type fakeDialogDownloadBackend struct {
+	fakeBrowserBackend
+	dialogOpts      browser.DialogOptions
+	downloadsClear  bool
+	drainedDialogs  []browser.DialogEvent
+	drainedDownload []browser.DownloadEntry
+}
+
+func (f *fakeDialogDownloadBackend) BrowserDialog(_ context.Context, _, _ string, opts browser.DialogOptions) (browser.DialogStatus, error) {
+	f.dialogOpts = opts
+	return browser.DialogStatus{TabID: "t1", Mode: opts.Mode, Handled: opts.Action != ""}, nil
+}
+
+func (f *fakeDialogDownloadBackend) BrowserDownloads(_ context.Context, _, _ string, clear bool) (browser.DownloadsResult, error) {
+	f.downloadsClear = clear
+	return browser.DownloadsResult{TabID: "t1", DownloadDir: "tmp/dl"}, nil
+}
+
+func (f *fakeDialogDownloadBackend) BrowserDrainEvents(_ context.Context, _, _ string) ([]browser.DialogEvent, []browser.DownloadEntry) {
+	d := f.drainedDialogs
+	dl := f.drainedDownload
+	f.drainedDialogs = nil
+	f.drainedDownload = nil
+	return d, dl
+}
+
+func TestBrowserDialogAndDownloadsTools(t *testing.T) {
+	fb := &fakeDialogDownloadBackend{
+		drainedDialogs: []browser.DialogEvent{{Type: "alert", Message: "hi", Action: "accept"}},
+		drainedDownload: []browser.DownloadEntry{{
+			GUID:      "g1",
+			State:     "completed",
+			SavedPath: "tmp/dl/a.txt",
+		}},
+	}
+
+	if err := ValidateToolArguments("browser_dialog", json.RawMessage(`{"mode":"manual","action":"accept","text":"ok"}`)); err != nil {
+		t.Fatalf("ValidateToolArguments(browser_dialog): %v", err)
+	}
+	res := executeBrowserTool(context.Background(), fb, CallerScope{ThreadID: "th"}, "browser_dialog", json.RawMessage(`{"mode":"manual","action":"accept","text":"ok"}`))
+	if res.IsError || fb.dialogOpts.Mode != "manual" || fb.dialogOpts.Action != "accept" || fb.dialogOpts.Text != "ok" {
+		t.Fatalf("browser_dialog unexpected result: %+v opts=%+v", res, fb.dialogOpts)
+	}
+
+	if err := ValidateToolArguments("browser_downloads", json.RawMessage(`{"clear":true}`)); err != nil {
+		t.Fatalf("ValidateToolArguments(browser_downloads): %v", err)
+	}
+	res = executeBrowserTool(context.Background(), fb, CallerScope{ThreadID: "th"}, "browser_downloads", json.RawMessage(`{"clear":true}`))
+	if res.IsError || !fb.downloadsClear {
+		t.Fatalf("browser_downloads unexpected result: %+v clear=%v", res, fb.downloadsClear)
+	}
+
+	res = executeBrowserTool(context.Background(), fb, CallerScope{ThreadID: "th"}, "browser_click", json.RawMessage(`{"x":10,"y":20}`))
+	if res.IsError {
+		t.Fatalf("browser_click failed: %+v", res)
+	}
+	if !strings.Contains(res.Content[0].Text, `"dialogs"`) || !strings.Contains(res.Content[0].Text, `"downloads"`) {
+		t.Fatalf("expected drained dialogs and downloads in click result, got %s", res.Content[0].Text)
+	}
+}

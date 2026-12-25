@@ -1,6 +1,7 @@
 import { Button } from '../../kit';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BrowserClose, BrowserEndpoint, BrowserInspectAt, BrowserOpen } from '../../../wailsjs/go/main/App';
+import { BrowserClose, BrowserEndpoint, BrowserInspectAt, BrowserListTabs, BrowserOpen } from '../../../wailsjs/go/main/App';
+import { DETACHED_VIEWPORT, pickReusableSession, shouldCloseSessionOnUnmount } from './browserSessionLifecycle';
 import { browser } from '../../../wailsjs/go/models';
 import { CircleAlert, RefreshCw } from '../common/icons';
 import { syncUserMarks, type CdpBrowserAction, type CdpBrowserSurfaceProps } from './CdpBrowserSurface';
@@ -160,7 +161,21 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
     const el = containerRef.current;
     if (!id || !el) return;
     if (previewOnly) {
-      sendViewport(id, [0, 0, 1, 1, 0, 0, 0, 0], false, []);
+      sendViewport(
+        id,
+        [
+          DETACHED_VIEWPORT.x,
+          DETACHED_VIEWPORT.y,
+          DETACHED_VIEWPORT.width,
+          DETACHED_VIEWPORT.height,
+          DETACHED_VIEWPORT.clipX,
+          DETACHED_VIEWPORT.clipY,
+          DETACHED_VIEWPORT.clipW,
+          DETACHED_VIEWPORT.clipH,
+        ],
+        DETACHED_VIEWPORT.visible,
+        DETACHED_VIEWPORT.holes,
+      );
       return;
     }
 
@@ -261,16 +276,44 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
       }
     }
 
-    sendViewport(id, [x, y, w, h, cx, cy, cw, ch], visible, holes);
+    sendViewport(
+      id,
+      visible ? [x, y, w, h, cx, cy, cw, ch] : [0, 0, 0, 0, 0, 0, 0, 0],
+      visible,
+      holes,
+    );
   }, [paused, previewOnly, wantsSnapshotOverlay, overlaySuppressed, errorMessage, sendViewport, captureScreenshot]);
 
   const hideNative = useCallback((id: string) => {
     lastSentRef.current = '';
     const app = nativeApp();
     if (app?.BrowserSetViewport) {
-      void app.BrowserSetViewport(id, 0, 0, 1, 1, 0, 0, 0, 0, false, []).catch(() => {});
+      void app
+        .BrowserSetViewport(
+          id,
+          DETACHED_VIEWPORT.x,
+          DETACHED_VIEWPORT.y,
+          DETACHED_VIEWPORT.width,
+          DETACHED_VIEWPORT.height,
+          DETACHED_VIEWPORT.clipX,
+          DETACHED_VIEWPORT.clipY,
+          DETACHED_VIEWPORT.clipW,
+          DETACHED_VIEWPORT.clipH,
+          DETACHED_VIEWPORT.visible,
+          DETACHED_VIEWPORT.holes,
+        )
+        .catch(() => {});
     } else {
-      void app?.BrowserSetBounds?.(id, 0, 0, 1, 1, false)?.catch(() => {});
+      void app
+        ?.BrowserSetBounds?.(
+          id,
+          DETACHED_VIEWPORT.x,
+          DETACHED_VIEWPORT.y,
+          DETACHED_VIEWPORT.width,
+          DETACHED_VIEWPORT.height,
+          DETACHED_VIEWPORT.visible,
+        )
+        ?.catch(() => {});
     }
   }, []);
 
@@ -478,12 +521,18 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
             height: h,
           });
         } else {
-          session = await BrowserOpen(threadId, initialUrlRef.current, w, h);
-          createdId = session.id;
+          const existingTabs = threadId ? await BrowserListTabs(threadId).catch(() => []) : [];
+          const reusable = Array.isArray(existingTabs) ? pickReusableSession(existingTabs, threadId, tabId) : null;
+          if (reusable) {
+            session = reusable;
+          } else {
+            session = await BrowserOpen(threadId, initialUrlRef.current, w, h);
+            createdId = session.id;
+          }
         }
 
         if (unmounted) {
-          if (createdId) void BrowserClose(createdId);
+          if (createdId && shouldCloseSessionOnUnmount()) void BrowserClose(createdId);
           return;
         }
 
@@ -571,9 +620,11 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
         ws.close();
         if (wsRef.current === ws) wsRef.current = null;
       }
-      if (createdId) {
+      if (createdId && shouldCloseSessionOnUnmount()) {
         if (sessionRef.current?.id === createdId) sessionRef.current = null;
         void BrowserClose(createdId);
+      } else if (createdId && sessionRef.current?.id === createdId) {
+        sessionRef.current = null;
       }
     };
   }, [sessionThreadKey, existingSessionId, reconnectNonce, threadId]);

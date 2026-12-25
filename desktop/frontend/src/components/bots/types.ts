@@ -1,3 +1,5 @@
+import type { MediaBatchData } from '../agent-session/media';
+
 export interface BotSchedulePolicy {
   smartIdle: boolean;
   onBoot: boolean;
@@ -49,8 +51,10 @@ export interface BotUsageEntry {
   tokensToday: number;
   tokens7d: number;
   tokensTotal: number;
-  cacheReadTokens7d?: number;
   inputTokens7d?: number;
+  cacheRead7d?: number;
+  inputTokensAll?: number;
+  cacheReadTotal?: number;
   lastRunAt?: string;
 }
 
@@ -66,8 +70,10 @@ export interface BotUsageSummary {
   totalTokensToday: number;
   totalTokens7d: number;
   totalTokensAll: number;
-  totalCacheReadTokens7d?: number;
   totalInputTokens7d?: number;
+  totalCacheRead7d?: number;
+  totalInputTokensAll?: number;
+  totalCacheReadAll?: number;
   totalRunsToday: number;
   totalRuns7d: number;
   totalRunsAll: number;
@@ -209,11 +215,13 @@ export interface RunEventModel {
     | 'rollup'
     | 'status'
     | 'reaction'
+    | 'media'
     | 'error';
   text?: string;
   toolName?: string;
   toolTarget?: string;
   toolStatus?: string;
+  media?: MediaBatchData;
   segment?: number;
   delegationId?: string;
   childRunId?: string;

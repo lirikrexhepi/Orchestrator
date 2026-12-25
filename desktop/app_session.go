@@ -42,7 +42,10 @@ func (a *App) SendTurn(input domain.SendTurnInput) error {
 		preview = preview[:80] + "..."
 	}
 	logger.Infof("App", "SendTurn: threadID=%s turnID=%s files=%d prompt=%q", input.ThreadID, input.TurnID, len(input.Files), preview)
+	busy := a.manager.TurnInProgress(input.ThreadID)
+	children := a.runningChildren(input.ThreadID)
 	a.manager.RecordUserMessage(input.ThreadID, input.TurnID, input.Text, input.Files...)
+	input.Text += midTaskNote(input.Text, busy, children)
 	err := a.manager.Send(a.ctx, input)
 	if errors.Is(err, session.ErrNoSession) {
 		err = a.resumeAndSend(input, err)

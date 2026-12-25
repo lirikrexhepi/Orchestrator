@@ -480,3 +480,29 @@ func (b *appMCPBackend) BrowserTypeWithLocator(ctx context.Context, threadID, ta
 	}
 	return mgr.DrainNewErrors(id), nil
 }
+
+func (b *appMCPBackend) BrowserDialog(ctx context.Context, threadID, tabID string, opts browser.DialogOptions) (browser.DialogStatus, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return browser.DialogStatus{}, err
+	}
+	dlgCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return mgr.ConfigureDialog(dlgCtx, id, opts)
+}
+
+func (b *appMCPBackend) BrowserDownloads(ctx context.Context, threadID, tabID string, clear bool) (browser.DownloadsResult, error) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return browser.DownloadsResult{}, err
+	}
+	return mgr.Downloads(id, clear)
+}
+
+func (b *appMCPBackend) BrowserDrainEvents(_ context.Context, threadID, tabID string) ([]browser.DialogEvent, []browser.DownloadEntry) {
+	mgr, id, err := b.resolveTab(threadID, tabID)
+	if err != nil {
+		return nil, nil
+	}
+	return mgr.DrainNewDialogs(id), mgr.DrainNewDownloads(id)
+}

@@ -5,6 +5,8 @@ import { BotRoster } from './BotRoster';
 import { BotStage, SetupChatMessage } from './BotStage';
 import { BotRoomStage } from './BotRoomStage';
 import { BotInspector } from './BotInspector';
+import { buildBotSavePayload } from './botInspectorHelpers';
+import { resolveFiveHourSinceUnix } from './botUsageHelpers';
 import { reconcileModelForAccounts } from './botModelScope';
 import {
   BOT_TEMPLATES,
@@ -19,6 +21,7 @@ import {
   BotTemplate,
   BotTriggerModel,
   BotUsageSummary,
+  BotWindowUsageModel,
   BotsOverviewModel,
   ParsedBotSetupProposal,
   ParkedInputModel,
@@ -125,6 +128,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
   const [allowedDrivers, setAllowedDrivers] = useState<string[]>([]);
   const [usageDrivers, setUsageDrivers] = useState<UsageDriverSnapshot[]>([]);
   const [botUsageStats, setBotUsageStats] = useState<BotUsageSummary | null>(null);
+  const [botWindowUsageByBotId, setBotWindowUsageByBotId] = useState<Record<string, number>>({});
   const [parkedInputs, setParkedInputs] = useState<ParkedInputModel[]>([]);
   const [secretNames, setSecretNames] = useState<string[]>([]);
   const [aboutMe, setAboutMe] = useState('');
@@ -317,6 +321,43 @@ export const BotsView: React.FC<BotsViewProps> = ({
         }
       }
       if (usage?.drivers) setUsageDrivers(usage.drivers);
+      if (api.GetBotWindowUsage && ov && Array.isArray(ov.bots) && ov.bots.length > 0) {
+        const drvSnapshots = Array.isArray(usage?.drivers) ? usage.drivers : [];
+        const seen = new Set<string>();
+        const targets: Array<{ driver: string; account: string }> = [];
+        for (const b of ov.bots) {
+          const drv = (b.driver || '').trim();
+          if (!drv) continue;
+          const acc = (Array.isArray(b.accountIds) && b.accountIds[0]) || b.account || 'default';
+          const key = `${drv.toLowerCase()}\0${acc.toLowerCase()}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            targets.push({ driver: drv, account: acc });
+          }
+        }
+        const results = await Promise.all(
+          targets.map((t) =>
+            api
+              .GetBotWindowUsage!(
+                t.driver,
+                t.account,
+                resolveFiveHourSinceUnix(drvSnapshots, t.driver, t.account),
+              )
+              .catch(() => [] as BotWindowUsageModel[]),
+          ),
+        );
+        const byBot: Record<string, number> = {};
+        for (const list of results) {
+          if (!Array.isArray(list)) continue;
+          for (const item of list) {
+            if (!item?.botId) continue;
+            byBot[item.botId] = (byBot[item.botId] || 0) + (item.tokens || 0);
+          }
+        }
+        setBotWindowUsageByBotId(byBot);
+      } else {
+        setBotWindowUsageByBotId({});
+      }
     } catch {
       // ignore
     }
@@ -689,7 +730,10 @@ export const BotsView: React.FC<BotsViewProps> = ({
   const handleSaveBot = async (override?: ParsedBotSetupProposal) => {
     const api = botsApi();
     if (!api?.SaveBot) return;
-    let botToSave = override?.bot ?? (creating ? setupDraft : draft);
+    let botToSave = buildBotSavePayload(
+      override?.bot ?? (creating ? setupDraft : draft),
+      creating ? null : selectedBot,
+    );
     if (
       creating &&
       setupAccount &&
@@ -1023,6 +1067,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
         onToggleGlobalPause={() => void botsApi()?.SetBotsGlobalPaused?.(!overview.globalPaused).then(refreshGlobal)}
         usageDrivers={usageDrivers}
         botUsageStats={botUsageStats}
+        botWindowUsageByBotId={botWindowUsageByBotId}
         triggers={triggers}
         memoryFile={memoryFile}
         memoryEntries={memoryEntries}

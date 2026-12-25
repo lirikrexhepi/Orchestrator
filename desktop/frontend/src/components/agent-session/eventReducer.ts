@@ -1,9 +1,11 @@
 import { domain } from '../../../wailsjs/go/models';
+import { runsInOwnThread } from './delegates';
 import { AgentStreamBlock, UserMessageFile } from './types';
 import { ToolGroupItem } from './ToolGroup';
 import { DiffLine } from './EditTool';
 import { isSpawnTool, isSubagentEvent, isTrackedSubagentTool, trackSubagents } from './subagents';
 import { chatRefTitle, isChatRefPath } from '../common/chatDrag';
+import { normalizeMediaBatch } from './media';
 
 export type RuntimeEvent = domain.RuntimeEvent;
 
@@ -145,6 +147,8 @@ function orchestratorAction(name: string): string | null {
       return 'Messaged thread';
     case 'stop_thread':
       return 'Stopped thread';
+    case 'show_media':
+      return 'Shown media';
     case 'browser_open':
       return 'Opened browser';
     case 'browser_tabs':
@@ -338,6 +342,8 @@ function reduceMain(blocks: AgentStreamBlock[], event: RuntimeEvent): AgentStrea
       return upsertSecretRequest(closeStreaming(blocks), event);
     case 'secret.resolved':
       return resolveSecretRequest(blocks, event);
+    case 'media':
+      return appendMedia(closeStreaming(blocks), event);
     case 'turn.completed':
     case 'turn.failed':
       return settle(blocks, event);
@@ -487,6 +493,25 @@ function resolveSecretRequest(blocks: AgentStreamBlock[], event: RuntimeEvent): 
     }
     return b;
   });
+}
+
+function appendMedia(blocks: AgentStreamBlock[], event: RuntimeEvent): AgentStreamBlock[] {
+  const batch = normalizeMediaBatch((event as unknown as { media?: unknown }).media);
+  if (!batch) return blocks;
+  const id = `media-${event.seq || batch.items[0].id}`;
+  if (blocks.some((b) => b.type === 'media' && b.id === id)) {
+    return blocks;
+  }
+  return [
+    ...blocks,
+    {
+      type: 'media',
+      id,
+      items: batch.items,
+      caption: batch.caption,
+      at: event.at,
+    },
+  ];
 }
 
 function questionOptionLabel(opt: any): string {
@@ -1604,7 +1629,7 @@ export function settleAllBlocks(blocks: AgentStreamBlock[], failed = false): Age
         return b;
       }
       case 'subagent': {
-        if (!failed && b.isAsync && b.status === 'running') {
+        if (b.status === 'running' && ((!failed && b.isAsync) || runsInOwnThread(b))) {
           return b;
         }
         const isRunning = b.status === 'running';
