@@ -104,21 +104,23 @@ type BrowserDialogDownloadBackend interface {
 var browserTools = []Tool{
 	{
 		Name:        "browser_open",
-		Description: "Open a URL in the embedded Orchestrator browser (reusing the thread's open tab if one exists and newTab is false). Automatically shows the live browser pane side-by-side with chat.",
+		Description: "Open or go to a URL in the embedded browser shown beside the chat. Reuses this thread's tab unless newTab. screenshot:true waits for the load and returns the page image.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"url":    {Type: "string", Description: "URL to open, e.g. http://localhost:5173"},
-				"width":  {Type: "integer", Description: "Optional viewport width in CSS pixels"},
-				"height": {Type: "integer", Description: "Optional viewport height in CSS pixels"},
-				"newTab": {Type: "boolean", Description: "Force opening a new tab instead of reusing the current thread tab"},
+				"url":        {Type: "string"},
+				"width":      {Type: "integer"},
+				"height":     {Type: "integer"},
+				"newTab":     {Type: "boolean"},
+				"screenshot": {Type: "boolean"},
+				"tabId":      {Type: "string"},
 			},
 			Required: []string{"url"},
 		},
 	},
 	{
 		Name:        "browser_tabs",
-		Description: "List open tabs in the embedded Orchestrator browser for this thread.",
+		Description: "List this thread's open tabs.",
 		InputSchema: ToolInputSchema{Type: "object"},
 	},
 	{
@@ -232,12 +234,13 @@ var browserTools = []Tool{
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"x":         {Type: "number"},
-				"y":         {Type: "number"},
-				"deltaX":    {Type: "number"},
-				"deltaY":    {Type: "number"},
-				"modifiers": {Type: "array", Items: &PropertySchema{Type: "string", Enum: []string{"ctrl", "shift", "alt", "meta"}}},
-				"tabId":     {Type: "string"},
+				"screenshot": {Type: "boolean"},
+				"x":          {Type: "number"},
+				"y":          {Type: "number"},
+				"deltaX":     {Type: "number"},
+				"deltaY":     {Type: "number"},
+				"modifiers":  {Type: "array", Items: &PropertySchema{Type: "string", Enum: []string{"ctrl", "shift", "alt", "meta"}}},
+				"tabId":      {Type: "string"},
 			},
 			Required: []string{"x", "y", "deltaY"},
 		},
@@ -291,10 +294,11 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_eval",
-		Description: "Evaluate JavaScript in the page and return the JSON result. until:true polls until truthy.",
+		Description: "Evaluate JavaScript in the page and return the JSON result. until:true polls until truthy. screenshot:true also returns the page image afterwards, saving a second call.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
+				"screenshot": {Type: "boolean"},
 				"expression": {Type: "string"},
 				"until":      {Type: "boolean"},
 				"timeoutMs":  {Type: "integer"},
@@ -344,16 +348,17 @@ var browserTools = []Tool{
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"width":  {Type: "integer"},
-				"height": {Type: "integer"},
-				"tabId":  {Type: "string"},
+				"screenshot": {Type: "boolean"},
+				"width":      {Type: "integer"},
+				"height":     {Type: "integer"},
+				"tabId":      {Type: "string"},
 			},
 			Required: []string{"width", "height"},
 		},
 	},
 	{
 		Name:        "browser_logs",
-		Description: "Read console logs, exceptions, and network request/response/failure timings (query secrets redacted).",
+		Description: "Read console logs, exceptions and network activity with timings (query secrets redacted).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -371,6 +376,7 @@ var browserTools = []Tool{
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
+				"screenshot": {Type: "boolean"},
 				"mode":       {Type: "string", Enum: []string{"all", "any"}},
 				"conditions": {Type: "array", Items: &PropertySchema{Type: "object"}},
 				"timeoutMs":  {Type: "integer"},
@@ -435,25 +441,25 @@ var browserTools = []Tool{
 }
 
 var browserToolAcceptedKeys = map[string][]string{
-	"browser_open":        {"height", "newTab", "url", "width"},
+	"browser_open":        {"height", "newTab", "screenshot", "tabId", "url", "width"},
 	"browser_tabs":        {},
-	"browser_navigate":    {"tabId", "url"},
+	"browser_navigate":    {"screenshot", "tabId", "url"},
 	"browser_screenshot":  {"format", "frames", "grid", "height", "intervalMs", "marks", "scale", "tabId", "width", "x", "y"},
 	"browser_snapshot":    {"tabId"},
 	"browser_click":       {"button", "clickCount", "grid", "locator", "modifiers", "ref", "screenshot", "selector", "tabId", "x", "y"},
 	"browser_drag":        {"button", "durationMs", "fromX", "fromY", "grid", "modifiers", "screenshot", "steps", "tabId", "toX", "toY"},
 	"browser_move":        {"button", "down", "durationMs", "grid", "modifiers", "screenshot", "steps", "tabId", "toX", "toY", "up", "x", "y"},
-	"browser_wheel":       {"deltaX", "deltaY", "modifiers", "tabId", "x", "y"},
+	"browser_wheel":       {"screenshot", "deltaX", "deltaY", "modifiers", "tabId", "x", "y"},
 	"browser_type":        {"append", "locator", "ref", "screenshot", "selector", "tabId", "text"},
 	"browser_press":       {"key", "modifiers", "screenshot", "tabId"},
 	"browser_batch":       {"grid", "screenshot", "snapshot", "steps", "tabId", "timeoutMs"},
-	"browser_eval":        {"expression", "tabId", "timeoutMs", "until"},
+	"browser_eval":        {"screenshot", "expression", "tabId", "timeoutMs", "until"},
 	"browser_init_script": {"remove", "runNow", "source", "tabId"},
 	"browser_marks":       {"clear", "tabId"},
 	"browser_console":     {"clear", "tabId"},
-	"browser_resize":      {"height", "tabId", "width"},
+	"browser_resize":      {"screenshot", "height", "tabId", "width"},
 	"browser_logs":        {"clear", "includeConsole", "includeNetwork", "limit", "tabId"},
-	"browser_wait":        {"conditions", "mode", "tabId", "timeoutMs"},
+	"browser_wait":        {"screenshot", "conditions", "mode", "tabId", "timeoutMs"},
 	"browser_upload":      {"locator", "paths", "ref", "selector", "tabId"},
 	"browser_run":         {"code", "tabId", "timeoutMs"},
 	"browser_dialog":      {"action", "clear", "mode", "tabId", "text"},
@@ -478,6 +484,8 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			Width  int    `json:"width"`
 			Height int    `json:"height"`
 			NewTab bool   `json:"newTab"`
+			TabID  string `json:"tabId"`
+			Shot   bool   `json:"screenshot"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -487,11 +495,28 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if strings.TrimSpace(args.URL) == "" {
 			return toolError("url is required")
 		}
+		finish := func(info browser.SessionInfo) CallToolResult {
+			if args.Shot {
+				return attachDrainedEvents(ctx, backend, scope.ThreadID, info.ID, pageScreenshot(ctx, bb, scope.ThreadID, info.ID, info))
+			}
+			return attachDrainedEvents(ctx, backend, scope.ThreadID, info.ID, toolSuccess(info))
+		}
+		if args.TabID != "" {
+			info, err := bb.BrowserNavigate(ctx, scope.ThreadID, args.TabID, args.URL)
+			if err != nil {
+				return toolError(err.Error())
+			}
+			return finish(info)
+		}
 		if !args.NewTab {
 			if tabs, err := bb.BrowserListTabs(ctx, scope.ThreadID); err == nil && len(tabs) > 0 {
-				info, navErr := bb.BrowserNavigate(ctx, scope.ThreadID, tabs[len(tabs)-1].ID, args.URL)
+				tabID := tabs[len(tabs)-1].ID
+				if args.Width > 0 && args.Height > 0 {
+					_, _ = bb.BrowserResize(ctx, scope.ThreadID, tabID, args.Width, args.Height)
+				}
+				info, navErr := bb.BrowserNavigate(ctx, scope.ThreadID, tabID, args.URL)
 				if navErr == nil {
-					return toolSuccess(info)
+					return finish(info)
 				}
 			}
 		}
@@ -499,7 +524,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return toolSuccess(info)
+		return finish(info)
 
 	case "browser_tabs":
 		tabs, err := bb.BrowserListTabs(ctx, scope.ThreadID)
@@ -515,6 +540,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		var args struct {
 			URL   string `json:"url"`
 			TabID string `json:"tabId"`
+			Shot  bool   `json:"screenshot"`
 		}
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return toolError(fmt.Sprintf("invalid arguments: %v", err))
@@ -526,15 +552,18 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
+		if args.Shot {
+			return attachDrainedEvents(ctx, backend, scope.ThreadID, info.ID, pageScreenshot(ctx, bb, scope.ThreadID, info.ID, info))
+		}
 		return attachDrainedEvents(ctx, backend, scope.ThreadID, info.ID, toolSuccess(info))
 
 	case "browser_screenshot":
 		var args struct {
-			Grid   bool     `json:"grid"`
-			X      *float64 `json:"x"`
-			Y      *float64 `json:"y"`
-			Width  *float64 `json:"width"`
-			Height *float64 `json:"height"`
+			Grid       bool              `json:"grid"`
+			X          *float64          `json:"x"`
+			Y          *float64          `json:"y"`
+			Width      *float64          `json:"width"`
+			Height     *float64          `json:"height"`
 			Scale      float64           `json:"scale"`
 			Format     string            `json:"format"`
 			Marks      []browser.AimMark `json:"marks"`
@@ -714,6 +743,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			DeltaY    float64  `json:"deltaY"`
 			Modifiers []string `json:"modifiers"`
 			TabID     string   `json:"tabId"`
+			Shot      bool     `json:"screenshot"`
 		}
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return toolError(fmt.Sprintf("invalid arguments: %v", err))
@@ -721,7 +751,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err := bb.BrowserWheel(ctx, scope.ThreadID, args.TabID, args.X, args.Y, args.DeltaX, args.DeltaY, args.Modifiers); err != nil {
 			return toolError(err.Error())
 		}
-		return attachDrainedEvents(ctx, backend, scope.ThreadID, args.TabID, toolSuccess(map[string]any{"ok": true}))
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, args.TabID, withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Shot, false, map[string]any{"ok": true}))
 
 	case "browser_type":
 		var args struct {
@@ -808,6 +838,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			Until      bool   `json:"until"`
 			TimeoutMs  int    `json:"timeoutMs"`
 			TabID      string `json:"tabId"`
+			Shot       bool   `json:"screenshot"`
 		}
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return toolError(fmt.Sprintf("invalid arguments: %v", err))
@@ -816,7 +847,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return attachDrainedEvents(ctx, backend, scope.ThreadID, args.TabID, toolSuccess(map[string]any{"result": val}))
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, args.TabID, withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Shot, false, map[string]any{"result": val}))
 
 	case "browser_init_script":
 		var args struct {
@@ -887,6 +918,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			Width  int    `json:"width"`
 			Height int    `json:"height"`
 			TabID  string `json:"tabId"`
+			Shot   bool   `json:"screenshot"`
 		}
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return toolError(fmt.Sprintf("invalid arguments: %v", err))
@@ -895,7 +927,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return toolSuccess(info)
+		return withOptionalScreenshot(ctx, bb, scope.ThreadID, args.TabID, args.Shot, false, info)
 
 	case "browser_logs":
 		ab, ok := bb.(BrowserAutomationBackend)
@@ -935,6 +967,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			Conditions []browser.WaitCondition `json:"conditions"`
 			TimeoutMs  int                     `json:"timeoutMs"`
 			TabID      string                  `json:"tabId"`
+			Shot       bool                    `json:"screenshot"`
 		}
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return toolError(fmt.Sprintf("invalid arguments: %v", err))
@@ -947,7 +980,7 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 		if err != nil {
 			return toolError(err.Error())
 		}
-		return attachDrainedEvents(ctx, backend, scope.ThreadID, res.TabID, toolSuccess(res))
+		return attachDrainedEvents(ctx, backend, scope.ThreadID, res.TabID, withOptionalScreenshot(ctx, bb, scope.ThreadID, res.TabID, args.Shot, false, res))
 
 	case "browser_upload":
 		ab, ok := bb.(BrowserAutomationBackend)

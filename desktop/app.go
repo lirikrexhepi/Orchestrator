@@ -388,6 +388,7 @@ func (a *App) startCore(ctx context.Context) {
 	go a.prewarmAccountModels(ctx)
 	go a.watchAppUpdates(ctx)
 	go a.watchQuotaUpdates(ctx)
+	go a.watchIdle(ctx)
 }
 
 const quotaAutoRefreshInterval = 10 * time.Minute
@@ -571,6 +572,34 @@ func (a *App) trackTaskState(event domain.RuntimeEvent) {
 }
 
 // shutdown stops every agent CLI so none outlive the window.
+func (a *App) closeLocalServers() {
+	ctx, cancel := context.WithTimeout(context.Background(), localServerCloseWait)
+	defer cancel()
+	var closing sync.WaitGroup
+	closeServer := func(closeFn func(context.Context) error) {
+		closing.Add(1)
+		go func() {
+			defer closing.Done()
+			_ = closeFn(ctx)
+		}()
+	}
+	if a.mcpServer != nil {
+		closeServer(a.mcpServer.Close)
+	}
+	if a.terminalServer != nil {
+		closeServer(a.terminalServer.Close)
+	}
+	if a.browserServer != nil {
+		closeServer(a.browserServer.Close)
+	}
+	if a.artifactSrv != nil {
+		closeServer(a.artifactSrv.Close)
+	}
+	closing.Wait()
+}
+
+const localServerCloseWait = time.Second
+
 func (a *App) shutdown(ctx context.Context) {
 	if !bindingsBuild && !a.headless && !a.updatingForInstall() && a.keepRunningOnClose() && a.ownsGateway() {
 		a.handOffToBackground()
@@ -578,28 +607,9 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.remoteServer != nil {
 		a.remoteServer.Stop()
 	}
-	if a.mcpServer != nil {
-		mcpCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = a.mcpServer.Close(mcpCtx)
-		cancel()
-	}
-	if a.terminalServer != nil {
-		termCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = a.terminalServer.Close(termCtx)
-		cancel()
-	}
+	a.closeLocalServers()
 	if a.terminals != nil {
 		a.terminals.CloseAll()
-	}
-	if a.browserServer != nil {
-		browserCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = a.browserServer.Close(browserCtx)
-		cancel()
-	}
-	if a.artifactSrv != nil {
-		artCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = a.artifactSrv.Close(artCtx)
-		cancel()
 	}
 	if a.browsers != nil {
 		a.browsers.CloseAll()

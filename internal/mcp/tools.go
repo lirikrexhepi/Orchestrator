@@ -113,9 +113,10 @@ type SecretBackend interface {
 }
 
 type Tool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema ToolInputSchema `json:"inputSchema"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	InputSchema ToolInputSchema  `json:"inputSchema"`
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
 }
 
 type ToolInputSchema struct {
@@ -166,7 +167,7 @@ var allTools = []Tool{
 	},
 	{
 		Name:        "delegate_task",
-		Description: "Spawns a child agent subagent asynchronously inside this thread's Lineage and returns immediately with its threadId. If you already know the target driver from runtime instructions, call delegate_task directly without calling orchestrator_capabilities first. Do NOT call read_thread immediately after spawning unless the user specifically asked you to wait for or summarize the child's output.",
+		Description: "Spawn a child agent; returns its threadId at once. If you know the driver, skip orchestrator_capabilities. Do NOT read_thread right after spawning unless the user asked you to wait for or summarize its output.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -188,13 +189,12 @@ var allTools = []Tool{
 			Type: "object",
 			Properties: map[string]PropertySchema{
 				"limit": {Type: "integer"},
-				"query": {Type: "string", Description: "Optional keyword or phrase to filter threads by title, workspace path, or message content"},
 			},
 		},
 	},
 	{
 		Name:        "search_threads",
-		Description: "Search active and historical threads by keyword or phrase across titles, paths, and messages.",
+		Description: "Search all threads, old and new, across titles, paths and messages.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -245,7 +245,7 @@ var allTools = []Tool{
 	},
 	{
 		Name:        "request_secret",
-		Description: "Prompt the user with a masked card to supply a secret, API key, token, or password. Blocks until submitted or cancelled.",
+		Description: "Ask the user for a secret, API key or password through a masked card. Blocks until answered.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -265,21 +265,21 @@ func AllTools() []Tool {
 	out := make([]Tool, 0, len(allTools)+len(browserTools))
 	out = append(out, allTools...)
 	out = append(out, browserTools...)
-	return out
+	return listedTools(out)
 }
 
 // ToolsForScope narrows the advertised MCP catalog to what this caller is allowed to invoke:
-// - Normal top-level agents see standard + browser tools plus bot inspection/config tools (no secret/runtime bot tools).
-// - Subagents see standard + browser tools only.
-// - Bots see standard tools (workers cannot delegate further), browser tools ONLY if AllowBrowser is enabled,
-//   and bot orchestration tools scoped to their role and secret permissions.
+//   - Normal top-level agents see standard + browser tools plus bot inspection/config tools (no secret/runtime bot tools).
+//   - Subagents see standard + browser tools only.
+//   - Bots see standard tools (workers cannot delegate further), browser tools ONLY if AllowBrowser is enabled,
+//     and bot orchestration tools scoped to their role and secret permissions.
 func ToolsForScope(scope CallerScope) []Tool {
 	if !scope.IsBot {
 		base := AllTools()
 		if scope.IsSubagent {
 			return base
 		}
-		return append(base, botToolsForScope(scope)...)
+		return append(base, listedTools(botToolsForScope(scope))...)
 	}
 	out := make([]Tool, 0, len(allTools)+len(browserTools)+len(botTools))
 	for _, t := range allTools {
@@ -292,7 +292,7 @@ func ToolsForScope(scope CallerScope) []Tool {
 		out = append(out, browserTools...)
 	}
 	out = append(out, botToolsForScope(scope)...)
-	return out
+	return listedTools(out)
 }
 
 // IsKnownTool reports whether name is a recognized tool.
@@ -405,6 +405,10 @@ func TrimThreadReadResult(res *ThreadReadResult, maxChars int) {
 }
 
 func executeTool(ctx context.Context, backend Backend, scope CallerScope, name string, rawArgs json.RawMessage) CallToolResult {
+	rawArgs, err := mergeBotSettings(name, rawArgs)
+	if err != nil {
+		return toolError(err.Error())
+	}
 	if err := ValidateToolArguments(name, rawArgs); err != nil {
 		return toolError(err.Error())
 	}

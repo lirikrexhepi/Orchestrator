@@ -108,6 +108,8 @@ func main() {
 		webviewDataPath = filepath.Join(configRoot(), "webview2")
 	}
 
+	clearMarkedCaches()
+
 	// Create application with options
 	err := wails.Run(&options.App{
 		Title:                    "Orchestrator",

@@ -98,6 +98,11 @@ type Store struct {
 	metaMu    sync.Mutex
 	metaLocks map[string]*sync.Mutex
 	fallback  SessionMetadataFallback
+
+	indexMu    sync.Mutex
+	index      map[string]transcriptIndexEntry
+	indexDirty bool
+	indexSaved time.Time
 }
 
 type openFile struct {
@@ -356,7 +361,7 @@ func (s *Store) loadMetaLocked(workspaceID string) (Meta, error) {
 			if len(existingM) == 0 && t.Model != "" {
 				existingM = []string{t.Model}
 			}
-			d, m := scanTranscriptDriversAndModels(tPath, existingD, existingM)
+			d, m := s.scanDriversAndModels(tPath, existingD, existingM)
 			if len(d) > len(t.Drivers) || len(m) > len(t.Models) {
 				t.Drivers = d
 				t.Models = m
@@ -468,6 +473,7 @@ func (s *Store) closeHandle(workspaceID, threadID string) {
 
 // Close flushes and releases every open transcript.
 func (s *Store) Close() error {
+	defer s.saveIndex(true)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -634,18 +640,32 @@ func (s *Store) List() ([]Meta, error) {
 		return nil, err
 	}
 
+	metas := make([]Meta, len(entries))
+	loaded := make([]bool, len(entries))
+	next := make(chan int)
+	var workers sync.WaitGroup
+	for range listWorkers {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for i := range next {
+				meta, err := s.LoadMeta(entries[i].Name())
+				metas[i], loaded[i] = meta, err == nil
+			}
+		}()
+	}
+	for i, entry := range entries {
+		if entry.IsDir() {
+			next <- i
+		}
+	}
+	close(next)
+	workers.Wait()
+	s.saveIndex(false)
+
 	out := make([]Meta, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		meta, err := s.LoadMeta(entry.Name())
-		if err != nil {
-			// A directory without readable metadata is a partial write from a
-			// crash; skipping it keeps the rest of history usable.
-			continue
-		}
-		if meta.Workspace.Hidden || meta.Workspace.Subagent {
+	for i, meta := range metas {
+		if !loaded[i] || meta.Workspace.Hidden || meta.Workspace.Subagent {
 			continue
 		}
 		MergeContinuations(&meta)
@@ -1146,7 +1166,18 @@ func (s *Store) backfillMetaLocked(meta *Meta) bool {
 		}
 		if t.Driver == "" || t.Model == "" || t.Account == "" || resumeID == "" || len(t.Drivers) == 0 || len(t.Models) == 0 {
 			tPath := filepath.Join(dir, safeName(t.ThreadID)+transcriptExt)
-			if events, err := readTranscript(tPath); err == nil && len(events) > 0 {
+			info, statErr := os.Stat(tPath)
+			if statErr != nil || s.gapsAlreadyChecked(tPath, taskGaps(*t, resumeID)) {
+				info = nil
+			}
+			var events []domain.RuntimeEvent
+			if info != nil {
+				var readErr error
+				if events, readErr = readTranscript(tPath); readErr != nil {
+					events, info = nil, nil
+				}
+			}
+			if len(events) > 0 {
 				rec := recoverFromEvents(events)
 				if t.Driver == "" && rec.latestDriver != "" {
 					t.Driver = rec.latestDriver
@@ -1180,6 +1211,9 @@ func (s *Store) backfillMetaLocked(meta *Meta) bool {
 						modified = true
 					}
 				}
+			}
+			if info != nil {
+				s.noteGapsChecked(tPath, taskGaps(*t, resumeID), info.Size(), info.ModTime().UnixNano())
 			}
 		}
 
@@ -1471,66 +1505,16 @@ func containsString(list []string, s string) bool {
 }
 
 type transcriptScan struct {
-	size    int64
-	modTime time.Time
 	offset  int64
 	drivers []domain.DriverKind
 	models  []string
 }
 
 var (
-	transcriptScansMu sync.Mutex
-	transcriptScans   = map[string]transcriptScan{}
-)
-
-var (
 	driverKey    = []byte(`"driver":"`)
 	noticeKind   = []byte(`"kind":"notice"`)
 	switchedFrom = []byte("Switched from ")
 )
-
-func scanTranscriptDriversAndModels(path string, existingDrivers []domain.DriverKind, existingModels []string) ([]domain.DriverKind, []string) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return existingDrivers, existingModels
-	}
-
-	transcriptScansMu.Lock()
-	cached, ok := transcriptScans[path]
-	transcriptScansMu.Unlock()
-
-	if !ok || info.Size() < cached.offset {
-		cached = transcriptScan{}
-	}
-	if !ok || info.Size() != cached.size || !info.ModTime().Equal(cached.modTime) {
-		scanned, err := scanTranscriptFrom(path, cached)
-		if err != nil {
-			return existingDrivers, existingModels
-		}
-		scanned.size = info.Size()
-		scanned.modTime = info.ModTime()
-		cached = scanned
-		transcriptScansMu.Lock()
-		transcriptScans[path] = cached
-		transcriptScansMu.Unlock()
-	}
-
-	drivers := make([]domain.DriverKind, len(existingDrivers), len(existingDrivers)+len(cached.drivers))
-	copy(drivers, existingDrivers)
-	for _, d := range cached.drivers {
-		if !containsDriver(drivers, d) {
-			drivers = append(drivers, d)
-		}
-	}
-	models := make([]string, len(existingModels), len(existingModels)+len(cached.models))
-	copy(models, existingModels)
-	for _, m := range cached.models {
-		if !containsString(models, m) {
-			models = append(models, m)
-		}
-	}
-	return drivers, models
-}
 
 func scanTranscriptFrom(path string, prev transcriptScan) (transcriptScan, error) {
 	file, err := os.Open(path)
