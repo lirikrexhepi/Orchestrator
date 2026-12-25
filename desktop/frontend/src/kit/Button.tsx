@@ -1,3 +1,4 @@
+import { useSurface } from './OverContent'
 import { forwardRef, type ButtonHTMLAttributes } from 'react'
 import { Glass } from '@lirikrexhepi/liquid-glass/react'
 
@@ -58,5 +59,6 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
   { tone = 'inherit', radius, type = 'button', className, ...rest },
   ref,
 ) {
-  return <Glass ref={ref} as="button" type={type} radius={radius} data-gel="" data-tone={tone} className={className ? `k-btn ${className}` : 'k-btn'} {...rest} />
+  const surface = useSurface()
+  return <Glass ref={ref} as="button" surface={surface} type={type} radius={radius} data-gel="" data-tone={tone} className={className ? `k-btn ${className}` : 'k-btn'} {...rest} />
 })

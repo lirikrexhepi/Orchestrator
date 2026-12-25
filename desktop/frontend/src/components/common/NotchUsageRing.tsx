@@ -1,4 +1,4 @@
-import { Button, IconButton, usePane } from '../../kit';
+import { Button, IconButton, useMorphingPane } from '../../kit';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronLeft, ChevronRight, MaterialIcon, RefreshCw } from './icons';
@@ -720,7 +720,7 @@ export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
     };
   }, [isUsage]);
 
-  usePane(pillRef, isUsage ? null : {});
+  const skin = useMorphingPane(pillRef, !isUsage);
 
   const targetWidth = isUsage ? POPOVER_WIDTH : compactWidth ?? 'auto';
   const targetHeight = isUsage ? Math.max(contentHeight, 120) : 36;
@@ -736,7 +736,7 @@ export const NotchMorphPill: React.FC<NotchMorphPillProps> = ({
         borderRadius: targetRadius,
       }}
       transition={MORPH_SPRING}
-      className={`k-island relative z-[70] overflow-hidden select-none pointer-events-auto ${isUsage ? 'lg-frost' : ''} ${className}`}
+      className={`k-island relative z-[70] overflow-hidden select-none pointer-events-auto ${skin} ${className}`}
       style={{
         ['--wails-draggable' as string]: 'no-drag',
         transformOrigin: 'top center',

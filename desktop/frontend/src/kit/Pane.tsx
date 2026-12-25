@@ -1,10 +1,12 @@
 import { forwardRef } from 'react'
 import { Glass, type GlassProps } from '@lirikrexhepi/liquid-glass/react'
+import { useSurface } from './OverContent'
 
 export type PaneProps = GlassProps
 
-export const Pane = forwardRef<HTMLElement, PaneProps>(function Pane({ surface = 'lens', ...rest }, ref) {
-  return <Glass ref={ref} surface={surface} {...rest} />
+export const Pane = forwardRef<HTMLElement, PaneProps>(function Pane({ surface, size = 'large', ...rest }, ref) {
+  const fitting = useSurface()
+  return <Glass ref={ref} surface={surface ?? fitting} size={size} {...rest} />
 })
 
 export type SheetProps = Omit<GlassProps, 'surface'>

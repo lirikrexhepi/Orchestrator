@@ -1,4 +1,4 @@
-import { Button, IconButton, usePane } from '../../kit';
+import { Button, IconButton, useMorphingPane } from '../../kit';
 import { MaterialIcon } from './icons';
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -750,7 +750,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
     mass: 0.8,
   };
 
-  usePane(islandRef, mode === 'idle' ? {} : null);
+  const skin = useMorphingPane(islandRef, mode === 'idle');
 
   const isListMode = mode === 'project-chats' || mode === 'claude-chats' || mode === 'projects';
   const isAutoHeightMode = isListMode || mode === 'usage';
@@ -783,7 +783,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
         borderRadius: targetRadius,
       }}
       transition={springTransition}
-      className={`k-island relative z-[70] overflow-hidden select-none pointer-events-auto ${mode !== 'idle' ? 'lg-frost' : ''} ${className}`}
+      className={`k-island relative z-[70] overflow-hidden select-none pointer-events-auto ${skin} ${className}`}
       style={{
         ['--wails-draggable' as string]: 'no-drag',
         transformOrigin: 'top center',

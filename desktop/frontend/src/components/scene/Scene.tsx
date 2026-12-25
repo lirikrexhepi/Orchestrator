@@ -1,4 +1,4 @@
-import { Button, GlassButton, GlassRoot, IconButton } from '../../kit';
+import { Button, GlassButton, GlassRoot, IconButton, OverContent } from '../../kit';
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, type Variants } from 'motion/react';
 import { ChevronLeft, ChevronRight } from '../common/icons';
@@ -934,6 +934,7 @@ export const Scene: React.FC<SceneProps> = () => {
     return null;
   }, [activeView, activeCardIndex, activeTasks, isTaskWorking, getTaskDriverAndModel]);
 
+  const overView = cardMode !== 'chat' && (activeView === 'chat' || cardMode === 'browser');
   const isSplitComposer =
     activeView === 'chat' &&
     ((cardMode === 'browser' && isBrowserSplit) || (cardMode === 'chat' && Boolean(artifactTarget)));
@@ -1035,142 +1036,146 @@ export const Scene: React.FC<SceneProps> = () => {
       }}
     >
       <GlassRoot theme={currentTheme} wallpaper={wallpaper.selected?.url}>
-      <NavRail
-        activeView={activeView}
-        appMode={appMode}
-        onAppModeChange={(nextMode) => {
-          if (nextMode !== appMode) {
-            closeArtifact();
-          }
-          setAppMode(nextMode);
-          if (nextMode === 'bots') {
-            setBotsMounted(true);
-          }
-        }}
-        hasActiveBots={hasActiveBots}
-        onHomeClick={() => {
-          if (appMode !== 'agents') {
-            closeArtifact();
-          }
-          setAppMode('agents');
-          setDirection(-1);
-          setCardMode('chat');
-          setActiveView('home');
-        }}
-        onProjectsClick={() => setProjectsTrigger((p) => p + 1)}
-        onSettingsClick={() => setIsSettingsOpen((prev) => !prev)}
-        isSettingsOpen={isSettingsOpen}
-        onSkillsClick={() => setIsSkillsOpen((prev) => !prev)}
-        isSkillsOpen={isSkillsOpen}
-        onMcpClick={() => setIsMcpOpen((prev) => !prev)}
-        isMcpOpen={isMcpOpen}
-        hasAppUpdate={Boolean(appUpdate.status?.available)}
-        appUpdateVersion={appUpdate.status?.latestVersion}
-        appUpdate={appUpdate}
-        isLight={isLight}
-        cardMode={cardMode}
-        onModeSelect={(mode) => {
-          if (appMode !== 'agents') {
-            closeArtifact();
-          }
-          setAppMode('agents');
-          handleCardModeChange(mode);
-          if (mode === 'chat') {
-            if (activeTasks.length > 0) {
-              setActiveView('chat');
-            } else {
-              setActiveView('home');
+      <OverContent on={appMode === 'bots'}>
+        <NavRail
+          activeView={activeView}
+          appMode={appMode}
+          onAppModeChange={(nextMode) => {
+            if (nextMode !== appMode) {
+              closeArtifact();
             }
-          } else if (activeTasks.length > 0) {
-            setActiveView('chat');
-          }
-        }}
-        onGitClick={handleGitClick}
-        hasPreview={true}
-        hasServers={hasServers}
-        hasChanges={hasChanges}
-        hasActiveBrowser={hasActiveBrowser}
-        bookmarks={visibleBookmarks}
-        currentBrowserUrl={browserTarget?.url}
-        onBookmarkClick={handleBookmarkClick}
-        onBookmarkEdit={handleBookmarkEdit}
-        onAddBookmark={handleAddBookmark}
-      />
+            setAppMode(nextMode);
+            if (nextMode === 'bots') {
+              setBotsMounted(true);
+            }
+          }}
+          hasActiveBots={hasActiveBots}
+          onHomeClick={() => {
+            if (appMode !== 'agents') {
+              closeArtifact();
+            }
+            setAppMode('agents');
+            setDirection(-1);
+            setCardMode('chat');
+            setActiveView('home');
+          }}
+          onProjectsClick={() => setProjectsTrigger((p) => p + 1)}
+          onSettingsClick={() => setIsSettingsOpen((prev) => !prev)}
+          isSettingsOpen={isSettingsOpen}
+          onSkillsClick={() => setIsSkillsOpen((prev) => !prev)}
+          isSkillsOpen={isSkillsOpen}
+          onMcpClick={() => setIsMcpOpen((prev) => !prev)}
+          isMcpOpen={isMcpOpen}
+          hasAppUpdate={Boolean(appUpdate.status?.available)}
+          appUpdateVersion={appUpdate.status?.latestVersion}
+          appUpdate={appUpdate}
+          isLight={isLight}
+          cardMode={cardMode}
+          onModeSelect={(mode) => {
+            if (appMode !== 'agents') {
+              closeArtifact();
+            }
+            setAppMode('agents');
+            handleCardModeChange(mode);
+            if (mode === 'chat') {
+              if (activeTasks.length > 0) {
+                setActiveView('chat');
+              } else {
+                setActiveView('home');
+              }
+            } else if (activeTasks.length > 0) {
+              setActiveView('chat');
+            }
+          }}
+          onGitClick={handleGitClick}
+          hasPreview={true}
+          hasServers={hasServers}
+          hasChanges={hasChanges}
+          hasActiveBrowser={hasActiveBrowser}
+          bookmarks={visibleBookmarks}
+          currentBrowserUrl={browserTarget?.url}
+          onBookmarkClick={handleBookmarkClick}
+          onBookmarkEdit={handleBookmarkEdit}
+          onAddBookmark={handleAddBookmark}
+        />
+      </OverContent>
 
       {/* Main Workspace Area */}
       <div ref={workspaceRef} className="relative flex-1 h-full overflow-hidden flex flex-col z-10">
         {/* Top Window TitleBar with Drag Handle & Traffic Lights (Minimise / Maximise / Close) */}
         <TitleBar>
           {appMode === 'agents' && (
-          <DynamicIsland
-            cardMode={activeView === 'chat' || cardMode === 'browser' ? cardMode : 'chat'}
-            projects={projects}
-            activeTaskProjectName={activeTask?.projectName}
-            activeTaskBranch={activeTask?.branch}
-            usageReport={usage.report}
-            usageError={usage.error}
-            activeTasks={spawner.allActiveTasks}
-            openTasks={activeTasks}
-            activeThreadId={activeView === 'chat' ? activeTask?.threadId : undefined}
-            onSelectOpenTask={(threadId) => {
-              const idx = activeTasks.findIndex((t) => t.threadId === threadId);
-              if (idx >= 0) {
-                setDirection(idx >= activeCardIndex ? 1 : -1);
-                setActiveCardIndex(idx);
-                setActiveView('chat');
-                setCardMode('chat');
+          <OverContent on={cardMode === 'terminal' || cardMode === 'browser'}>
+            <DynamicIsland
+              cardMode={activeView === 'chat' || cardMode === 'browser' ? cardMode : 'chat'}
+              projects={projects}
+              activeTaskProjectName={activeTask?.projectName}
+              activeTaskBranch={activeTask?.branch}
+              usageReport={usage.report}
+              usageError={usage.error}
+              activeTasks={spawner.allActiveTasks}
+              openTasks={activeTasks}
+              activeThreadId={activeView === 'chat' ? activeTask?.threadId : undefined}
+              onSelectOpenTask={(threadId) => {
+                const idx = activeTasks.findIndex((t) => t.threadId === threadId);
+                if (idx >= 0) {
+                  setDirection(idx >= activeCardIndex ? 1 : -1);
+                  setActiveCardIndex(idx);
+                  setActiveView('chat');
+                  setCardMode('chat');
+                }
+              }}
+              onReorderOpenTasks={(orderedIds) => {
+                const curId = activeTask?.threadId;
+                spawner.reorderTasks(orderedIds);
+                if (curId) {
+                  const nextIdx = orderedIds.indexOf(curId);
+                  if (nextIdx >= 0) setActiveCardIndex(nextIdx);
+                }
+              }}
+              onCloseOpenTask={handleCloseTask}
+              notification={islandNotification}
+              onDismissNotification={() => {
+                setIslandNotification(null);
+              }}
+              historyEntries={history.entries}
+              activeWorkspaceId={spawner.workspaceId}
+              onOpenHistory={handleOpenHistorySession}
+              onDeleteHistory={history.remove}
+              onSetChatArchived={(wsId, tId, arch) => {
+                void history.setArchived(wsId, tId, arch);
+              }}
+              onMoveChat={(payload, proj) => {
+                void spawner.moveChat(payload, proj).then(() => history.refresh());
+              }}
+              onRenameChat={(threadId, title) =>
+                spawner.renameChat(threadId, title).then(() => history.refresh())
               }
-            }}
-            onReorderOpenTasks={(orderedIds) => {
-              const curId = activeTask?.threadId;
-              spawner.reorderTasks(orderedIds);
-              if (curId) {
-                const nextIdx = orderedIds.indexOf(curId);
-                if (nextIdx >= 0) setActiveCardIndex(nextIdx);
-              }
-            }}
-            onCloseOpenTask={handleCloseTask}
-            notification={islandNotification}
-            onDismissNotification={() => {
-              setIslandNotification(null);
-            }}
-            historyEntries={history.entries}
-            activeWorkspaceId={spawner.workspaceId}
-            onOpenHistory={handleOpenHistorySession}
-            onDeleteHistory={history.remove}
-            onSetChatArchived={(wsId, tId, arch) => {
-              void history.setArchived(wsId, tId, arch);
-            }}
-            onMoveChat={(payload, proj) => {
-              void spawner.moveChat(payload, proj).then(() => history.refresh());
-            }}
-            onRenameChat={(threadId, title) =>
-              spawner.renameChat(threadId, title).then(() => history.refresh())
-            }
-            onRefreshHistory={history.refresh}
-            onUsageOpenChange={setIsIslandUsageOpen}
-            openProjectsTrigger={projectsTrigger}
-            openHistoryTrigger={historyTrigger}
-            claudeSessions={claudeImport.sessions}
-            claudeLoading={claudeImport.isLoading}
-            claudeLoadingMore={claudeImport.isLoadingMore}
-            claudeExhausted={claudeImport.exhausted}
-            claudeImporting={claudeImport.importingPath}
-            claudeError={claudeImport.error}
-            onRefreshClaude={claudeImport.list}
-            onLoadMoreClaude={claudeImport.loadMore}
-            onImportClaudeSession={async (filePath) => {
-              const imported = await claudeImport.importOne(filePath);
-              if (!imported?.workspaceId) return;
-              const targetIdx = await spawner.openHistorySession(imported.workspaceId, imported.threadId);
-              if (targetIdx >= 0) {
-                setDirection(targetIdx >= activeCardIndex ? 1 : -1);
-                setActiveCardIndex(targetIdx);
-                setActiveView('chat');
-              }
-              void history.refresh();
-            }}
-          />
+              onRefreshHistory={history.refresh}
+              onUsageOpenChange={setIsIslandUsageOpen}
+              openProjectsTrigger={projectsTrigger}
+              openHistoryTrigger={historyTrigger}
+              claudeSessions={claudeImport.sessions}
+              claudeLoading={claudeImport.isLoading}
+              claudeLoadingMore={claudeImport.isLoadingMore}
+              claudeExhausted={claudeImport.exhausted}
+              claudeImporting={claudeImport.importingPath}
+              claudeError={claudeImport.error}
+              onRefreshClaude={claudeImport.list}
+              onLoadMoreClaude={claudeImport.loadMore}
+              onImportClaudeSession={async (filePath) => {
+                const imported = await claudeImport.importOne(filePath);
+                if (!imported?.workspaceId) return;
+                const targetIdx = await spawner.openHistorySession(imported.workspaceId, imported.threadId);
+                if (targetIdx >= 0) {
+                  setDirection(targetIdx >= activeCardIndex ? 1 : -1);
+                  setActiveCardIndex(targetIdx);
+                  setActiveView('chat');
+                }
+                void history.refresh();
+              }}
+            />
+          </OverContent>
           )}
         </TitleBar>
 
@@ -1327,11 +1332,11 @@ export const Scene: React.FC<SceneProps> = () => {
         {appMode === 'agents' &&
           cardMode !== 'browser' &&
           cardMode !== 'terminal' && (
-            <>
+            <OverContent on={overView}>
               {renderSessionSwitcher('left', leftTarget)}
               {!(activeView === 'chat' && cardMode === 'chat' && Boolean(artifactTarget)) &&
                 renderSessionSwitcher('right', rightTarget)}
-            </>
+            </OverContent>
           )}
 
         {/* Floating Bottom Liquid Glass Input (Home and Chat, or Split Browser left pane) */}
@@ -1416,30 +1421,32 @@ export const Scene: React.FC<SceneProps> = () => {
                   </div>
                 </div>
               )}
-            <GlassInput
-              onSubmit={handleSubmitPrompt}
-              onInterrupt={
-                activeView === 'chat' && activeTaskWorking
-                  ? () => spawner.interrupt(activeTask.threadId)
-                  : undefined
-              }
-              onNewChat={
-                activeView === 'chat'
-                  ? () => {
-                      setDirection(-1);
-                      setActiveView('home');
-                    }
-                  : undefined
-              }
-              isBusy={activeView === 'chat' && activeTaskWorking}
-              attachments={attachments}
-              isLight={isLight}
-              projects={activeView === 'home' ? projects : undefined}
-              activeChatKey={activeView === 'chat' ? (activeTask?.threadId || String(activeCardIndex)) : '__home__'}
-              activeChatModel={activeView === 'chat' ? activeTaskModel : undefined}
-              activeChatDriver={activeView === 'chat' ? activeTaskDriver : undefined}
-              activeChatAccount={activeView === 'chat' ? activeTaskAccount : undefined}
-            />
+            <OverContent on={overView}>
+              <GlassInput
+                onSubmit={handleSubmitPrompt}
+                onInterrupt={
+                  activeView === 'chat' && activeTaskWorking
+                    ? () => spawner.interrupt(activeTask.threadId)
+                    : undefined
+                }
+                onNewChat={
+                  activeView === 'chat'
+                    ? () => {
+                        setDirection(-1);
+                        setActiveView('home');
+                      }
+                    : undefined
+                }
+                isBusy={activeView === 'chat' && activeTaskWorking}
+                attachments={attachments}
+                isLight={isLight}
+                projects={activeView === 'home' ? projects : undefined}
+                activeChatKey={activeView === 'chat' ? (activeTask?.threadId || String(activeCardIndex)) : '__home__'}
+                activeChatModel={activeView === 'chat' ? activeTaskModel : undefined}
+                activeChatDriver={activeView === 'chat' ? activeTaskDriver : undefined}
+                activeChatAccount={activeView === 'chat' ? activeTaskAccount : undefined}
+              />
+            </OverContent>
           </div>
         )}
 
