@@ -93,6 +93,26 @@ func (b *appMCPBackend) BrowserListTabs(ctx context.Context, threadID string) ([
 	return mgr.ListTabs(threadID), nil
 }
 
+const navigationSettle = 5 * time.Second
+
+func waitForLoad(ctx context.Context, mgr *browser.Manager, id string, limit time.Duration) (browser.SessionInfo, bool) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		info, ok := mgr.GetTabInfo(id)
+		if !ok || !info.Loading {
+			return info, ok
+		}
+		select {
+		case <-ctx.Done():
+			return info, ok
+		case <-ticker.C:
+		}
+	}
+}
+
 func (b *appMCPBackend) BrowserNavigate(ctx context.Context, threadID, tabID, url string) (browser.SessionInfo, error) {
 	mgr, id, err := b.resolveTab(threadID, tabID)
 	if err != nil {
@@ -103,7 +123,7 @@ func (b *appMCPBackend) BrowserNavigate(ctx context.Context, threadID, tabID, ur
 	if err := mgr.Navigate(navCtx, id, url); err != nil {
 		return browser.SessionInfo{}, err
 	}
-	if info, ok := mgr.GetTabInfo(id); ok {
+	if info, ok := waitForLoad(navCtx, mgr, id, navigationSettle); ok {
 		b.emitBrowserTabOpened(threadID, info)
 		return info, nil
 	}

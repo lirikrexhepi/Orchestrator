@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -234,11 +235,12 @@ func (a *App) OrchestratorMessageAgent(threadID, text string) error {
 	}
 	turnID := threadID + "-turn-" + time.Now().Format("150405")
 	a.manager.RecordUserMessage(threadID, turnID, trimmed)
-	return a.manager.Send(a.ctx, domain.SendTurnInput{
-		ThreadID: threadID,
-		TurnID:   turnID,
-		Text:     trimmed,
-	})
+	input := domain.SendTurnInput{ThreadID: threadID, TurnID: turnID, Text: trimmed}
+	err := a.manager.Send(a.ctx, input)
+	if errors.Is(err, session.ErrNoSession) {
+		return a.resumeAndSend(input, err)
+	}
+	return err
 }
 
 // projectMemory is long-lived per-project context (human-editable, stored

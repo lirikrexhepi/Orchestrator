@@ -26,6 +26,9 @@ func (m *Manager) IdleThreads(idle time.Duration) []string {
 }
 
 func (m *Manager) canSleepLocked(threadID string, idle time.Duration) bool {
+	if threadID == CoordinatorThreadID {
+		return false
+	}
 	entry, ok := m.threads[threadID]
 	if !ok || entry.session.Driver != domain.DriverAntigravity || entry.session.ProviderSessionID == "" {
 		return false
