@@ -6,11 +6,11 @@
 
 :root {
   --lg-accent: rgba(255, 255, 255, 0.9);
-  --lg-fill: rgba(30, 31, 36, 0.52);
-  --lg-fill-thin: rgba(44, 45, 52, 0.46);
+  --lg-fill: rgba(16, 16, 20, 0.66);
+  --lg-fill-thin: rgba(28, 28, 33, 0.56);
   --lg-blur: 22px;
   --lg-saturate: 1.9;
-  --lg-edge: linear-gradient(135deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.1) 28%, rgba(255, 255, 255, 0.05) 62%, rgba(255, 255, 255, 0.4));
+  --lg-edge: linear-gradient(103deg, rgba(255, 255, 255, 0.52), rgba(255, 255, 255, 0.17) 16%, rgba(255, 255, 255, 0.07) 50%, rgba(255, 255, 255, 0.13) 84%, rgba(255, 255, 255, 0.4));
   --lg-rim: inset 0 1px 14px rgba(255, 255, 255, 0.06), inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
 }
 
@@ -21,7 +21,9 @@
 }
 
 :root[data-theme='glass'] {
-  --lg-fill: rgba(30, 33, 44, 0.42);
+  --lg-fill: rgba(98, 100, 112, 0.42);
+  --lg-fill-thin: rgba(120, 122, 134, 0.36);
+  --lg-edge: linear-gradient(103deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.26) 16%, rgba(255, 255, 255, 0.12) 50%, rgba(255, 255, 255, 0.2) 84%, rgba(255, 255, 255, 0.56));
 }
 
 .lg-frost::after {
@@ -228,7 +230,7 @@
 }
 
 :root[data-theme='glass'] .k-window {
-  --lg-fill: rgba(20, 22, 31, 0.6);
+  --lg-fill: rgba(74, 76, 87, 0.62);
 }
 
 .k-island {
@@ -242,10 +244,6 @@
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.18);
 }
 
-.k-lights[data-idle]:not(:hover) button {
-  background-color: rgba(var(--ink), 0.2);
-}
-
 .k-lights path {
   fill: none;
   stroke: rgba(0, 0, 0, 0.6);
@@ -256,6 +254,48 @@
 
 .k-lights:hover path {
   opacity: 1;
+}
+
+.k-track {
+  background-color: rgba(var(--ink), 0.055);
+  touch-action: none;
+}
+
+.k-homebar {
+  background: rgba(var(--ink), 0.3);
+}
+
+.k-step {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(var(--ink), 0.22);
+  transition: background-color 200ms, scale 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.k-step[data-on] {
+  background: rgba(var(--ink), 0.6);
+}
+
+.k-step[data-at] {
+  background: rgb(var(--ink));
+  scale: 1.6;
+}
+
+.k-swatch {
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: linear-gradient(103deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04)) rgb(20, 20, 24);
+  box-shadow: inset 0.75px 0 0.5px rgba(255, 255, 255, 0.5), inset -0.75px 0 0.5px rgba(255, 255, 255, 0.34);
+}
+
+.k-swatch[data-glass-tint='glass'] {
+  background: linear-gradient(103deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.3));
+}
+
+.k-fade {
+  mask-image: linear-gradient(#000 calc(100% - 26px), rgba(0, 0, 0, 0.25));
 }
 
 .k-slider {

@@ -20,6 +20,7 @@ import { FloatingBrowserPreview } from '../browser/FloatingBrowserPreview';
 import { collectThreadChanges } from '../agent-session/threadChanges';
 import { useGit } from '../git';
 import { NavRail } from '../layout/NavRail';
+import { ModeDockContext, type ModeDockState } from '../layout/ModeDock';
 import { HomeStats } from '../layout/HomeStats';
 import { GlassInput } from '../layout/GlassInput';
 import { parseSwitchNotice } from '../agent-session/NoticeDivider';
@@ -1016,6 +1017,19 @@ export const Scene: React.FC<SceneProps> = () => {
     );
   };
 
+  const modeDock = useMemo<ModeDockState>(
+    () => ({
+      mode: appMode,
+      busy: hasActiveBots,
+      onChange: (next) => {
+        closeArtifact();
+        if (next === 'bots') setBotsMounted(true);
+        setAppMode(next);
+      },
+    }),
+    [appMode, hasActiveBots, closeArtifact],
+  );
+
   const handleOpenBot = useCallback(
     (botId: string) => {
       closeArtifact();
@@ -1035,21 +1049,12 @@ export const Scene: React.FC<SceneProps> = () => {
         backgroundColor: isLight ? '#f4f4f7' : '#070709',
       }}
     >
+      <ModeDockContext.Provider value={modeDock}>
       <GlassRoot theme={currentTheme} wallpaper={wallpaper.selected?.url} dim={wallpaper.dim}>
-      <OverContent on={appMode === 'bots'}>
+      <OverContent on={false}>
         <NavRail
           activeView={activeView}
           appMode={appMode}
-          onAppModeChange={(nextMode) => {
-            if (nextMode !== appMode) {
-              closeArtifact();
-            }
-            setAppMode(nextMode);
-            if (nextMode === 'bots') {
-              setBotsMounted(true);
-            }
-          }}
-          hasActiveBots={hasActiveBots}
           onHomeClick={() => {
             if (appMode !== 'agents') {
               closeArtifact();
@@ -1548,6 +1553,7 @@ export const Scene: React.FC<SceneProps> = () => {
       {/* Fallback Artifact Drawer only when not in docked chat split view */}
       {(appMode === 'bots' || activeView !== 'chat') && <ArtifactViewer />}
       </GlassRoot>
+      </ModeDockContext.Provider>
     </div>
   );
 };

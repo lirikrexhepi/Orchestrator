@@ -419,7 +419,7 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                 <Button
                   onClick={handleInstallClick}
                   variant="solid"
-                  className="w-full py-1 px-2.5 rounded-[10px] text-[11.5px] font-medium flex items-center justify-center gap-1.5"
+                  className="w-full py-1 px-2.5 rounded-full text-[11.5px] font-medium flex items-center justify-center gap-1.5"
                 >
                   <svg
                     width="12"

@@ -1,448 +1,341 @@
-import { Button, IconButton } from '../../kit';
-import { Check, MaterialIcon } from '../common/icons';
-import React, { useEffect, useState, useRef } from 'react';
-import { motion } from 'motion/react';
+import { Button, IconButton, Segmented, Segments, Steps, Switch } from '../../kit';
+import { ChevronLeft, MaterialIcon } from '../common/icons';
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useOrchestratorStore } from './useOrchestratorStore';
 import { ScrollArea } from '../common/ScrollArea';
-import { AIModel, CLIProvider } from './types';
+import { AIModel } from './types';
 import { providerIcon } from './providerIcons';
 import { useTheme } from '../../themes';
 import { GetProviderSettings, UpdateProviderSettings } from '../../../wailsjs/go/main/App';
 import { domain } from '../../../wailsjs/go/models';
-import { CLIAccount } from './types';
 import { hasConfigurableOptions, toModelOptions } from './orchestratorData';
 
-interface AccountRowProps {
-  accounts: CLIAccount[];
-  selectedId: string;
-  onSelect: (accountId: string) => void;
-  isLight?: boolean;
-}
-
-const AccountRow: React.FC<AccountRowProps> = ({ accounts, selectedId, onSelect, isLight }) => (
-  <div className="flex flex-col gap-1 pt-0.5">
-    <span className={`px-1 text-[10px] font-semibold font-(family-name:--app-font) tracking-tight uppercase ${isLight ? 'text-black/40' : 'text-white/40'}`}>
-      Account
-    </span>
-    <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Account">
-      {accounts.map((account) => {
-        const selected = account.id === selectedId;
-        return (
-          <Button
-            key={account.id}
-            role="radio"
-            aria-checked={selected}
-            onClick={(event) => {
-              event.stopPropagation();
-              onSelect(account.id);
-            }}
-            variant="ghost"
-            tone="muted"
-            selected={selected}
-            className="h-[26px] max-w-full px-[11px] rounded-full text-[12px] font-medium font-(family-name:--app-font) tracking-tight truncate flex items-center gap-1.5"
-          >
-            <span>{account.name}</span>
-            {account.authMode && (
-              <span className="text-[9px] font-normal px-1 py-0.2 rounded uppercase opacity-60">
-                {account.authMode === 'api_key' ? 'API' : 'Sub'}
-              </span>
-            )}
-          </Button>
-        );
-      })}
-    </div>
-  </div>
-);
-
-interface AccountSwitchConfirmProps {
-  current: string;
-  next: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}
-
-const AccountSwitchConfirm: React.FC<AccountSwitchConfirmProps> = ({ current, next, onCancel, onConfirm }) => (
-  <div
-    onClick={(event) => event.stopPropagation()}
-    className="flex flex-col gap-2 rounded-[10px] border border-amber-400/25 bg-amber-400/[0.07] p-2"
-  >
-    <div className="flex gap-1.5 text-[11.5px] leading-snug font-(family-name:--app-font) text-white/80">
-      <span className="mt-[1px] inline-flex shrink-0 text-amber-400">
-        <MaterialIcon name="warning" size={14} />
-      </span>
-      <span>
-        This chat is using <span className="font-semibold text-white">{current}</span>. Switch it to{' '}
-        <span className="font-semibold text-white">{next}</span>? It restarts on {next} with the conversation handed
-        over.
-      </span>
-    </div>
-    <div className="flex justify-end gap-1">
-      <Button
-        onClick={onCancel}
-        variant="ghost"
-        tone="muted"
-        className="h-[24px] px-2.5 rounded-full text-[11.5px] font-medium font-(family-name:--app-font)"
-      >
-        Cancel
-      </Button>
-      <Button
-        onClick={onConfirm}
-        variant="ghost"
-        tone="strong"
-        className="h-[24px] px-2.5 rounded-full text-[11.5px] font-semibold font-(family-name:--app-font) bg-amber-400/90"
-      >
-        Switch to {next}
-      </Button>
-    </div>
-  </div>
-);
+const VIEW_HEIGHT = 184;
+const SLIDE = { type: 'spring', bounce: 0, duration: 0.36 } as const;
+const PAGES = {
+  enter: (deep: boolean) => ({ x: deep ? '100%' : '-28%', opacity: 0 }),
+  rest: { x: 0, opacity: 1 },
+  leave: (deep: boolean) => ({ x: deep ? '-28%' : '100%', opacity: 0 }),
+};
 
 export interface ModelPickerProps {
   selectedModelId?: string;
-  selectedProviderId?: string;
-  onSelectModel?: (modelId: string, providerId?: string) => void;
-  onSelectProvider?: (providerId: string) => void;
-  isFloatingPopup?: boolean;
-  choosesAccount?: boolean;
+  onSelectModel?: (modelId: string, providerId: string) => void;
 }
 
-interface ModelRowsProps {
-  models: AIModel[];
-  providers: CLIProvider[];
-  selectedModelId: string;
-  selectedProviderId: string;
-  defaultModelId?: string;
-  accountName?: string;
-  onSelect: (modelId: string, providerId: string) => void;
-  onToggleDefault?: (model: AIModel) => void;
-  scrollable: boolean;
-  isLight?: boolean;
-  isEffortOpen?: boolean;
-}
-
-const ModelRows: React.FC<ModelRowsProps> = ({
-  models,
-  providers,
-  selectedModelId,
-  selectedProviderId,
-  defaultModelId,
-  accountName,
-  onSelect,
-  onToggleDefault,
-  scrollable,
-  isLight,
-  isEffortOpen,
-}) => {
-  if (models.length === 0) {
-    return (
-      <div className="py-4 text-center text-[12px] text-white/40 font-(family-name:--app-font)">
-        No models available
-      </div>
-    );
-  }
-
-  const rows = models.map((model) => {
-    const isSelected = model.id === selectedModelId && model.providerId === selectedProviderId;
-    const isDefault = Boolean(defaultModelId && model.id === defaultModelId);
-    const provider = providers.find((p) => p.id === model.providerId);
-    const iconSrc = providerIcon(model.providerId, isLight) || model.icon || provider?.icon;
-    const hasEfforts = hasConfigurableOptions(model);
-
-    return (
-      <div
-        key={`${model.providerId}:${model.id}`}
-        role="button"
-        tabIndex={0}
-        onClick={(event) => {
-          event.stopPropagation();
-          onSelect(model.id, model.providerId);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            event.stopPropagation();
-            onSelect(model.id, model.providerId);
-          }
-        }}
-        className={`group relative w-full h-[36px] shrink-0 text-left px-2.5 rounded-[9px] flex items-center gap-2.5 border transition-all duration-150 cursor-pointer active:scale-[0.98] ${
-          isSelected
-            ? 'bg-white/[0.12] border-white/[0.10] text-white font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-            : 'border-transparent text-white/75 hover:text-white hover:bg-white/[0.06]'
-        }`}
-      >
-        {iconSrc && (
-          <img
-            src={iconSrc}
-            alt=""
-            className="w-[18px] h-[18px] object-contain shrink-0"
-            draggable={false}
-          />
-        )}
-        <span className="text-[13px] font-medium font-(family-name:--app-font) tracking-tight truncate flex-1">
-          {model.name}
-        </span>
-        <div className="flex items-center gap-1 shrink-0">
-          {onToggleDefault && (
-            <IconButton
-              title={
-                isDefault
-                  ? `Default for ${accountName || 'this account'} (click to unset)`
-                  : `Set as default for ${accountName || 'this account'}`
-              }
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggleDefault(model);
-              }}
-              size={20}
-              variant="plain"
-              tone={isDefault ? 'inherit' : 'faint'}
-              className={`${isDefault ? 'opacity-100 text-amber-300/90' : 'opacity-0 group-hover:opacity-100'}`}
-            >
-              <MaterialIcon name={isDefault ? 'star' : 'star_border'} size={14} />
-            </IconButton>
-          )}
-          {isSelected && (
-            <>
-              <Check size={14} strokeWidth={2.2} className="text-white shrink-0" />
-              {hasEfforts && (
-                <MaterialIcon
-                  name="chevron_right"
-                  className={`text-[15px] transition-transform duration-200 ${
-                    isEffortOpen ? 'rotate-90 text-white' : 'text-white/40 hover:text-white/80'
-                  }`}
-                />
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    );
-  });
-
-  return scrollable ? (
-    <ScrollArea maxHeight={260} className="flex flex-col gap-0.5 pr-0.5">
-      {rows}
-    </ScrollArea>
-  ) : (
-    <div className="flex flex-col gap-0.5">{rows}</div>
-  );
-};
-
-export const ModelPicker: React.FC<ModelPickerProps> = ({
-  selectedModelId: propModelId,
-  selectedProviderId: propProviderId,
-  onSelectModel: propOnSelectModel,
-  onSelectProvider: propOnSelectProvider,
-  isFloatingPopup = false,
-  choosesAccount: propChoosesAccount,
-}) => {
+export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: givenModelId, onSelectModel }) => {
   const store = useOrchestratorStore();
+  const { currentTheme } = useTheme();
+  const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';
+  const [optionsFor, setOptionsFor] = useState<string | null>(null);
+  const [nextAccount, setNextAccount] = useState<string | null>(null);
 
-  // Automatically trigger provider discovery if empty
   useEffect(() => {
-    if (store.providers.length === 0) {
-      void store.loadProviders();
-    }
+    if (store.providers.length === 0) void store.loadProviders();
   }, [store.providers.length]);
 
-  const selectedModelId = propModelId !== undefined ? propModelId : store.selectedModelId;
-  const [localProviderId, setLocalProviderId] = useState<string | null>(null);
-
-  const modelProviderId =
-    propProviderId || store.selectedProviderId
-      ? undefined
-      : store.findModel(selectedModelId)?.providerId;
-
-  // The explicitly chosen provider wins over the one inferred from the model:
-  // Antigravity also serves Claude-named models, so inferring from the model id
-  // kept the picker stuck on Antigravity when the Claude tab was clicked.
-  const selectedProviderId =
-    localProviderId ||
-    propProviderId ||
-    (!propOnSelectProvider ? store.selectedProviderId : '') ||
-    modelProviderId ||
-    store.selectedProviderId ||
-    store.providers[0]?.id ||
-    'antigravity';
-
-  const currentAccount = store.shownAccount(selectedProviderId);
-  const currentModels = store.getModelsForProvider(selectedProviderId, currentAccount);
-  const choosesAccount = propChoosesAccount !== undefined ? propChoosesAccount : true;
-  const accounts = store.providers.find((p) => p.id === selectedProviderId)?.accounts ?? [];
-  const [confirmAccount, setConfirmAccount] = useState<string | null>(null);
-  const focusedSession = store.focusedSession;
-  const sessionAccount =
-    focusedSession && focusedSession.providerId === selectedProviderId ? focusedSession.account || 'default' : null;
-  const accountLabel = (id: string) => accounts.find((account) => account.id === id)?.name || id;
+  const selectedModelId = givenModelId ?? store.selectedModelId;
+  const providerId =
+    store.selectedProviderId || store.findModel(selectedModelId)?.providerId || store.providers[0]?.id || 'antigravity';
+  const provider = store.providers.find((entry) => entry.id === providerId);
+  const account = store.shownAccount(providerId);
+  const models = store.getModelsForProvider(providerId, account);
+  const accounts = provider?.accounts?.length ? provider.accounts : [{ id: account || 'default', name: 'Default' }];
+  const accountName = (id: string) => accounts.find((entry) => entry.id === id)?.name || id;
+  const session = store.focusedSession;
+  const sessionAccount = session && session.providerId === providerId ? session.account || 'default' : null;
+  const configured = optionsFor ? models.find((model) => model.id === optionsFor) : undefined;
+  const page = nextAccount ? 'account' : configured ? 'options' : 'models';
 
   useEffect(() => {
-    const key = `${selectedProviderId}:${currentAccount}`;
-    const hasCached = (store.accountModels[key]?.length ?? 0) > 0;
-    if (selectedProviderId && currentAccount && !hasCached) {
-      void store.loadAccountModels(selectedProviderId, currentAccount);
-    }
-  }, [selectedProviderId, currentAccount]);
+    const cached = (store.accountModels[`${providerId}:${account}`]?.length ?? 0) > 0;
+    if (providerId && account && !cached) void store.loadAccountModels(providerId, account);
+  }, [providerId, account]);
 
-  const handleSelectAccount = (accountId: string) => {
-    if (sessionAccount && accountId !== sessionAccount && accountId !== store.shownAccount(selectedProviderId)) {
-      setConfirmAccount(accountId);
+  const defaultModelId =
+    store.preferredAccountModels[`${providerId}:${account}`] ??
+    (account === 'default' ? store.preferredModels[providerId] : '');
+
+  const pickModel = (model: AIModel) => {
+    if (onSelectModel) onSelectModel(model.id, model.providerId);
+    else store.selectModel(model.id, model.providerId);
+  };
+
+  const pickProvider = (id: string) => {
+    setOptionsFor(null);
+    setNextAccount(null);
+    store.selectProvider(id);
+  };
+
+  const pickAccount = (id: string) => {
+    if (sessionAccount && id !== sessionAccount && id !== account) {
+      setNextAccount(id);
       return;
     }
-    setConfirmAccount(null);
-    store.selectAccount(selectedProviderId, accountId);
+    setNextAccount(null);
+    setOptionsFor(null);
+    store.selectAccount(providerId, id);
   };
 
-  const hasMoreThan5 = currentModels.length > 5;
-
-  const handleSelectModel = (modelId: string, providerId: string) => {
-    if (propOnSelectModel) {
-      propOnSelectModel(modelId, providerId);
-    } else {
-      store.selectModel(modelId, providerId);
-    }
-  };
-
-  const handleSelectProvider = (providerId: string) => {
-    if (propOnSelectProvider) {
-      setLocalProviderId(providerId);
-      propOnSelectProvider(providerId);
-    } else {
-      store.selectProvider(providerId);
-    }
-  };
-
-  const currentDefaultModelId =
-    store.preferredAccountModels[`${selectedProviderId}:${currentAccount}`] ??
-    (currentAccount === 'default' ? store.preferredModels[selectedProviderId] : '');
-
-  const handleToggleDefault = async (model: AIModel) => {
-    const isAlreadyDefault = currentDefaultModelId === model.id;
-    const nextModelId = isAlreadyDefault ? '' : model.id;
-    const opts = nextModelId ? toModelOptions(model, store.getCurrentModelSettings(model.id, selectedProviderId)) : {};
-    const effortId = typeof opts.effort === 'string' ? opts.effort : '';
-
-    store.setPreferredAccountModel(selectedProviderId, currentAccount, nextModelId, effortId);
-    if (currentAccount === 'default') {
-      store.setPreferredModel(selectedProviderId, nextModelId);
-    }
-
+  const toggleDefault = async (model: AIModel) => {
+    const nextModelId = defaultModelId === model.id ? '' : model.id;
+    const options = nextModelId ? toModelOptions(model, store.getCurrentModelSettings(model.id, providerId)) : {};
+    store.setPreferredAccountModel(providerId, account, nextModelId, typeof options.effort === 'string' ? options.effort : '');
+    if (account === 'default') store.setPreferredModel(providerId, nextModelId);
     try {
-      const current = await GetProviderSettings(selectedProviderId);
-      const nextAccountDefaults: Record<string, domain.AccountModelDefault> = {
-        ...(current.accountDefaults ?? {}),
-        [currentAccount]: domain.AccountModelDefault.createFrom({
-          model: nextModelId,
-          options: opts,
-        }),
-      };
+      const current = await GetProviderSettings(providerId);
       const patch: Record<string, unknown> = {
         ...current,
-        accountDefaults: nextAccountDefaults,
+        accountDefaults: {
+          ...(current.accountDefaults ?? {}),
+          [account]: domain.AccountModelDefault.createFrom({ model: nextModelId, options }),
+        },
       };
-      if (currentAccount === 'default') {
+      if (account === 'default') {
         patch.model = nextModelId;
-        patch.options = opts;
+        patch.options = options;
       }
-      await UpdateProviderSettings(selectedProviderId, domain.ProviderSettings.createFrom(patch));
+      await UpdateProviderSettings(providerId, domain.ProviderSettings.createFrom(patch));
     } catch (err) {
       console.warn('Failed to save default model for account:', err);
     }
   };
 
-  const { currentTheme } = useTheme();
-  const isLight = currentTheme.id === 'light' || currentTheme.id === 'white';
-
   return (
-    <div className="w-[250px] p-2 flex flex-col gap-1.5" onClick={(e) => e.stopPropagation()}>
-      {/* Model List */}
-      <ModelRows
-        models={currentModels}
-        providers={store.providers}
-        selectedModelId={selectedModelId}
-        selectedProviderId={selectedProviderId}
-        defaultModelId={currentDefaultModelId}
-        accountName={accountLabel(currentAccount)}
-        onSelect={handleSelectModel}
-        onToggleDefault={(model) => void handleToggleDefault(model)}
-        scrollable={hasMoreThan5}
-        isLight={isLight}
-        isEffortOpen={store.isEffortPickerOpen}
+    <div className="w-[300px] p-[6px] flex flex-col gap-[6px] font-(family-name:--app-font)" onClick={(event) => event.stopPropagation()}>
+      <div className="relative overflow-hidden rounded-[18px]" style={{ height: VIEW_HEIGHT }}>
+        <AnimatePresence initial={false} custom={page !== 'models'}>
+          <motion.div
+            key={page}
+            custom={page !== 'models'}
+            variants={PAGES}
+            initial="enter"
+            animate="rest"
+            exit="leave"
+            transition={SLIDE}
+            className="absolute inset-0"
+          >
+            {page === 'account' && nextAccount ? (
+              <AccountPage
+                name={accountName(nextAccount)}
+                onCancel={() => setNextAccount(null)}
+                onConfirm={() => {
+                  store.selectAccount(providerId, nextAccount);
+                  setNextAccount(null);
+                }}
+              />
+            ) : page === 'options' && configured ? (
+              <OptionsPage model={configured} onBack={() => setOptionsFor(null)} />
+            ) : (
+              <ScrollArea key={`${providerId}:${account}`} className={`no-scrollbar h-full ${models.length > 5 ? 'k-fade' : ''}`}>
+                {models.length === 0 ? (
+                  <div className="h-full flex items-center justify-center text-[12px]" style={{ color: 'rgba(var(--ink), 0.45)' }}>
+                    {store.isLoadingProviders ? 'Loading models…' : 'No models available'}
+                  </div>
+                ) : (
+                  <Segments active={selectedModelId || null} axis="y" className="flex flex-col gap-[2px]">
+                    {models.map((model) => (
+                      <ModelRow
+                        key={model.id}
+                        model={model}
+                        icon={providerIcon(model.providerId, isLight) || model.icon || provider?.icon}
+                        selected={model.id === selectedModelId}
+                        isDefault={defaultModelId === model.id}
+                        effort={store.getCurrentModelSettings(model.id, model.providerId).effort}
+                        onPick={() => pickModel(model)}
+                        onDefault={() => void toggleDefault(model)}
+                        onOptions={() => {
+                          if (model.id !== selectedModelId) pickModel(model);
+                          setOptionsFor(model.id);
+                        }}
+                      />
+                    ))}
+                  </Segments>
+                )}
+              </ScrollArea>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+
+      <Segmented
+        key={`${providerId}:${accounts.length}`}
+        label="Account"
+        value={account || 'default'}
+        onChange={pickAccount}
+        options={accounts.map((entry) => ({
+          value: entry.id,
+          title: `Account: ${entry.name}`,
+          label: (
+            <span className="truncate">
+              {accounts.length === 1 ? `${entry.name} account` : entry.name}
+              {'authMode' in entry && entry.authMode === 'api_key' ? ' · API' : ''}
+            </span>
+          ),
+        }))}
       />
 
-      {choosesAccount && accounts.length > 1 && (
-        <>
-          <div className="h-[1px] bg-white/[0.08] my-1 mx-1" />
-          {confirmAccount && sessionAccount ? (
-            <AccountSwitchConfirm
-              current={accountLabel(sessionAccount)}
-              next={accountLabel(confirmAccount)}
-              onCancel={() => setConfirmAccount(null)}
-              onConfirm={() => {
-                store.selectAccount(selectedProviderId, confirmAccount);
-                setConfirmAccount(null);
-              }}
-            />
-          ) : (
-            <AccountRow
-              accounts={accounts}
-              selectedId={store.shownAccount(selectedProviderId)}
-              onSelect={handleSelectAccount}
-              isLight={isLight}
-            />
-          )}
-        </>
-      )}
-
-      {/* Divider */}
-      {store.providers.length > 1 && <div className="h-[1px] bg-white/[0.08] my-1 mx-1" />}
-
-      {/* CLI Provider Switcher Bar */}
       {store.providers.length > 0 ? (
-        <div className="relative h-[34px] rounded-full bg-white/[0.04] border border-white/[0.07] p-0.5 flex items-center gap-1">
-          {store.providers.map((provider) => {
-            const isActive = provider.id === selectedProviderId;
-
-            return (
-              <Button
-                key={provider.id}
-                title={provider.name}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleSelectProvider(provider.id);
-                }}
-                className={`relative z-10 flex-1 h-full rounded-full flex items-center justify-center ${isActive ? 'opacity-100' : 'opacity-40 hover:opacity-80'}`}
-              >
-                {isActive && (
-                  <motion.div
-                    layoutId="model-picker-provider-highlight"
-                    className="absolute inset-0 rounded-full bg-white/[0.12] border border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] pointer-events-none"
-                    transition={{
-                      type: 'spring',
-                      stiffness: 440,
-                      damping: 30,
-                      mass: 0.8,
-                    }}
-                  />
-                )}
-                {provider.icon ? (
-                  <img
-                    src={providerIcon(provider.id, isLight) || provider.icon}
-                    alt={provider.name}
-                    className="w-[18px] h-[18px] object-contain relative z-10 rounded-[3px]"
-                    draggable={false}
-                  />
-                ) : (
-                  <MaterialIcon name="smart_toy" className="text-[18px] text-white/60 relative z-10"/>
-                )}
-              </Button>
-            );
+        <Segmented
+          label="CLI"
+          value={providerId}
+          onChange={pickProvider}
+          options={store.providers.map((entry) => {
+            const icon = providerIcon(entry.id, isLight) || entry.icon;
+            return {
+              value: entry.id,
+              title: entry.name,
+              label: icon ? (
+                <img src={icon} alt={entry.name} className="w-[18px] h-[18px] object-contain" draggable={false} />
+              ) : (
+                <MaterialIcon name="smart_toy" className="text-[18px]" />
+              ),
+            };
           })}
-        </div>
+        />
       ) : (
-        <div className="py-2 text-center text-[11px] text-white/40 font-(family-name:--app-font)">
-          {store.isLoadingProviders ? 'Loading providers...' : 'No providers detected'}
+        <div className="h-[36px] flex items-center justify-center text-[12px]" style={{ color: 'rgba(var(--ink), 0.45)' }}>
+          {store.isLoadingProviders ? 'Loading providers…' : 'No providers detected'}
         </div>
       )}
     </div>
   );
 };
+
+interface ModelRowProps {
+  model: AIModel;
+  icon?: string;
+  selected: boolean;
+  isDefault: boolean;
+  effort?: string;
+  onPick: () => void;
+  onDefault: () => void;
+  onOptions: () => void;
+}
+
+const ModelRow: React.FC<ModelRowProps> = ({ model, icon, selected, isDefault, effort, onPick, onDefault, onOptions }) => {
+  const configurable = hasConfigurableOptions(model);
+  return (
+    <div data-segment={model.id} className="group relative h-[36px] shrink-0 rounded-full flex items-center">
+      <Button
+        onClick={onPick}
+        aria-pressed={selected}
+        variant={selected ? 'plain' : 'ghost'}
+        tone={selected ? 'strong' : 'muted'}
+        className="absolute inset-0 rounded-full pl-3 flex items-center gap-2.5 text-left"
+      >
+        {icon && <img src={icon} alt="" className="w-[17px] h-[17px] object-contain shrink-0" draggable={false} />}
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-tight" style={{ paddingRight: selected && configurable ? 112 : 38 }}>
+          {model.name}
+        </span>
+      </Button>
+      <div className="relative ml-auto pr-[5px] flex items-center gap-0.5 pointer-events-none">
+        <IconButton
+          title={isDefault ? 'Default model · click to unset' : 'Make default'}
+          onClick={onDefault}
+          size={26}
+          tone={isDefault ? 'normal' : 'faint'}
+          className={`pointer-events-auto ${isDefault ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
+        >
+          <MaterialIcon name={isDefault ? 'star' : 'star_border'} size={14} />
+        </IconButton>
+        {selected && configurable && (
+          <Button
+            onClick={onOptions}
+            title="Thinking and options"
+            variant="ghost"
+            tone="muted"
+            className="pointer-events-auto h-[26px] rounded-full pl-2.5 pr-1.5 flex items-center gap-0.5 text-[12px] tracking-tight"
+          >
+            {model.effortLevels?.length ? effort || 'Default' : 'Options'}
+            <MaterialIcon name="chevron_right" size={14} />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const OptionsPage: React.FC<{ model: AIModel; onBack: () => void }> = ({ model, onBack }) => {
+  const store = useOrchestratorStore();
+  const settings = store.getCurrentModelSettings(model.id, model.providerId);
+  const levels = model.effortLevels ?? [];
+  const extras = (model.options ?? []).filter(
+    (option) => option.id !== 'effort' && option.type === 'select' && (option.choices?.length ?? 0) > 1,
+  );
+  return (
+    <ScrollArea className="no-scrollbar h-full">
+      <div className="h-[36px] flex items-center gap-1">
+        <IconButton title="Back to models" onClick={onBack} size={32} autoFocus>
+          <ChevronLeft size={16} strokeWidth={2} />
+        </IconButton>
+        <span className="truncate text-[13px] font-medium tracking-tight">{model.name}</span>
+      </div>
+      <div className="flex flex-col gap-3 pt-1.5">
+        {levels.length > 0 && (
+          <Steps
+            label="Thinking"
+            value={settings.effort ?? ''}
+            options={levels}
+            onChange={(effort) => store.setModelSettings(model.id, { effort }, model.providerId)}
+          />
+        )}
+        {extras.map((option) => {
+          const choices = option.choices ?? [];
+          const chosen = settings.options?.[option.id];
+          const active =
+            choices.find((choice) => choice.id === chosen || choice.label === chosen) ??
+            choices.find((choice) => choice.default) ??
+            choices[0];
+          return (
+            <div key={option.id} className="flex items-center justify-between gap-3 pl-3">
+              <span className="text-[12px] tracking-tight shrink-0" style={{ color: 'rgba(var(--ink), 0.5)' }}>
+                {option.label}
+              </span>
+              <Segmented
+                label={option.label}
+                height={32}
+                className="min-w-[140px]"
+                value={active?.id ?? ''}
+                options={choices.map((choice) => ({ value: choice.id, label: <span className="truncate">{choice.label}</span> }))}
+                onChange={(id) => store.setModelSettings(model.id, { options: { [option.id]: id } }, model.providerId)}
+              />
+            </div>
+          );
+        })}
+        {model.supportsThinking && (
+          <div className="flex h-[32px] items-center justify-between pl-3 pr-2">
+            <span className="text-[12px] tracking-tight" style={{ color: 'rgba(var(--ink), 0.5)' }}>
+              Extended thinking
+            </span>
+            <Switch
+              label="Extended thinking"
+              checked={settings.mode === 'thinking'}
+              onChange={(on) => store.setModelSettings(model.id, { mode: on ? 'thinking' : 'normal' }, model.providerId)}
+            />
+          </div>
+        )}
+      </div>
+    </ScrollArea>
+  );
+};
+
+const AccountPage: React.FC<{ name: string; onCancel: () => void; onConfirm: () => void }> = ({ name, onCancel, onConfirm }) => (
+  <div className="h-full flex flex-col">
+    <div className="flex-1 flex flex-col items-center justify-center gap-1 px-5 text-center">
+      <span className="text-[14px] font-semibold tracking-tight">Switch to {name}?</span>
+      <span className="text-[12px] leading-snug tracking-tight" style={{ color: 'rgba(var(--ink), 0.55)' }}>
+        This chat restarts on that account and keeps its conversation.
+      </span>
+    </div>
+    <div className="flex gap-[6px]">
+      <Button onClick={onCancel} variant="soft" tone="normal" className="h-[36px] flex-1 rounded-full text-[12.5px] font-medium">
+        Cancel
+      </Button>
+      <Button onClick={onConfirm} variant="solid" className="h-[36px] flex-1 rounded-full text-[12.5px] font-semibold">
+        Switch
+      </Button>
+    </div>
+  </div>
+);

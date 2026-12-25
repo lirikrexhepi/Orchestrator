@@ -23,20 +23,20 @@ export function SectionLabel({ children, isLight, action }: { children: React.Re
 export function ThemePicker({ isLight }: { isLight: boolean }) {
   const { themeId, availableThemes, setTheme } = useTheme();
   return (
-    <div className="grid grid-cols-3 gap-2">
+    <div className="grid grid-cols-2 gap-2">
       {availableThemes.map((t) => {
         const selected = t.id === themeId;
         return (
           <Button
             key={t.id}
             onClick={() => setTheme(t.id)}
+            aria-pressed={selected}
             variant="soft"
-            tone="normal"
             selected={selected}
-            className="h-[34px] px-2.5 rounded-full flex items-center gap-2"
+            className="h-[76px] rounded-[16px] p-3 flex flex-col items-start justify-between text-left"
           >
-            <span className="w-3.5 h-3.5 rounded-full shrink-0" style={{ background: t.previewGradient }} />
-            <span className="text-[12px] font-medium tracking-tight truncate">{t.name}</span>
+            <span className="k-swatch" data-glass-tint={t.id} />
+            <span className={`text-[11.5px] font-medium tracking-tight ${isLight ? 'text-black/90' : 'text-white/90'}`}>{t.name}</span>
           </Button>
         );
       })}
@@ -372,7 +372,7 @@ export function WallpaperPicker({ wallpaper, isLight, columns = 3 }: { wallpaper
               <Button
                 title={item.label}
                 onClick={() => wallpaper.select(item.id)}
-                className={`block w-full aspect-[16/10] rounded-[14px] overflow-hidden outline-2 outline-offset-2 ${selected ? (isLight ? 'outline-black/70' : 'outline-white/80') : 'outline-transparent'}`}
+                className={`block w-full aspect-[16/10] rounded-[16px] overflow-hidden outline-2 outline-offset-2 ${selected ? (isLight ? 'outline-black/70' : 'outline-white/80') : 'outline-transparent'}`}
               >
                 <img src={item.url} alt={item.label} loading="lazy" draggable={false} className="w-full h-full object-cover" />
               </Button>
@@ -440,7 +440,7 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
   };
 
   const tile = (active: boolean) =>
-    `relative h-[76px] rounded-[13px] flex flex-col items-start justify-between p-3 text-left transition-all duration-150 cursor-pointer active:scale-[0.97] ${
+    `relative h-[76px] rounded-[16px] flex flex-col items-start justify-between p-3 text-left transition-all duration-150 cursor-pointer active:scale-[0.97] ${
       active
         ? isLight
           ? 'bg-black/[0.09] ring-1 ring-black/15'
@@ -488,7 +488,7 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
               onClick={() => (missing ? fileRef.current?.click() : pick(preset.id))}
               variant="soft"
               selected={choice === preset.id}
-              className="relative h-[76px] rounded-[13px] flex flex-col items-start justify-between p-3 text-left"
+              className="relative h-[76px] rounded-[16px] flex flex-col items-start justify-between p-3 text-left"
             >
               <span className={`text-[22px] leading-none tracking-tight ${missing ? sub : fg}`} style={{ fontFamily: fontStack(preset.family) }}>
                 Aa
@@ -502,7 +502,7 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
         })}
         {custom.map((family) => (
           <div key={family} className="relative group">
-            <Button onClick={() => pick(`custom:${family}`)} variant="soft" selected={choice === `custom:${family}`} className="w-full relative h-[76px] rounded-[13px] flex flex-col items-start justify-between p-3 text-left">
+            <Button onClick={() => pick(`custom:${family}`)} variant="soft" selected={choice === `custom:${family}`} className="w-full relative h-[76px] rounded-[16px] flex flex-col items-start justify-between p-3 text-left">
               <span className={`text-[22px] leading-none tracking-tight ${fg}`} style={{ fontFamily: fontStack(family) }}>
                 Aa
               </span>

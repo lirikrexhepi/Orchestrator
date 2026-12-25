@@ -198,7 +198,7 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
   return (
     <span
       title={`${item.name}${item.size ? ` · ${readableSize(item.size)}` : ''}`}
-      className={`relative group inline-flex items-center gap-1.5 rounded-[8px] bg-white/10 border border-white/15 text-white/90 max-w-full shrink-0 ${
+      className={`relative group inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 text-white/90 max-w-full shrink-0 ${
         compact ? 'h-[26px] pl-2 pr-1.5' : 'h-[28px] pl-2.5 pr-2'
       }`}
     >

@@ -339,10 +339,10 @@ export const NotchUsageRingButton = React.forwardRef<HTMLButtonElement, NotchUsa
       }
       aria-label="Model Quota"
     >
-      {usedPercent !== undefined && (() => {
+      {(() => {
         const r = 11.5;
         const circ = 2 * Math.PI * r;
-        const usedFrac = usedPercent > 0 ? Math.max(0.03, usedPercent / 100) : 0;
+        const usedFrac = usedPercent !== undefined && usedPercent > 0 ? Math.max(0.03, usedPercent / 100) : 0;
         return (
           <svg
             width="26"

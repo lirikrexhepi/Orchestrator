@@ -218,7 +218,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
           <Button
             onClick={() => handleSubmit()}
             variant="solid"
-            className="w-full h-[34px] rounded-[10px] flex items-center justify-center gap-1.5 text-[12.5px] font-semibold"
+            className="w-full h-[34px] rounded-full flex items-center justify-center gap-1.5 text-[12.5px] font-semibold"
           >
             <Check size={14} strokeWidth={2.5} />
             <span>{isEditing ? 'Save' : 'Add'}</span>

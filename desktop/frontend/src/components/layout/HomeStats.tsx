@@ -277,7 +277,7 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
                         setIsProjectOpen(false);
                       }}
                       variant="ghost"
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[10px] text-[12px] tracking-tight"
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-full text-[12px] tracking-tight"
                     >
                       <span
                         className={`truncate max-w-[130px] ${

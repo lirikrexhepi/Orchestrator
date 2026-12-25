@@ -670,7 +670,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                     {overview.quotaQueue.map((item) => (
                       <div
                         key={item.id}
-                        className={`flex items-center justify-between gap-3 py-2 px-3 rounded-[10px] text-[12px] ${cardBg}`}
+                        className={`flex items-center justify-between gap-3 py-2 px-3 rounded-full text-[12px] ${cardBg}`}
                       >
                         <span className={`truncate ${fg}`}>
                           {item.driver} · {item.targetKind === 'interactive_thread' ? 'Interactive chat' : 'Bot run'}
@@ -722,7 +722,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                             onClick={() => onSendSetupMessage(starter)}
                             variant="ghost"
                             tone="muted"
-                            className="group w-full px-3.5 py-2 rounded-[10px] flex items-center justify-between gap-3 text-left text-[12.5px]"
+                            className="group w-full px-3.5 py-2 rounded-full flex items-center justify-between gap-3 text-left text-[12.5px]"
                           >
                             <span className="truncate">{starter}</span>
                             <ArrowRight
@@ -1323,7 +1323,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
       {/* Bottom Setup Chat Composer (shared GlassInput) */}
       {creating && (
-        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+        <div className="px-7 pb-6 pt-2 max-w-[720px] w-full mx-auto space-y-2">
           {(errorMsg || worktreeError) && (
             <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
               <span className="min-w-0 truncate">{errorMsg || worktreeError}</span>
@@ -1366,7 +1366,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
       {/* Bottom Bot Chat Composer (always open for mid-chat quick questions without interrupting active work) */}
       {selectedBot && !creating && (
-        <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+        <div className="px-7 pb-6 pt-2 max-w-[720px] w-full mx-auto space-y-2">
           {activeDockedParked && (
             <div className="space-y-1">
               {dockedParked.length > 1 && (

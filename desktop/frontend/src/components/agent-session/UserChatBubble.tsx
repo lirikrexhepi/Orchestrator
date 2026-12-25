@@ -85,7 +85,7 @@ const UserImageThumbnail: React.FC<ThumbnailProps> = ({ file, onOpen }) => {
     return (
       <div
         title={file.path}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-white/20 border border-white/30 text-white text-[11.5px] max-w-[280px] shadow-sm"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/20 border border-white/30 text-white text-[11.5px] max-w-[280px] shadow-sm"
       >
         <MaterialIcon name="forum" className="text-[15px] text-sky-200 shrink-0" />
         <span className="truncate font-medium">{name}</span>
@@ -97,7 +97,7 @@ const UserImageThumbnail: React.FC<ThumbnailProps> = ({ file, onOpen }) => {
     return (
       <div
         title={file.path}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-white/20 border border-white/25 text-white text-[11px] max-w-[220px]"
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/20 border border-white/25 text-white text-[11px] max-w-[220px]"
       >
         <MaterialIcon name="draft" className="text-[14px] text-white/80 shrink-0"/>
         <span className="truncate">{name}</span>

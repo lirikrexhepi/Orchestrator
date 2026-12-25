@@ -106,7 +106,7 @@ const Menu: React.FC<{
               }}
               variant="ghost"
               tone="normal"
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-[10px] text-left text-[12px] tracking-tight"
+              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-full text-left text-[12px] tracking-tight"
             >
               <span className="flex-1 truncate">{option.label}</span>
               {option.id === value && <Check size={12} strokeWidth={2} className="shrink-0 opacity-70" />}

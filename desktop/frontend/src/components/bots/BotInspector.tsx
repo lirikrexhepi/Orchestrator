@@ -763,7 +763,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         key={b.id}
                         onClick={() => toggleMember(b.id)}
                         variant="ghost"
-                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[10px] text-left"
+                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-full text-left"
                       >
                         <span className="min-w-0 flex items-center gap-2">
                           <span
@@ -1339,7 +1339,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         key={acc.id}
                         onClick={() => toggleAccountId(acc.id)}
                         variant="ghost"
-                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[10px] text-left"
+                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-full text-left"
                       >
                         <span className="min-w-0 flex items-center gap-2">
                           <span

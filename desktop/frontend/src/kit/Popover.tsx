@@ -15,7 +15,7 @@ export interface PopoverProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 export const Popover = forwardRef<HTMLDivElement, PopoverProps>(function Popover(
-  { open, onClose, trigger, origin, keepTrigger = true, radius = 16, size = 'large', ...rest },
+  { open, onClose, trigger, origin, keepTrigger = true, radius = 20, size = 'large', ...rest },
   ref,
 ) {
   const panel = useRef<HTMLDivElement | null>(null)

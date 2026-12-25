@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useTheme } from '../../themes';
 import { BUILT_IN, CUSTOM_PREFIX, Wallpaper, isCustom } from './wallpapers';
 
 const SELECTED_KEY = 'composer:wallpaper';
 const CUSTOM_KEY = 'composer:wallpapers:custom';
 const DIM_KEY = 'composer:wallpaper:dim';
-const DIM: Record<string, number> = { glass: 58, light: 78, white: 78 };
-const DIM_DARK = 78;
+const DIM = 74;
 
 // Uploads are stored as data URLs in localStorage, which is a few MB in total.
 // A photo straight from a camera would blow that budget on its own, so images
@@ -26,12 +24,13 @@ export interface WallpaperState {
   remove: (id: string) => void;
 }
 
-function readDim(): Record<string, number> {
+function readDim(): number {
   try {
-    const parsed = JSON.parse(localStorage.getItem(DIM_KEY) || '{}') as Record<string, number>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    const parsed = JSON.parse(localStorage.getItem(DIM_KEY) || 'null') as number | Record<string, number> | null;
+    const saved = typeof parsed === 'number' ? parsed : parsed?.dark ?? parsed?.glass;
+    return typeof saved === 'number' && Number.isFinite(saved) ? Math.min(100, Math.max(0, saved)) : DIM;
   } catch {
-    return {};
+    return DIM;
   }
 }
 
@@ -72,25 +71,16 @@ export function useWallpaper(): WallpaperState {
   const [custom, setCustom] = useState<Wallpaper[]>(() => (isCustom(selectedId) ? readCustom() : []));
   const [customLoaded, setCustomLoaded] = useState(() => isCustom(selectedId));
   const [error, setError] = useState<string | null>(null);
-  const themeId = useTheme().currentTheme.id;
-  const [dims, setDims] = useState(readDim);
-  const saved = dims[themeId];
-  const dim = Number.isFinite(saved) ? Math.min(100, Math.max(0, saved)) : DIM[themeId] ?? DIM_DARK;
+  const [dim, storeDim] = useState(readDim);
 
-  const setDim = useCallback(
-    (value: number) => {
-      setDims((prev) => {
-        const next = { ...prev, [themeId]: value };
-        try {
-          localStorage.setItem(DIM_KEY, JSON.stringify(next));
-        } catch {
-          setError('Saved for this session only — browser storage is full.');
-        }
-        return next;
-      });
-    },
-    [themeId],
-  );
+  const setDim = useCallback((value: number) => {
+    storeDim(value);
+    try {
+      localStorage.setItem(DIM_KEY, JSON.stringify(value));
+    } catch {
+      setError('Saved for this session only — browser storage is full.');
+    }
+  }, []);
 
   const wallpapers = [...BUILT_IN, ...custom];
   const selected = wallpapers.find((item) => item.id === selectedId) ?? wallpapers[0] ?? null;

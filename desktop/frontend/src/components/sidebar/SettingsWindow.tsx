@@ -68,7 +68,7 @@ export function SettingsWindow({
     <Window open={open} onClose={onClose} label="Settings" radius={28} className="w-[min(880px,calc(100vw-120px))] h-[min(640px,calc(100vh-180px))] flex p-px">
             <nav className={`w-[210px] shrink-0 flex flex-col gap-0.5 p-3 pt-5 border-r ${isLight ? 'border-black/[0.06]' : 'border-white/[0.06]'}`}>
               <span className={`text-[15px] font-semibold tracking-tight px-3 pb-4 ${fg}`}>Settings</span>
-              <Segments active={section} axis="y" className="flex flex-col gap-0.5">
+              <Segments active={section} axis="y" onPick={(id) => setSection(id as SectionId)} className="flex flex-col gap-0.5">
               {SECTIONS.map((item) => {
                 const active = item.id === section;
                 return (
@@ -79,7 +79,7 @@ export function SettingsWindow({
                     onClick={() => setSection(item.id)}
                     variant={active ? 'plain' : 'ghost'}
                     tone={active ? 'strong' : 'muted'}
-                    className="relative h-[36px] px-3 rounded-[10px] flex items-center gap-2.5 text-[13px] tracking-tight"
+                    className="relative h-[36px] px-3 rounded-full flex items-center gap-2.5 text-[13px] tracking-tight"
                   >
                     <span className="relative flex items-center gap-2.5">
                       {item.icon}

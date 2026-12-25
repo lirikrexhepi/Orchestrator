@@ -1063,7 +1063,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     handleRetry();
                   }}
                   variant="ghost"
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-full text-left"
                 >
                   <RefreshCw size={13} className="text-white/55" />
                   <span>Hard Reload</span>
@@ -1075,7 +1075,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     setOverflowOpen(false);
                   }}
                   variant="ghost"
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] disabled:opacity-40 text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-full disabled:opacity-40 text-left"
                 >
                   {copiedUrl ? <Check size={13} className="text-white" /> : <Copy size={13} className="text-white/55" />}
                   <span>{copiedUrl ? 'Copied URL' : 'Copy URL'}</span>
@@ -1086,7 +1086,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     setOverflowOpen(false);
                   }}
                   variant="ghost"
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-full text-left"
                 >
                   <MaterialIcon name="open_in_new" size={13} className="text-white/55" />
                   <span>Open in External Browser</span>
@@ -1102,7 +1102,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       });
                     }}
                     variant="ghost"
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] text-left"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-full text-left"
                   >
                     <Minimize size={13} className="text-white/55" />
                     <span>Float Mini Preview</span>
@@ -1116,7 +1116,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       setOverflowOpen(false);
                     }}
                     variant="ghost"
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] disabled:opacity-40 text-left"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-full disabled:opacity-40 text-left"
                   >
                     <MaterialIcon name="code" size={13} className="text-white/55" />
                     <span>Open DevTools</span>
@@ -1142,7 +1142,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                       setOverflowOpen(false);
                     }}
                     variant="ghost"
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] text-left"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-full text-left"
                   >
                     <span className="flex items-center gap-2 text-white/80">
                       <span className="text-white/50">{preset.icon}</span>
@@ -1314,7 +1314,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               <p className="text-[12px] font-medium font-(family-name:--app-font) text-white/45 max-w-xs mb-3 leading-relaxed">
                 Headless Chromium screencast halted to save CPU across inactive cards.
               </p>
-              <div className="px-3.5 py-1.5 rounded-[8px] bg-white/[0.08] hover:bg-white/15 border border-white/15 text-white/90 text-[12px] font-medium flex items-center gap-1.5 transition-all shadow-md group-hover:border-white/30">
+              <div className="px-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/15 border border-white/15 text-white/90 text-[12px] font-medium flex items-center gap-1.5 transition-all shadow-md group-hover:border-white/30">
                 <span>Click to resume</span>
                 <MaterialIcon name="play_arrow" className="text-[14px]" />
               </div>

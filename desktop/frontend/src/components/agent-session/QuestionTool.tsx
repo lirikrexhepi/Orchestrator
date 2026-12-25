@@ -214,7 +214,7 @@ const QuestionToolImpl: React.FC<QuestionToolProps> = ({
         })}
 
         <label
-          className={`flex items-center gap-3 px-2.5 py-2 rounded-[10px] transition-colors duration-150 cursor-text ${
+          className={`flex items-center gap-3 px-2.5 py-2 rounded-full transition-colors duration-150 cursor-text ${
             !isMulti && custom && selected === custom.key ? 'bg-current/[0.08]' : 'hover:bg-current/[0.045]'
           }`}
         >

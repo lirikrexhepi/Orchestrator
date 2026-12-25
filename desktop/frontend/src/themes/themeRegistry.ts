@@ -3,7 +3,7 @@ import { ThemeDefinition } from './types';
 export const DARK_THEME: ThemeDefinition = {
   id: 'dark',
   name: 'Dark',
-  description: 'Pure neutral obsidian with true blacks.',
+  description: 'Dark tinted glass.',
   previewGradient: 'linear-gradient(135deg, #030303 0%, #0a0a0a 50%, #121212 100%)',
   colors: {
     panelBackground: 'rgba(3, 3, 3, 0.94)',
@@ -90,8 +90,8 @@ export const LIGHT_THEME: ThemeDefinition = {
 
 export const GLASS_THEME: ThemeDefinition = {
   id: 'glass',
-  name: 'Glass',
-  description: 'Physical glass lens refraction with chromatic aberration dispersion.',
+  name: 'Light',
+  description: 'Clear, lighter glass.',
   previewGradient: 'linear-gradient(135deg, rgba(255, 0, 128, 0.35) 0%, rgba(0, 255, 200, 0.25) 50%, rgba(0, 128, 255, 0.4) 100%)',
   colors: {
     panelBackground: 'rgba(10, 14, 26, 0.38)',
@@ -157,12 +157,12 @@ const registeredThemes: Map<string, ThemeDefinition> = new Map([
 export function getRegisteredTheme(id: string): ThemeDefinition {
   if (id === 'dark-stealth') return DARK_THEME;
   if (id === 'refractive-glass') return GLASS_THEME;
-  if (id === 'white') return LIGHT_THEME;
+  if (id === 'light' || id === 'white') return GLASS_THEME;
   return registeredThemes.get(id) || DARK_THEME;
 }
 
 export function getAllThemes(): ThemeDefinition[] {
-  return [DARK_THEME, LIGHT_THEME, GLASS_THEME];
+  return [DARK_THEME, GLASS_THEME];
 }
 
 export function registerTheme(theme: ThemeDefinition): void {

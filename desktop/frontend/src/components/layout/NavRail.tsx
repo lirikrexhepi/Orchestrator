@@ -1,4 +1,4 @@
-import { GlassButton, IconButton, Pane, Segments } from '../../kit';
+import { IconButton, Pane } from '../../kit';
 import React from 'react';
 import {
   Blocks,
@@ -12,8 +12,6 @@ import {
   Sparkles,
   Terminal,
 } from '../common/icons';
-import orchestratorLogo from '../../assets/logo/app-icons/blue-base.png';
-import { BotAvatar } from '../bots/BotAvatar';
 import type { AgentCardMode } from '../agent-session';
 import { getFaviconUrl, type WebBookmark } from '../agent-session/useWebBookmarks';
 import type { AppUpdateState } from '../sidebar/useAppUpdate';
@@ -22,8 +20,6 @@ import { NavRailUpdateButton } from './NavRailUpdateButton';
 export interface NavRailProps {
   activeView: 'home' | 'chat';
   appMode?: 'agents' | 'bots';
-  onAppModeChange?: (mode: 'agents' | 'bots') => void;
-  hasActiveBots?: boolean;
   onHomeClick: () => void;
   onProjectsClick: () => void;
   onSettingsClick: () => void;
@@ -55,8 +51,6 @@ export interface NavRailProps {
 export const NavRail: React.FC<NavRailProps> = ({
   activeView,
   appMode = 'agents',
-  onAppModeChange,
-  hasActiveBots = false,
   onHomeClick,
   onProjectsClick,
   onSettingsClick,
@@ -82,53 +76,6 @@ export const NavRail: React.FC<NavRailProps> = ({
   const dividerClass = `w-3.5 h-[1px] my-0.5 ${isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`;
 
   const isBots = appMode === 'bots';
-  const toggleAppMode = () => onAppModeChange?.(isBots ? 'agents' : 'bots');
-
-  const modeSwitcher = onAppModeChange ? (
-    <GlassButton
-      role="switch"
-      aria-checked={isBots}
-      aria-label={isBots ? 'Switch to Agent Mode' : 'Switch to Bot Mode'}
-      title={isBots ? 'Switch to Agent Mode' : 'Switch to Bot Mode'}
-      onClick={toggleAppMode}
-      radius={23}
-      className="w-[46px] h-[82px] p-[5px]"
-    >
-      <Segments active={isBots ? 'bots' : 'agents'} axis="y" className="flex flex-col items-center">
-        <span
-          data-segment="agents"
-          className={`w-[36px] h-[36px] rounded-full flex items-center justify-center transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-            !isBots ? 'scale-100 opacity-100' : 'scale-[0.86] opacity-55'
-          }`}
-        >
-          <img src={orchestratorLogo} alt="Orchestrator Agents" width={21} height={21} className="object-contain rounded-[5px]" draggable={false} />
-        </span>
-        <span
-          data-segment="bots"
-          className={`relative w-[36px] h-[36px] rounded-full flex items-center justify-center transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-            isBots ? 'scale-100 opacity-100' : 'scale-[0.86] opacity-75'
-          }`}
-        >
-          <span className="relative shrink-0 w-[28px] h-[26px]" aria-hidden="true">
-            <BotAvatar icon="ghost" size={13} className="absolute top-0 left-0 opacity-90" />
-            <BotAvatar icon="blob" size={13} className="absolute top-0 right-0 opacity-90" />
-            <BotAvatar icon="cat" size={16} className="absolute bottom-0 left-1/2 -translate-x-1/2 drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]" />
-          </span>
-          {hasActiveBots && (
-            <span className={`absolute top-1 right-1 z-10 w-1.5 h-1.5 rounded-full ${isLight ? 'bg-black/80' : 'bg-white/85 animate-pulse'}`} />
-          )}
-        </span>
-      </Segments>
-    </GlassButton>
-  ) : null;
-
-  if (appMode === 'bots') {
-    return onAppModeChange ? (
-      <div className="fixed left-[8px] bottom-3 z-40 select-none">
-        {modeSwitcher}
-      </div>
-    ) : null;
-  }
 
   return (
     <aside
@@ -136,18 +83,19 @@ export const NavRail: React.FC<NavRailProps> = ({
     >
       <Pane
         radius={23}
-        className="w-[46px] max-h-[calc(100vh-142px)] py-[6px] px-[5px] flex flex-col items-center gap-1.5 overflow-y-auto no-scrollbar"
+        className="w-[46px] max-h-[calc(100vh-56px)] py-[6px] px-[5px] flex flex-col items-center gap-1.5 overflow-y-auto no-scrollbar"
       >
-        {/* Home / New Chat icon */}
         <IconButton
           onClick={onHomeClick}
           size={34}
-          selected={activeView === 'home' && cardMode === 'chat'}
+          selected={!isBots && activeView === 'home' && cardMode === 'chat'}
           title="Home / New Chat (Ctrl+N)"
           aria-label="Home / New Chat"
         >
           <House size={18} strokeWidth={1.75} />
         </IconButton>
+        {!isBots && (
+          <>
 
         {/* Workspaces / Folder icon -> triggers Dynamic Island projects view */}
         <IconButton
@@ -215,6 +163,8 @@ export const NavRail: React.FC<NavRailProps> = ({
           <GitBranch size={18} strokeWidth={1.75} />
         </IconButton>
 
+          </>
+        )}
         <div className={dividerClass} />
 
         {/* Skills modal trigger */}
@@ -240,7 +190,7 @@ export const NavRail: React.FC<NavRailProps> = ({
         </IconButton>
 
         {/* Bookmarks Section */}
-        {((bookmarks && bookmarks.length > 0) || onAddBookmark) && (
+        {!isBots && (bookmarks.length > 0 || onAddBookmark) && (
           <div className="flex flex-col items-center w-full">
             <div className={`${dividerClass} mx-auto my-1`} />
 
@@ -321,8 +271,6 @@ export const NavRail: React.FC<NavRailProps> = ({
         </IconButton>
       </Pane>
 
-      {/* Bottom-Left Agent ↔ Bot Mode Switcher */}
-      {modeSwitcher}
     </aside>
   );
 };

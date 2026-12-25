@@ -20,17 +20,6 @@ export interface TitleBarProps {
 
 export const TitleBar: React.FC<TitleBarProps> = ({ children }) => {
   const [isMaximised, setMaximised] = useState(false);
-  const [isActive, setActive] = useState(() => document.hasFocus());
-
-  useEffect(() => {
-    const update = () => setActive(document.hasFocus());
-    window.addEventListener('focus', update);
-    window.addEventListener('blur', update);
-    return () => {
-      window.removeEventListener('focus', update);
-      window.removeEventListener('blur', update);
-    };
-  }, []);
 
   const syncMaximised = useCallback(() => {
     void WindowIsMaximised()
@@ -74,7 +63,6 @@ export const TitleBar: React.FC<TitleBarProps> = ({ children }) => {
 
       {/* Traffic lights: left-aligned above the navigation rail */}
       <div
-        data-idle={isActive ? undefined : ''}
         className="k-lights fixed left-[15px] top-[15px] flex items-center gap-2 pointer-events-auto z-50"
         style={{ ['--wails-draggable' as string]: 'no-drag' }}
       >

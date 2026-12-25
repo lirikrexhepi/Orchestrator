@@ -12,7 +12,7 @@ export interface ContextMenuProps {
   children: ReactNode
 }
 
-export function ContextMenu({ at, onClose, width, radius = 16, layer = 3000, className = '', children }: ContextMenuProps) {
+export function ContextMenu({ at, onClose, width, radius = 20, layer = 3000, className = '', children }: ContextMenuProps) {
   const last = useRef(at)
   if (at) last.current = at
   const open = at !== null

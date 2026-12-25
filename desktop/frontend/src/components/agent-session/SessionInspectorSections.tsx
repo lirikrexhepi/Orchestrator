@@ -62,7 +62,7 @@ const SectionRow: React.FC<{
     onClick={onToggle}
     aria-expanded={open}
     variant="ghost"
-    className="group flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2 text-left"
+    className="group flex h-8 w-full items-center gap-2.5 rounded-full px-2 text-left"
   >
     <span className={`flex w-4 shrink-0 items-center justify-center ${tone.muted}`}>{icon}</span>
     <span className={`min-w-0 flex-1 truncate whitespace-nowrap text-[12.5px] font-medium tracking-tight font-(family-name:--app-font) ${tone.title}`}>
@@ -280,7 +280,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                           setExpandedRepos((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                         }
                         variant="ghost"
-                        className="flex h-7 w-full items-center gap-2 px-2 rounded-[10px] text-left"
+                        className="flex h-7 w-full items-center gap-2 px-2 rounded-full text-left"
                       >
                         <MaterialIcon
                           name={group.isGit ? 'account_tree' : 'folder'}
@@ -326,7 +326,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                                       else if (onOpenChanges) onOpenChanges(group);
                                     }}
                                     variant="ghost"
-                                    className="flex h-7 shrink-0 w-full items-center justify-between text-left text-[11.5px] px-2 rounded-[10px]"
+                                    className="flex h-7 shrink-0 w-full items-center justify-between text-left text-[11.5px] px-2 rounded-full"
                                   >
                                     <span className={`truncate flex-1 ${tone.body}`} title={file.path}>
                                       {basename}
@@ -369,7 +369,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
       {checks.length > 0 && (
         <div className="flex shrink-0 flex-col">
           <div className={`mx-2 my-1 border-t ${tone.divider}`} />
-          <div className="flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2 select-none">
+          <div className="flex h-8 w-full items-center gap-2.5 rounded-full px-2 select-none">
             <span className={`flex w-4 shrink-0 items-center justify-center ${tone.muted}`}>
               {failedChecks > 0 ? (
                 <XCircleFilled size={17} className={checkFailIconTone} />
@@ -421,7 +421,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                           }))
                         }
                         variant="ghost"
-                        className="flex h-7 w-full items-center gap-2 rounded-[10px] px-2 text-left"
+                        className="flex h-7 w-full items-center gap-2 rounded-full px-2 text-left"
                       >
                         <MaterialIcon name="hub" size={14} className={`${tone.muted} shrink-0`} />
                         <span className={`min-w-0 flex-1 truncate text-[12px] font-medium ${tone.body}`}>

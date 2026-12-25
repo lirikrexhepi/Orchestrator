@@ -369,7 +369,7 @@ const AgentRow: React.FC<{
         .filter(Boolean)
         .join(' - ')}
       variant="ghost"
-      className={`flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2 text-left ${faded ? 'opacity-70 hover:opacity-100' : ''}`}
+      className={`flex h-8 w-full items-center gap-2.5 rounded-full px-2 text-left ${faded ? 'opacity-70 hover:opacity-100' : ''}`}
     >
       <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
         {renderChatIcon(resolved.driver, resolved.model || modelId, isLight, 'w-4 h-4')}
@@ -437,7 +437,7 @@ const FinishedRow: React.FC<{
       aria-expanded={expanded}
       title={`${expanded ? 'Collapse' : 'Show'} ${agents.length} finished subagents`}
       variant="ghost"
-      className="group flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2 text-left"
+      className="group flex h-8 w-full items-center gap-2.5 rounded-full px-2 text-left"
     >
       <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
         {renderChatIcon(resolved.driver, resolved.model || modelId, isLight, 'w-4 h-4')}

@@ -132,7 +132,7 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
               onClick={() => onRespond(input.runId, input.requestId, 'allow', [opt])}
               variant="ghost"
               selected={activeIdx === idx}
-              className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center gap-2.5 text-left text-[12px] disabled:opacity-40"
+              className="w-full px-2.5 py-1.5 rounded-full flex items-center gap-2.5 text-left text-[12px] disabled:opacity-40"
             >
               <span
                 className={`w-[18px] h-[18px] rounded-[5px] flex items-center justify-center text-[10.5px] font-medium shrink-0 ${
@@ -147,7 +147,7 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
           <div
             onMouseEnter={() => setActiveIdx(opts.length)}
             onClick={() => customInputRef.current?.focus()}
-            className={`w-full px-2.5 py-1.5 rounded-[8px] flex items-center gap-2.5 text-[12px] transition-colors cursor-text ${
+            className={`w-full px-2.5 py-1.5 rounded-full flex items-center gap-2.5 text-[12px] transition-colors cursor-text ${
               activeIdx === opts.length ? activeBg : hoverBg
             }`}
           >

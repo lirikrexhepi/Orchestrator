@@ -680,7 +680,7 @@ export function ProjectsView({
                 key={chat.filePath}
                 onClick={() => onOpenClaudeSession?.(chat)}
                 variant="ghost"
-                className="w-full flex items-center gap-2.5 h-[32px] pl-[28px] pr-2 rounded-[10px] text-left"
+                className="w-full flex items-center gap-2.5 h-[32px] pl-[28px] pr-2 rounded-full text-left"
               >
                 <span className={`flex-1 min-w-0 truncate text-[12px] tracking-tight ${tone.fg}`}>{chat.title || 'Untitled chat'}</span>
                 {relativeTime && (
@@ -727,7 +727,7 @@ export function ProjectsView({
                         onOpenChat?.(chat);
                       }
                     }}
-                    className={`w-full group flex items-center gap-2.5 h-[40px] px-2 rounded-[11px] text-left transition-colors duration-150 cursor-pointer ${tone.hover}`}
+                    className={`w-full group flex items-center gap-2.5 h-[40px] px-2 rounded-full text-left transition-colors duration-150 cursor-pointer ${tone.hover}`}
                   >
                     <span className="shrink-0">
                       {renderIcon ? renderIcon(chat) : (
@@ -836,7 +836,7 @@ export function ProjectChatsView({
         onClick={() => {
           if (!isRenaming) onOpen(chat);
         }}
-        className={`group flex items-center gap-2.5 h-[42px] px-2 rounded-[12px] cursor-pointer transition-colors duration-150 ${tone.hover}`}
+        className={`group flex items-center gap-2.5 h-[42px] px-2 rounded-full cursor-pointer transition-colors duration-150 ${tone.hover}`}
       >
         <span className={`shrink-0 ${isArchived ? 'opacity-50' : ''}`}>{renderIcon(chat)}</span>
         {isRenaming ? (
@@ -1174,7 +1174,7 @@ export function ClaudeChatsView({
                   title={provider === 'antigravity' ? "Opening Antigravity chats isn't supported yet" : undefined}
                   onClick={() => onOpen(s)}
                   variant="ghost"
-                  className="w-full flex items-center gap-2.5 h-[42px] px-2 rounded-[12px] text-left disabled:opacity-60"
+                  className="w-full flex items-center gap-2.5 h-[42px] px-2 rounded-full text-left disabled:opacity-60"
                 >
                   <img
                     src={providerIcon(provider, tone.isLight)}

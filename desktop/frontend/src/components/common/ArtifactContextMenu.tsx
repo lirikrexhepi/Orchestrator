@@ -81,7 +81,7 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
         onClick={handleOpen}
         variant="ghost"
         tone="normal"
-        className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center gap-2 text-left"
+        className="w-full px-2.5 py-1.5 rounded-full flex items-center gap-2 text-left"
       >
         <MaterialIcon name="open_in_full" className="text-[14px] text-white/55" />
         <span>Open in Viewer</span>
@@ -92,7 +92,7 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
           onClick={handleCopyImage}
           variant="ghost"
           tone="normal"
-          className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center gap-2 text-left"
+          className="w-full px-2.5 py-1.5 rounded-full flex items-center gap-2 text-left"
         >
           <MaterialIcon name={copiedAction === 'image' ? 'check' : 'content_copy'} className="text-[14px] text-white/55" />
           <span>{copiedAction === 'image' ? 'Copied Image' : 'Copy Image'}</span>
@@ -105,7 +105,7 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
             onClick={handleCopyPath}
             variant="ghost"
             tone="normal"
-            className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center gap-2 text-left"
+            className="w-full px-2.5 py-1.5 rounded-full flex items-center gap-2 text-left"
           >
             <MaterialIcon name={copiedAction === 'path' ? 'check' : 'link'} className="text-[14px] text-white/55" />
             <span>{copiedAction === 'path' ? 'Copied Path' : 'Copy Path'}</span>
@@ -115,7 +115,7 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
             onClick={handleReveal}
             variant="ghost"
             tone="normal"
-            className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center gap-2 text-left"
+            className="w-full px-2.5 py-1.5 rounded-full flex items-center gap-2 text-left"
           >
             <MaterialIcon name="folder_open" className="text-[14px] text-white/55" />
             <span>Reveal in Explorer</span>

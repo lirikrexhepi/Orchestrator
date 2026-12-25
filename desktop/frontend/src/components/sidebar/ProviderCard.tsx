@@ -64,7 +64,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
   const link = `text-[11.5px] font-medium tracking-tight transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default ${
     isLight ? 'text-black/55 hover:text-black' : 'text-white/55 hover:text-white'
   }`;
-  const input = `h-[28px] flex-1 min-w-0 px-2.5 rounded-[8px] text-[12px] outline-none border ${
+  const input = `h-[28px] flex-1 min-w-0 px-2.5 rounded-full text-[12px] outline-none border ${
     isLight ? 'bg-white/70 border-black/10 text-black' : 'bg-white/[0.06] border-white/10 text-white'
   }`;
 

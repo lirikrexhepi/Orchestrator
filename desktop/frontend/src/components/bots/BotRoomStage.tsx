@@ -304,7 +304,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
       </ScrollArea>
 
       {/* Shared GlassInput composer matching BotStage */}
-      <div className="px-7 pb-5 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+      <div className="px-7 pb-6 pt-2 max-w-[720px] w-full mx-auto space-y-2">
         {errorMsg && (
           <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
             <span className="min-w-0 truncate">{errorMsg}</span>

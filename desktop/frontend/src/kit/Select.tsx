@@ -84,7 +84,7 @@ export function Select({ value, options, disabled = false, placeholder = 'Select
           onClose={() => setOpen(false)}
           trigger={trigger}
           keepTrigger={false}
-          radius={16}
+          radius={18}
           role="listbox"
           data-select-menu=""
           style={{ position: 'fixed', zIndex: 99999, top: place?.top, bottom: place?.bottom, right: place?.right, minWidth: place?.width, maxWidth: 260 }}
@@ -105,7 +105,7 @@ export function Select({ value, options, disabled = false, placeholder = 'Select
                     onChange(option.value)
                     setOpen(false)
                   }}
-                  className={`w-full h-[28px] shrink-0 px-2 rounded-[10px] flex items-center justify-between text-left text-[11.5px] font-(family-name:--app-font) ${selected ? 'font-medium' : ''}`}
+                  className={`w-full h-[28px] shrink-0 px-2 rounded-full flex items-center justify-between text-left text-[11.5px] font-(family-name:--app-font) ${selected ? 'font-medium' : ''}`}
                 >
                   <span className="truncate flex-1 tracking-tight mr-1">{option.label}</span>
                   {selected && <MaterialIcon name="check" className="text-[13px] shrink-0" />}

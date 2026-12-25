@@ -3,8 +3,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Paperclip, Square, ChevronDown, Plus, MaterialIcon } from '../common/icons';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { providerIcon } from '../orchestrator/providerIcons';
+import { ScrollArea } from '../common/ScrollArea';
+import { useModeDock } from './ModeDock';
 import { ModelPicker } from '../orchestrator/ModelPicker';
-import { EffortPicker } from '../orchestrator/EffortPicker';
 import { AttachmentsState, filesFromTransfer } from '../common/useAttachments';
 import { AttachmentStrip } from '../common/AttachmentStrip';
 import { ProjectsState } from '../orchestrator/useProjects';
@@ -185,6 +186,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   const modelPickerRef = useRef<HTMLDivElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const paneRef = useRef<HTMLElement>(null);
+  const { dock, lift } = useModeDock();
   const projectPickerRef = useRef<HTMLDivElement>(null);
   const projectButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -206,7 +208,6 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       const target = e.target as Node;
       if (modelPickerRef.current && !modelPickerRef.current.contains(target) && !modelButtonRef.current?.contains(target)) {
         setIsModelPickerOpen(false);
-        store.setEffortPickerOpen(false);
       }
       if (
         projectPickerRef.current &&
@@ -221,7 +222,6 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         e.preventDefault();
         e.stopPropagation();
         setIsModelPickerOpen(false);
-        store.setEffortPickerOpen(false);
         setIsProjectPickerOpen(false);
       }
     };
@@ -552,7 +552,8 @@ export const GlassInput: React.FC<GlassInputProps> = ({
 
   return (
     <div
-      className="relative w-full max-w-[640px] mx-auto select-none font-(family-name:--app-font)"
+      className="relative w-full max-w-[640px] mx-auto select-none font-(family-name:--app-font) transition-[margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      style={{ marginBottom: lift }}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -577,7 +578,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                     variant="ghost"
                     tone="normal"
                     selected={active}
-                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[10px] text-left ${active ? 'font-medium' : ''}`}
+                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-full text-left ${active ? 'font-medium' : ''}`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       {opt.icon ? (
@@ -594,14 +595,13 @@ export const GlassInput: React.FC<GlassInputProps> = ({
             </div>
       </Popover>
 
-      {/* Model Picker & Effort Picker Popups */}
       {!hideModelPicker && (
         <div
           ref={modelPickerRef}
-          className="absolute bottom-[calc(100%+10px)] left-0 z-50 flex items-end gap-2.5"
+          className="absolute bottom-[calc(100%+10px)] left-0 z-50"
           onClick={(e) => e.stopPropagation()}
         >
-          <Popover open={isModelPickerOpen} trigger={modelButtonRef} radius={18}>
+          <Popover open={isModelPickerOpen} trigger={modelButtonRef} radius={24}>
             <ModelPicker
               selectedModelId={selectedModelId}
               onSelectModel={(id, providerId) => {
@@ -609,11 +609,57 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               }}
             />
           </Popover>
-          <Popover open={isModelPickerOpen && store.isEffortPickerOpen} origin={[0, 1]} radius={18}>
-            <EffortPicker />
-          </Popover>
         </div>
       )}
+
+      {projects && (
+        <Popover
+          ref={projectPickerRef}
+          open={isProjectPickerOpen}
+          trigger={projectButtonRef}
+          radius={24}
+          role="menu"
+          aria-label="Projects"
+          className="absolute bottom-[calc(100%+10px)] left-0 z-50 w-[264px]"
+          bodyClassName="flex flex-col p-[6px] gap-[2px]"
+        >
+          <ScrollArea maxHeight={204} className="flex flex-col gap-[2px]">
+            <ProjectRow
+              icon="chat"
+              label="No project"
+              selected={!projects.active}
+              onPick={() => {
+                void projects.clear();
+                setIsProjectPickerOpen(false);
+              }}
+            />
+            {projects.projects.map((project) => (
+              <ProjectRow
+                key={project.id}
+                icon={project.missing ? 'folder_off' : 'folder'}
+                label={project.name}
+                note={project.missing ? 'Moved' : undefined}
+                selected={projects.active?.id === project.id}
+                onPick={() => {
+                  void projects.select(project.id);
+                  setIsProjectPickerOpen(false);
+                }}
+              />
+            ))}
+          </ScrollArea>
+          <div className="mx-3 my-1 h-px shrink-0" style={{ background: 'rgba(var(--ink), 0.08)' }} />
+          <ProjectRow
+            icon="add"
+            label="Open Folder…"
+            onPick={async () => {
+              setIsProjectPickerOpen(false);
+              await projects.choose();
+            }}
+          />
+        </Popover>
+      )}
+
+      {dock}
 
       <Pane
         ref={paneRef}
@@ -652,83 +698,6 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               </Button>
             )}
 
-            {/* Floating Glass Project Picker Menu (opens upwards) */}
-            <Popover
-              ref={projectPickerRef}
-              open={isProjectPickerOpen}
-              trigger={projectButtonRef}
-              className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[210px]"
-              bodyClassName="flex flex-col p-1.5 text-[12px]"
-            >
-                  <div className="px-2 py-1 text-[10.5px] uppercase tracking-wider font-semibold opacity-40">
-                    Projects
-                  </div>
-                  <div className="max-h-[220px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
-                    <Button
-                      onClick={() => {
-                        void projects.clear();
-                        setIsProjectPickerOpen(false);
-                      }}
-                      variant="ghost"
-                      tone="normal"
-                      selected={!projects.active}
-                      className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[10px] text-left ${projects.active ? '' : 'font-semibold'}`}
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <MaterialIcon name="chat" size={14} className="opacity-70 shrink-0" />
-                        <span className="truncate">No project</span>
-                      </span>
-                      {!projects.active && (
-                        <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
-                      )}
-                    </Button>
-                    {projects.projects.length === 0 ? (
-                      <div className="px-2 py-1.5 text-[11.5px] opacity-50">
-                        No projects yet
-                      </div>
-                    ) : (
-                      projects.projects.map((p) => {
-                        const isCurrent = projects.active?.id === p.id;
-                        return (
-                          <Button
-                            key={p.id}
-                            onClick={() => {
-                              void projects.select(p.id);
-                              setIsProjectPickerOpen(false);
-                            }}
-                            variant="ghost"
-                            tone="normal"
-                            selected={isCurrent}
-                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[10px] text-left ${isCurrent ? 'font-semibold' : ''}`}
-                          >
-                            <span className="flex items-center gap-2 truncate">
-                              <MaterialIcon name={p.missing ? 'folder_off' : 'folder'} size={14} className="opacity-70 shrink-0" />
-                              <span className={`truncate ${p.missing ? 'opacity-60' : ''}`}>{p.name}</span>
-                            </span>
-                            {p.missing ? (
-                              <span className="text-[10px] opacity-45 shrink-0">moved</span>
-                            ) : isCurrent ? (
-                              <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
-                            ) : null}
-                          </Button>
-                        );
-                      })
-                    )}
-                  </div>
-                  <div className="my-1 border-t border-white/10" />
-                  <Button
-                    onClick={async () => {
-                      setIsProjectPickerOpen(false);
-                      await projects.choose();
-                    }}
-                    variant="ghost"
-                    tone="normal"
-                    className="flex items-center gap-2 px-2 py-1.5 rounded-[10px] text-left"
-                  >
-                    <Plus size={14} className="opacity-70 shrink-0" />
-                    <span>Open Folder…</span>
-                  </Button>
-            </Popover>
           </div>
         )}
 
@@ -796,7 +765,6 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                   onClick={() => {
                     const next = !isModelPickerOpen;
                     setIsModelPickerOpen(next);
-                    if (!next) store.setEffortPickerOpen(false);
                   }}
                   variant="ghost"
                   tone="normal"
@@ -846,3 +814,27 @@ export const GlassInput: React.FC<GlassInputProps> = ({
     </div>
   );
 };
+
+interface ProjectRowProps {
+  icon: string;
+  label: string;
+  note?: string;
+  selected?: boolean;
+  onPick: () => void;
+}
+
+const ProjectRow: React.FC<ProjectRowProps> = ({ icon, label, note, selected = false, onPick }) => (
+  <Button
+    onClick={onPick}
+    role="menuitem"
+    variant="ghost"
+    tone={selected ? 'strong' : 'normal'}
+    selected={selected}
+    className="h-[36px] w-full shrink-0 rounded-full px-3 flex items-center gap-2.5 text-left text-[13px] font-medium tracking-tight"
+  >
+    <MaterialIcon name={icon} size={16} className="shrink-0 opacity-70" />
+    <span className={`min-w-0 flex-1 truncate ${note ? 'opacity-60' : ''}`}>{label}</span>
+    {note && <span className="shrink-0 text-[11px] opacity-50">{note}</span>}
+    {selected && <MaterialIcon name="check" size={14} className="shrink-0" />}
+  </Button>
+);

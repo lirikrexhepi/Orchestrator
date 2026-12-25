@@ -1,4 +1,4 @@
-import { Button, IconButton, TextField } from '../../kit';
+import { Button, IconButton, Pane, TextField } from '../../kit';
 import React from 'react';
 import { Blocks, Hash, Pause, Play, Plus, Search } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
@@ -55,14 +55,13 @@ export const BotRoster: React.FC<BotRosterProps> = ({
 }) => {
   const muted = isLight ? 'text-black/45' : 'text-white/40';
   const hairline = isLight ? 'border-black/[0.07]' : 'border-white/[0.06]';
-  const panelBg = isLight ? 'bg-[#f4f4f7]/75' : 'bg-[#0b0b0e]/78';
   const inputBg = isLight ? 'bg-black/[0.04] text-black' : 'bg-white/[0.04] text-white/90';
 
   const botById = new Map(bots.map((b) => [b.id, b]));
 
   return (
-    <aside className={`w-[244px] shrink-0 h-full flex flex-col border-r ${hairline} ${panelBg} relative`}>
-      <div className="px-3.5 pt-[42px] pb-2.5 flex items-center gap-1.5 relative">
+    <Pane as="aside" radius={23} className="w-[244px] shrink-0 mt-[42px] mb-3 ml-1.5 flex flex-col">
+      <div className="px-2.5 pt-2.5 pb-2 flex items-center gap-1.5 relative">
         <div className={`flex-1 h-[30px] rounded-full px-2.5 flex items-center gap-2 ${inputBg}`}>
           <Search size={13} className={muted} />
           <TextField
@@ -98,7 +97,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         )}
       </div>
 
-      <ScrollArea className="flex-1 min-h-0 px-2 pb-14">
+      <ScrollArea className="flex-1 min-h-0 px-2 pb-3">
 
         {setupDraft?.active && (
           <Button
@@ -106,7 +105,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
             variant="ghost"
             tone="normal"
             selected={creating && !creatingRoom}
-            className="w-full px-2.5 py-2 rounded-[10px] flex items-center gap-2.5 text-left mb-0.5"
+            className="w-full px-2.5 py-2 rounded-full flex items-center gap-2.5 text-left mb-0.5"
           >
             <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
               <BotAvatar
@@ -158,7 +157,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
           return (
             <div
               key={row.botId}
-              className={`group w-full px-2.5 py-2 rounded-[10px] flex items-center gap-1.5 transition-colors mb-0.5 ${
+              className={`group w-full px-2.5 py-1.5 rounded-full flex items-center gap-1.5 transition-colors mb-0.5 ${
                 active
                   ? isLight
                     ? 'bg-black/[0.07] text-black'
@@ -246,7 +245,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                 variant="ghost"
                 tone="muted"
                 selected={active}
-                className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center gap-2.5 text-left mb-0.5"
+                className="w-full px-2.5 py-1.5 rounded-full flex items-center gap-2.5 text-left mb-0.5"
               >
                 <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
                   {memberBots.length === 0 ? (
@@ -281,19 +280,19 @@ export const BotRoster: React.FC<BotRosterProps> = ({
 
       {onOpenApps && (
         <div
-          className={`shrink-0 px-3 py-2.5 pl-[58px] border-t flex items-center ${hairline}`}
+          className={`shrink-0 px-3 py-2.5 border-t flex items-center ${hairline}`}
         >
           <Button
             onClick={onOpenApps}
             variant="ghost"
             tone="muted"
-            className="w-full h-[30px] px-2.5 rounded-[10px] flex items-center gap-2 text-[12px]"
+            className="w-full h-[30px] px-2.5 rounded-full flex items-center gap-2 text-[12px]"
           >
             <Blocks size={13} className="shrink-0 opacity-75" />
             <span className="truncate">Connect apps</span>
           </Button>
         </div>
       )}
-    </aside>
+    </Pane>
   );
 };

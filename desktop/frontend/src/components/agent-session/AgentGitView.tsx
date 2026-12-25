@@ -115,7 +115,7 @@ const MenuRow: React.FC<{
     variant="ghost"
     tone="normal"
     selected={active}
-    className="w-full text-left px-2.5 py-1.5 rounded-[10px] flex items-center gap-2"
+    className="w-full text-left px-2.5 py-1.5 rounded-full flex items-center gap-2"
   >
     {children}
   </Button>
@@ -160,7 +160,7 @@ const FileRow = React.memo<FileRowProps>(({ file, selected, onSelect, onToggle, 
       onKeyDown={(event) => {
         if (event.key === 'Enter') onSelect();
       }}
-      className={`w-full text-left px-2 py-1.5 rounded-[8px] flex items-center gap-2 transition-colors cursor-pointer ${
+      className={`w-full text-left px-2 py-1.5 rounded-full flex items-center gap-2 transition-colors cursor-pointer ${
         selected ? 'bg-white/[0.14] text-white' : 'text-white/70 hover:bg-white/[0.06] hover:text-white'
       }`}
     >
@@ -199,7 +199,7 @@ const ThreadRow = React.memo<{
       variant="ghost"
       tone="normal"
       selected={selected}
-      className="w-full text-left px-2 py-1.5 rounded-[10px] flex items-center gap-2"
+      className="w-full text-left px-2 py-1.5 rounded-full flex items-center gap-2"
     >
       <img src={fileIconForPath(change.path)} alt="" draggable={false} className="w-[14px] h-[14px] shrink-0" />
       <div className="flex-1 min-w-0">
