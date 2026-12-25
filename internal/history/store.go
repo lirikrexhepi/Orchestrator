@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -1973,4 +1974,24 @@ func scanTranscriptForSearch(path string, acc *SearchCollector) {
 		}
 	}
 	feeder.flush()
+}
+
+func (s *Store) TranscriptStamp(workspaceID, threadID string) string {
+	_ = s.Flush(workspaceID)
+	entries, err := os.ReadDir(s.workspaceDir(workspaceID))
+	if err != nil {
+		return ""
+	}
+	base := safeName(threadID)
+	var stamp strings.Builder
+	for _, entry := range entries {
+		name := strings.TrimSuffix(entry.Name(), transcriptExt)
+		if name == entry.Name() || (name != base && !strings.HasPrefix(name, base+"-cont-")) {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			fmt.Fprintf(&stamp, "%s:%d:%d;", name, info.Size(), info.ModTime().UnixNano())
+		}
+	}
+	return stamp.String()
 }

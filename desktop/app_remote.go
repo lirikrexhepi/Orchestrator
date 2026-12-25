@@ -95,6 +95,19 @@ func (a *App) wireRemote() {
 			ReadFile:   a.projectFile,
 			AddProject: a.remoteAddProject,
 		},
+		Bots: remote.BotHooks{
+			Overview:     a.GetBotsOverview,
+			Parked:       a.ListBotParkedInputs,
+			Runs:         a.ListBotRuns,
+			Transcript:   a.GetBotRunTranscript,
+			Send:         a.TriggerBotRunWithFiles,
+			Respond:      a.RespondBotParkedInput,
+			Cancel:       a.CancelBotRun,
+			SetEnabled:   a.SetBotEnabled,
+			RoomMessages: a.ListBotRoomMessages,
+			RoomRuns:     a.ListBotRoomRuns,
+			RoomSend:     a.PostBotRoomMessageWithFiles,
+		},
 		Providers: func(force bool) []domain.ProviderSnapshot {
 			// Bounded so a slow CLI probe cannot outlive the HTTP write timeout
 			// and leave the phone with no providers at all.

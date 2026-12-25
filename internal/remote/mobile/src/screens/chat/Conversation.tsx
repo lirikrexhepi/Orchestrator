@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown } from '../../icons'
+import { ArrowDown, ChevronDown, MessageCirclePlus } from '../../icons'
 import { VirtualFeed, type VirtualFeedHandle } from '../../feed/VirtualFeed'
 import { ModelPicker } from '../../components/modelPicker/ModelPicker'
 import Elapsed from '../../components/Elapsed'
 import { ChatFrame } from '../../components/chrome/ChatFrame'
-import { TopBar } from '../../components/chrome/TopBar'
+import { PlainButton, TopBar } from '../../components/chrome/TopBar'
 import { ModelSwitch } from '../../components/chrome/ModelSwitch'
 import { usageRatio } from '../../components/chrome/usageTone'
 import { Composer } from '../../components/composer/Composer'
@@ -13,7 +13,7 @@ import { StatusCard } from '../../components/status/StatusCard'
 import { HistoryScrubber } from '../../components/scrubber/HistoryScrubber'
 import { api } from '../../api'
 import { choiceModelName } from '../../format'
-import { effectiveChoice, failure, interrupt, isUnreachable, loadProviders, loadThread, refreshSummaries, setChoice, useStore } from '../../store'
+import { effectiveChoice, failure, interrupt, isUnreachable, loadOlder, loadProviders, loadThread, refreshSummaries, setChoice, useStore } from '../../store'
 import { ChatActions } from './ChatActions'
 import { usePreviewFlow } from './usePreviewFlow'
 
@@ -42,6 +42,7 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
   const [pinned, setPinned] = useState(true)
   const feed = useRef<VirtualFeedHandle | null>(null)
   const onPinnedChange = useCallback((next: boolean) => setPinned(next), [])
+  const older = useCallback(() => void loadOlder(threadId), [threadId])
   const jump = () => feed.current?.jump()
 
   useEffect(() => {
@@ -65,10 +66,18 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
   }
 
   const header = (
-    <TopBar
-      onMenu={openDrawer}
-      onNew={() => go(null)}
-      onPreview={preview.open}
+    <TopBar onMenu={openDrawer} end={<PlainButton icon={MessageCirclePlus} label="New chat" onClick={() => go(null)} />}>
+      <button className="chat-title" onClick={() => setMenu(true)} aria-label={`${subtitle}. Chat actions`}>
+        <span>{title}</span>
+        <ChevronDown size={14} strokeWidth={2.25} aria-hidden />
+      </button>
+    </TopBar>
+  )
+
+  const dock = (
+    <Composer
+      threadId={threadId}
+      placeholder={busy ? 'Queue a message' : coordinator ? 'Describe the work' : 'Message'}
       model={
         <ModelSwitch
           label={choiceModelName(choice, providers)}
@@ -77,14 +86,8 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
           onClick={() => setPicking(true)}
         />
       }
-    >
-      <button className="chat-title" onClick={() => setMenu(true)} aria-label={`${subtitle}. Chat actions`}>
-        {subtitle}
-      </button>
-    </TopBar>
+    />
   )
-
-  const dock = <Composer threadId={threadId} placeholder={busy ? 'Queue a message' : coordinator ? 'Describe the work' : 'Enter your text here....'} />
 
   const floating = (
     <>
@@ -113,6 +116,7 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
             blocks={thread?.loaded ? thread.blocks : EMPTY}
             turnMs={thread?.turnMs ?? NO_TIMES}
             onPinnedChange={onPinnedChange}
+            onNearTop={older}
             header={
               <>
         {thread?.error && !thread.loaded && !isUnreachable(thread.error) ? (
@@ -121,6 +125,11 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
               {thread.error}
             </StatusCard>
           </div>
+        ) : null}
+        {thread?.loaded && thread.start > 0 ? (
+          <button className="older" onClick={older} disabled={thread.loadingOlder}>
+            {thread.loadingOlder ? 'Loading…' : 'Earlier messages'}
+          </button>
         ) : null}
         {!thread?.loaded && (!thread?.error || isUnreachable(thread.error)) ? <div className="empty">Loading…</div> : null}
         {thread?.loaded && thread.blocks.length === 0 ? (
@@ -211,7 +220,8 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
       {preview.element}
       {menu ? (
         <ChatActions
-          title={title}
+          title={subtitle}
+          onPreview={preview.open}
           busy={busy}
           coordinator={coordinator}
           live={Boolean(summary?.live)}

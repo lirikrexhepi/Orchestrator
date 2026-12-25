@@ -78,10 +78,63 @@ export interface RuntimeEvent {
 }
 
 export interface ServerMessage {
-  type: 'event' | 'events' | 'agents' | 'status' | 'pong' | 'error'
+  type: 'event' | 'events' | 'agents' | 'status' | 'pong' | 'error' | 'bots'
   event?: RuntimeEvent
   events?: RuntimeEvent[]
   error?: string
+}
+
+export interface BotSummary {
+  id: string
+  name: string
+  role?: string
+  icon?: string
+  enabled: boolean
+  status: string
+  lastDid?: string
+  needsYou?: string
+  lastRunAt?: number
+}
+
+export interface BotRoom {
+  id: string
+  name: string
+  members: string[]
+  updatedAt?: number
+}
+
+export interface BotList {
+  paused: boolean
+  bots: BotSummary[]
+  rooms: BotRoom[]
+}
+
+export interface BotLine {
+  id: string
+  from: 'me' | 'bot' | 'note' | 'error'
+  botId?: string
+  text: string
+  files?: Array<{ path: string; mime?: string; name?: string }>
+  at: number
+  pending?: boolean
+}
+
+export interface BotAsk {
+  runId: string
+  botId: string
+  requestId: string
+  kind: 'approval' | 'question'
+  title: string
+  detail?: string
+  command?: string
+  options?: string[]
+}
+
+export interface BotChat {
+  lines: BotLine[]
+  working: string[]
+  step?: string
+  asks: BotAsk[]
 }
 
 export type ModelOptions = Record<string, unknown>

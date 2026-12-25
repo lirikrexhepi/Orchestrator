@@ -57,9 +57,11 @@ func (a *App) initBots() {
 		},
 		OnChanged: func() {
 			a.emit(botsChangedChannel)
+			a.phoneBotsChanged()
 		},
 		OnRunEvent: func(ev bots.RunEvent) {
 			a.emit(botRunEventChannel, ev)
+			a.phoneBotsChanged()
 		},
 	})
 	if pref, err := a.GetUserPreference(botsAllowedDriversKey); err == nil && strings.TrimSpace(pref) != "" {
@@ -73,6 +75,12 @@ func (a *App) initBots() {
 	}
 	a.botsMCP = botsmcp.NewServer(a.bots)
 	a.botsMCP.SetDiscoveryPath(filepath.Join(configRoot(), "bots_mcp.json"))
+}
+
+func (a *App) phoneBotsChanged() {
+	if a.remoteServer != nil {
+		a.remoteServer.BotsChanged()
+	}
 }
 
 func (a *App) startBots() {

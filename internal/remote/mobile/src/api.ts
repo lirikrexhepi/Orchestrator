@@ -1,4 +1,7 @@
-import type { FileRef, ManagedDevServer, ModelChoice, MonitorStatus, PcDiagnostics, PreviewInfo, Project, ProviderInfo, RuntimeEvent, ServerGroup, ThreadSummary } from './types'
+import type { FileRef, ManagedDevServer, ModelChoice, MonitorStatus, PcDiagnostics, PreviewInfo, Project, ProviderInfo, RuntimeEvent, ServerGroup, ThreadSummary,
+  BotChat,
+  BotList,
+} from './types'
 import type { Checkout, DiffFile, FileContent, FolderListing, Place, TreeEntry, TreeStatus } from './workspaceTypes'
 
 const q = (params: Record<string, string>) => new URLSearchParams(params).toString()
@@ -127,13 +130,27 @@ export function isNetworkError(e: unknown): boolean {
   return !(e && typeof e === 'object' && 'status' in e)
 }
 
+export type BotTarget = { bot: string } | { room: string }
+
+export interface ThreadPage {
+  events: RuntimeEvent[]
+  lastSeq: number
+  start?: number
+  turns?: number
+  version?: string
+  unchanged?: boolean
+}
+
 export const api = {
   status: () => request<{ authenticated?: boolean; canPowerOff?: boolean }>('/api/status'),
   shutdownPC: () =>
     request<{ ok?: boolean }>('/api/system/shutdown', { method: 'POST', body: JSON.stringify({ confirm: 'shutdown' }) }),
   threads: () => request<ThreadSummary[]>('/api/threads'),
-  thread: (threadId: string) =>
-    request<{ events: RuntimeEvent[]; lastSeq: number }>(`/api/thread/${encodeURIComponent(threadId)}`),
+  thread: (threadId: string, page: { turns: number; before?: number; from?: number; version?: string }) => {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(page)) if (value !== undefined && value !== '') query.set(key, String(value))
+    return request<ThreadPage>(`/api/thread/${encodeURIComponent(threadId)}?${query}`)
+  },
   projects: () => request<Project[]>('/api/projects'),
   models: (refresh = false) => request<ProviderInfo[]>(`/api/models${refresh ? '?refresh=1' : ''}`),
   send: (threadId: string, text: string, files: FileRef[], choice?: ModelChoice) =>
@@ -141,6 +158,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ threadId, text, files, choice }),
     }),
+  bots: () => request<BotList>('/api/bots'),
+  botChat: (target: BotTarget) => request<BotChat>(`/api/bots/chat?${new URLSearchParams(target as Record<string, string>)}`),
+  botAction: (action: 'send' | 'respond' | 'enabled' | 'stop', body: Record<string, unknown>) =>
+    request(`/api/bots/${action}`, { method: 'POST', body: JSON.stringify(body) }),
   interrupt: (threadId: string) =>
     request('/api/interrupt', { method: 'POST', body: JSON.stringify({ threadId }) }),
   endAgent: (threadId: string) =>

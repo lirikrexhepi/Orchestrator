@@ -10,6 +10,7 @@ interface UserBubbleProps {
   pending?: boolean
 }
 
+const USER_CORNERS = [24, 8, 24, 24] as const
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|heic|heif|bmp|avif)$/i
 
 function isImage(file: UserMessageFile): boolean {
@@ -37,7 +38,7 @@ function Attachment({ file }: { file: UserMessageFile }) {
 
 export function UserBubble({ content, files, pending }: UserBubbleProps) {
   return (
-    <GlassSquircle radius={24} fill="var(--composer-fill)" className={pending ? 'bubble-user2 pending' : 'bubble-user2'}>
+    <GlassSquircle radius={USER_CORNERS} fill="var(--bubble)" border={false} className={pending ? 'bubble-user2 pending' : 'bubble-user2'}>
       {content ? <div className="bubble-text">{content}</div> : null}
       {files && files.length > 0 ? (
         <div className="bubble-files">
