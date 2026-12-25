@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { MaterialIcon } from '../common/icons';
@@ -102,8 +103,7 @@ export const ChatTitle: React.FC<ChatTitleProps> = ({ title, className, onRename
         </AnimatePresence>
       </span>
       {onRename && (
-        <button
-          type="button"
+        <Button
           aria-label="Rename chat"
           title="Rename chat"
           onClick={(event) => {
@@ -112,10 +112,11 @@ export const ChatTitle: React.FC<ChatTitleProps> = ({ title, className, onRename
           }}
           onDoubleClick={(event) => event.stopPropagation()}
           onPointerDown={(event) => event.stopPropagation()}
-          className="shrink-0 opacity-0 group-hover/title:opacity-60 hover:!opacity-100 focus-visible:opacity-100 transition-opacity duration-150 p-0.5 rounded text-current cursor-pointer inline-flex items-center justify-center"
+          tone="strong"
+          className="shrink-0 opacity-0 group-hover/title:opacity-60 hover:!opacity-100 p-0.5 rounded inline-flex items-center justify-center focus-visible:opacity-100"
         >
           <MaterialIcon name="edit" size={12} />
-        </button>
+        </Button>
       )}
     </span>
   );

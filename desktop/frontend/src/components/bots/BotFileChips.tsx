@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileText, X } from '../common/icons';
@@ -39,14 +40,14 @@ const FilePreviewChip: React.FC<{
   const name = fileDisplayName(file);
   if (isImage && src) {
     return (
-      <button
-        type="button"
+      <Button
         onClick={() => onOpen(src, name)}
         title={name}
-        className="w-20 h-20 rounded-[10px] overflow-hidden cursor-zoom-in transition-transform duration-150 hover:scale-[1.02] bg-white/[0.04]"
+        variant="soft"
+        className="w-20 h-20 rounded-[10px] overflow-hidden cursor-zoom-in"
       >
         <img src={src} alt={name} className="w-full h-full object-cover" />
-      </button>
+      </Button>
     );
   }
 
@@ -88,14 +89,14 @@ export const BotFileChips: React.FC<{
             className="fixed inset-0 z-[9999] bg-black/80 flex items-center justify-center p-6"
             onClick={() => setLightbox(null)}
           >
-            <button
-              type="button"
+            <Button
               onClick={() => setLightbox(null)}
-              className="absolute top-4 right-4 p-2 rounded-full text-white/70 hover:text-white cursor-pointer"
+              tone="normal"
+              className="absolute top-4 right-4 p-2 rounded-full"
               aria-label="Close preview"
             >
               <X size={18} />
-            </button>
+            </Button>
             <img
               src={lightbox.src}
               alt={lightbox.name}

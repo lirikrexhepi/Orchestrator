@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Quit,
@@ -95,8 +96,7 @@ interface TrafficLightProps {
  * One 12px macOS-style window control.
  */
 const TrafficLight: React.FC<TrafficLightProps> = ({ label, className, onClick }) => (
-  <button
-    type="button"
+  <Button
     title={label}
     aria-label={label}
     onClick={(e) => {
@@ -104,7 +104,7 @@ const TrafficLight: React.FC<TrafficLightProps> = ({ label, className, onClick }
       onClick();
     }}
     style={{ ['--wails-draggable' as string]: 'no-drag' }}
-    className={`w-[12px] h-[12px] rounded-full transition-all duration-150 active:scale-90 cursor-pointer ring-1 ring-inset ring-black/20 ${className}`}
+    className={`w-[12px] h-[12px] rounded-full ${className}`}
   />
 );
 

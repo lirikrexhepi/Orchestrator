@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LegendList, type LegendListRef } from '@legendapp/list/react';
 import { AgentStreamBlock } from './types';
@@ -127,27 +128,30 @@ const BrowserScreenshotPreview = React.memo(function BrowserScreenshotPreview({
             className="block rounded-lg object-contain transition-all duration-150 max-w-[260px] max-h-[170px] opacity-90 group-hover:opacity-100"
           />
           <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-            <button
-              type="button"
+            <Button
               onClick={handleCopy}
               title={copied ? 'Copied' : 'Copy Image'}
               aria-label="Copy Image"
-              className="h-6 px-1.5 rounded-[6px] bg-black/75 hover:bg-black/90 border border-white/15 text-white/85 hover:text-white flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+              variant="float"
+              tone="normal"
+              className="h-6 px-1.5 rounded-[6px] flex items-center gap-1 text-[10px] font-medium"
             >
               <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[12px]" />
-            </button>
-            <button
-              type="button"
+            </Button>
+            <IconButton
               onClick={(e) => {
                 e.stopPropagation();
                 openArtifact({ dataUrl, title });
               }}
               title="Open in Viewer"
               aria-label="Open in Viewer"
-              className="w-6 h-6 rounded-[6px] bg-black/75 hover:bg-black/90 border border-white/15 text-white/85 hover:text-white flex items-center justify-center cursor-pointer"
+              size={24}
+              radius={6}
+              variant="float"
+              tone="normal"
             >
               <MaterialIcon name="open_in_full" className="text-[12px]" />
-            </button>
+            </IconButton>
           </div>
         </div>
         {(url || (width && height)) && (
@@ -615,13 +619,14 @@ const AgentSessionFeedImpl: React.FC<AgentSessionFeedProps> = ({
               </div>
             ) : hasEarlier && onLoadEarlier ? (
               <div className={`${virtual.itemClassName || ''} flex justify-center py-2`}>
-                <button
-                  type="button"
+                <Button
                   onClick={onLoadEarlier}
-                  className="px-3 py-1 rounded-full text-[11px] font-medium font-(family-name:--app-font) bg-current/[0.06] hover:bg-current/[0.12] text-current/60 hover:text-current/90 transition-colors cursor-pointer"
+                  variant="soft"
+                  tone="muted"
+                  className="px-3 py-1 rounded-full text-[11px] font-medium font-(family-name:--app-font)"
                 >
                   Load earlier messages
-                </button>
+                </Button>
               </div>
             ) : undefined
           }

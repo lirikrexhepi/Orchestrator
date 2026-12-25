@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Hash, Square, X } from '../common/icons';
 import type { session } from '../../../wailsjs/go/models';
@@ -154,11 +155,10 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
           defaultAccount={memberBots[0]?.accountIds?.[0] || memberBots[0]?.account || 'default'}
           onOpenChange={onUsageOpenChange}
         >
-          <button
-            type="button"
+          <Button
             onClick={onToggleInspector}
             title="Room settings"
-            className="inline-flex items-center gap-2 pl-0.5 pr-1 h-[28px] rounded-full cursor-pointer min-w-0"
+            className="inline-flex items-center gap-2 pl-0.5 pr-1 h-[28px] rounded-full min-w-0"
           >
             {memberBots.length > 0 ? (
               <div className="flex items-center -space-x-1.5 shrink-0">
@@ -178,7 +178,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
             <span className={`text-[13.5px] font-medium truncate max-w-[190px] ${fg}`}>
               {room.name}
             </span>
-          </button>
+          </Button>
         </NotchMorphPill>
       </div>
 
@@ -287,14 +287,14 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
                       {bot?.name || 'Bot'} · {label}
                     </span>
                   </div>
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => onCancelRun(run.id)}
-                    className={`cursor-pointer shrink-0 ${muted} hover:text-white`}
+                    tone="faint"
+                    className="shrink-0"
                     title="Stop"
                   >
                     <Square size={10} />
-                  </button>
+                  </Button>
                 </div>
               );
             })}
@@ -308,14 +308,13 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
         {errorMsg && (
           <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
             <span className="min-w-0 truncate">{errorMsg}</span>
-            <button
-              type="button"
+            <Button
               onClick={() => onDismissError?.()}
-              className="cursor-pointer shrink-0 opacity-60 hover:opacity-100"
+              className="shrink-0 opacity-60 hover:opacity-100"
               aria-label="Dismiss error"
             >
               <X size={13} />
-            </button>
+            </Button>
           </div>
         )}
         <GlassInput

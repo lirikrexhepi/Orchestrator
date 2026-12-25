@@ -1,3 +1,4 @@
+import { IconButton } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useState } from 'react';
 import { fileIconForPath } from '../common/fileIcon';
@@ -42,14 +43,15 @@ export const DiffView = React.memo(function DiffView({ lines }: { lines: DiffLin
   };
   return (
     <div className="relative group/out rounded-[10px] bg-current/[0.04] overflow-hidden">
-      <button
-        type="button"
+      <IconButton
         onClick={copy}
         title="Copy diff"
-        className="absolute top-1.5 right-1.5 z-[1] w-[22px] h-[22px] rounded-[6px] flex items-center justify-center text-current/45 hover:text-current hover:bg-current/[0.08] opacity-0 group-hover/out:opacity-100 transition-all duration-150 cursor-pointer"
+        size={22}
+        radius={6}
+        className="absolute top-1.5 right-1.5 z-[1] opacity-0 group-hover/out:opacity-100"
       >
         <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[13px]"/>
-      </button>
+      </IconButton>
       <div className="max-h-[300px] overflow-auto custom-scrollbar py-1.5 select-text">
         {lines.map((line, index) => {
           const add = line.type === 'add';

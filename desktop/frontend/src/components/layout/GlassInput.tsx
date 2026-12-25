@@ -1,3 +1,4 @@
+import { Button, IconButton, TextArea } from '../../kit';
 import React, { useState, useRef, useEffect } from 'react';
 import { GlassSquircle } from '../../ui/glass/GlassSquircle';
 import { Paperclip, Square, ChevronDown, Plus, MaterialIcon } from '../common/icons';
@@ -487,49 +488,35 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   const renderRightActions = () => (
     <div className="flex items-center gap-1.5 shrink-0">
       {attachments && (
-        <button
-          type="button"
+        <IconButton
           onClick={() => attachments.browse()}
-          className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
-            isLight
-              ? 'text-black/40 hover:text-black hover:bg-black/[0.05]'
-              : 'text-white/35 hover:text-white hover:bg-white/[0.06]'
-          }`}
+          size={28}
+          tone="faint"
           title="Attach files"
           aria-label="Attach files"
         >
           <Paperclip size={compact ? 15 : 16} />
-        </button>
+        </IconButton>
       )}
 
       {isBusy ? (
-        <button
-          type="button"
+        <Button
           onClick={onInterrupt}
-          className={`${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'} rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
-            isLight
-              ? 'bg-black/10 hover:bg-black/15 text-black'
-              : 'bg-white/[0.14] hover:bg-white/[0.22] text-white'
-          }`}
+          variant="soft"
+          tone="strong"
+          className={`rounded-full flex items-center justify-center ${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'}`}
           title="Stop agent"
           aria-label="Stop"
         >
           <Square size={compact ? 10 : 11} className="fill-current" />
-        </button>
+        </Button>
       ) : (
-        <button
-          type="button"
+        <Button
           disabled={!canSubmit}
           onClick={handleSend}
-          className={`${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'} rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 ${
-            canSubmit
-              ? isLight
-                ? 'bg-black text-white hover:bg-black/85 cursor-pointer'
-                : 'bg-white text-[#0b0b0d] hover:bg-white/90 cursor-pointer'
-              : isLight
-                ? 'bg-black/[0.08] text-black/30 cursor-default'
-                : 'bg-white/[0.08] text-white/30 cursor-default'
-          }`}
+          variant={compact ? (canSubmit ? 'solid' : 'soft') : canSubmit ? 'solid' : 'soft'}
+          tone={compact ? (canSubmit ? 'inherit' : 'faint') : canSubmit ? 'inherit' : 'faint'}
+          className={`rounded-full flex items-center justify-center ${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'}`}
           title="Send task (Enter)"
           aria-label="Send"
         >
@@ -546,7 +533,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
             <path d="M7 17v-2a3 3 0 0 1 3-3h7" />
             <polyline points="13 7 18 12 13 17" />
           </svg>
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -583,22 +570,16 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               {mentionMatch.candidates.map((opt, idx) => {
                 const active = idx === mentionIdx;
                 return (
-                  <button
+                  <Button
                     key={opt.id}
-                    type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
                       applyMention(opt);
                     }}
-                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
-                      active
-                        ? isLight
-                          ? 'bg-black/[0.08] font-medium text-black'
-                          : 'bg-white/[0.12] font-medium text-white'
-                        : isLight
-                          ? 'hover:bg-black/[0.04] text-black/80'
-                          : 'hover:bg-white/[0.06] text-white/80'
-                    }`}
+                    variant="ghost"
+                    tone="normal"
+                    selected={active}
+                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left ${active ? 'font-medium' : ''}`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       {opt.icon ? (
@@ -609,7 +590,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                       <span className="truncate">{opt.label}</span>
                     </span>
                     <span className="text-[10.5px] font-mono opacity-45 shrink-0">@{opt.token}</span>
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -665,34 +646,29 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         {/* Top: Project Selector (Visible only when projects prop is provided, e.g. Home view before sending first chat) */}
         {projects && (
           <div className="relative flex items-center -mt-1 -mb-0.5">
-            <button
+            <Button
               ref={projectButtonRef}
-              type="button"
               onClick={() => setIsProjectPickerOpen((prev) => !prev)}
               title="Select Project (Ctrl+;)"
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[8px] text-[12px] font-medium transition-colors cursor-pointer ${
-                isLight
-                  ? 'text-black/60 hover:text-black hover:bg-black/[0.05]'
-                  : 'text-white/60 hover:text-white hover:bg-white/[0.06]'
-              }`}
+              variant="ghost"
+              tone="muted"
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[8px] text-[12px] font-medium"
             >
               <MaterialIcon name={projects.active?.missing ? 'folder_off' : 'folder'} size={14} className="opacity-70" />
               <span className={`truncate max-w-[200px] ${projects.active?.missing ? 'opacity-65' : ''}`}>
                 {projects.active?.name || 'No Project'}
               </span>
               <ChevronDown size={12} className="opacity-60" />
-            </button>
+            </Button>
             {projects.active?.missing && (
-              <button
-                type="button"
+              <Button
                 onClick={() => void projects.relocate(projects.active!.id)}
                 title={`Folder not found: ${projects.active.path}`}
-                className={`ml-2 text-[11px] font-medium underline underline-offset-2 transition-colors cursor-pointer ${
-                  isLight ? 'text-black/60 hover:text-black' : 'text-white/60 hover:text-white'
-                }`}
+                tone="muted"
+                className="ml-2 text-[11px] font-medium underline underline-offset-2"
               >
                 Folder moved · Locate…
-              </button>
+              </Button>
             )}
 
             {/* Floating Glass Project Picker Menu (opens upwards) */}
@@ -725,21 +701,15 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                     Projects
                   </div>
                   <div className="max-h-[220px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => {
                         void projects.clear();
                         setIsProjectPickerOpen(false);
                       }}
-                      className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
-                        !projects.active
-                          ? isLight
-                            ? 'bg-black/[0.08] font-semibold text-black'
-                            : 'bg-white/15 font-semibold text-white'
-                          : isLight
-                            ? 'hover:bg-black/[0.05] text-black/80'
-                            : 'hover:bg-white/[0.07] text-white/80'
-                      }`}
+                      variant="ghost"
+                      tone="normal"
+                      selected={!projects.active}
+                      className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left ${projects.active ? '' : 'font-semibold'}`}
                     >
                       <span className="flex items-center gap-2 truncate">
                         <MaterialIcon name="chat" size={14} className="opacity-70 shrink-0" />
@@ -748,7 +718,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                       {!projects.active && (
                         <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
                       )}
-                    </button>
+                    </Button>
                     {projects.projects.length === 0 ? (
                       <div className="px-2 py-1.5 text-[11.5px] opacity-50">
                         No projects yet
@@ -757,22 +727,16 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                       projects.projects.map((p) => {
                         const isCurrent = projects.active?.id === p.id;
                         return (
-                          <button
+                          <Button
                             key={p.id}
-                            type="button"
                             onClick={() => {
                               void projects.select(p.id);
                               setIsProjectPickerOpen(false);
                             }}
-                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
-                              isCurrent
-                                ? isLight
-                                  ? 'bg-black/[0.08] font-semibold text-black'
-                                  : 'bg-white/15 font-semibold text-white'
-                                : isLight
-                                  ? 'hover:bg-black/[0.05] text-black/80'
-                                  : 'hover:bg-white/[0.07] text-white/80'
-                            }`}
+                            variant="ghost"
+                            tone="normal"
+                            selected={isCurrent}
+                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left ${isCurrent ? 'font-semibold' : ''}`}
                           >
                             <span className="flex items-center gap-2 truncate">
                               <MaterialIcon name={p.missing ? 'folder_off' : 'folder'} size={14} className="opacity-70 shrink-0" />
@@ -783,27 +747,24 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                             ) : isCurrent ? (
                               <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
                             ) : null}
-                          </button>
+                          </Button>
                         );
                       })
                     )}
                   </div>
                   <div className="my-1 border-t border-white/10" />
-                  <button
-                    type="button"
+                  <Button
                     onClick={async () => {
                       setIsProjectPickerOpen(false);
                       await projects.choose();
                     }}
-                    className={`flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
-                      isLight
-                        ? 'hover:bg-black/[0.05] text-black/80'
-                        : 'hover:bg-white/[0.07] text-white/80'
-                    }`}
+                    variant="ghost"
+                    tone="normal"
+                    className="flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left"
                   >
                     <Plus size={14} className="opacity-70 shrink-0" />
                     <span>Open Folder…</span>
-                  </button>
+                  </Button>
                 </GlassSquircle>
               </div>
             )}
@@ -825,7 +786,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         {/* Text Area (+ inline right actions when compact & single-row) */}
         {inlineCompact ? (
           <div className="flex items-center gap-2">
-            <textarea
+            <TextArea
               ref={textareaRef}
               value={text}
               onChange={(e) => {
@@ -839,18 +800,14 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               onPaste={handlePaste}
               placeholder={placeholder}
               rows={1}
-              className={`flex-1 min-w-0 bg-transparent border-0 outline-none resize-none text-[13.5px] leading-[22px] tracking-tight ${
-                isLight
-                  ? 'text-black placeholder:text-black/35'
-                  : 'text-white/90 placeholder:text-white/35'
-              }`}
+              variant="plain" className="flex-1 min-w-0 resize-none text-[13.5px] leading-[22px] tracking-tight"
               style={{ minHeight: '22px', maxHeight: '120px' }}
             />
             {renderRightActions()}
           </div>
         ) : (
           <>
-            <textarea
+            <TextArea
               ref={textareaRef}
               value={text}
               onChange={(e) => {
@@ -864,11 +821,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               onPaste={handlePaste}
               placeholder={placeholder}
               rows={1}
-              className={`w-full bg-transparent border-0 outline-none resize-none text-[14px] leading-relaxed tracking-tight ${
-                isLight
-                  ? 'text-black placeholder:text-black/35'
-                  : 'text-white/90 placeholder:text-white/35'
-              }`}
+              variant="plain" className="w-full resize-none text-[14px] leading-relaxed tracking-tight"
               style={{ minHeight: compact ? '24px' : '34px', maxHeight: compact ? '120px' : '180px' }}
             />
 
@@ -877,18 +830,15 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               {/* Left: Model Pill & + Button */}
               <div className="flex items-center gap-1.5">
                 {!hideModelPicker && (
-                <button
-                  type="button"
+                <Button
                   onClick={() => {
                     const next = !isModelPickerOpen;
                     setIsModelPickerOpen(next);
                     if (!next) store.setEffortPickerOpen(false);
                   }}
-                  className={`flex items-center gap-1.5 h-[26px] px-2.5 rounded-full transition-all duration-150 cursor-pointer active:scale-95 ${
-                    isLight
-                      ? 'hover:bg-black/[0.05] text-black/80'
-                      : 'hover:bg-white/[0.06] text-white/85'
-                  }`}
+                  variant="ghost"
+                  tone="normal"
+                  className="flex items-center gap-1.5 h-[26px] px-2.5 rounded-full"
                   title="Select AI Model"
                 >
                   {icon ? (
@@ -910,24 +860,19 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                     </span>
                   )}
                   <ChevronDown size={11} className="opacity-60 shrink-0 ml-0.5" />
-                </button>
+                </Button>
                 )}
 
                 {/* + Button to open new chat */}
                 {onNewChat && (
-                  <button
-                    type="button"
+                  <IconButton
                     onClick={onNewChat}
-                    className={`w-[24px] h-[24px] rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 ${
-                      isLight
-                        ? 'text-black/50 hover:text-black hover:bg-black/[0.06]'
-                        : 'text-white/50 hover:text-white hover:bg-white/[0.08]'
-                    }`}
+                    size={24}
                     title="New Chat (Ctrl+N)"
                     aria-label="New Chat"
                   >
                     <Plus size={13} strokeWidth={2.2} />
-                  </button>
+                  </IconButton>
                 )}
               </div>
 

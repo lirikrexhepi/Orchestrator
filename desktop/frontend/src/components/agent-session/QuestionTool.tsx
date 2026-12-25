@@ -1,3 +1,4 @@
+import { Button, IconButton, TextField } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useEffect, useState } from 'react';
 
@@ -144,23 +145,27 @@ const QuestionToolImpl: React.FC<QuestionToolProps> = ({
         <span className="text-[13px] font-medium tracking-tight leading-[1.45]">{item.question}</span>
         {list.length > 1 && (
           <span className="flex items-center gap-0.5 text-[11.5px] text-current/40 tabular-nums shrink-0 pt-px">
-            <button
-              type="button"
+            <IconButton
               disabled={page === 0}
               onClick={() => setPage(page - 1)}
-              className="w-[18px] h-[18px] flex items-center justify-center rounded-[5px] enabled:hover:bg-current/[0.08] enabled:hover:text-current disabled:opacity-30 cursor-pointer disabled:cursor-default"
+              size={18}
+              radius={5}
+              tone="inherit"
+              className="disabled:opacity-30"
             >
               <MaterialIcon name="chevron_left" className="text-[14px]"/>
-            </button>
+            </IconButton>
             {page + 1} of {list.length}
-            <button
-              type="button"
+            <IconButton
               disabled={isLast || !canAdvance}
               onClick={() => setPage(page + 1)}
-              className="w-[18px] h-[18px] flex items-center justify-center rounded-[5px] enabled:hover:bg-current/[0.08] enabled:hover:text-current disabled:opacity-30 cursor-pointer disabled:cursor-default"
+              size={18}
+              radius={5}
+              tone="inherit"
+              className="disabled:opacity-30"
             >
               <MaterialIcon name="chevron_right" className="text-[14px]"/>
-            </button>
+            </IconButton>
           </span>
         )}
       </div>
@@ -169,9 +174,8 @@ const QuestionToolImpl: React.FC<QuestionToolProps> = ({
         {choices.map((option, index) => {
           const active = isMulti ? selectedMulti.includes(option.key) : selected === option.key;
           return (
-            <button
+            <Button
               key={option.key}
-              type="button"
               role={isMulti ? 'checkbox' : undefined}
               aria-checked={isMulti ? active : undefined}
               onClick={() => {
@@ -186,9 +190,9 @@ const QuestionToolImpl: React.FC<QuestionToolProps> = ({
                 setPicked((prev) => ({ ...prev, [page]: option.key }));
                 if (!isLast) setPage(page + 1);
               }}
-              className={`flex items-start gap-3 px-2.5 py-2 rounded-[10px] text-left transition-colors duration-150 cursor-pointer ${
-                active ? 'bg-current/[0.08]' : 'hover:bg-current/[0.045]'
-              }`}
+              variant="ghost"
+              selected={active}
+              className="flex items-start gap-3 px-2.5 py-2 rounded-[10px] text-left"
             >
               {isMulti ? (
                 <span
@@ -207,7 +211,7 @@ const QuestionToolImpl: React.FC<QuestionToolProps> = ({
                 <span className={`font-medium ${active ? 'text-current' : 'text-current/85'}`}>{option.label}</span>
                 {option.description && <span className="text-current/40"> {option.description}</span>}
               </span>
-            </button>
+            </Button>
           );
         })}
 
@@ -219,7 +223,7 @@ const QuestionToolImpl: React.FC<QuestionToolProps> = ({
           <span className="w-3 text-[12px] text-current/35 leading-[18px] shrink-0">
             <MaterialIcon name="edit" className="text-[13px] align-[-2px]"/>
           </span>
-          <input
+          <TextField
             type="text"
             value={customText}
             onChange={(event) => {
@@ -233,27 +237,28 @@ const QuestionToolImpl: React.FC<QuestionToolProps> = ({
               if (event.key === 'Enter') advance();
             }}
             placeholder="Type your own answer"
-            className="flex-1 min-w-0 bg-transparent border-0 outline-none p-0 text-[12.5px] tracking-tight leading-[18px] text-current placeholder:text-current/35 select-text"
+            variant="plain" className="flex-1 min-w-0 p-0 text-[12.5px] tracking-tight leading-[18px] select-text"
           />
         </label>
       </div>
 
       <div className="flex items-center justify-end gap-1 px-1 pt-2 pb-0.5">
-        <button
-          type="button"
+        <Button
           onClick={skip}
-          className="h-[28px] px-3 rounded-full text-[12px] text-current/45 hover:text-current transition-colors duration-150 cursor-pointer"
+          tone="muted"
+          className="h-[28px] px-3 rounded-full text-[12px]"
         >
           Skip
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           disabled={!canAdvance}
           onClick={advance}
-          className="h-[28px] px-3.5 rounded-full bg-current/[0.12] enabled:hover:bg-current/[0.18] text-[12px] font-medium text-current disabled:text-current/35 disabled:bg-current/[0.05] transition-all duration-150 enabled:active:scale-95 cursor-pointer disabled:cursor-default"
+          variant="soft"
+          tone="strong"
+          className="h-[28px] px-3.5 rounded-full text-[12px] font-medium"
         >
           {isLast ? 'Submit' : 'Next question'}
-        </button>
+        </Button>
       </div>
     </div>
   );

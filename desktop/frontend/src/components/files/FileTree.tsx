@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { memo } from 'react';
 import { ChevronRight } from '../common/icons';
 import { fileIconUrl, folderIconUrl } from 'virtual:file-icons';
@@ -26,13 +27,12 @@ const Row = memo<RowProps>(({ entry, depth, open, selected, status, onClick }) =
   const style = status ? STATUS_STYLE[status] : undefined;
   const nameTone = style ? style.tone : entry.ignored ? 'text-white/35' : 'text-white/80';
   return (
-    <button
-      type="button"
+    <Button
       title={style ? `${entry.path} · ${style.label}` : entry.path}
       onClick={onClick}
-      className={`w-full h-[24px] flex items-center gap-1.5 pr-2 rounded-[6px] text-left transition-colors cursor-pointer ${
-        selected ? 'bg-white/15' : 'hover:bg-white/[0.06]'
-      }`}
+      variant="ghost"
+      selected={selected}
+      className="w-full h-[24px] flex items-center gap-1.5 pr-2 rounded-[6px] text-left"
       style={{ paddingLeft: 4 + depth * INDENT }}
     >
       <span className="w-[14px] shrink-0 flex items-center justify-center text-white/40">
@@ -56,7 +56,7 @@ const Row = memo<RowProps>(({ entry, depth, open, selected, status, onClick }) =
         ) : (
           <span className={`text-[10.5px] font-mono font-bold shrink-0 ${style.tone}`}>{style.mark}</span>
         ))}
-    </button>
+    </Button>
   );
 });
 Row.displayName = 'FileTreeRow';

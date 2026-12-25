@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useRef, useState, useLayoutEffect, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -290,14 +291,14 @@ export const AgentInput: React.FC<AgentInputProps> = ({
         {/* Bottom Toolbar: Model Switcher + Action Button */}
         <div className="flex items-center justify-between pt-0.5">
           {/* Model trigger badge */}
-          <button
-            type="button"
+          <Button
             onClick={(e) => {
               e.stopPropagation();
               setIsLocalModelPickerOpen((prev) => !prev);
               setIsLocalEffortPickerOpen(false);
             }}
-            className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-[7px] hover:bg-white/15 active:scale-95 transition-all duration-150 cursor-pointer group"
+            variant="ghost"
+            className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-[7px] group"
           >
             {iconSrc && (
               <img
@@ -311,12 +312,11 @@ export const AgentInput: React.FC<AgentInputProps> = ({
               {currentModel?.name || 'Select Model'}
             </span>
             <MaterialIcon name="expand_more" className={`text-[15px] text-white/70 group-hover:text-white transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${ isLocalModelPickerOpen ? 'rotate-180 text-white' : '' }`}/>
-          </button>
+          </Button>
 
           <div className="flex items-center gap-1 shrink-0">
           {/* Attach, paired with send: both act on the message being composed. */}
-          <button
-            type="button"
+          <IconButton
             title="Attach files"
             aria-label="Attach files"
             disabled={attachments.isBusy}
@@ -324,28 +324,31 @@ export const AgentInput: React.FC<AgentInputProps> = ({
               e.stopPropagation();
               void attachments.browse();
             }}
-            className={`w-[26px] h-[26px] rounded-[8px] flex items-center justify-center transition-all duration-150 shrink-0 ${
-              attachments.isBusy
-                ? 'text-white/25 cursor-default'
-                : 'text-white/55 hover:text-white hover:bg-white/15 active:scale-90 cursor-pointer'
-            }`}
+            size={26}
+            radius={8}
+            variant={attachments.isBusy ? 'plain' : 'ghost'}
+            tone={attachments.isBusy ? 'faint' : 'muted'}
+            className="shrink-0"
           >
             <MaterialIcon name={attachments.isBusy ? 'hourglass_top' : 'attach_file'} className="text-[16px]"/>
-          </button>
+          </IconButton>
 
           {/* Action / Send Button (Normal upward arrow or Interrupt target when streaming) */}
-          <button
-            type="button"
+          <IconButton
             onClick={handleButtonClick}
             title={isStreaming ? 'Stop agent' : 'Send message'}
-            className="w-[28px] h-[28px] rounded-[9px] bg-[#3a3b50]/80 border border-white/20 hover:bg-[#484964]/90 active:scale-90 flex items-center justify-center transition-all duration-150 cursor-pointer group shrink-0"
+            size={28}
+            radius={9}
+            variant="float"
+            tone="inherit"
+            className="group shrink-0"
           >
             {isStreaming ? (
               <MaterialIcon name="radio_button_checked" className="text-[16px] text-blue-300 group-hover:text-rose-300 transition-colors"/>
             ) : (
               <MaterialIcon name="arrow_upward" className="text-[16px] text-white/95 group-hover:text-white transition-colors"/>
             )}
-          </button>
+          </IconButton>
           </div>
         </div>
       </div>

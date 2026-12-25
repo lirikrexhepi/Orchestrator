@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useEffect, useState } from 'react';
 import { fileIconForPath } from '../common/fileIcon';
 import { openArtifact } from '../overlay/artifactStore';
@@ -245,14 +246,14 @@ const ToolGroupImpl: React.FC<ToolGroupProps> = ({
   return (
     <div className={`relative flex flex-col font-(family-name:--app-font) ${className}`}>
       {inTimeline && <TimelineDot y={ROW_DOT_Y} tone={anyRunning ? 'running' : 'row'} />}
-      <button
-        type="button"
+      <Button
         onClick={() => setOpen((value) => !value)}
-        className="group/work flex items-center gap-2 self-start py-[3px] text-[12.5px] tracking-tight leading-[18px] text-current/55 hover:text-current/85 transition-colors duration-150 cursor-pointer"
+        tone="muted"
+        className="group/work flex items-center gap-2 self-start py-[3px] text-[12.5px] tracking-tight leading-[18px]"
       >
         {anyRunning ? <TextShimmer duration={1.6}>{label}</TextShimmer> : <span>{label}</span>}
         <Chevron open={open} direction="down" />
-      </button>
+      </Button>
 
       {!open && anyRunning && runningItem && (
         <div className="pl-2 pt-0.5">

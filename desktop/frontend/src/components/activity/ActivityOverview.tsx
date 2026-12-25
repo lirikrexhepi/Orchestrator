@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useEffect, useRef, useState } from 'react';
 import { activity } from '../../../wailsjs/go/models';
 import { Check, ChevronDown } from '../common/icons';
@@ -80,16 +81,15 @@ const Menu: React.FC<{
 
   return (
     <div ref={ref} className="relative">
-      <button
-        type="button"
+      <Button
         onClick={() => setOpen((v) => !v)}
-        className={`flex items-center gap-1 h-[22px] px-1.5 rounded-[6px] text-[11.5px] tracking-tight cursor-pointer transition-colors max-w-[160px] ${
-          isLight ? 'hover:bg-black/[0.05] text-black/45 hover:text-black/75' : 'hover:bg-white/[0.06] text-white/45 hover:text-white/80'
-        }`}
+        variant="ghost"
+        tone="muted"
+        className="flex items-center gap-1 h-[22px] px-1.5 rounded-[6px] text-[11.5px] tracking-tight max-w-[160px]"
       >
         <span className="truncate">{current?.label}</span>
         <ChevronDown size={11} strokeWidth={2} className="shrink-0 opacity-60" />
-      </button>
+      </Button>
       {open && (
         <div
           className={`absolute left-0 top-[26px] z-20 min-w-[160px] max-h-[240px] overflow-y-auto rounded-[12px] border p-1 backdrop-blur-xl ${
@@ -99,20 +99,19 @@ const Menu: React.FC<{
           }`}
         >
           {options.map((option) => (
-            <button
+            <Button
               key={option.id}
-              type="button"
               onClick={() => {
                 onChange(option.id);
                 setOpen(false);
               }}
-              className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left text-[12px] tracking-tight cursor-pointer ${
-                isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/85'
-              }`}
+              variant="ghost"
+              tone="normal"
+              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left text-[12px] tracking-tight"
             >
               <span className="flex-1 truncate">{option.label}</span>
               {option.id === value && <Check size={12} strokeWidth={2} className="shrink-0 opacity-70" />}
-            </button>
+            </Button>
           ))}
         </div>
       )}

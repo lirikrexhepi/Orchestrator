@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
@@ -57,11 +58,11 @@ const SectionRow: React.FC<{
   open: boolean;
   onToggle: () => void;
 }> = ({ tone, icon, label, trailing, open, onToggle }) => (
-  <button
-    type="button"
+  <Button
     onClick={onToggle}
     aria-expanded={open}
-    className={`group flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2 text-left transition-colors cursor-pointer select-none ${tone.hover}`}
+    variant="ghost"
+    className="group flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2 text-left"
   >
     <span className={`flex w-4 shrink-0 items-center justify-center ${tone.muted}`}>{icon}</span>
     <span className={`min-w-0 flex-1 truncate whitespace-nowrap text-[12.5px] font-medium tracking-tight font-(family-name:--app-font) ${tone.title}`}>
@@ -71,7 +72,7 @@ const SectionRow: React.FC<{
     <span className={`-mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${tone.close}`}>
       <MaterialIcon name="expand_more" size={15} className={`transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
     </span>
-  </button>
+  </Button>
 );
 
 const ChecksCapsule: React.FC<{
@@ -281,12 +282,12 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                   const isExpanded = Boolean(expandedRepos[group.key]);
                   return (
                     <div key={group.key} className="flex flex-col">
-                      <button
-                        type="button"
+                      <Button
                         onClick={() =>
                           setExpandedRepos((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                         }
-                        className={`flex h-7 w-full items-center gap-2 px-2 rounded-[8px] ${tone.hover} transition-colors cursor-pointer select-none text-left`}
+                        variant="ghost"
+                        className="flex h-7 w-full items-center gap-2 px-2 rounded-[8px] text-left"
                       >
                         <MaterialIcon
                           name={group.isGit ? 'account_tree' : 'folder'}
@@ -310,7 +311,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                           size={14}
                           className={`transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''} ${tone.faint}`}
                         />
-                      </button>
+                      </Button>
 
                       <AnimatePresence initial={false}>
                         {isExpanded && (
@@ -325,14 +326,14 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                               {group.files.map((file) => {
                                 const basename = file.path.split(/[/\\]/).pop() || file.path;
                                 return (
-                                  <button
+                                  <Button
                                     key={file.key}
-                                    type="button"
                                     onClick={() => {
                                       if (onOpenFile) onOpenFile(file.path, group);
                                       else if (onOpenChanges) onOpenChanges(group);
                                     }}
-                                    className={`flex h-7 shrink-0 w-full items-center justify-between text-left text-[11.5px] px-2 rounded-[8px] ${tone.hover} cursor-pointer transition-colors`}
+                                    variant="ghost"
+                                    className="flex h-7 shrink-0 w-full items-center justify-between text-left text-[11.5px] px-2 rounded-[8px]"
                                   >
                                     <span className={`truncate flex-1 ${tone.body}`} title={file.path}>
                                       {basename}
@@ -341,7 +342,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                                       {file.additions > 0 && <span className="text-emerald-500">+{file.additions}</span>}
                                       {file.deletions > 0 && <span className="text-rose-500">−{file.deletions}</span>}
                                     </span>
-                                  </button>
+                                  </Button>
                                 );
                               })}
                             </div>
@@ -418,15 +419,15 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                   const isExpanded = Boolean(expandedServers[mcp.server]);
                   return (
                     <div key={mcp.server} className="flex flex-col">
-                      <button
-                        type="button"
+                      <Button
                         onClick={() =>
                           setExpandedServers((prev) => ({
                             ...prev,
                             [mcp.server]: !prev[mcp.server],
                           }))
                         }
-                        className={`flex h-7 w-full items-center gap-2 rounded-[8px] px-2 text-left ${tone.hover} transition-colors cursor-pointer select-none`}
+                        variant="ghost"
+                        className="flex h-7 w-full items-center gap-2 rounded-[8px] px-2 text-left"
                       >
                         <MaterialIcon name="hub" size={14} className={`${tone.muted} shrink-0`} />
                         <span className={`min-w-0 flex-1 truncate text-[12px] font-medium ${tone.body}`}>
@@ -440,7 +441,7 @@ export const SessionInspectorSections: React.FC<SessionInspectorSectionsProps> =
                           size={14}
                           className={`-mr-0.5 transition-transform duration-200 shrink-0 ${isExpanded ? 'rotate-180' : ''} ${tone.faint}`}
                         />
-                      </button>
+                      </Button>
 
                       <AnimatePresence initial={false}>
                         {isExpanded && (

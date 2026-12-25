@@ -1,3 +1,4 @@
+import { IconButton } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useState, useCallback } from 'react';
 import { formatModelBadge, renderChatIcon } from '../common/DynamicIsland';
@@ -114,18 +115,15 @@ const MessageTimestampImpl: React.FC<MessageTimestampProps> = ({
       )}
 
       {content && !isStreaming && (
-        <button
-          type="button"
+        <IconButton
           title={copied ? 'Copied!' : 'Copy message'}
           onClick={handleCopy}
-          className={`w-[18px] h-[18px] rounded flex items-center justify-center transition-all cursor-pointer active:scale-90 ${
-            isLight
-              ? 'text-black/35 hover:text-black/90 hover:bg-black/[0.06]'
-              : 'text-white/35 hover:text-white/90 hover:bg-white/10'
-          }`}
+          size={18}
+          radius={4}
+          tone="faint"
         >
           <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[13px]"/>
-        </button>
+        </IconButton>
       )}
     </div>
   );

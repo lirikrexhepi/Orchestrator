@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useEffect, useState } from 'react';
 import { DefaultModels } from './useDefaultModels';
 import { useProviderAccounts } from './useProviderAccounts';
@@ -46,22 +47,15 @@ export const ProvidersSection: React.FC<ProvidersSectionProps> = ({
       {accounts.project && (
         <div className="flex items-center gap-3 px-1 font-(family-name:--app-font)">
           {(['global', 'project'] as const).map((value) => (
-            <button
+            <Button
               key={value}
-              type="button"
               onClick={() => accounts.setScope(value)}
-              className={`max-w-[180px] truncate text-[12px] tracking-tight transition-colors cursor-pointer ${
-                accounts.scope === value
-                  ? isLight
-                    ? 'text-black font-medium'
-                    : 'text-white font-medium'
-                  : isLight
-                    ? 'text-black/40 hover:text-black/70'
-                    : 'text-white/40 hover:text-white/70'
-              }`}
+              tone="faint"
+              selected={accounts.scope === value}
+              className={`max-w-[180px] truncate text-[12px] tracking-tight ${accounts.scope === value ? 'font-medium' : ''}`}
             >
               {value === 'global' ? 'Everywhere' : accounts.project?.name}
-            </button>
+            </Button>
           ))}
         </div>
       )}

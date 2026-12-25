@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserClose, BrowserEndpoint, BrowserInspectAt, BrowserOpen } from '../../../wailsjs/go/main/App';
 import { browser } from '../../../wailsjs/go/models';
@@ -674,14 +675,15 @@ export const NativeBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
           </div>
           <h4 className="text-[13.5px] font-semibold text-white/90 mb-1">Browser Unavailable</h4>
           <p className="text-[12px] text-white/50 max-w-sm mb-4 leading-relaxed font-mono">{errorMessage}</p>
-          <button
-            type="button"
+          <Button
             onClick={retry}
-            className="px-3.5 py-1.5 rounded-[8px] bg-white/10 hover:bg-white/18 text-white/90 text-[12px] font-medium flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer border border-white/10"
+            variant="soft"
+            tone="normal"
+            className="px-3.5 py-1.5 rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
           >
             <RefreshCw size={13} />
             <span>Retry</span>
-          </button>
+          </Button>
         </div>
       )}
     </div>

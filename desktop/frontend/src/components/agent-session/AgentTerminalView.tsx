@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
 import { Terminal } from '@xterm/xterm';
@@ -493,11 +494,10 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
                         : 'text-white/45 hover:text-white/80 hover:bg-white/[0.04]'
                   }`}
                 >
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => setActiveSessionId(sess.id)}
                     title={`${sess.title} (${sess.shell})`}
-                    className="flex items-center gap-2 pl-2.5 pr-1 py-1 text-[12px] cursor-pointer min-w-0"
+                    className="flex items-center gap-2 pl-2.5 pr-1 py-1 text-[12px] min-w-0"
                   >
                     {sess.running ? (
                       <span
@@ -521,71 +521,61 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
                       </span>
                     )}
                     <span className="truncate max-w-[120px]">{sess.title}</span>
-                  </button>
+                  </Button>
 
-                  <button
-                    type="button"
+                  <IconButton
                     onClick={(e) => void handleCloseTab(e, sess.id)}
                     aria-label={`Close ${sess.title}`}
                     title="Close terminal"
-                    className={`w-4 h-4 rounded-full flex items-center justify-center opacity-40 group-hover:opacity-100 transition-opacity cursor-pointer shrink-0 ${
-                      isLight ? 'hover:bg-black/10' : 'hover:bg-white/15'
-                    }`}
+                    size={16}
+                    tone="inherit"
+                    className="opacity-40 group-hover:opacity-100 shrink-0"
                   >
                     <X size={10} strokeWidth={2.2} />
-                  </button>
+                  </IconButton>
                 </div>
               );
             })}
 
-            <button
-              type="button"
+            <IconButton
               onClick={() => void handleNewTab()}
               disabled={!threadId}
-              className={`w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-all duration-150 cursor-pointer shrink-0 disabled:opacity-40 ${
-                isLight
-                  ? 'text-black/45 hover:text-black hover:bg-black/[0.05]'
-                  : 'text-white/45 hover:text-white hover:bg-white/[0.06]'
-              }`}
+              size={26}
+              radius={7}
+              className="shrink-0 disabled:opacity-40"
               title="New terminal tab"
               aria-label="New terminal tab"
             >
               <Plus size={13} strokeWidth={2} />
-            </button>
+            </IconButton>
           </div>
 
           {/* Right action buttons: Restart (if exited) & Send to chat */}
           <div className="flex items-center gap-1.5 shrink-0">
             {activeSession && !activeSession.running && (
-              <button
-                type="button"
+              <Button
                 onClick={() => void handleRestart()}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] text-[11px] font-medium transition-all active:scale-95 cursor-pointer border ${
-                  isLight
-                    ? 'bg-black/[0.05] hover:bg-black/[0.1] text-black/75 border-black/10'
-                    : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/75 hover:text-white border-white/10'
-                }`}
+                variant="soft"
+                tone="normal"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] text-[11px] font-medium"
                 title="Restart session in same directory"
               >
                 <RotateCw size={11} strokeWidth={2} />
                 <span>Restart</span>
-              </button>
+              </Button>
             )}
 
-            <button
-              type="button"
+            <Button
               onClick={handleSendToChat}
               disabled={!activeSession}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] text-[11px] font-medium transition-all duration-150 shadow-xs cursor-pointer active:scale-95 border disabled:opacity-40 ${
-                isLight
-                  ? 'bg-black/[0.06] hover:bg-black/[0.12] text-black/85 border-black/10'
-                  : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/90 border-white/[0.08]'
-              }`}
+              variant="soft"
+              tone="normal"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] text-[11px] font-medium"
               title="Send selection or recent output to active chat"
             >
               <Send size={11} strokeWidth={2} />
               <span>Send to chat</span>
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -608,18 +598,14 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
             <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-center p-6 select-none opacity-60">
               <TerminalIcon size={24} strokeWidth={1.5} />
               <div className="text-xs">No active terminal sessions</div>
-              <button
-                type="button"
+              <Button
                 disabled={!threadId}
                 onClick={() => void handleNewTab()}
-                className={`px-3 py-1.5 rounded-[8px] text-xs font-medium border cursor-pointer disabled:opacity-40 ${
-                  isLight
-                    ? 'bg-black/5 hover:bg-black/10 border-black/10'
-                    : 'bg-white/10 hover:bg-white/15 border-white/15'
-                }`}
+                variant="soft"
+                className="px-3 py-1.5 rounded-[8px] text-xs font-medium disabled:opacity-40"
               >
                 Open Terminal
-              </button>
+              </Button>
             </div>
           )}
         </div>

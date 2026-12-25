@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Check, Copy, MaterialIcon, X } from '../common/icons';
@@ -193,92 +194,79 @@ export const ArtifactPane: React.FC = () => {
         <div className="flex items-center gap-1.5 shrink-0">
           {(artifact?.kind === 'markdown' || artifact?.kind === 'html' || artifact?.kind === 'svg') && (
             <div className="flex items-center gap-3 mr-2 text-[12px]">
-              <button
-                type="button"
+              <Button
                 onClick={() => setViewMode('rendered')}
-                className={`cursor-pointer transition-colors ${
-                  viewMode === 'rendered'
-                    ? isLight
-                      ? 'text-black font-medium'
-                      : 'text-white font-medium'
-                    : isLight
-                      ? 'text-black/40 hover:text-black/70'
-                      : 'text-white/40 hover:text-white/70'
-                }`}
+                tone="faint"
+                selected={viewMode === 'rendered'}
+                className={`${viewMode === 'rendered' ? 'font-medium' : ''}`}
               >
                 {artifact.kind === 'markdown' ? 'Rendered' : 'Preview'}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 onClick={() => setViewMode('raw')}
-                className={`cursor-pointer transition-colors ${
-                  viewMode === 'raw'
-                    ? isLight
-                      ? 'text-black font-medium'
-                      : 'text-white font-medium'
-                    : isLight
-                      ? 'text-black/40 hover:text-black/70'
-                      : 'text-white/40 hover:text-white/70'
-                }`}
+                tone="faint"
+                selected={viewMode === 'raw'}
+                className={`${viewMode === 'raw' ? 'font-medium' : ''}`}
               >
                 Raw
-              </button>
+              </Button>
             </div>
           )}
 
           {(artifact?.kind === 'image' || (artifact?.kind === 'svg' && viewMode === 'rendered')) && (
             <div className="flex items-center gap-0.5 mr-1">
-              <button
-                type="button"
+              <Button
                 onClick={() => setZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-                className={actionBtn}
+                variant="ghost"
+                tone="muted"
+                className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium"
                 title="Zoom out"
               >
                 -
-              </button>
-              <button type="button" onClick={() => setZoom(1)} className={`${actionBtn} tabular-nums`} title="Reset zoom">
+              </Button>
+              <Button onClick={() => setZoom(1)} variant="ghost" tone="muted" className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums" title="Reset zoom">
                 {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 onClick={() => setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-                className={actionBtn}
+                variant="ghost"
+                tone="muted"
+                className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium"
                 title="Zoom in"
               >
                 +
-              </button>
+              </Button>
             </div>
           )}
 
           {artifact && (
-            <button type="button" onClick={() => void handleCopy()} className={actionBtn}>
+            <Button onClick={() => void handleCopy()} variant="ghost" tone="muted" className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium">
               {copied ? <Check size={13} /> : <Copy size={13} />}
               <span>{copied ? 'Copied' : artifact.kind === 'image' ? 'Copy Image' : 'Copy'}</span>
-            </button>
+            </Button>
           )}
 
           {artifact?.absPath && (
-            <button
-              type="button"
+            <Button
               onClick={() => void artifactBindings()?.RevealInExplorer?.(artifact.absPath)}
-              className={actionBtn}
+              variant="ghost"
+              tone="muted"
+              className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium"
               title={artifact.absPath}
             >
               <MaterialIcon name="folder_open" size={14} />
               <span>Reveal</span>
-            </button>
+            </Button>
           )}
 
-          <button
-            type="button"
+          <IconButton
             onClick={closeArtifact}
             aria-label="Close artifact pane"
-            className={`w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
-              isLight ? 'text-black/45 hover:text-black hover:bg-black/[0.06]' : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
-            }`}
+            size={26}
+            radius={7}
           >
             <X size={14} />
-          </button>
+          </IconButton>
         </div>
       </div>
 

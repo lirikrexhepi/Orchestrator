@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence, type Variants } from 'motion/react';
 import { ChevronLeft, ChevronRight } from '../common/icons';
@@ -953,39 +954,31 @@ export const Scene: React.FC<SceneProps> = () => {
     if (!target || sidePillMode === 'hidden') return null;
     if (sidePillMode === 'compact') {
       return (
-        <button
+        <IconButton
           key={`compact-${side}`}
-          type="button"
           onClick={target.onClick}
           title={`${target.title} (${target.subtitle})`}
           aria-label={`${target.title} (${target.subtitle})`}
-          className={`fixed bottom-[34px] ${
-            side === 'left' ? 'left-[60px]' : 'right-4'
-          } z-30 pointer-events-auto w-[32px] h-[32px] rounded-full flex items-center justify-center backdrop-blur-xl border transition-all duration-150 cursor-pointer active:scale-95 ${
-            isLight
-              ? 'bg-white/82 border-black/[0.08] text-black/60 hover:text-black shadow-[0_6px_20px_rgba(0,0,0,0.08)]'
-              : 'bg-[#121215]/82 border-white/[0.08] text-white/55 hover:text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
-          }`}
+          size={32}
+          variant="float"
+          className={`fixed bottom-[34px] z-30 pointer-events-auto ${side === 'left' ? 'left-[60px]' : 'right-4'}`}
         >
           {side === 'left' ? (
             <ChevronLeft size={15} strokeWidth={1.8} />
           ) : (
             <ChevronRight size={15} strokeWidth={1.8} />
           )}
-        </button>
+        </IconButton>
       );
     }
 
     return (
-      <button
+      <Button
         key={`full-${side}`}
-        type="button"
         onClick={target.onClick}
         title={target.title}
         aria-label={target.title}
-        className={`fixed bottom-7 ${
-          side === 'left' ? 'left-[64px]' : 'right-6'
-        } z-30 pointer-events-auto cursor-pointer transition-transform duration-150 active:scale-95 group flex`}
+        className={`fixed bottom-7 z-30 pointer-events-auto group flex ${side === 'left' ? 'left-[64px]' : 'right-6'}`}
       >
         <GlassSquircle
           radius={18}
@@ -1037,7 +1030,7 @@ export const Scene: React.FC<SceneProps> = () => {
             </span>
           </div>
         </GlassSquircle>
-      </button>
+      </Button>
     );
   };
 
@@ -1411,8 +1404,7 @@ export const Scene: React.FC<SceneProps> = () => {
                   </span>
                   <div className="flex items-center gap-3 shrink-0">
                     {!quotaBanner.scheduled && (
-                      <button
-                        type="button"
+                      <Button
                         onClick={() => {
                           const fn = (
                             window as unknown as {
@@ -1444,22 +1436,18 @@ export const Scene: React.FC<SceneProps> = () => {
                             setQuotaBanner((prev) => (prev ? { ...prev, scheduled: true } : null));
                           });
                         }}
-                        className={`font-medium cursor-pointer transition-opacity hover:opacity-80 ${
-                          isLight ? 'text-black' : 'text-white'
-                        }`}
+                        tone="strong"
+                        className="font-medium hover:opacity-80"
                       >
                         Resume at reset
-                      </button>
+                      </Button>
                     )}
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => setQuotaBanner(null)}
-                      className={`cursor-pointer transition-colors ${
-                        isLight ? 'text-black/40 hover:text-black/75' : 'text-white/40 hover:text-white/75'
-                      }`}
+                      tone="faint"
                     >
                       Dismiss
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}

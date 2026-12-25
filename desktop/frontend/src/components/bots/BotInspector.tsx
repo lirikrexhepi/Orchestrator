@@ -1,7 +1,7 @@
+import { Button, IconButton, Select, Switch, TextArea, TextField } from '../../kit';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Folder, Hash, KeyRound, Plus, Trash2, X } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
-import { CleanDropdown } from '../common/CleanDropdown';
 import { BotAvatar, PIXEL_MASCOTS, ProviderLogo } from './BotAvatar';
 import {
   buildScopedModelOptions,
@@ -50,34 +50,6 @@ function formatTokens(n: number): string {
   if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
   return String(n);
 }
-
-const ToggleSwitch: React.FC<{ checked: boolean; onChange: (v: boolean) => void; isLight: boolean }> = ({
-  checked,
-  onChange,
-  isLight,
-}) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    onClick={() => onChange(!checked)}
-    className={`w-[32px] h-[18px] rounded-full transition-colors relative cursor-pointer shrink-0 ${
-      checked
-        ? isLight
-          ? 'bg-black/85'
-          : 'bg-white/90'
-        : isLight
-          ? 'bg-black/15'
-          : 'bg-white/15'
-    }`}
-  >
-    <span
-      className={`block w-[14px] h-[14px] rounded-full transition-transform absolute top-[2px] left-[2px] ${
-        checked ? 'translate-x-[14px]' : 'translate-x-0'
-      } ${checked ? (isLight ? 'bg-white' : 'bg-[#0b0b0d]') : isLight ? 'bg-white' : 'bg-white/70'}`}
-    />
-  </button>
-);
 
 interface BotInspectorProps {
   isLight: boolean;
@@ -619,10 +591,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     <div className="space-y-2.5 text-[12px]">
       <div className="flex items-center justify-between">
         <div className={fg}>Activity learning</div>
-        <ToggleSwitch
+        <Switch size="medium"
           checked={presence.enabled}
           onChange={(v) => void botsApi()?.SetPresenceEnabled?.(v).then(() => onRefresh())}
-          isLight={isLight}
         />
       </div>
       {presence.enabled && (
@@ -674,13 +645,12 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           )}
           <div className="flex items-center justify-between text-[10.5px]">
             <span className={muted}>{presence.populatedSlots}/168 hours learned</span>
-            <button
-              type="button"
+            <Button
               onClick={() => void botsApi()?.WipePresenceData?.().then(() => onRefresh())}
-              className={`cursor-pointer ${muted} hover:text-white`}
+              tone="faint"
             >
               wipe data
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -706,16 +676,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
       <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
         <div className="px-5 pt-[38px] pb-3 flex flex-col items-center text-center relative">
           {onClose && (
-            <button
-              type="button"
+            <Button
               onClick={onClose}
               title="Close details"
-              className={`absolute top-[38px] right-4 p-1 rounded-[7px] cursor-pointer transition-colors ${muted} ${
-                isLight ? 'hover:text-black' : 'hover:text-white'
-              }`}
+              tone="faint"
+              className="absolute top-[38px] right-4 p-1 rounded-[7px]"
             >
               <X size={14} />
-            </button>
+            </Button>
           )}
           <div className="h-[44px] flex items-center justify-center mb-2">
             {memberBots.length > 0 ? (
@@ -736,17 +704,17 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           <div className="space-y-4 text-[12px]">
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Name</label>
-              <input
+              <TextField
                 type="text"
                 value={roomDraft.name}
                 onChange={(e) => onRoomDraftChange((r) => ({ ...r, name: e.target.value }))}
                 placeholder="Core Team"
-                className={`w-full h-[30px] px-2.5 rounded-[8px] outline-none ${inputBg}`}
+                className="w-full h-[30px] px-2.5 rounded-[8px]"
               />
             </div>
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Who responds</label>
-              <CleanDropdown
+              <Select
                 value={roomDraft.responderMode || 'auto'}
                 options={RESPONDER_MODE_OPTIONS}
                 onChange={(v) =>
@@ -761,7 +729,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             {roomDraft.responderMode === 'lead' && (
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Lead bot</label>
-                <CleanDropdown
+                <Select
                   value={roomDraft.leadBotId || ''}
                   options={[
                     { value: '', label: 'First member' },
@@ -774,12 +742,12 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             )}
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Instructions</label>
-              <textarea
+              <TextArea
                 rows={3}
                 value={roomDraft.instructions || ''}
                 onChange={(e) => onRoomDraftChange((r) => ({ ...r, instructions: e.target.value }))}
                 placeholder="Shared room instructions…"
-                className={`w-full p-2.5 rounded-[8px] outline-none resize-none leading-relaxed ${inputBg}`}
+                className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed"
               />
             </div>
             <div>
@@ -791,13 +759,11 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   {allBots.map((b) => {
                     const checked = roomDraft.memberBotIds.includes(b.id);
                     return (
-                      <button
+                      <Button
                         key={b.id}
-                        type="button"
                         onClick={() => toggleMember(b.id)}
-                        className={`w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[7px] text-left cursor-pointer transition-colors ${
-                          isLight ? 'hover:bg-black/[0.04]' : 'hover:bg-white/[0.04]'
-                        }`}
+                        variant="ghost"
+                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[7px] text-left"
                       >
                         <span className="min-w-0 flex items-center gap-2">
                           <span
@@ -821,7 +787,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         <span className={`text-[10.5px] shrink-0 ${checked ? fg : muted}`}>
                           {checked ? 'Selected' : 'Off'}
                         </span>
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>
@@ -832,39 +798,33 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
         <div className={`px-5 py-3 border-t ${hairline} flex items-center justify-between gap-2`}>
           {!creatingRoom && selectedRoom ? (
             <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
+              <Button
                 onClick={() => onDeleteRoom(selectedRoom.id)}
-                className={`h-[30px] px-1 rounded-[8px] flex items-center gap-1 text-[11.5px] cursor-pointer ${muted} ${
-                  isLight ? 'hover:text-black' : 'hover:text-white'
-                }`}
+                tone="faint"
+                className="h-[30px] px-1 rounded-[8px] flex items-center gap-1 text-[11.5px]"
               >
                 <Trash2 size={13} />
                 <span>Delete</span>
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 onClick={handleCopyTranscript}
-                className={`h-[30px] text-[11.5px] cursor-pointer shrink-0 transition-colors ${muted} ${
-                  isLight ? 'hover:text-black' : 'hover:text-white'
-                }`}
+                tone="faint"
+                className="h-[30px] text-[11.5px] shrink-0"
               >
                 {copiedTranscript ? 'Copied' : 'Copy transcript'}
-              </button>
+              </Button>
             </div>
           ) : (
             <span />
           )}
-          <button
-            type="button"
+          <Button
             disabled={saving || !roomDraft.name.trim()}
             onClick={onSaveRoom}
-            className={`h-[30px] px-4 rounded-[8px] text-[12px] font-medium cursor-pointer transition-opacity disabled:opacity-50 ${
-              isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-            }`}
+            variant="solid"
+            className="h-[30px] px-4 rounded-[8px] text-[12px] font-medium"
           >
             {saving ? 'Saving…' : creatingRoom ? 'Create' : 'Save'}
-          </button>
+          </Button>
         </div>
       </aside>
     );
@@ -903,10 +863,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
       <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg} px-5 pt-[38px] pb-5 space-y-6 overflow-y-auto`}>
         <div className="flex items-center justify-between text-[12px]">
           <div className={fg}>Bots runtime</div>
-          <ToggleSwitch
+          <Switch size="medium"
             checked={!globalPaused}
             onChange={() => onToggleGlobalPause()}
-            isLight={isLight}
           />
         </div>
 
@@ -916,18 +875,18 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             <div className="flex items-center gap-2.5 text-[11px]">
               <span className={`tabular-nums ${muted}`}>{aboutDraft.length} chars</span>
               {aboutDirty && onSaveAboutMe && (
-                <button
-                  type="button"
+                <Button
                   disabled={savingAbout}
                   onClick={() => void handleSaveAboutMe()}
-                  className={`font-medium cursor-pointer disabled:opacity-40 ${fg}`}
+                  tone="normal"
+                  className="font-medium disabled:opacity-40"
                 >
                   {savingAbout ? 'Saving…' : 'Save'}
-                </button>
+                </Button>
               )}
             </div>
           </div>
-          <textarea
+          <TextArea
             rows={4}
             value={aboutDraft}
             onChange={(e) => {
@@ -941,7 +900,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               }
             }}
             placeholder="Shared context for all bots…"
-            className={`w-full p-2.5 rounded-[8px] outline-none resize-none leading-relaxed text-[11.5px] ${inputBg}`}
+            className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed text-[11.5px]"
           />
         </div>
 
@@ -957,22 +916,15 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   { id: '7d', label: '7d' },
                   { id: 'all', label: 'All' },
                 ] as const).map((w) => (
-                  <button
+                  <Button
                     key={w.id}
-                    type="button"
                     onClick={() => setUsageWindow(w.id)}
-                    className={`cursor-pointer transition-colors ${
-                      usageWindow === w.id
-                        ? isLight
-                          ? 'text-black font-medium'
-                          : 'text-white font-medium'
-                        : isLight
-                          ? 'text-black/40 hover:text-black/70'
-                          : 'text-white/40 hover:text-white/70'
-                    }`}
+                    tone="faint"
+                    selected={usageWindow === w.id}
+                    className={`${usageWindow === w.id ? 'font-medium' : ''}`}
                   >
                     {w.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
@@ -1041,10 +993,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     <ProviderLogo driver={p.driver} isLight={isLight} size={14} />
                     <span className={`truncate ${isAllowed ? fg : muted}`}>{p.label}</span>
                   </div>
-                  <ToggleSwitch
+                  <Switch size="medium"
                     checked={isAllowed}
                     onChange={() => onToggleAllowedDriver(p.driver)}
-                    isLight={isLight}
                   />
                 </div>
               );
@@ -1055,39 +1006,37 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
         <div className={`pt-4 border-t ${hairline} space-y-2.5 text-[12px]`}>
           <div className="flex items-center justify-between">
             <span className={fg}>Bot secret vault</span>
-            <button
-              type="button"
+            <Button
               onClick={() => setAddingSecret((v) => !v)}
-              className={`text-[11px] cursor-pointer ${muted} hover:text-white`}
+              tone="faint"
+              className="text-[11px]"
             >
               {addingSecret ? 'Cancel' : '+ Add key'}
-            </button>
+            </Button>
           </div>
           {addingSecret && (
             <div className="space-y-1.5">
-              <input
+              <TextField
                 type="text"
                 value={secretName}
                 onChange={(e) => setSecretName(e.target.value)}
                 placeholder="FALACY_API_KEY"
-                className={`w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+                className="w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
               />
-              <input
+              <TextField
                 type="password"
                 value={secretValue}
                 onChange={(e) => setSecretValue(e.target.value)}
                 placeholder="Secret value"
-                className={`w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+                className="w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
               />
-              <button
-                type="button"
+              <Button
                 onClick={() => void handleSaveSecret()}
-                className={`h-[26px] px-3 rounded-[7px] text-[11px] font-medium cursor-pointer ${
-                  isLight ? 'bg-black text-white' : 'bg-white text-black'
-                }`}
+                variant="solid"
+                className="h-[26px] px-3 rounded-[7px] text-[11px] font-medium"
               >
                 Store encrypted
-              </button>
+              </Button>
             </div>
           )}
           {secretNames.length === 0 ? (
@@ -1100,13 +1049,12 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     <KeyRound size={11} className={muted} />
                     {k}
                   </span>
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => void botsApi()?.DeleteBotSecret?.(k).then(() => onRefresh())}
-                    className={`cursor-pointer ${muted} hover:text-white`}
+                    tone="faint"
                   >
                     <X size={12} />
-                  </button>
+                  </Button>
                 </div>
               ))}
             </div>
@@ -1120,30 +1068,23 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
     <aside className={`w-[304px] shrink-0 h-full flex flex-col border-l ${hairline} ${panelBg}`}>
       <div className="px-5 pt-[38px] pb-3 flex flex-col items-center text-center relative">
         {onClose && (
-          <button
-            type="button"
+          <Button
             onClick={onClose}
             title="Close details"
-            className={`absolute top-[38px] right-4 p-1 rounded-[7px] cursor-pointer transition-colors ${muted} ${
-              isLight ? 'hover:text-black' : 'hover:text-white'
-            }`}
+            tone="faint"
+            className="absolute top-[38px] right-4 p-1 rounded-[7px]"
           >
             <X size={14} />
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
+        <IconButton
           onClick={() => setPickingAvatar((v) => !v)}
           title="Change avatar"
-          className={`group relative w-[48px] h-[48px] rounded-[12px] flex items-center justify-center mb-2 cursor-pointer transition-colors ${
-            pickingAvatar
-              ? isLight
-                ? 'bg-black/[0.08]'
-                : 'bg-white/[0.1]'
-              : isLight
-                ? 'hover:bg-black/[0.05]'
-                : 'hover:bg-white/[0.06]'
-          }`}
+          size={48}
+          radius={12}
+          tone="inherit"
+          selected={pickingAvatar}
+          className="group relative mb-2"
         >
           <BotAvatar icon={draft.icon} seed={draft.id || draft.name} size={38} />
           <span
@@ -1156,9 +1097,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
             </svg>
           </span>
-        </button>
+        </IconButton>
         {editingName ? (
-          <input
+          <TextField
             ref={nameInputRef}
             type="text"
             value={nameDraft}
@@ -1173,44 +1114,39 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 setEditingName(false);
               }
             }}
-            className={`w-full max-w-[220px] text-[13.5px] font-medium text-center bg-transparent outline-none ${fg}`}
+            variant="plain" className="w-full max-w-[220px] text-[13.5px] font-medium text-center"
           />
         ) : (
-          <button
-            type="button"
+          <Button
             onClick={() => {
               setNameDraft(draft.name || '');
               setEditingName(true);
             }}
             title="Click to rename"
-            className={`text-[13.5px] font-medium truncate max-w-full cursor-pointer transition-opacity hover:opacity-80 ${fg}`}
+            tone="normal"
+            className="text-[13.5px] font-medium truncate max-w-full hover:opacity-80"
           >
             {draft.name || 'new bot'}
-          </button>
+          </Button>
         )}
         {pickingAvatar && (
           <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2.5 max-w-[230px]">
             {PIXEL_MASCOTS.map((m) => {
               const active = draft.icon === m.id;
               return (
-                <button
+                <Button
                   key={m.id}
-                  type="button"
                   onClick={() => {
                     onDraftChange((d) => ({ ...d, icon: m.id }));
                     setPickingAvatar(false);
                   }}
                   title={m.label}
-                  className={`p-1.5 rounded-[8px] cursor-pointer transition-all ${
-                    active
-                      ? isLight
-                        ? 'bg-black/[0.1] scale-105'
-                        : 'bg-white/[0.12] scale-105'
-                      : 'opacity-55 hover:opacity-100 hover:bg-white/[0.05]'
-                  }`}
+                  variant="ghost"
+                  selected={active}
+                  className={`p-1.5 rounded-[8px] ${active ? 'scale-105' : 'opacity-55 hover:opacity-100'}`}
                 >
                   <BotAvatar icon={m.id} size={18} />
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -1219,22 +1155,15 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
         {/* Typography-driven tabs (zero pill boxes or borders) */}
         <div className="flex items-center gap-4 mt-3.5 text-[12px]">
           {(['details', 'routines', 'workspace', 'memory'] as const).map((t) => (
-            <button
+            <Button
               key={t}
-              type="button"
               onClick={() => setTab(t)}
-              className={`capitalize cursor-pointer transition-colors ${
-                tab === t
-                  ? isLight
-                    ? 'text-black font-medium'
-                    : 'text-white font-medium'
-                  : isLight
-                    ? 'text-black/40 hover:text-black/70'
-                    : 'text-white/40 hover:text-white/70'
-              }`}
+              tone="faint"
+              selected={tab === t}
+              className={`capitalize ${tab === t ? 'font-medium' : ''}`}
             >
               {t}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -1244,32 +1173,31 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           <div className="space-y-3.5 text-[12px]">
             <div className="flex items-center justify-between">
               <span className={subtle}>Enabled</span>
-              <ToggleSwitch
+              <Switch size="medium"
                 checked={draft.enabled}
                 onChange={(v) => onDraftChange((d) => ({ ...d, enabled: v }))}
-                isLight={isLight}
               />
             </div>
 
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Name</label>
-              <input
+              <TextField
                 type="text"
                 value={draft.name}
                 onChange={(e) => onDraftChange((d) => ({ ...d, name: e.target.value }))}
                 placeholder="Falacy Fixer"
-                className={`w-full h-[30px] px-2.5 rounded-[8px] outline-none ${inputBg}`}
+                className="w-full h-[30px] px-2.5 rounded-[8px]"
               />
             </div>
 
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Role</label>
-              <input
+              <TextField
                 type="text"
                 value={draft.role || ''}
                 onChange={(e) => onDraftChange((d) => ({ ...d, role: e.target.value }))}
                 placeholder="e.g. Bug fixer, Release manager"
-                className={`w-full h-[30px] px-2.5 rounded-[8px] outline-none ${inputBg}`}
+                className="w-full h-[30px] px-2.5 rounded-[8px]"
               />
             </div>
 
@@ -1279,27 +1207,20 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 {TALKING_STYLES.map((style) => {
                   const active = (draft.talkingStyle || '') === style.id;
                   return (
-                    <button
+                    <Button
                       key={style.id}
-                      type="button"
                       onClick={() =>
                         onDraftChange((d) => ({
                           ...d,
                           talkingStyle: (d.talkingStyle || '') === style.id ? '' : style.id,
                         }))
                       }
-                      className={`cursor-pointer transition-colors ${
-                        active
-                          ? isLight
-                            ? 'text-black font-medium'
-                            : 'text-white font-medium'
-                          : isLight
-                            ? 'text-black/40 hover:text-black/70'
-                            : 'text-white/40 hover:text-white/70'
-                      }`}
+                      tone="faint"
+                      selected={active}
+                      className={`${active ? 'font-medium' : ''}`}
                     >
                       {style.label}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -1307,12 +1228,12 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Instructions</label>
-              <textarea
+              <TextArea
                 rows={4}
                 value={draft.systemPrompt}
                 onChange={(e) => onDraftChange((d) => ({ ...d, systemPrompt: e.target.value }))}
                 placeholder="Describe this bot's job..."
-                className={`w-full p-2.5 rounded-[8px] outline-none resize-none leading-relaxed ${inputBg}`}
+                className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed"
               />
             </div>
 
@@ -1320,7 +1241,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Provider</label>
-                <CleanDropdown
+                <Select
                   value={draft.driver}
                   options={providerOptions}
                   onChange={(v) =>
@@ -1337,7 +1258,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Model</label>
-                <CleanDropdown
+                <Select
                   value={draft.model}
                   options={modelOptions}
                   onChange={(v) => onDraftChange((d) => ({ ...d, model: v }))}
@@ -1355,7 +1276,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             {draft.driver === 'antigravity' && (draft.model || '').startsWith('gemini-pro-orchestrator') && (
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Executor</label>
-                <CleanDropdown
+                <Select
                   value={draft.executorModel || ''}
                   options={EXECUTOR_OPTIONS}
                   onChange={(v) => onDraftChange((d) => ({ ...d, executorModel: v }))}
@@ -1399,21 +1320,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         : ''}
                   </span>
                   {activeAccounts.length > 1 && (
-                    <button
-                      type="button"
+                    <Button
                       onClick={toggleAllAccounts}
-                      className={`text-[11px] cursor-pointer transition-colors ${
-                        activeAccounts.every((a) => selectedAccountIds.includes(a.id))
-                          ? isLight
-                            ? 'text-black font-medium'
-                            : 'text-white font-medium'
-                          : isLight
-                            ? 'text-black/45 hover:text-black/75'
-                            : 'text-white/40 hover:text-white/75'
-                      }`}
+                      tone="faint"
+                      selected={activeAccounts.every((a) => selectedAccountIds.includes(a.id))}
+                      className={`text-[11px] ${activeAccounts.every((a) => selectedAccountIds.includes(a.id)) ? 'font-medium' : ''}`}
                     >
                       All accounts
-                    </button>
+                    </Button>
                   )}
                 </div>
                 <div className="space-y-0.5">
@@ -1422,13 +1336,11 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     const label = acc.name || acc.id;
                     const secondary = acc.name && acc.id && acc.id !== acc.name ? acc.id : '';
                     return (
-                      <button
+                      <Button
                         key={acc.id}
-                        type="button"
                         onClick={() => toggleAccountId(acc.id)}
-                        className={`w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[7px] text-left cursor-pointer transition-colors ${
-                          isLight ? 'hover:bg-black/[0.04]' : 'hover:bg-white/[0.04]'
-                        }`}
+                        variant="ghost"
+                        className="w-full flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-[7px] text-left"
                       >
                         <span className="min-w-0 flex items-center gap-2">
                           <span
@@ -1454,7 +1366,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         <span className={`text-[10.5px] shrink-0 ${checked ? fg : muted}`}>
                           {checked ? 'Selected' : selectedAccountIds.length === 0 ? 'Auto' : 'Off'}
                         </span>
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>
@@ -1465,7 +1377,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Quota fallback</label>
-                <CleanDropdown
+                <Select
                   value={effectiveFallbackDriver}
                   options={fallbackDriverOptions}
                   onChange={(v) => {
@@ -1488,7 +1400,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               </div>
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Approval</label>
-                <CleanDropdown
+                <Select
                   value={draft.approvalMode}
                   options={[
                     { value: 'review', label: 'Review' },
@@ -1504,10 +1416,9 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
 
             <div className="flex items-center justify-between gap-3 pt-1">
               <div className={fg}>Control chats without asking</div>
-              <ToggleSwitch
+              <Switch size="medium"
                 checked={draft.controlWithoutAsking !== false}
                 onChange={(v) => onDraftChange((d) => ({ ...d, controlWithoutAsking: v }))}
-                isLight={isLight}
               />
             </div>
 
@@ -1524,7 +1435,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     {fallbackAccountOptions.length > 0 && (
                       <div>
                         <label className={`block mb-1 text-[11px] ${muted}`}>Fallback account</label>
-                        <CleanDropdown
+                        <Select
                           value={draft.fallbackAccount || ''}
                           options={fallbackAccountOptions}
                           onChange={(v) =>
@@ -1545,7 +1456,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     {fallbackProvider && fallbackProvider.models.length > 0 && (
                       <div>
                         <label className={`block mb-1 text-[11px] ${muted}`}>Fallback model</label>
-                        <CleanDropdown
+                        <Select
                           value={draft.fallbackModel}
                           options={fallbackModelOptions}
                           onChange={(v) => onDraftChange((d) => ({ ...d, fallbackModel: v }))}
@@ -1562,14 +1473,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 )}
                 <div>
                   <label className={`block mb-1 text-[11px] ${muted}`}>Fallback instructions</label>
-                  <textarea
+                  <TextArea
                     rows={3}
                     value={draft.fallbackInstructions || ''}
                     onChange={(e) =>
                       onDraftChange((d) => ({ ...d, fallbackInstructions: e.target.value }))
                     }
                     placeholder="Optional instructions when running on fallback…"
-                    className={`w-full p-2.5 rounded-[8px] outline-none resize-none leading-relaxed ${inputBg}`}
+                    className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed"
                   />
                 </div>
               </div>
@@ -1581,7 +1492,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className={`block mb-1 text-[11px] ${muted}`}>Subagent provider</label>
-                  <CleanDropdown
+                  <Select
                     value={draft.subagentDriver || ''}
                     options={subagentDriverOptions}
                     onChange={(v) =>
@@ -1597,7 +1508,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                 </div>
                 <div>
                   <label className={`block mb-1 text-[11px] ${muted}`}>Subagent model</label>
-                  <CleanDropdown
+                  <Select
                     value={draft.subagentModel || ''}
                     options={subagentModelOptions}
                     onChange={(v) => onDraftChange((d) => ({ ...d, subagentModel: v }))}
@@ -1621,37 +1532,35 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       const checked = selIdx >= 0;
                       return (
                         <div key={acc.id} className="flex items-center justify-between gap-2 text-[11px]">
-                          <button
-                            type="button"
+                          <Button
                             onClick={() => toggleSubagentAccount(acc.id)}
-                            className={`flex items-center gap-1.5 min-w-0 cursor-pointer ${
-                              checked ? fg : muted
-                            }`}
+                            tone={checked ? 'normal' : 'faint'}
+                            className="flex items-center gap-1.5 min-w-0"
                           >
                             <Check size={11} className={checked ? 'opacity-90' : 'opacity-0'} />
                             {checked && <span className={`tabular-nums ${muted}`}>{selIdx + 1}.</span>}
                             <span className="truncate">{acc.name || acc.id}</span>
-                          </button>
+                          </Button>
                           {checked && selectedSubagentAccounts.length > 1 && (
                             <span className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
+                              <Button
                                 disabled={selIdx === 0}
                                 onClick={() => moveSubagentAccount(selIdx, -1)}
-                                className={`cursor-pointer disabled:opacity-20 ${muted} hover:text-white`}
+                                tone="faint"
+                                className="disabled:opacity-20"
                                 title="Prioritize earlier"
                               >
                                 <ArrowUp size={11} />
-                              </button>
-                              <button
-                                type="button"
+                              </Button>
+                              <Button
                                 disabled={selIdx === selectedSubagentAccounts.length - 1}
                                 onClick={() => moveSubagentAccount(selIdx, 1)}
-                                className={`cursor-pointer disabled:opacity-20 ${muted} hover:text-white`}
+                                tone="faint"
+                                className="disabled:opacity-20"
                                 title="Demote later"
                               >
                                 <ArrowDown size={11} />
-                              </button>
+                              </Button>
                             </span>
                           )}
                         </div>
@@ -1681,7 +1590,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             <div className="grid grid-cols-2 gap-2 pt-1">
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Parallel tasks</label>
-                <input
+                <TextField
                   type="number"
                   min={1}
                   max={12}
@@ -1692,42 +1601,42 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       maxParallelTasks: Math.min(12, Math.max(1, Number(e.target.value) || 4)),
                     }))
                   }
-                  className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
+                  className="w-full h-[28px] px-2 rounded-[7px] tabular-nums"
                 />
               </div>
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Max turns</label>
-                <input
+                <TextField
                   type="number"
                   min={0}
                   max={500}
                   placeholder="∞"
                   value={draft.maxTurnsPerRun}
                   onChange={(e) => onDraftChange((d) => ({ ...d, maxTurnsPerRun: Math.max(0, Number(e.target.value) || 0) }))}
-                  className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
+                  className="w-full h-[28px] px-2 rounded-[7px] tabular-nums"
                 />
               </div>
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Runs / hr</label>
-                <input
+                <TextField
                   type="number"
                   min={1}
                   max={60}
                   value={draft.maxRunsPerHour}
                   onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerHour: Number(e.target.value) || 6 }))}
-                  className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
+                  className="w-full h-[28px] px-2 rounded-[7px] tabular-nums"
                 />
               </div>
               <div>
                 <label className={`block mb-1 text-[11px] ${muted}`}>Runs / day</label>
-                <input
+                <TextField
                   type="number"
                   min={0}
                   max={200}
                   placeholder="∞"
                   value={draft.maxRunsPerDay ?? 0}
                   onChange={(e) => onDraftChange((d) => ({ ...d, maxRunsPerDay: Math.max(0, Number(e.target.value) || 0) }))}
-                  className={`w-full h-[28px] px-2 rounded-[7px] tabular-nums outline-none ${inputBg}`}
+                  className="w-full h-[28px] px-2 rounded-[7px] tabular-nums"
                 />
               </div>
             </div>
@@ -1751,14 +1660,14 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                         {rule.command}
                       </span>
                       {onRemoveApprovalRule && (
-                        <button
-                          type="button"
+                        <Button
                           onClick={() => void onRemoveApprovalRule(selectedBot.id, rule.command)}
                           title="Remove rule"
-                          className={`shrink-0 cursor-pointer ${muted} hover:text-white`}
+                          tone="faint"
+                          className="shrink-0"
                         >
                           <X size={12} />
-                        </button>
+                        </Button>
                       )}
                     </div>
                   ))}
@@ -1775,19 +1684,19 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className={muted}>Routines &amp; zero-token triggers</span>
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => setAddingRoutine((v) => !v)}
-                    className={`flex items-center gap-1 text-[11px] cursor-pointer ${fg}`}
+                    tone="normal"
+                    className="flex items-center gap-1 text-[11px]"
                   >
                     <Plus size={12} />
                     <span>Add</span>
-                  </button>
+                  </Button>
                 </div>
 
                 {addingRoutine && (
                   <div className={`p-3 rounded-[10px] space-y-2 ${isLight ? 'bg-black/[0.04]' : 'bg-white/[0.04]'}`}>
-                    <CleanDropdown
+                    <Select
                       value={routineKind}
                       options={[
                         { value: 'falacy_board', label: 'Falacy board' },
@@ -1802,89 +1711,89 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       className="w-full"
                     />
 
-                    <input
+                    <TextField
                       type="text"
                       value={routineLabel}
                       onChange={(e) => setRoutineLabel(e.target.value)}
                       placeholder="Label (e.g. Morning brief)"
-                      className={`w-full h-[28px] px-2 rounded-[7px] outline-none ${inputBg}`}
+                      className="w-full h-[28px] px-2 rounded-[7px]"
                     />
 
                     {routineKind === 'cron' && (
-                      <input
+                      <TextField
                         type="text"
                         value={routineCron}
                         onChange={(e) => setRoutineCron(e.target.value)}
                         placeholder="0 8 * * 1-5"
-                        className={`w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+                        className="w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
                       />
                     )}
                     {routineKind === 'falacy_board' && (
-                      <input
+                      <TextField
                         type="text"
                         value={routineBoard}
                         onChange={(e) => setRoutineBoard(e.target.value)}
                         placeholder="Board name (e.g. falacy)"
-                        className={`w-full h-[28px] px-2 rounded-[7px] outline-none ${inputBg}`}
+                        className="w-full h-[28px] px-2 rounded-[7px]"
                       />
                     )}
                     {routineKind === 'shell_check' && (
-                      <input
+                      <TextField
                         type="text"
                         value={routineCmd}
                         onChange={(e) => setRoutineCmd(e.target.value)}
                         placeholder="Command returning output when work exists"
-                        className={`w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+                        className="w-full h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
                       />
                     )}
                     {routineKind === 'file_watch' && (
                       <div className="flex gap-1">
-                        <input
+                        <TextField
                           type="text"
                           value={routineDir}
                           onChange={(e) => setRoutineDir(e.target.value)}
                           placeholder="Folder to watch"
-                          className={`flex-1 h-[28px] px-2 rounded-[7px] font-mono text-[11px] outline-none ${inputBg}`}
+                          className="flex-1 h-[28px] px-2 rounded-[7px] font-mono text-[11px]"
                         />
-                        <button
-                          type="button"
+                        <IconButton
                           onClick={() => void handleBrowse(setRoutineDir)}
-                          className={`w-[28px] h-[28px] rounded-[7px] flex items-center justify-center cursor-pointer ${inputBg}`}
+                          size={28}
+                          radius={7}
+                          variant="soft"
+                          tone="normal"
                         >
                           <Folder size={12} />
-                        </button>
+                        </IconButton>
                       </div>
                     )}
                     {(routineKind === 'falacy_board' || routineKind === 'shell_check' || routineKind === 'file_watch' || routineKind === 'interval') && (
                       <div className="flex items-center justify-between text-[11px]">
                         <span className={muted}>Check every (mins)</span>
-                        <input
+                        <TextField
                           type="number"
                           min={1}
                           max={1440}
                           value={routineMins}
                           onChange={(e) => setRoutineMins(Number(e.target.value) || 15)}
-                          className={`w-[64px] h-[26px] px-2 rounded-[6px] tabular-nums outline-none ${inputBg}`}
+                          className="w-[64px] h-[26px] px-2 rounded-[6px] tabular-nums"
                         />
                       </div>
                     )}
                     <div className="flex justify-end gap-2 pt-1">
-                      <button
-                        type="button"
+                      <Button
                         onClick={() => setAddingRoutine(false)}
-                        className={`text-[11px] cursor-pointer ${muted}`}
+                        tone="faint"
+                        className="text-[11px]"
                       >
                         Cancel
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
                         onClick={() => void handleAddRoutine()}
-                        className={`h-[26px] px-3 rounded-[7px] text-[11px] font-medium cursor-pointer ${
-                          isLight ? 'bg-black text-white' : 'bg-white text-black'
-                        }`}
+                        variant="solid"
+                        className="h-[26px] px-3 rounded-[7px] text-[11px] font-medium"
                       >
                         Add routine
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}
@@ -1910,22 +1819,20 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <ToggleSwitch
+                          <Switch size="medium"
                             checked={tr.enabled}
                             onChange={(v) =>
                               void botsApi()
                                 ?.SaveBotTrigger?.({ ...tr, enabled: v })
                                 .then(() => onRefresh())
                             }
-                            isLight={isLight}
                           />
-                          <button
-                            type="button"
+                          <Button
                             onClick={() => void botsApi()?.DeleteBotTrigger?.(tr.id).then(() => onRefresh())}
-                            className={`cursor-pointer ${muted} hover:text-white`}
+                            tone="faint"
                           >
                             <X size={12} />
-                          </button>
+                          </Button>
                         </div>
                       </div>
                     ))}
@@ -1938,28 +1845,25 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             <div className={`space-y-3 pt-2 border-t ${hairline}`}>
               <div className="flex items-center justify-between">
                 <div className={fg}>Smart idle windows</div>
-                <ToggleSwitch
+                <Switch size="medium"
                   checked={draft.schedule.smartIdle}
                   onChange={(v) => onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, smartIdle: v } }))}
-                  isLight={isLight}
                 />
               </div>
               <div className="flex items-center justify-between">
                 <div className={fg}>Resume at quota reset</div>
-                <ToggleSwitch
+                <Switch size="medium"
                   checked={draft.schedule.onQuotaReset}
                   onChange={(v) => onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, onQuotaReset: v } }))}
-                  isLight={isLight}
                 />
               </div>
               <div className="flex items-center justify-between">
                 <div className={fg}>Yield while chatting</div>
-                <ToggleSwitch
+                <Switch size="medium"
                   checked={draft.schedule.yieldToInteractive}
                   onChange={(v) =>
                     onDraftChange((d) => ({ ...d, schedule: { ...d.schedule, yieldToInteractive: v } }))
                   }
-                  isLight={isLight}
                 />
               </div>
 
@@ -1991,7 +1895,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
           <div className="space-y-3.5 text-[12px]">
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Isolation mode</label>
-              <CleanDropdown
+              <Select
                 value={draft.kind}
                 options={[
                   { value: 'repo', label: 'Repo worktree' },
@@ -2007,25 +1911,27 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Target folder</label>
               <div className="flex items-center gap-1.5">
-                <input
+                <TextField
                   type="text"
                   value={draft.cwd}
                   onChange={(e) => onDraftChange((d) => ({ ...d, cwd: e.target.value }))}
                   placeholder="C:\Users\..."
-                  className={`flex-1 h-[30px] px-2.5 rounded-[8px] outline-none font-mono text-[11px] ${inputBg}`}
+                  className="flex-1 h-[30px] px-2.5 rounded-[8px] font-mono text-[11px]"
                 />
-                <button
-                  type="button"
+                <IconButton
                   onClick={() => void handleBrowse((p) => onDraftChange((d) => ({ ...d, cwd: p })))}
-                  className={`w-[30px] h-[30px] rounded-[8px] flex items-center justify-center cursor-pointer ${inputBg}`}
+                  size={30}
+                  radius={8}
+                  variant="soft"
+                  tone="normal"
                 >
                   <Folder size={13} />
-                </button>
+                </IconButton>
               </div>
             </div>
             <div>
               <label className={`block mb-1 text-[11px] ${muted}`}>Scope paths</label>
-              <input
+              <TextField
                 type="text"
                 value={(draft.scopePaths || []).join(', ')}
                 onChange={(e) =>
@@ -2038,17 +1944,16 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   }))
                 }
                 placeholder="desktop/frontend/**, internal/bots/**"
-                className={`w-full h-[28px] px-2.5 rounded-[8px] outline-none font-mono text-[11px] ${inputBg}`}
+                className="w-full h-[28px] px-2.5 rounded-[8px] font-mono text-[11px]"
               />
             </div>
 
             <div className={`pt-3 border-t ${hairline} space-y-3`}>
               <div className="flex items-center justify-between gap-3">
                 <div className={fg}>Browser access</div>
-                <ToggleSwitch
+                <Switch size="medium"
                   checked={Boolean(draft.allowBrowser)}
                   onChange={(v) => onDraftChange((d) => ({ ...d, allowBrowser: v }))}
-                  isLight={isLight}
                 />
               </div>
 
@@ -2061,9 +1966,8 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     {secretNames.map((name) => {
                       const allowed = (draft.allowedSecrets || []).includes(name);
                       return (
-                        <button
+                        <Button
                           key={name}
-                          type="button"
                           onClick={() =>
                             onDraftChange((d) => {
                               const cur = d.allowedSecrets || [];
@@ -2073,13 +1977,13 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                               };
                             })
                           }
-                          className="w-full flex items-center justify-between py-1 text-left cursor-pointer"
+                          className="w-full flex items-center justify-between py-1 text-left"
                         >
                           <span className={`font-mono text-[11px] ${allowed ? fg : muted}`}>{name}</span>
                           <span className={`text-[11px] ${allowed ? `${fg} font-medium` : muted}`}>
                             {allowed ? 'Allowed' : 'Off'}
                           </span>
-                        </button>
+                        </Button>
                       );
                     })}
                   </div>
@@ -2103,8 +2007,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       </span>
                       {selectedBot.sessionId && (
                         <div className="flex items-center gap-3 shrink-0 text-[11px]">
-                          <button
-                            type="button"
+                          <Button
                             disabled={compacting}
                             onClick={() => {
                               setCompacting(true);
@@ -2115,21 +2018,21 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                                   onRefresh();
                                 });
                             }}
-                            className={`font-medium cursor-pointer disabled:opacity-40 ${fg} hover:opacity-75`}
+                            tone="normal"
+                            className="font-medium disabled:opacity-40 hover:opacity-75"
                           >
                             {compacting ? 'Compacting…' : 'Compact now'}
-                          </button>
-                          <button
-                            type="button"
+                          </Button>
+                          <Button
                             onClick={() =>
                               void botsApi()
                                 ?.ResetBotSession?.(selectedBot.id)
                                 .then(() => onRefresh())
                             }
-                            className={`cursor-pointer ${muted} hover:text-white`}
+                            tone="faint"
                           >
                             Reset
-                          </button>
+                          </Button>
                         </div>
                       )}
                     </div>
@@ -2143,16 +2046,16 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                     </span>
                   </div>
                   {memDirty && (
-                    <button
-                      type="button"
+                    <Button
                       onClick={handleSaveMemory}
-                      className={`text-[11px] font-medium cursor-pointer shrink-0 ${fg}`}
+                      tone="normal"
+                      className="text-[11px] font-medium shrink-0"
                     >
                       Save memory
-                    </button>
+                    </Button>
                   )}
                 </div>
-                <textarea
+                <TextArea
                   rows={6}
                   value={memDraft}
                   onChange={(e) => {
@@ -2165,7 +2068,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       handleSaveMemory();
                     }
                   }}
-                  className={`w-full p-2.5 rounded-[8px] font-mono text-[11px] outline-none resize-none ${inputBg}`}
+                  className="w-full p-2.5 rounded-[8px] font-mono text-[11px] resize-none"
                 />
                 {(memoryEntries.length > 0 || pendingDeletes.length > 0) && (
                   <div className="space-y-1 pt-1">
@@ -2175,25 +2078,24 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                       .map((ent) => (
                         <div key={ent.key} className="flex items-center justify-between gap-2 text-[11px]">
                           <span className={`font-mono truncate ${subtle}`}>{ent.key}</span>
-                          <button
-                            type="button"
+                          <Button
                             onClick={() => scheduleMemoryKeyDelete(ent.key)}
-                            className={`cursor-pointer ${muted} ${isLight ? 'hover:text-black' : 'hover:text-white'}`}
+                            tone="faint"
                           >
                             <X size={12} />
-                          </button>
+                          </Button>
                         </div>
                       ))}
                     {pendingDeletes.map((key) => (
                       <div key={key} className={`flex items-center justify-between gap-2 text-[11px] ${muted}`}>
                         <span className="truncate font-mono">{`Deleted ${key}`}</span>
-                        <button
-                          type="button"
+                        <Button
                           onClick={() => undoMemoryKeyDelete(key)}
-                          className={`shrink-0 font-medium cursor-pointer ${fg}`}
+                          tone="normal"
+                          className="shrink-0 font-medium"
                         >
                           Undo
-                        </button>
+                        </Button>
                       </div>
                     ))}
                   </div>
@@ -2209,48 +2111,40 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
       <div className={`px-5 py-3 border-t ${hairline} flex items-center justify-between gap-2`}>
         {!creating && selectedBot ? (
           <div className="flex items-center gap-2.5 min-w-0 text-[11.5px]">
-            <button
-              type="button"
+            <Button
               onClick={() => onDeleteBot(selectedBot.id)}
-              className={`h-[30px] flex items-center gap-1 cursor-pointer transition-colors ${muted} ${
-                isLight ? 'hover:text-black' : 'hover:text-white'
-              }`}
+              tone="faint"
+              className="h-[30px] flex items-center gap-1"
             >
               <Trash2 size={13} />
               <span>Delete</span>
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={() => void onDuplicateBot?.(selectedBot.id)}
-              className={`h-[30px] cursor-pointer transition-colors ${muted} ${
-                isLight ? 'hover:text-black' : 'hover:text-white'
-              }`}
+              tone="faint"
+              className="h-[30px]"
             >
               Duplicate
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={handleClearClick}
-              className={`h-[30px] cursor-pointer transition-colors ${
-                confirmClear ? `${fg} font-medium` : `${muted} ${isLight ? 'hover:text-black' : 'hover:text-white'}`
-              }`}
+              tone={confirmClear ? 'normal' : 'faint'}
+              className={`h-[30px] ${confirmClear ? 'font-medium' : ''}`}
             >
               {confirmClear ? 'Clear?' : 'Clear'}
-            </button>
+            </Button>
           </div>
         ) : (
           <span />
         )}
-        <button
-          type="button"
+        <Button
           disabled={saving}
           onClick={onSaveBot}
-          className={`h-[30px] px-3.5 rounded-[8px] text-[12px] font-medium cursor-pointer shrink-0 transition-opacity disabled:opacity-50 ${
-            isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-          }`}
+          variant="solid"
+          className="h-[30px] px-3.5 rounded-[8px] text-[12px] font-medium shrink-0"
         >
           {saving ? 'Saving…' : creating ? 'Create' : 'Save'}
-        </button>
+        </Button>
       </div>
     </aside>
   );

@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AppUpdateState } from '../sidebar/useAppUpdate';
@@ -173,16 +174,14 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
       onMouseLeave={handleMouseLeave}
     >
       {/* 34x34 Nav Rail Action Button */}
-      <button
+      <IconButton
         ref={buttonRef}
-        type="button"
         onClick={handleButtonClick}
         aria-label={version ? `Update to v${version}` : 'Update available'}
-        className={`w-[34px] h-[34px] rounded-[10px] flex items-center justify-center transition-all duration-150 relative cursor-pointer active:scale-90 ${
-          isLight
-            ? 'text-black/85 hover:text-black hover:bg-black/[0.05]'
-            : 'text-white/90 hover:text-white hover:bg-white/[0.06]'
-        }`}
+        size={34}
+        radius={10}
+        tone="normal"
+        className="relative"
       >
         {isInstalling ? (
           <div className="relative w-5 h-5 flex items-center justify-center">
@@ -238,7 +237,7 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
             />
           </>
         )}
-      </button>
+      </IconButton>
 
       {/* Modern Floating Update Progress Card (portaled above overflow-clipped NavRail) */}
       {showCard &&
@@ -312,17 +311,13 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                 >
                   {error}
                 </div>
-                <button
-                  type="button"
+                <Button
                   onClick={handleInstallClick}
-                  className={`w-full py-1 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                    isLight
-                      ? 'bg-black text-white hover:bg-black/85'
-                      : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-                  }`}
+                  variant="solid"
+                  className="w-full py-1 px-2.5 rounded-md text-[11px] font-medium"
                 >
                   Retry Update
-                </button>
+                </Button>
               </div>
             ) : isInstalling ? (
               <div className="space-y-2">
@@ -371,34 +366,28 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                     : 'Finishing up, installing shortly…'}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
+                  <Button
                     onClick={(e) => {
                       e.stopPropagation();
                       void appUpdate?.cancelQueued();
                     }}
-                    className={`py-1 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
-                      isLight
-                        ? 'bg-black/[0.08] hover:bg-black/[0.14] text-black/90'
-                        : 'bg-white/[0.1] hover:bg-white/[0.16] text-white/90'
-                    }`}
+                    variant="soft"
+                    tone="normal"
+                    className="py-1 px-2 rounded-md text-[11px] font-medium"
                   >
                     Cancel
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
                     onClick={(e) => {
                       e.stopPropagation();
                       void appUpdate?.install();
                     }}
-                    className={`py-1 px-2 rounded-md text-[11px] cursor-pointer transition-colors ${
-                      isLight
-                        ? 'text-black/55 hover:text-black hover:bg-black/[0.05]'
-                        : 'text-white/55 hover:text-white hover:bg-white/[0.06]'
-                    }`}
+                    variant="ghost"
+                    tone="muted"
+                    className="py-1 px-2 rounded-md text-[11px]"
                   >
                     Update now
-                  </button>
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -431,14 +420,10 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                   </div>
                 )}
 
-                <button
-                  type="button"
+                <Button
                   onClick={handleInstallClick}
-                  className={`w-full py-1 px-2.5 rounded-md text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer ${
-                    isLight
-                      ? 'bg-black text-white hover:bg-black/85'
-                      : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-                  }`}
+                  variant="solid"
+                  className="w-full py-1 px-2.5 rounded-md text-[11.5px] font-medium flex items-center justify-center gap-1.5"
                 >
                   <svg
                     width="12"
@@ -455,7 +440,7 @@ export const NavRailUpdateButton: React.FC<NavRailUpdateButtonProps> = ({
                     <line x1="12" y1="15" x2="12" y2="3" />
                   </svg>
                   <span>Install &amp; Relaunch</span>
-                </button>
+                </Button>
               </div>
             )}
           </div>

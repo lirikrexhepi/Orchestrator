@@ -1,3 +1,4 @@
+import { IconButton } from '../../kit';
 import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
@@ -980,43 +981,37 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
 
               {/* Minimalist Close Button for Fullscreen: Fixed directly above the docked workspace card */}
               {onClose && isFullscreen && !hideChatChrome && createPortal(
-                <button
-                  type="button"
+                <IconButton
                   onClick={(e) => {
                     e.stopPropagation();
                     onClose();
                   }}
                   title="Close chat"
                   aria-label="Close chat"
-                  className={`fixed right-6 top-[48px] z-50 w-[28px] h-[28px] rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 pointer-events-auto shadow-sm backdrop-blur-md ${
-                    isLight
-                      ? 'bg-black/[0.06] text-black/60 hover:bg-black/[0.12] hover:text-black border border-black/10'
-                      : 'bg-white/10 text-white/60 hover:bg-white/20 hover:text-white border border-white/15'
-                  }`}
+                  size={28}
+                  variant="soft"
+                  className="fixed right-6 top-[48px] z-50 pointer-events-auto"
                 >
                   <X size={14} strokeWidth={2} />
-                </button>,
+                </IconButton>,
                 document.body
               )}
 
               {/* Minimalist Borderless Close Button for Grid/Cards */}
               {onClose && !isFullscreen && (
-                <button
-                  type="button"
+                <IconButton
                   onClick={(e) => {
                     e.stopPropagation();
                     onClose();
                   }}
                   title="Close chat"
                   aria-label="Close chat"
-                  className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 pointer-events-auto ${
-                    isLight
-                      ? 'bg-black/[0.06] text-black/60 hover:bg-black/[0.12] hover:text-black'
-                      : 'bg-white/10 text-white/60 hover:bg-white/20 hover:text-white'
-                  }`}
+                  size={28}
+                  variant="soft"
+                  className="pointer-events-auto"
                 >
                   <X size={14} strokeWidth={2} />
-                </button>
+                </IconButton>
               )}
             </div>
           </div>

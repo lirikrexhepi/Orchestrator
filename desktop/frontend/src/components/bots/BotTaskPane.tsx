@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import React, { useEffect, useState } from 'react';
 import { GitBranch, GitMerge, Square, Trash2, X } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
@@ -111,23 +112,27 @@ export const BotTaskPane: React.FC<BotTaskPaneProps> = ({
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {isLive && (
-            <button
-              type="button"
+            <IconButton
               onClick={() => onCancelRun(run.id)}
               title="Stop task"
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center cursor-pointer ${muted} hover:text-white`}
+              size={24}
+              radius={6}
+              variant="plain"
+              tone="faint"
             >
               <Square size={11} />
-            </button>
+            </IconButton>
           )}
-          <button
-            type="button"
+          <IconButton
             onClick={onClose}
             aria-label="Close task inspector"
-            className={`w-6 h-6 rounded-[6px] flex items-center justify-center cursor-pointer ${muted} hover:text-white`}
+            size={24}
+            radius={6}
+            variant="plain"
+            tone="faint"
           >
             <X size={13} />
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -151,49 +156,47 @@ export const BotTaskPane: React.FC<BotTaskPaneProps> = ({
                   {diff.files?.length || 0} files (+{diff.totalAdditions} / -{diff.totalDeletions})
                 </span>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
+                  <Button
                     disabled={worktreeBusy}
                     onClick={() => onMerge(run, false)}
-                    className={`h-[23px] px-2 rounded-[6px] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
-                      isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d]'
-                    }`}
+                    variant="solid"
+                    className="h-[23px] px-2 rounded-[6px] text-[11px] font-medium inline-flex items-center gap-1 disabled:opacity-40"
                   >
                     <GitMerge size={10} />
                     <span>Merge</span>
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
                     disabled={worktreeBusy}
                     onClick={() => onMerge(run, true)}
-                    className={`h-[23px] px-1.5 rounded-[6px] text-[11px] cursor-pointer disabled:opacity-40 ${subtle} hover:text-white`}
+                    tone="muted"
+                    className="h-[23px] px-1.5 rounded-[6px] text-[11px] disabled:opacity-40"
                   >
                     Push
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
                     disabled={worktreeBusy}
                     onClick={() => onDiscard(run)}
                     title="Discard worktree"
-                    className={`h-[23px] px-1 rounded-[6px] cursor-pointer disabled:opacity-40 ${muted} hover:text-white`}
+                    tone="faint"
+                    className="h-[23px] px-1 rounded-[6px] disabled:opacity-40"
                   >
                     <Trash2 size={11} />
-                  </button>
+                  </Button>
                 </div>
               </div>
               <div className="space-y-0.5">
                 {diff.files?.slice(0, 15).map((f) => (
-                  <button
+                  <Button
                     key={f.path}
-                    type="button"
                     onClick={() => openArtifact({ path: `${run.worktreePath}/${f.path}`, title: f.path })}
-                    className={`w-full flex items-center justify-between text-[11px] font-mono py-0.5 cursor-pointer text-left ${muted} hover:text-white`}
+                    tone="faint"
+                    className="w-full flex items-center justify-between text-[11px] font-mono py-0.5 text-left"
                   >
                     <span className="truncate">{f.path}</span>
                     <span className="shrink-0 ml-2 tabular-nums">
                       +{f.additions} -{f.deletions}
                     </span>
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>

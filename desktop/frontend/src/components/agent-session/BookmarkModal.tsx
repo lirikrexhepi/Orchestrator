@@ -1,3 +1,4 @@
+import { Button, IconButton, TextField } from '../../kit';
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Trash2, Check, Globe } from '../common/icons';
 import { GlassSquircle } from '../../ui/glass/GlassSquircle';
@@ -147,28 +148,27 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
 
             <div className="flex items-center gap-1">
               {isEditing && onDelete && (
-                <button
-                  type="button"
+                <IconButton
                   onClick={() => {
                     onDelete();
                     onClose();
                   }}
                   title="Delete bookmark"
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-rose-400/70 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                  size={24}
+                  tone="inherit"
+                  className="text-rose-400/70"
                 >
                   <Trash2 size={13} strokeWidth={1.8} />
-                </button>
+                </IconButton>
               )}
-              <button
-                type="button"
+              <IconButton
                 onClick={onClose}
                 title="Close"
-                className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  isLight ? 'text-black/40 hover:text-black hover:bg-black/10' : 'text-white/40 hover:text-white hover:bg-white/10'
-                }`}
+                size={24}
+                tone="faint"
               >
                 <X size={14} strokeWidth={2} />
-              </button>
+              </IconButton>
             </div>
           </div>
 
@@ -176,7 +176,7 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
           <div className="flex flex-col gap-2">
             {/* URL Input */}
             <div className="relative flex items-center">
-              <input
+              <TextField
                 ref={inputRef}
                 type="text"
                 value={url}
@@ -191,27 +191,19 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
                   }
                 }}
                 onKeyDown={handleKeyDown}
-                className={`w-full h-[34px] px-3 rounded-[11px] text-[12.5px] font-mono tracking-tight transition-all outline-none select-text ${
-                  isLight
-                    ? 'bg-black/[0.05] border border-black/10 focus:border-black/25 text-black placeholder:text-black/30'
-                    : 'bg-white/[0.06] border border-white/[0.08] focus:border-white/20 text-white placeholder:text-white/30'
-                }`}
+                className="w-full h-[34px] px-3 rounded-[11px] text-[12.5px] font-mono tracking-tight select-text"
               />
             </div>
 
             {/* Title / Name Input */}
             <div className="relative flex items-center">
-              <input
+              <TextField
                 type="text"
                 value={title}
                 placeholder="Name (optional)"
                 onChange={(e) => setTitle(e.target.value)}
                 onKeyDown={handleKeyDown}
-                className={`w-full h-[34px] px-3 rounded-[11px] text-[12.5px] font-medium tracking-tight transition-all outline-none select-text ${
-                  isLight
-                    ? 'bg-black/[0.05] border border-black/10 focus:border-black/25 text-black placeholder:text-black/30'
-                    : 'bg-white/[0.06] border border-white/[0.08] focus:border-white/20 text-white placeholder:text-white/30'
-                }`}
+                className="w-full h-[34px] px-3 rounded-[11px] text-[12.5px] font-medium tracking-tight select-text"
               />
             </div>
           </div>
@@ -222,47 +214,35 @@ export const BookmarkModal: React.FC<BookmarkModalProps> = ({
               isLight ? 'bg-black/[0.04] border-black/[0.06]' : 'bg-white/[0.04] border-white/[0.06]'
             }`}
           >
-            <button
-              type="button"
+            <Button
               onClick={() => setScopeType('universal')}
-              className={`py-1 rounded-[8px] text-[11px] font-medium transition-all text-center cursor-pointer ${
-                scopeType === 'universal'
-                  ? isLight
-                    ? 'bg-white text-black shadow-xs'
-                    : 'bg-white/[0.16] text-white shadow-xs'
-                  : isLight
-                  ? 'text-black/50 hover:text-black'
-                  : 'text-white/45 hover:text-white'
-              }`}
+              variant="ghost"
+              tone="muted"
+              selected={scopeType === 'universal'}
+              className="py-1 rounded-[8px] text-[11px] font-medium text-center"
             >
               Universal
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={() => setScopeType('project')}
-              className={`py-1 rounded-[8px] text-[11px] font-medium transition-all text-center truncate px-2 cursor-pointer ${
-                scopeType === 'project'
-                  ? isLight
-                    ? 'bg-white text-black shadow-xs'
-                    : 'bg-white/[0.16] text-white shadow-xs'
-                  : isLight
-                  ? 'text-black/50 hover:text-black'
-                  : 'text-white/45 hover:text-white'
-              }`}
+              variant="ghost"
+              tone="muted"
+              selected={scopeType === 'project'}
+              className="py-1 rounded-[8px] text-[11px] font-medium text-center truncate px-2"
             >
               {projectName}
-            </button>
+            </Button>
           </div>
 
           {/* Submit Action */}
-          <button
-            type="button"
+          <Button
             onClick={() => handleSubmit()}
-            className="w-full h-[34px] rounded-[11px] bg-white text-black hover:bg-white/90 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 text-[12.5px] font-semibold shadow-sm cursor-pointer"
+            variant="solid"
+            className="w-full h-[34px] rounded-[11px] flex items-center justify-center gap-1.5 text-[12.5px] font-semibold"
           >
             <Check size={14} strokeWidth={2.5} />
             <span>{isEditing ? 'Save' : 'Add'}</span>
-          </button>
+          </Button>
         </GlassSquircle>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { ActivityPeriod, useActivityOverview } from '../activity/useActivityOverview';
@@ -252,17 +253,14 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
           </span>
           {projectOptions.length > 1 && (
             <div className="relative" ref={projectMenuRef}>
-              <button
-                type="button"
+              <Button
                 onClick={() => setIsProjectOpen((prev) => !prev)}
-                className={`text-[12px] tracking-tight transition-colors cursor-pointer ${
-                  project !== '' || isProjectOpen
-                    ? `${strongText} font-medium`
-                    : `${faintText} hover:${mutedText}`
-                }`}
+                tone="faint"
+                selected={project !== '' || isProjectOpen}
+                className={`text-[12px] tracking-tight ${project !== '' || isProjectOpen ? 'font-medium' : ''}`}
               >
                 {projectOptions.find((p) => p.id === project)?.label ?? 'All projects'}
-              </button>
+              </Button>
 
               {isProjectOpen && (
                 <div
@@ -273,16 +271,14 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
                   }`}
                 >
                   {projectOptions.map((opt) => (
-                    <button
+                    <Button
                       key={opt.id}
-                      type="button"
                       onClick={() => {
                         setProject(opt.id);
                         setIsProjectOpen(false);
                       }}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-[12px] tracking-tight cursor-pointer ${
-                        isLight ? 'hover:bg-black/[0.05]' : 'hover:bg-white/[0.08]'
-                      }`}
+                      variant="ghost"
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-[12px] tracking-tight"
                     >
                       <span
                         className={`truncate max-w-[130px] ${
@@ -296,7 +292,7 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
                       {opt.id === project && (
                         <Check size={12} strokeWidth={2.2} className={`${strongText} shrink-0`} />
                       )}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}
@@ -309,22 +305,15 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
           {PERIOD_TABS.map((tab) => {
             const active = period === tab.id;
             return (
-              <button
+              <Button
                 key={tab.id}
-                type="button"
                 onClick={() => setPeriod(tab.id)}
-                className={`text-[12px] tracking-tight transition-colors duration-150 cursor-pointer ${
-                  active
-                    ? isLight
-                      ? 'text-black font-medium'
-                      : 'text-white font-medium'
-                    : isLight
-                      ? 'text-black/40 hover:text-black/75 font-normal'
-                      : 'text-white/40 hover:text-white/75 font-normal'
-                }`}
+                tone="faint"
+                selected={active}
+                className={`text-[12px] tracking-tight ${active ? 'font-medium' : 'font-normal'}`}
               >
                 {tab.label}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -552,14 +541,11 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
               .join(' · ');
 
             return (
-              <button
+              <Button
                 key={row.botId}
-                type="button"
                 title={tooltip}
                 onClick={() => onOpenBot?.(row.botId)}
-                className={`group inline-flex items-center gap-1.5 text-left transition-opacity cursor-pointer ${
-                  isLight ? 'opacity-80 hover:opacity-100' : 'opacity-75 hover:opacity-100'
-                }`}
+                className="group inline-flex items-center gap-1.5 text-left opacity-75 hover:opacity-100"
               >
                 <BotAvatar
                   icon={row.botIcon}
@@ -574,7 +560,7 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ isLight = false, onOpenBot
                 <span className={`text-[11px] tracking-tight tabular-nums ${metaClass}`}>
                   {metaText}
                 </span>
-              </button>
+              </Button>
             );
           })}
         </div>

@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React from 'react';
 import { motion } from 'motion/react';
 import { useOrchestratorStore } from './useOrchestratorStore';
@@ -126,25 +127,18 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
               {(opt.choices ?? []).map((choice) => {
                 const isSelected = activeChoice === choice.id;
                 return (
-                  <button
+                  <Button
                     key={choice.id}
-                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       handleSelectExtraOption(opt.id, choice.id);
                     }}
-                    className={`text-[12px] font-(family-name:--app-font) tracking-tight transition-colors duration-150 cursor-pointer ${
-                      isSelected
-                        ? isLight
-                          ? 'text-black font-medium'
-                          : 'text-white font-medium'
-                        : isLight
-                          ? 'text-black/40 hover:text-black/75'
-                          : 'text-white/40 hover:text-white/75'
-                    }`}
+                    tone="faint"
+                    selected={isSelected}
+                    className={`text-[12px] font-(family-name:--app-font) tracking-tight ${isSelected ? 'font-medium' : ''}`}
                   >
                     {choice.label}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -159,22 +153,16 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
             const isSelected = settings.effort === lvl;
 
             return (
-              <button
+              <Button
                 key={lvl}
-                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   handleSelectEffort(lvl);
                 }}
-                className={`relative z-10 h-[30px] rounded-[8px] text-[12px] font-(family-name:--app-font) flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
-                  isSelected
-                    ? isLight
-                      ? 'text-black font-medium'
-                      : 'text-white font-medium'
-                    : isLight
-                      ? 'text-black/40 hover:text-black/75 hover:bg-black/[0.04]'
-                      : 'text-white/40 hover:text-white/75 hover:bg-white/[0.04]'
-                }`}
+                variant="ghost"
+                tone="faint"
+                selected={isSelected}
+                className={`relative z-10 h-[30px] rounded-[8px] text-[12px] font-(family-name:--app-font) flex items-center justify-center ${isSelected ? 'font-medium' : ''}`}
               >
                 {isSelected && (
                   <motion.div
@@ -191,7 +179,7 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
                   />
                 )}
                 <span className="relative z-10">{lvl}</span>
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -202,21 +190,14 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
         <>
           <div className={`h-[1px] my-2 mx-0.5 ${isLight ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`} />
           <div className="h-[30px] relative flex items-center gap-1">
-            <button
-              type="button"
+            <Button
               onClick={(e) => {
                 e.stopPropagation();
                 handleSelectMode('normal');
               }}
-              className={`relative z-10 flex-1 h-full rounded-[7px] text-[12px] font-(family-name:--app-font) flex items-center justify-center transition-colors duration-150 cursor-pointer ${
-                settings.mode === 'normal'
-                  ? isLight
-                    ? 'text-black font-medium'
-                    : 'text-white font-medium'
-                  : isLight
-                    ? 'text-black/40 hover:text-black/75 font-normal'
-                    : 'text-white/40 hover:text-white/75 font-normal'
-              }`}
+              tone="faint"
+              selected={settings.mode === 'normal'}
+              className={`relative z-10 flex-1 h-full rounded-[7px] text-[12px] font-(family-name:--app-font) flex items-center justify-center ${settings.mode === 'normal' ? 'font-medium' : 'font-normal'}`}
             >
               {settings.mode === 'normal' && (
                 <motion.div
@@ -233,22 +214,15 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
                 />
               )}
               <span className="relative z-10">Normal</span>
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={(e) => {
                 e.stopPropagation();
                 handleSelectMode('thinking');
               }}
-              className={`relative z-10 flex-1 h-full rounded-[7px] text-[12px] font-(family-name:--app-font) flex items-center justify-center transition-colors duration-150 cursor-pointer ${
-                settings.mode === 'thinking'
-                  ? isLight
-                    ? 'text-black font-medium'
-                    : 'text-white font-medium'
-                  : isLight
-                    ? 'text-black/40 hover:text-black/75 font-normal'
-                    : 'text-white/40 hover:text-white/75 font-normal'
-              }`}
+              tone="faint"
+              selected={settings.mode === 'thinking'}
+              className={`relative z-10 flex-1 h-full rounded-[7px] text-[12px] font-(family-name:--app-font) flex items-center justify-center ${settings.mode === 'thinking' ? 'font-medium' : 'font-normal'}`}
             >
               {settings.mode === 'thinking' && (
                 <motion.div
@@ -265,7 +239,7 @@ export const EffortPicker: React.FC<EffortPickerProps> = ({
                 />
               )}
               <span className="relative z-10">Thinking</span>
-            </button>
+            </Button>
           </div>
         </>
       )}

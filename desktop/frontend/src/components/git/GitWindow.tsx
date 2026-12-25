@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useState } from 'react';
 import { LiquidGlass } from '../../liquid-glass';
@@ -190,16 +191,14 @@ export const GitWindow: React.FC<GitWindowProps> = ({
                 const active = lane.path === git.activeLanePath;
                 const count = lane.files?.length ?? 0;
                 return (
-                  <button
+                  <Button
                     key={lane.path}
-                    type="button"
                     title={`${lane.path}${lane.branch ? ` · ${lane.branch}` : ''}`}
                     onClick={() => git.selectLane(lane.path)}
-                    className={`h-[24px] pl-2 pr-2 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-medium font-(family-name:--app-font) tracking-tight transition-all duration-150 cursor-pointer shrink-0 max-w-[170px] ${
-                      active
-                        ? 'bg-white/[0.14] text-white'
-                        : 'text-white/50 hover:text-white/85 hover:bg-white/[0.07]'
-                    }`}
+                    variant="ghost"
+                    tone="muted"
+                    selected={active}
+                    className="h-[24px] pl-2 pr-2 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-medium font-(family-name:--app-font) tracking-tight shrink-0 max-w-[170px]"
                   >
                     <MaterialIcon name={lane.isMain ? 'home_storage' : 'linked_services'} className="text-[13px] shrink-0"/>
                     <span className="truncate">{lane.title}</span>
@@ -209,7 +208,7 @@ export const GitWindow: React.FC<GitWindowProps> = ({
                     {count > 0 && (
                       <span className="text-[10px] tabular-nums text-white/45 shrink-0">{count}</span>
                     )}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -277,30 +276,31 @@ export const GitWindow: React.FC<GitWindowProps> = ({
                   ` ${files.length} uncommitted change${files.length === 1 ? '' : 's'} would be lost.`}
               </span>
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
+                <Button
                   onClick={() => void removeLane(activeLane, false)}
-                  className="h-[24px] px-2.5 rounded-[7px] bg-white/10 hover:bg-white/20 text-[11px] font-medium font-(family-name:--app-font) transition-all cursor-pointer"
+                  variant="soft"
+                  className="h-[24px] px-2.5 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font)"
                 >
                   Remove
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={() => void removeLane(activeLane, true)}
-                  className="h-[24px] px-2.5 rounded-[7px] bg-rose-500/25 hover:bg-rose-500/40 text-[11px] font-medium font-(family-name:--app-font) text-rose-100 transition-all cursor-pointer"
+                  variant="danger"
+                  className="h-[24px] px-2.5 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font)"
                 >
                   Force remove
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={() => {
                     setConfirmRemoval(null);
                     setNotice(null);
                   }}
-                  className="h-[24px] px-2.5 rounded-[7px] hover:bg-white/10 text-[11px] font-medium font-(family-name:--app-font) text-white/60 transition-all cursor-pointer"
+                  variant="ghost"
+                  tone="muted"
+                  className="h-[24px] px-2.5 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font)"
                 >
                   Cancel
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -310,30 +310,26 @@ export const GitWindow: React.FC<GitWindowProps> = ({
           >
             <div className="w-[248px] shrink-0 flex flex-col min-h-0 rounded-[11px] bg-[#0b0d10]/80 border border-white/[0.08] overflow-hidden">
               <div className="flex items-center gap-1 p-1.5 shrink-0 border-b border-white/[0.07]">
-                <button
-                  type="button"
+                <Button
                   onClick={() => git.selectView({ kind: 'changes' })}
-                  className={`h-[22px] px-2 rounded-[6px] text-[11px] font-medium font-(family-name:--app-font) transition-all cursor-pointer ${
-                    view.kind === 'changes'
-                      ? 'bg-white/[0.14] text-white'
-                      : 'text-white/45 hover:text-white/85'
-                  }`}
+                  variant="ghost"
+                  tone="muted"
+                  selected={view.kind === 'changes'}
+                  className="h-[22px] px-2 rounded-[6px] text-[11px] font-medium font-(family-name:--app-font)"
                 >
                   Changes {files.length > 0 && <span className="tabular-nums">{files.length}</span>}
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={() =>
                     commits[0] && git.selectView({ kind: 'commit', sha: commits[0].sha })
                   }
-                  className={`h-[22px] px-2 rounded-[6px] text-[11px] font-medium font-(family-name:--app-font) transition-all cursor-pointer ${
-                    view.kind === 'commit'
-                      ? 'bg-white/[0.14] text-white'
-                      : 'text-white/45 hover:text-white/85'
-                  }`}
+                  variant="ghost"
+                  tone="muted"
+                  selected={view.kind === 'commit'}
+                  className="h-[22px] px-2 rounded-[6px] text-[11px] font-medium font-(family-name:--app-font)"
                 >
                   History {commits.length > 0 && <span className="tabular-nums">{commits.length}</span>}
-                </button>
+                </Button>
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto">
@@ -349,14 +345,13 @@ export const GitWindow: React.FC<GitWindowProps> = ({
                       const badge = STATUS_MARKS[file.status] ?? STATUS_MARKS.modified;
                       const folder = directory(file.path);
                       return (
-                        <button
+                        <Button
                           key={key(file, index)}
-                          type="button"
                           title={`${badge.label}: ${file.path}${file.staged ? ' (staged)' : ''}`}
                           onClick={() => git.selectFile({ path: file.path, staged: file.staged })}
-                          className={`w-full text-left px-2.5 py-1.5 flex items-center gap-2 transition-colors cursor-pointer ${
-                            isSelected(file) ? 'bg-white/[0.12]' : 'hover:bg-white/[0.06]'
-                          }`}
+                          variant="ghost"
+                          selected={isSelected(file)}
+                          className="w-full text-left px-2.5 py-1.5 flex items-center gap-2"
                         >
                           <span
                             className={`text-[11px] font-bold font-mono w-[10px] shrink-0 ${badge.tone}`}
@@ -378,7 +373,7 @@ export const GitWindow: React.FC<GitWindowProps> = ({
                               staged
                             </span>
                           )}
-                        </button>
+                        </Button>
                       );
                     })
                   )
@@ -388,15 +383,12 @@ export const GitWindow: React.FC<GitWindowProps> = ({
                   </p>
                 ) : (
                   commits.map((commit) => (
-                    <button
+                    <Button
                       key={commit.sha}
-                      type="button"
                       onClick={() => git.selectView({ kind: 'commit', sha: commit.sha })}
-                      className={`w-full text-left px-2.5 py-1.5 flex flex-col gap-0.5 transition-colors cursor-pointer ${
-                        view.kind === 'commit' && view.sha === commit.sha
-                          ? 'bg-white/[0.12]'
-                          : 'hover:bg-white/[0.06]'
-                      }`}
+                      variant="ghost"
+                      selected={view.kind === 'commit' && view.sha === commit.sha}
+                      className="w-full text-left px-2.5 py-1.5 flex flex-col gap-0.5"
                     >
                       <span className="flex items-center gap-1.5 min-w-0">
                         {/* Inherited commits are dimmed so an agent's own work
@@ -417,7 +409,7 @@ export const GitWindow: React.FC<GitWindowProps> = ({
                       <span className="text-[10px] font-(family-name:--app-font) text-white/30 truncate pl-3">
                         {commit.short} · {commit.author} · {whenAgo(commit.at)}
                       </span>
-                    </button>
+                    </Button>
                   ))
                 )}
               </div>

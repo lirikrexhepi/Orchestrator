@@ -1,3 +1,4 @@
+import { IconButton } from '../../kit';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CdpBrowserSurface } from './CdpBrowserSurface';
 import { MoreHorizontal, PanelRight, X } from '../common/icons';
@@ -392,21 +393,21 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
         {/* Top-right 3-dots control pill: dock back to sidebar or close */}
         <div ref={controlsRef} className="pointer-events-auto absolute right-2 top-2 z-[70]">
           <div className="flex items-center gap-0.5 rounded-full border border-white/12 bg-[#141418]/92 p-0.5 text-white/75 shadow-md backdrop-blur-xl">
-            <button
-              type="button"
+            <IconButton
               aria-label="Floating preview options"
               aria-expanded={menuOpen}
               title="Drag to move · Click for options"
               onPointerDown={(e) => startDrag(e, true)}
-              className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors cursor-grab active:cursor-grabbing"
+              size={24}
+              tone="inherit"
+              className="cursor-grab active:cursor-grabbing"
             >
               <MoreHorizontal size={14} strokeWidth={1.9} />
-            </button>
+            </IconButton>
 
             {menuOpen && (
               <div className="flex items-center gap-0.5 pr-0.5">
-                <button
-                  type="button"
+                <IconButton
                   aria-label="Dock browser to sidebar"
                   title="Put back on sidebar"
                   onPointerDown={(e) => e.stopPropagation()}
@@ -415,12 +416,12 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
                     setMenuOpen(false);
                     onDockToSidebar();
                   }}
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-white/80 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                  size={24}
+                  tone="normal"
                 >
                   <PanelRight size={13} strokeWidth={1.85} />
-                </button>
-                <button
-                  type="button"
+                </IconButton>
+                <IconButton
                   aria-label="Close floating preview"
                   title="Close preview"
                   onPointerDown={(e) => e.stopPropagation()}
@@ -429,10 +430,11 @@ export const FloatingBrowserPreview: React.FC<FloatingBrowserPreviewProps> = ({
                     setMenuOpen(false);
                     onClose();
                   }}
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-white/70 hover:bg-white/12 hover:text-white transition-colors cursor-pointer"
+                  size={24}
+                  tone="normal"
                 >
                   <X size={13} strokeWidth={1.9} />
-                </button>
+                </IconButton>
               </div>
             )}
           </div>

@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LegendList } from '@legendapp/list/react';
@@ -265,14 +266,14 @@ const Transcript: React.FC<{
   return (
     <div className="flex flex-col" style={{ height: TRANSCRIPT_HEIGHT }}>
       <div className={`flex items-center gap-2 border-b px-3 py-2.5 ${tone.divider}`}>
-        <button
-          type="button"
+        <IconButton
           onClick={onBack}
           title="Back to subagents"
-          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full cursor-pointer ${tone.close}`}
+          size={24}
+          className="shrink-0"
         >
           <MaterialIcon name="arrow_back" size={14} />
-        </button>
+        </IconButton>
         <StatusMark status={agent.status} />
         <div className="min-w-0 flex-1">
           <div className={`truncate text-[12.5px] font-medium font-(family-name:--app-font) ${tone.title}`}>
@@ -302,10 +303,10 @@ const Transcript: React.FC<{
         ListHeaderComponent={
           <div className="flex flex-col gap-2.5 pb-2.5">
             {agent.prompt && (
-              <button
-                type="button"
+              <Button
                 onClick={() => setBriefOpen((value) => !value)}
-                className={`rounded-lg border px-2.5 py-2 text-left cursor-pointer ${tone.card}`}
+                variant="soft"
+                className="rounded-lg px-2.5 py-2 text-left"
               >
                 <div className={`text-[9.5px] uppercase tracking-wider font-(family-name:--app-font) ${tone.faint}`}>
                   Brief
@@ -317,7 +318,7 @@ const Transcript: React.FC<{
                 >
                   {agent.prompt}
                 </div>
-              </button>
+              </Button>
             )}
             {agent.entries.length === 0 && agent.status === 'running' && (
               <div className={`text-[11.5px] font-(family-name:--app-font) ${tone.muted}`}>Waiting for the first step…</div>
@@ -354,8 +355,7 @@ const AgentRow: React.FC<{
   const stats = subagentTotals(agent);
   const resolved = resolveSubagentDriver(agent, driver);
   return (
-    <button
-      type="button"
+    <Button
       onClick={onSelect}
       title={[
         [
@@ -369,9 +369,8 @@ const AgentRow: React.FC<{
       ]
         .filter(Boolean)
         .join(' - ')}
-      className={`flex h-8 w-full items-center gap-2.5 rounded-[9px] px-2 text-left transition-[background-color,opacity] cursor-pointer ${tone.hover} ${
-        faded ? 'opacity-70 hover:opacity-100' : ''
-      }`}
+      variant="ghost"
+      className={`flex h-8 w-full items-center gap-2.5 rounded-[9px] px-2 text-left ${faded ? 'opacity-70 hover:opacity-100' : ''}`}
     >
       <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
         {renderChatIcon(resolved.driver, resolved.model || modelId, isLight, 'w-4 h-4')}
@@ -393,7 +392,7 @@ const AgentRow: React.FC<{
       >
         {STATUS_WORD[agent.status]}
       </span>
-    </button>
+    </Button>
   );
 };
 
@@ -434,12 +433,12 @@ const FinishedRow: React.FC<{
     hasNonCompleted || totalMs <= 0 ? parts : [{ text: formatElapsed(totalMs), danger: false }];
 
   return (
-    <button
-      type="button"
+    <Button
       onClick={onToggle}
       aria-expanded={expanded}
       title={`${expanded ? 'Collapse' : 'Show'} ${agents.length} finished subagents`}
-      className={`group flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2 text-left transition-colors cursor-pointer select-none ${tone.hover}`}
+      variant="ghost"
+      className="group flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2 text-left"
     >
       <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
         {renderChatIcon(resolved.driver, resolved.model || modelId, isLight, 'w-4 h-4')}
@@ -465,7 +464,7 @@ const FinishedRow: React.FC<{
           className={`transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
         />
       </span>
-    </button>
+    </Button>
   );
 };
 
@@ -704,9 +703,8 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
 
   return (
     <>
-      <button
+      <Button
         ref={buttonRef}
-        type="button"
         onClick={(event) => {
           event.stopPropagation();
           if (open) close();
@@ -715,9 +713,9 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
         title={agents.length > 0 ? pillTitle : 'Session inspector'}
         aria-label={agents.length > 0 ? 'Subagents' : 'Session inspector'}
         aria-expanded={open}
-        className={`pointer-events-auto relative flex h-[28px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium tabular-nums font-(family-name:--app-font) transition-colors cursor-pointer active:scale-95 ${
-          isLight ? PILL_LIGHT : PILL_DARK
-        }`}
+        variant="float"
+        tone="normal"
+        className="pointer-events-auto relative flex h-[28px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium tabular-nums font-(family-name:--app-font)"
       >
         {agents.length > 0 ? (
           <>
@@ -733,7 +731,7 @@ export const SubagentMenu: React.FC<SubagentMenuProps> = ({ agents, isLight, dri
             <span>Inspector</span>
           </>
         )}
-      </button>
+      </Button>
       {createPortal(
         <AnimatePresence>
           {open && (

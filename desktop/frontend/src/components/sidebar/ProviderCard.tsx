@@ -1,3 +1,4 @@
+import { Button, Switch, TextField } from '../../kit';
 import React from 'react';
 import { ChevronDown, Plus } from '../common/icons';
 import { providerIcon } from '../orchestrator/providerIcons';
@@ -5,7 +6,7 @@ import { DefaultModels, ProviderDefault } from './useDefaultModels';
 import { COPYABLE, emailFromDetail, ProviderAccounts, statusKey } from './useProviderAccounts';
 import { ClaudeUpdateState, ProviderUpdateStatus } from '../orchestrator/useClaudeUpdate';
 import { compactTokens, isStale, QuotaBar, since, until, UsageRing } from './usageBars';
-import { Switch } from './SettingsParts';
+
 import { scopedAccount, scopedDriver } from '../orchestrator/chatDefaults';
 import { domain, session } from '../../../wailsjs/go/models';
 
@@ -129,52 +130,50 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
         {isDefaultCli ? (
           <span className={`text-[11px] font-medium tracking-tight ${sub}`}>Default</span>
         ) : enabled ? (
-          <button
-            type="button"
+          <Button
             disabled={accounts.busy}
             onClick={() => void accounts.setDefaultDriver(provider.id)}
-            className={`${link} opacity-0 group-hover:opacity-100 focus-visible:opacity-100`}
+            tone="muted"
+            className="text-[11.5px] font-medium tracking-tight disabled:opacity-40 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
             title={`Start new chats with ${provider.name} ${inProject ? `in ${scopeName}` : 'everywhere'}`}
           >
             Make default
-          </button>
+          </Button>
         ) : null}
         {isDefaultCli && inProject && defaultCli.overridden && (
-          <button
-            type="button"
+          <Button
             disabled={accounts.busy}
             onClick={() => void accounts.resetDefaultDriver()}
-            className={link}
+            tone="muted"
+            className="text-[11.5px] font-medium tracking-tight disabled:opacity-40"
             title="Use the default from everywhere"
           >
             Reset
-          </button>
+          </Button>
         )}
         {updateAvailable ? (
-          <button
-            type="button"
+          <Button
             disabled={updatingNow}
             onClick={triggerUpdate}
-            className={`h-[22px] px-2.5 rounded-full text-[11px] font-medium active:scale-95 transition-all cursor-pointer disabled:opacity-50 ${
-              isLight ? 'bg-black text-white hover:bg-black/85' : 'bg-white text-black hover:bg-white/90'
-            }`}
+            variant="solid"
+            className="h-[22px] px-2.5 rounded-full text-[11px] font-medium"
             title={latestVer ? `${installedVer} → ${latestVer}` : 'Update CLI'}
           >
             {updatingNow ? 'Updating…' : latestVer ? `Update to ${latestVer}` : 'Update'}
-          </button>
+          </Button>
         ) : canManualUpdate && (provider.id === 'antigravity' || updatingNow) ? (
-          <button
-            type="button"
+          <Button
             disabled={updatingNow}
             onClick={triggerUpdate}
-            className={link}
+            tone="muted"
+            className="text-[11.5px] font-medium tracking-tight"
             title={`Run ${provider.name} CLI update`}
           >
             {updatingNow ? 'Updating…' : 'Update CLI'}
-          </button>
+          </Button>
         ) : null}
         <span className="flex-1" />
-        <Switch on={enabled} onChange={() => void defaultModels.toggle(provider.id, !enabled)} isLight={isLight} label={`Enable ${provider.name}`} />
+        <Switch checked={enabled} onChange={() => void defaultModels.toggle(provider.id, !enabled)} label={`Enable ${provider.name}`} />
       </div>
 
       {(updateOutput || updateError) && (
@@ -221,13 +220,13 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                         void accounts.rename(provider.id, row.accountId!);
                       }}
                     >
-                      <input autoFocus value={accounts.renameText} onChange={(event) => accounts.setRenameText(event.target.value)} className={input} />
-                      <button type="submit" disabled={accounts.busy || !accounts.renameText.trim()} className={link}>
+                      <TextField autoFocus value={accounts.renameText} onChange={(event) => accounts.setRenameText(event.target.value)} className="h-[28px] flex-1 min-w-0 px-2.5 rounded-[8px] text-[12px]" />
+                      <Button type="submit" disabled={accounts.busy || !accounts.renameText.trim()} tone="muted" className="text-[11.5px] font-medium tracking-tight">
                         Save
-                      </button>
-                      <button type="button" onClick={() => accounts.setRenaming(null)} className={link}>
+                      </Button>
+                      <Button onClick={() => accounts.setRenaming(null)} tone="muted" className="text-[11.5px] font-medium tracking-tight disabled:opacity-40">
                         Cancel
-                      </button>
+                      </Button>
                     </form>
                   ) : (
                     <>
@@ -254,48 +253,43 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                               Default
                             </span>
                           ) : driverAccounts.length > 1 ? (
-                            <button
-                              type="button"
+                            <Button
                               disabled={accounts.busy}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 void accounts.setDefaultAccount(provider.id, row.accountId || 'default');
                               }}
-                              className={`text-[9.5px] font-medium px-2 py-0.5 rounded-full tracking-tight transition-colors cursor-pointer shrink-0 opacity-70 hover:opacity-100 ${
-                                isLight
-                                  ? 'bg-black/5 hover:bg-black/10 text-black/70 hover:text-black'
-                                  : 'bg-white/5 hover:bg-white/10 text-white/70 hover:text-white'
-                              }`}
+                              variant="soft"
+                              tone="normal"
+                              className="text-[9.5px] font-medium px-2 py-0.5 rounded-full tracking-tight shrink-0 opacity-70 hover:opacity-100"
                               title={inProject ? `Make default for ${scopeName}` : 'Make default everywhere'}
                             >
                               Make default
-                            </button>
+                            </Button>
                           ) : null}
                           {isDefault && inProject && scopedDefault.overridden && driverAccounts.length > 1 && (
-                            <button
-                              type="button"
+                            <Button
                               disabled={accounts.busy}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 void accounts.resetDefaultAccount(provider.id);
                               }}
-                              className={`text-[10.5px] font-medium tracking-tight transition-colors cursor-pointer shrink-0 disabled:opacity-40 ${
-                                isLight ? 'text-black/45 hover:text-black' : 'text-white/40 hover:text-white/70'
-                              }`}
+                              tone="faint"
+                              className="text-[10.5px] font-medium tracking-tight shrink-0 disabled:opacity-40"
                               title="Use the default from everywhere"
                             >
                               Reset
-                            </button>
+                            </Button>
                           )}
                         </div>
                         <span className={`text-[11px] tracking-tight truncate ${sub}`}>
                           {[label, limit?.resetsAt ? until(limit.resetsAt) : ''].filter(Boolean).join(' · ')}
                         </span>
                       </span>
-                      <button type="button" onClick={() => setOpen(isOpen ? null : row.key)} className={`${link} flex items-center gap-0.5 shrink-0`}>
+                      <Button onClick={() => setOpen(isOpen ? null : row.key)} tone="muted" className="text-[11.5px] font-medium tracking-tight disabled:opacity-40 flex items-center gap-0.5 shrink-0">
                         Details
                         <ChevronDown size={13} strokeWidth={2} className={`transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
-                      </button>
+                      </Button>
                     </>
                   )}
                 </div>
@@ -319,12 +313,12 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                       <div className="flex items-center gap-3">
                         {confirming ? (
                           <>
-                            <button type="button" disabled={accounts.busy} onClick={() => void accounts.remove(provider.id, row.accountId!)} className={`${link} !text-red-400`}>
+                            <Button disabled={accounts.busy} onClick={() => void accounts.remove(provider.id, row.accountId!)} tone="muted" className="text-[11.5px] font-medium tracking-tight disabled:opacity-40 !text-red-400">
                               Remove
-                            </button>
-                            <button type="button" onClick={() => accounts.setConfirmRemove(null)} className={link}>
+                            </Button>
+                            <Button onClick={() => accounts.setConfirmRemove(null)} tone="muted" className="text-[11.5px] font-medium tracking-tight disabled:opacity-40">
                               Keep
-                            </button>
+                            </Button>
                           </>
                         ) : (
                           <>
@@ -333,35 +327,35 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                                 ✓ Default account
                               </span>
                             ) : (
-                              <button
-                                type="button"
+                              <Button
                                 disabled={accounts.busy}
                                 onClick={() => void accounts.setDefaultAccount(provider.id, row.accountId || 'default')}
-                                className={link}
+                                tone="muted"
+                                className="text-[11.5px] font-medium tracking-tight disabled:opacity-40"
                                 title={inProject ? `Set as default account for ${scopeName}` : 'Set as default account everywhere'}
                               >
                                 Set as default
-                              </button>
+                              </Button>
                             )}
                             {!(provider.id === 'antigravity' && authMode === 'api_key') && (
-                              <button type="button" disabled={accounts.busy} onClick={() => void accounts.signIn(provider.id, row.accountId!)} className={link}>
+                              <Button disabled={accounts.busy} onClick={() => void accounts.signIn(provider.id, row.accountId!)} tone="muted" className="text-[11.5px] font-medium tracking-tight disabled:opacity-40">
                                 {status?.signedIn ? 'Sign in again' : 'Sign in'}
-                              </button>
+                              </Button>
                             )}
-                            <button
-                              type="button"
+                            <Button
                               onClick={() => {
                                 accounts.setRenaming(row.key);
                                 accounts.setRenameText(row.name);
                               }}
-                              className={link}
+                              tone="muted"
+                              className="text-[11.5px] font-medium tracking-tight disabled:opacity-40"
                             >
                               Rename
-                            </button>
+                            </Button>
                             {row.accountId !== 'default' && (
-                              <button type="button" onClick={() => accounts.setConfirmRemove(row.key)} className={link}>
+                              <Button onClick={() => accounts.setConfirmRemove(row.key)} tone="muted" className="text-[11.5px] font-medium tracking-tight disabled:opacity-40">
                                 Remove
-                              </button>
+                              </Button>
                             )}
                           </>
                         )}
@@ -386,27 +380,28 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
               }}
             >
               <div className="flex items-center gap-2">
-                <input
+                <TextField
                   autoFocus
                   placeholder="Account name, e.g. Personal"
                   value={accounts.name}
                   onChange={(event) => accounts.setName(event.target.value)}
-                  className={input}
+                  className="h-[28px] flex-1 min-w-0 px-2.5 rounded-[8px] text-[12px]"
                 />
-                <button
+                <Button
                   type="submit"
                   disabled={
                     accounts.busy ||
                     !accounts.name.trim() ||
                     (provider.id === 'antigravity' && accounts.authMode === 'api_key' && !accounts.apiKey.trim())
                   }
-                  className={link}
+                  tone="muted"
+                  className="text-[11.5px] font-medium tracking-tight"
                 >
                   Add
-                </button>
-                <button type="button" onClick={() => accounts.setAdding(null)} className={link}>
+                </Button>
+                <Button onClick={() => accounts.setAdding(null)} tone="muted" className="text-[11.5px] font-medium tracking-tight disabled:opacity-40">
                   Cancel
-                </button>
+                </Button>
               </div>
               {provider.id === 'antigravity' && (
                 <div className="flex flex-col gap-1.5 pt-0.5">
@@ -431,12 +426,12 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                     </label>
                   </div>
                   {accounts.authMode === 'api_key' && (
-                    <input
+                    <TextField
                       placeholder="GEMINI_API_KEY (AIza...)"
                       type="password"
                       value={accounts.apiKey}
                       onChange={(event) => accounts.setApiKey(event.target.value)}
-                      className={input}
+                      className="h-[28px] flex-1 min-w-0 px-2.5 rounded-[8px] text-[12px]"
                     />
                   )}
                 </div>
@@ -450,17 +445,17 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
             </form>
           ) : (
             <>
-              <button
-                type="button"
+              <Button
                 onClick={() => {
                   accounts.setAdding(provider.id);
                   accounts.setName('');
                 }}
-                className={`${link} flex items-center gap-1`}
+                tone="muted"
+                className="text-[11.5px] font-medium tracking-tight disabled:opacity-40 flex items-center gap-1"
               >
                 <Plus size={13} strokeWidth={2} />
                 Add account
-              </button>
+              </Button>
             </>
           )}
         </div>

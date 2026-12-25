@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import { MaterialIcon } from './icons';
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -843,27 +844,29 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
             </div>
             <div className="flex items-center shrink-0">
               {notification.onAction && notification.actionLabel && (
-                <button
-                  type="button"
+                <Button
                   onClick={(e) => {
                     e.stopPropagation();
                     notification.onAction?.();
                   }}
-                  className="h-[22px] px-2.5 mr-1 rounded-full bg-[#007AFF] hover:bg-[#0A84FF] text-white text-[11px] font-medium font-(family-name:--app-font) active:scale-95 transition-all cursor-pointer"
+                  variant="accent"
+                  className="h-[22px] px-2.5 mr-1 rounded-full text-[11px] font-medium font-(family-name:--app-font)"
                 >
                   {notification.actionLabel}
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
+              <IconButton
                 onClick={(e) => {
                   e.stopPropagation();
                   onDismissNotification?.();
                 }}
-                className="w-4 h-4 rounded-full flex items-center justify-center text-white/40 hover:text-white transition-colors ml-1 cursor-pointer"
+                size={16}
+                variant="plain"
+                tone="faint"
+                className="ml-1"
               >
                 <MaterialIcon name="close" className="text-[13px]"/>
-              </button>
+              </IconButton>
             </div>
           </motion.div>
         )}
@@ -878,16 +881,13 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
             className="flex items-center justify-between w-full h-full px-2"
           >
             {/* Left Clickable Zone: History Clock Button */}
-            <button
-              type="button"
+            <IconButton
               onClick={(e) => {
                 e.stopPropagation();
                 setMode('projects');
               }}
               style={{ ['--wails-draggable' as string]: 'no-drag' }}
-              className={`flex items-center justify-center w-[28px] h-[28px] rounded-full ${
-                isLight ? 'hover:bg-black/[0.06] text-black/60' : 'hover:bg-white/[0.08] text-white/50 hover:text-white'
-              } active:scale-95 transition-all cursor-pointer`}
+              size={28}
               title="Past Chats & History"
               aria-label="Past Chats"
             >
@@ -896,7 +896,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
                 <path d="M3 3v5h5" />
                 <path d="M12 7v5l4 2" />
               </svg>
-            </button>
+            </IconButton>
 
             {/* Middle Window Drag Strip / Agent Waveform */}
             <div

@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import { MaterialIcon } from './icons';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -108,15 +109,17 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
           </span>
         </div>
 
-        <button
-          type="button"
+        <IconButton
           title={`Remove ${item.name}`}
           aria-label={`Remove ${item.name}`}
           onClick={(event) => {
             event.stopPropagation();
             onRemove(item.id);
           }}
-          className="absolute top-1 right-1 w-[18px] h-[18px] rounded-full bg-black/80 hover:bg-black border border-white/30 flex items-center justify-center text-white/80 hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all duration-150 cursor-pointer active:scale-90 shadow-md z-10"
+          size={18}
+          variant="float"
+          tone="normal"
+          className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 z-10 focus-visible:opacity-100"
         >
           <svg
             className="w-2.5 h-2.5"
@@ -129,7 +132,7 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
             <line x1="2.5" y1="2.5" x2="7.5" y2="7.5" />
             <line x1="7.5" y1="2.5" x2="2.5" y2="7.5" />
           </svg>
-        </button>
+        </IconButton>
       </span>
     );
   }
@@ -139,15 +142,15 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
   if (isImage) {
     return (
       <span className="relative group shrink-0 inline-block">
-        <button
-          type="button"
+        <Button
           title={`${item.name}${item.size ? ` · ${readableSize(item.size)}` : ''}`}
           onClick={(event) => {
             event.stopPropagation();
             if (preview) onOpen(item, preview);
           }}
           disabled={!preview}
-          className="block rounded-[10px] overflow-hidden border border-white/20 hover:border-white/40 transition-colors duration-150 cursor-pointer bg-black/30 shadow-sm relative"
+          variant="float"
+          className="block rounded-[10px] overflow-hidden relative"
           style={{ width: size, height: size }}
         >
           {preview ? (
@@ -162,17 +165,19 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
               <MaterialIcon name="image" className="text-[18px] text-white/40"/>
             </div>
           )}
-        </button>
+        </Button>
 
-        <button
-          type="button"
+        <IconButton
           title={`Remove ${item.name}`}
           aria-label={`Remove ${item.name}`}
           onClick={(event) => {
             event.stopPropagation();
             onRemove(item.id);
           }}
-          className="absolute top-1 right-1 w-[18px] h-[18px] rounded-full bg-black/80 hover:bg-black border border-white/30 flex items-center justify-center text-white/80 hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all duration-150 cursor-pointer active:scale-90 shadow-md z-10"
+          size={18}
+          variant="float"
+          tone="normal"
+          className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 z-10 focus-visible:opacity-100"
         >
           <svg
             className="w-2.5 h-2.5"
@@ -185,7 +190,7 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
             <line x1="2.5" y1="2.5" x2="7.5" y2="7.5" />
             <line x1="7.5" y1="2.5" x2="2.5" y2="7.5" />
           </svg>
-        </button>
+        </IconButton>
       </span>
     );
   }
@@ -205,15 +210,15 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
       >
         {shortName(item.name, compact ? 14 : 24)}
       </span>
-      <button
-        type="button"
+      <IconButton
         title={`Remove ${item.name}`}
         aria-label={`Remove ${item.name}`}
         onClick={(event) => {
           event.stopPropagation();
           onRemove(item.id);
         }}
-        className="w-4 h-4 rounded-full hover:bg-white/20 flex items-center justify-center text-white/50 hover:text-white transition-colors duration-150 cursor-pointer shrink-0 ml-0.5 active:scale-90"
+        size={16}
+        className="shrink-0 ml-0.5"
       >
         <svg
           className="w-2 h-2"
@@ -226,7 +231,7 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
           <line x1="2.5" y1="2.5" x2="7.5" y2="7.5" />
           <line x1="7.5" y1="2.5" x2="2.5" y2="7.5" />
         </svg>
-      </button>
+      </IconButton>
     </span>
   );
 };
@@ -285,12 +290,14 @@ export const AttachmentStrip: React.FC<AttachmentStripProps> = ({
             onClick={(event) => event.stopPropagation()}
             draggable={false}
           />
-          <button
-            type="button"
+          <IconButton
             title="Close"
             aria-label="Close preview"
             onClick={() => setOpened(null)}
-            className="absolute top-5 right-5 w-[32px] h-[32px] rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white/80 hover:text-white hover:bg-black/80 transition-colors duration-150 cursor-pointer"
+            size={32}
+            variant="float"
+            tone="normal"
+            className="absolute top-5 right-5"
           >
             <svg
               className="w-3.5 h-3.5"
@@ -303,7 +310,7 @@ export const AttachmentStrip: React.FC<AttachmentStripProps> = ({
               <line x1="2" y1="2" x2="8" y2="8" />
               <line x1="8" y1="2" x2="2" y2="8" />
             </svg>
-          </button>
+          </IconButton>
         </div>,
         document.body,
       )}

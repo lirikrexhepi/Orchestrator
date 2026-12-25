@@ -1,3 +1,4 @@
+import { Button, Switch } from '../../kit';
 import React from 'react';
 import { Check, Copy, Loader2, Smartphone } from '../common/icons';
 import { useRemoteAccess } from './useRemoteAccess';
@@ -20,32 +21,16 @@ export const RemoteAccessSection: React.FC = () => {
           <Smartphone size={16} strokeWidth={1.75} className={isLive ? 'text-[#38bdf8]' : muted} />
           <span className={`text-[12px] font-medium font-(family-name:--app-font) tracking-tight ${strong}`}>Phone access</span>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isLive}
-          aria-label="Phone access"
-          disabled={loading}
-          onClick={() => void toggle(!isLive)}
-          className={`w-9 h-5 rounded-full p-0.5 transition-colors duration-200 ease-out cursor-pointer shrink-0 ${
-            isLive ? (isLight ? 'bg-[#007AFF]' : 'bg-[#38bdf8]') : isLight ? 'bg-black/15' : 'bg-white/15'
-          } ${loading ? 'opacity-50' : ''}`}
-        >
-          <div
-            className={`w-4 h-4 rounded-full transition-transform duration-200 ease-out shadow-sm ${
-              isLive ? `translate-x-4 ${isLight ? 'bg-white' : 'bg-black'}` : `translate-x-0 ${isLight ? 'bg-white' : 'bg-white/60'}`
-            }`}
-          />
-        </button>
+        <Switch checked={isLive} onChange={(next) => void toggle(next)} label="Phone access" disabled={loading} />
       </div>
 
       {isLive && info && (
         info.error ? (
           <div className="flex items-center justify-between gap-3 px-0.5">
             <span className="text-[11px] text-red-300 truncate" title={info.error}>Couldn't connect</span>
-            <button type="button" onClick={() => void toggle(true)} className={`text-[11px] font-medium cursor-pointer ${strong}`}>
+            <Button onClick={() => void toggle(true)} tone="strong" className="text-[11px] font-medium">
               Retry
-            </button>
+            </Button>
           </div>
         ) : isConnecting ? (
           <div className={`flex items-center gap-2 px-0.5 text-[11px] ${muted}`}>
@@ -64,20 +49,19 @@ export const RemoteAccessSection: React.FC = () => {
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                 {info.activeClients > 0 ? `${info.activeClients} connected` : 'Scan with your phone'}
               </span>
-              <button
-                type="button"
+              <Button
                 onClick={copyUrl}
                 title={info.bestUrl}
-                className={`self-start flex items-center gap-1.5 h-7 px-3 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
-                  isLight ? 'bg-black/[0.06] hover:bg-black/[0.1] text-[#030303]' : 'bg-white/[0.08] hover:bg-white/[0.14] text-white'
-                }`}
+                variant="soft"
+                tone="strong"
+                className="self-start flex items-center gap-1.5 h-7 px-3 rounded-full text-[11px] font-medium"
               >
                 {copied ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.75} />}
                 {copied ? 'Copied' : 'Copy link'}
-              </button>
-              <button type="button" onClick={() => void regenerate()} className={`self-start text-[10px] cursor-pointer hover:text-[#f87171] ${muted}`}>
+              </Button>
+              <Button onClick={() => void regenerate()} tone="muted" className="self-start text-[10px]">
                 New code
-              </button>
+              </Button>
             </div>
           </div>
         )

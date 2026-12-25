@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useEffect, useRef, useState } from 'react';
 import { WorkRow, formatElapsed } from './WorkRow';
@@ -56,13 +57,13 @@ const ThinkingBlockImpl: React.FC<ThinkingBlockProps> = ({
           {text}
         </div>
         {long && (
-          <button
-            type="button"
+          <Button
             onClick={() => setExpanded((value) => !value)}
-            className="self-start mt-0.5 text-[11px] text-current/35 hover:text-current/70 transition-colors cursor-pointer"
+            tone="faint"
+            className="self-start mt-0.5 text-[11px]"
           >
             {expanded ? 'Show less' : 'Show more'}
-          </button>
+          </Button>
         )}
       </div>
     );

@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import { Check, MaterialIcon } from '../common/icons';
 import React, { useEffect, useState, useRef } from 'react';
 import { motion } from 'motion/react';
@@ -28,20 +29,18 @@ const AccountRow: React.FC<AccountRowProps> = ({ accounts, selectedId, onSelect,
       {accounts.map((account) => {
         const selected = account.id === selectedId;
         return (
-          <button
+          <Button
             key={account.id}
-            type="button"
             role="radio"
             aria-checked={selected}
             onClick={(event) => {
               event.stopPropagation();
               onSelect(account.id);
             }}
-            className={`h-[26px] max-w-full px-2.5 rounded-[8px] border text-[12px] font-medium font-(family-name:--app-font) tracking-tight truncate transition-all duration-150 cursor-pointer active:scale-[0.97] flex items-center gap-1.5 ${
-              selected
-                ? 'bg-white/[0.12] border-white/[0.10] text-white'
-                : 'border-transparent text-white/60 hover:text-white hover:bg-white/[0.06]'
-            }`}
+            variant="ghost"
+            tone="muted"
+            selected={selected}
+            className="h-[26px] max-w-full px-2.5 rounded-[8px] text-[12px] font-medium font-(family-name:--app-font) tracking-tight truncate flex items-center gap-1.5"
           >
             <span>{account.name}</span>
             {account.authMode && (
@@ -49,7 +48,7 @@ const AccountRow: React.FC<AccountRowProps> = ({ accounts, selectedId, onSelect,
                 {account.authMode === 'api_key' ? 'API' : 'Sub'}
               </span>
             )}
-          </button>
+          </Button>
         );
       })}
     </div>
@@ -79,20 +78,22 @@ const AccountSwitchConfirm: React.FC<AccountSwitchConfirmProps> = ({ current, ne
       </span>
     </div>
     <div className="flex justify-end gap-1">
-      <button
-        type="button"
+      <Button
         onClick={onCancel}
-        className="h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-medium font-(family-name:--app-font) text-white/60 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+        variant="ghost"
+        tone="muted"
+        className="h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-medium font-(family-name:--app-font)"
       >
         Cancel
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
         onClick={onConfirm}
-        className="h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-semibold font-(family-name:--app-font) bg-amber-400/90 text-black hover:bg-amber-300 transition-colors cursor-pointer active:scale-[0.97]"
+        variant="ghost"
+        tone="strong"
+        className="h-[24px] px-2.5 rounded-[7px] text-[11.5px] font-semibold font-(family-name:--app-font) bg-amber-400/90"
       >
         Switch to {next}
-      </button>
+      </Button>
     </div>
   </div>
 );
@@ -183,8 +184,7 @@ const ModelRows: React.FC<ModelRowsProps> = ({
         </span>
         <div className="flex items-center gap-1 shrink-0">
           {onToggleDefault && (
-            <button
-              type="button"
+            <IconButton
               title={
                 isDefault
                   ? `Default for ${accountName || 'this account'} (click to unset)`
@@ -194,14 +194,14 @@ const ModelRows: React.FC<ModelRowsProps> = ({
                 event.stopPropagation();
                 onToggleDefault(model);
               }}
-              className={`w-[20px] h-[20px] rounded-[6px] flex items-center justify-center transition-all cursor-pointer ${
-                isDefault
-                  ? 'text-amber-300/90 hover:text-amber-200 opacity-100'
-                  : 'text-white/35 hover:text-white/80 opacity-0 group-hover:opacity-100'
-              }`}
+              size={20}
+              radius={6}
+              variant="plain"
+              tone={isDefault ? 'inherit' : 'faint'}
+              className={`${isDefault ? 'opacity-100 text-amber-300/90' : 'opacity-0 group-hover:opacity-100'}`}
             >
               <MaterialIcon name={isDefault ? 'star' : 'star_border'} size={14} />
-            </button>
+            </IconButton>
           )}
           {isSelected && (
             <>
@@ -428,17 +428,14 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
             const isActive = provider.id === selectedProviderId;
 
             return (
-              <button
+              <Button
                 key={provider.id}
-                type="button"
                 title={provider.name}
                 onClick={(e) => {
                   e.stopPropagation();
                   handleSelectProvider(provider.id);
                 }}
-                className={`relative z-10 flex-1 h-full rounded-[8px] flex items-center justify-center cursor-pointer active:scale-95 transition-all ${
-                  isActive ? 'opacity-100' : 'opacity-40 hover:opacity-80'
-                }`}
+                className={`relative z-10 flex-1 h-full rounded-[8px] flex items-center justify-center ${isActive ? 'opacity-100' : 'opacity-40 hover:opacity-80'}`}
               >
                 {isActive && (
                   <motion.div
@@ -462,7 +459,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
                 ) : (
                   <MaterialIcon name="smart_toy" className="text-[18px] text-white/60 relative z-10"/>
                 )}
-              </button>
+              </Button>
             );
           })}
         </div>

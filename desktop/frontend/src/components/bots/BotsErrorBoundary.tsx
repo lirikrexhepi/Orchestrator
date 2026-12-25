@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React from 'react';
 
 interface BotsErrorBoundaryProps {
@@ -43,23 +44,22 @@ export class BotsErrorBoundary extends React.Component<
             {this.state.error.message || 'Unexpected UI error'}
           </div>
           <div className="flex items-center justify-center gap-4 pt-2 text-[12px]">
-            <button
-              type="button"
+            <Button
               onClick={() => this.setState({ error: null })}
-              className={`font-medium cursor-pointer transition-opacity hover:opacity-75 ${fg}`}
+              tone="normal"
+              className="font-medium hover:opacity-75"
             >
               Retry
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={() => {
                 this.setState({ error: null });
                 onExitBots();
               }}
-              className={`cursor-pointer transition-colors ${muted} hover:text-white/80`}
+              tone="muted"
             >
               Return to Agents
-            </button>
+            </Button>
           </div>
         </div>
       </div>

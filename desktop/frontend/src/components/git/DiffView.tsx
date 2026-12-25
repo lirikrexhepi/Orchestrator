@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useState } from 'react';
 import { domain } from '../../../wailsjs/go/models';
 
@@ -112,13 +113,12 @@ const FileDiff: React.FC<{ diff: domain.DiffFile; showHeader: boolean }> = ({
     )}
 
     {!diff.binary && total > limit && (
-      <button
-        type="button"
+      <Button
         onClick={() => setLimit((value) => value + 2000)}
-        className="px-3 py-2 text-left text-[11px] font-(family-name:--app-font) text-sky-300/80 hover:text-sky-200 cursor-pointer"
+        className="px-3 py-2 text-left text-[11px] font-(family-name:--app-font) text-sky-300/80"
       >
         Show {Math.min(2000, total - limit)} more lines ({total - limit} hidden)
-      </button>
+      </Button>
     )}
 
     {diff.truncated && (

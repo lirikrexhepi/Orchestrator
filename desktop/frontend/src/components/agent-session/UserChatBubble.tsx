@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
@@ -105,14 +106,14 @@ const UserImageThumbnail: React.FC<ThumbnailProps> = ({ file, onOpen }) => {
   }
 
   return (
-    <button
-      type="button"
+    <Button
       title={`Click to view ${name}`}
       onClick={(e) => {
         e.stopPropagation();
         onOpen(name, dataUrl);
       }}
-      className="group relative w-20 h-20 rounded-[10px] overflow-hidden border border-white/25 bg-black/25 hover:border-white/60 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer shadow-sm shrink-0"
+      variant="float"
+      className="group relative w-20 h-20 rounded-[10px] overflow-hidden shrink-0"
     >
       <img
         src={dataUrl}
@@ -123,7 +124,7 @@ const UserImageThumbnail: React.FC<ThumbnailProps> = ({ file, onOpen }) => {
       <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
         <MaterialIcon name="zoom_in" className="text-white text-[18px] drop-shadow"/>
       </div>
-    </button>
+    </Button>
   );
 };
 
@@ -235,14 +236,15 @@ const UserChatBubbleImpl: React.FC<UserChatBubbleProps> = ({
                 {formattedTime}
               </span>
             )}
-            <button
-              type="button"
+            <IconButton
               title={copied ? 'Copied!' : 'Copy message'}
               onClick={handleCopy}
-              className="w-[16px] h-[16px] rounded flex items-center justify-center text-white/35 hover:text-white/80 hover:bg-white/10 active:scale-90 transition-all cursor-pointer"
+              size={16}
+              radius={4}
+              tone="faint"
             >
               <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[12px]"/>
-            </button>
+            </IconButton>
           </div>
         )}
       </div>
@@ -265,14 +267,16 @@ const UserChatBubbleImpl: React.FC<UserChatBubbleProps> = ({
               <div className="mt-3 text-xs text-white/80 font-(family-name:--app-font) bg-black/60 backdrop-blur px-3.5 py-1.5 rounded-full border border-white/15 max-w-[80vw] truncate">
                 {openedImage.name}
               </div>
-              <button
-                type="button"
+              <IconButton
                 title="Close (Esc)"
                 onClick={() => setOpenedImage(null)}
-                className="absolute -top-3.5 -right-3.5 w-8 h-8 rounded-full bg-black/80 hover:bg-black border border-white/20 hover:border-white/40 text-white/80 hover:text-white flex items-center justify-center cursor-pointer shadow-lg hover:scale-105 active:scale-95 transition-all"
+                size={32}
+                variant="float"
+                tone="normal"
+                className="absolute -top-3.5 -right-3.5"
               >
                 <MaterialIcon name="close" className="text-[18px]"/>
-              </button>
+              </IconButton>
             </div>
           </div>,
           document.body,

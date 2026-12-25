@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowRight, ChevronLeft, RefreshCw } from '../common/icons';
@@ -180,32 +181,24 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
               </span>
               <div className="flex items-center gap-1.5">
                 {Array.from({ length: TOTAL_STEPS }, (_, idx) => (
-                  <button
+                  <Button
                     key={idx}
-                    type="button"
                     aria-label={`Step ${idx + 1}`}
                     onClick={() => goTo(idx)}
-                    className={`h-[4px] rounded-full transition-all duration-200 cursor-pointer ${
-                      idx === step
-                        ? isLight
-                          ? 'w-5 bg-black/80'
-                          : 'w-5 bg-white/85'
-                        : isLight
-                          ? 'w-1.5 bg-black/15 hover:bg-black/30'
-                          : 'w-1.5 bg-white/15 hover:bg-white/35'
-                    }`}
+                    variant={idx === step ? 'solid' : 'soft'}
+                    className={`h-[4px] rounded-full ${idx === step ? 'w-5' : 'w-1.5'}`}
                   />
                 ))}
               </div>
             </div>
 
-            <button
-              type="button"
+            <Button
               onClick={() => onComplete('home')}
-              className={`text-[12px] transition-colors cursor-pointer ${ghostBtn}`}
+              tone="muted"
+              className="text-[12px]"
             >
               Skip
-            </button>
+            </Button>
           </div>
 
           {/* Center content */}
@@ -264,14 +257,14 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                   <p className={`text-[13.5px] leading-relaxed mt-3 max-w-[390px] ${subtle}`}>
                     Run multiple coding agents, browse live, and delegate to always-on bots.
                   </p>
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => goTo(1)}
-                    className={`mt-8 h-9 px-5 rounded-[10px] text-[13px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${primaryBtn}`}
+                    variant="solid"
+                    className="mt-8 h-9 px-5 rounded-[10px] text-[13px] font-medium inline-flex items-center gap-2"
                   >
                     <span>Get started</span>
                     <ArrowRight size={14} />
-                  </button>
+                  </Button>
                 </motion.div>
               )}
 
@@ -295,15 +288,15 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                           : 'Connect your first agent'}
                       </h2>
                     </div>
-                    <button
-                      type="button"
+                    <Button
                       disabled={probing}
                       onClick={() => void loadProviders(true)}
-                      className={`h-7 px-2.5 rounded-[8px] text-[12px] inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 ${ghostBtn}`}
+                      tone="muted"
+                      className="h-7 px-2.5 rounded-[8px] text-[12px] inline-flex items-center gap-1.5 disabled:opacity-45"
                     >
                       <RefreshCw size={12} className={probing ? 'animate-spin' : ''} />
                       <span>Re-detect</span>
-                    </button>
+                    </Button>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
@@ -348,13 +341,13 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                   </div>
 
                   <div className="flex justify-end">
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => onComplete('providers')}
-                      className={`text-[12px] cursor-pointer transition-colors ${ghostBtn}`}
+                      tone="muted"
+                      className="text-[12px]"
                     >
                       Configure in Settings
-                    </button>
+                    </Button>
                   </div>
                 </motion.div>
               )}
@@ -437,14 +430,14 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                           Link GitHub, Linear, Notion, Slack, Figma, and custom servers in one click.
                         </p>
                       </div>
-                      <button
-                        type="button"
+                      <Button
                         onClick={() => onComplete('apps')}
-                        className={`text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer transition-opacity hover:opacity-80 self-start ${fg}`}
+                        tone="strong"
+                        className="text-[12px] font-medium inline-flex items-center gap-1 hover:opacity-80 self-start"
                       >
                         <span>Open Connect apps</span>
                         <ArrowRight size={12} />
-                      </button>
+                      </Button>
                     </div>
 
                     <div className={`rounded-[14px] p-4 flex flex-col justify-between gap-5 ${cardBg}`}>
@@ -454,14 +447,14 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                           Check progress and approve agent actions from your phone anywhere.
                         </p>
                       </div>
-                      <button
-                        type="button"
+                      <Button
                         onClick={() => onComplete('remote')}
-                        className={`text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer transition-opacity hover:opacity-80 self-start ${fg}`}
+                        tone="strong"
+                        className="text-[12px] font-medium inline-flex items-center gap-1 hover:opacity-80 self-start"
                       >
                         <span>Open Phone access</span>
                         <ArrowRight size={12} />
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 </motion.div>
@@ -472,46 +465,46 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
           {/* Bottom nav */}
           <div className="w-full max-w-[760px] h-10 flex items-center justify-between">
             {step > 0 ? (
-              <button
-                type="button"
+              <Button
                 onClick={() => goTo(step - 1)}
-                className={`h-8 px-2 text-[12.5px] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${ghostBtn}`}
+                tone="muted"
+                className="h-8 px-2 text-[12.5px] inline-flex items-center gap-1.5"
               >
                 <ChevronLeft size={14} />
                 <span>Back</span>
-              </button>
+              </Button>
             ) : (
               <span />
             )}
 
             {step > 0 && step < TOTAL_STEPS - 1 && (
-              <button
-                type="button"
+              <Button
                 onClick={() => goTo(step + 1)}
-                className={`h-8 px-4 rounded-[9px] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${primaryBtn}`}
+                variant="solid"
+                className="h-8 px-4 rounded-[9px] text-[12.5px] font-medium inline-flex items-center gap-1.5"
               >
                 <span>Continue</span>
                 <ArrowRight size={13} />
-              </button>
+              </Button>
             )}
 
             {step === TOTAL_STEPS - 1 && (
               <div className="flex items-center gap-3">
-                <button
-                  type="button"
+                <Button
                   onClick={() => onComplete('bots')}
-                  className={`h-8 px-3 text-[12.5px] cursor-pointer transition-colors ${ghostBtn}`}
+                  tone="muted"
+                  className="h-8 px-3 text-[12.5px]"
                 >
                   Try Bots
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={() => onComplete('home')}
-                  className={`h-8 px-4 rounded-[9px] text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${primaryBtn}`}
+                  variant="solid"
+                  className="h-8 px-4 rounded-[9px] text-[12.5px] font-medium inline-flex items-center gap-1.5"
                 >
                   <span>Start chatting</span>
                   <ArrowRight size={13} />
-                </button>
+                </Button>
               </div>
             )}
           </div>

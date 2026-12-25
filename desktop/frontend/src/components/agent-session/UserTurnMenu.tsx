@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MaterialIcon } from '../common/icons';
@@ -93,11 +94,11 @@ export const UserTurnMenu: React.FC<UserTurnMenuProps> = ({ turnId, getDelete, c
             className={`rounded-xl border p-1 font-(family-name:--app-font) ${panel}`}
           >
             {menu.canDelete ? (
-              <button
-                type="button"
+              <Button
                 onClick={onDelete}
                 disabled={busy}
-                className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left cursor-pointer transition-colors ${hover} disabled:opacity-60`}
+                variant="ghost"
+                className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left"
               >
                 <span className="mt-[1px] inline-flex text-rose-500">
                   <MaterialIcon name={busy ? 'hourglass_empty' : 'delete'} size={15} />
@@ -110,7 +111,7 @@ export const UserTurnMenu: React.FC<UserTurnMenuProps> = ({ turnId, getDelete, c
                     The agent will forget this message was ever sent.
                   </span>
                 </span>
-              </button>
+              </Button>
             ) : (
               <div className={`px-2.5 py-2 text-[12px] ${muted}`}>Wait for the agent to finish to delete this message.</div>
             )}

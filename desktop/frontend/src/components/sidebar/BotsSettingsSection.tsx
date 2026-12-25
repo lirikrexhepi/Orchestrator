@@ -1,3 +1,4 @@
+import { Button, Switch, TextArea, TextField } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { KeyRound, X } from '../common/icons';
@@ -17,36 +18,6 @@ function formatTokens(n: number): string {
   if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
   return String(n);
 }
-
-const MonoSwitch: React.FC<{
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  isLight: boolean;
-  label: string;
-}> = ({ checked, onChange, isLight, label }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    aria-label={label}
-    onClick={() => onChange(!checked)}
-    className={`w-[32px] h-[18px] rounded-full transition-colors relative cursor-pointer shrink-0 ${
-      checked
-        ? isLight
-          ? 'bg-black/85'
-          : 'bg-white/90'
-        : isLight
-          ? 'bg-black/15'
-          : 'bg-white/15'
-    }`}
-  >
-    <span
-      className={`block w-[14px] h-[14px] rounded-full transition-transform absolute top-[2px] left-[2px] ${
-        checked ? 'translate-x-[14px]' : 'translate-x-0'
-      } ${checked ? (isLight ? 'bg-white' : 'bg-[#0b0b0d]') : isLight ? 'bg-white' : 'bg-white/70'}`}
-    />
-  </button>
-);
 
 export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight }) => {
   const [globalPaused, setGlobalPaused] = useState(false);
@@ -219,10 +190,9 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
           title={globalPaused ? 'All bots paused' : 'Bots active'}
           isLight={isLight}
           control={
-            <MonoSwitch
+            <Switch size="medium"
               checked={!globalPaused}
               onChange={handleToggleGlobalPause}
-              isLight={isLight}
               label="Bots active"
             />
           }
@@ -234,17 +204,17 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className={`tabular-nums ${muted}`}>{aboutDraft.length} chars</span>
             {aboutDirty && (
-              <button
-                type="button"
+              <Button
                 disabled={savingAbout}
                 onClick={() => void handleSaveAboutMe()}
-                className={`font-medium cursor-pointer disabled:opacity-40 ${fg}`}
+                tone="normal"
+                className="font-medium disabled:opacity-40"
               >
                 {savingAbout ? 'Saving…' : 'Save'}
-              </button>
+              </Button>
             )}
           </div>
-          <textarea
+          <TextArea
             rows={4}
             value={aboutDraft}
             onChange={(e) => {
@@ -258,7 +228,7 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
               }
             }}
             placeholder="Shared profile for all bots…"
-            className={`w-full p-2.5 rounded-[8px] outline-none resize-none leading-relaxed text-[12px] ${inputBg}`}
+            className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed text-[12px]"
           />
         </div>
       </SettingsGroup>
@@ -276,22 +246,15 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
                 { id: '7d', label: '7d' },
                 { id: 'all', label: 'All' },
               ] as const).map((w) => (
-                <button
+                <Button
                   key={w.id}
-                  type="button"
                   onClick={() => setUsageWindow(w.id)}
-                  className={`cursor-pointer transition-colors ${
-                    usageWindow === w.id
-                      ? isLight
-                        ? 'text-black font-medium'
-                        : 'text-white font-medium'
-                      : isLight
-                        ? 'text-black/40 hover:text-black/70'
-                        : 'text-white/40 hover:text-white/70'
-                  }`}
+                  tone="faint"
+                  selected={usageWindow === w.id}
+                  className={`${usageWindow === w.id ? 'font-medium' : ''}`}
                 >
                   {w.label}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -349,10 +312,9 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
           title="Learn quiet windows"
           isLight={isLight}
           control={
-            <MonoSwitch
+            <Switch size="medium"
               checked={presence.enabled}
               onChange={(v) => void botsApi()?.SetPresenceEnabled?.(v).then(() => refresh())}
-              isLight={isLight}
               label="Learn quiet windows"
             />
           }
@@ -409,15 +371,12 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
               )}
               <div className="flex items-center justify-between text-[11px]">
                 <span className={muted}>{presence.populatedSlots}/168 hours</span>
-                <button
-                  type="button"
+                <Button
                   onClick={() => void botsApi()?.WipePresenceData?.().then(() => refresh())}
-                  className={`cursor-pointer transition-colors ${muted} ${
-                    isLight ? 'hover:text-black' : 'hover:text-white'
-                  }`}
+                  tone="faint"
                 >
                   wipe data
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -439,10 +398,9 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
                     {p.label}
                   </span>
                 </div>
-                <MonoSwitch
+                <Switch size="medium"
                   checked={isAllowed}
                   onChange={() => handleToggleAllowedDriver(p.driver)}
-                  isLight={isLight}
                   label={p.label}
                 />
               </div>
@@ -457,42 +415,38 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
             <span className={`text-[11.5px] ${muted}`}>
               {secretNames.length === 0 ? 'No secrets stored' : `${secretNames.length} stored`}
             </span>
-            <button
-              type="button"
+            <Button
               onClick={() => setAddingSecret((v) => !v)}
-              className={`text-[11.5px] font-medium cursor-pointer transition-colors ${subtle} ${
-                isLight ? 'hover:text-black' : 'hover:text-white'
-              }`}
+              tone="muted"
+              className="text-[11.5px] font-medium"
             >
               {addingSecret ? 'Cancel' : '+ Add key'}
-            </button>
+            </Button>
           </div>
           {addingSecret && (
             <div className="space-y-1.5 pt-0.5">
-              <input
+              <TextField
                 type="text"
                 value={secretName}
                 onChange={(e) => setSecretName(e.target.value)}
                 placeholder="KEY_NAME"
-                className={`w-full h-[30px] px-2.5 rounded-[8px] font-mono text-[11.5px] outline-none ${inputBg}`}
+                className="w-full h-[30px] px-2.5 rounded-[8px] font-mono text-[11.5px]"
               />
-              <input
+              <TextField
                 type="password"
                 value={secretValue}
                 onChange={(e) => setSecretValue(e.target.value)}
                 placeholder="Secret value"
-                className={`w-full h-[30px] px-2.5 rounded-[8px] font-mono text-[11.5px] outline-none ${inputBg}`}
+                className="w-full h-[30px] px-2.5 rounded-[8px] font-mono text-[11.5px]"
               />
-              <button
-                type="button"
+              <Button
                 disabled={!secretName.trim() || !secretValue.trim()}
                 onClick={() => void handleSaveSecret()}
-                className={`h-[28px] px-3 rounded-[8px] text-[11.5px] font-medium cursor-pointer disabled:opacity-40 ${
-                  isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d]'
-                }`}
+                variant="solid"
+                className="h-[28px] px-3 rounded-[8px] text-[11.5px] font-medium disabled:opacity-40"
               >
                 Save secret
-              </button>
+              </Button>
             </div>
           )}
           {secretNames.length > 0 && (
@@ -503,15 +457,12 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
                     <KeyRound size={12} className={muted} />
                     {k}
                   </span>
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => void botsApi()?.DeleteBotSecret?.(k).then(() => refresh())}
-                    className={`cursor-pointer transition-colors ${muted} ${
-                      isLight ? 'hover:text-black' : 'hover:text-white'
-                    }`}
+                    tone="faint"
                   >
                     <X size={13} />
-                  </button>
+                  </Button>
                 </div>
               ))}
             </div>

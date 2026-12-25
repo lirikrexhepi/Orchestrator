@@ -1,3 +1,4 @@
+import { IconButton } from '../../kit';
 import React from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -224,45 +225,49 @@ export const NavRail: React.FC<NavRailProps> = ({
         }`}
       >
         {/* Home / New Chat icon */}
-        <button
-          type="button"
+        <IconButton
           onClick={onHomeClick}
-          className={getIconClass(activeView === 'home' && cardMode === 'chat')}
+          size={34}
+          radius={10}
+          selected={activeView === 'home' && cardMode === 'chat'}
           title="Home / New Chat (Ctrl+N)"
           aria-label="Home / New Chat"
         >
           <House size={18} strokeWidth={1.75} />
-        </button>
+        </IconButton>
 
         {/* Workspaces / Folder icon -> triggers Dynamic Island projects view */}
-        <button
-          type="button"
+        <IconButton
           onClick={onProjectsClick}
-          className={getIconClass(false)}
+          size={34}
+          radius={10}
           title="Projects"
           aria-label="Projects"
         >
           <Folder size={18} strokeWidth={1.75} />
-        </button>
+        </IconButton>
 
         <div className={dividerClass} />
 
         {/* Chat view icon */}
-        <button
-          type="button"
+        <IconButton
           onClick={() => onModeSelect?.('chat')}
-          className={getIconClass(cardMode === 'chat' && activeView === 'chat')}
+          size={34}
+          radius={10}
+          selected={cardMode === 'chat' && activeView === 'chat'}
           title="Chat"
           aria-label="Chat"
         >
           <MaterialIcon name="chat" size={18} strokeWidth={1.75} />
-        </button>
+        </IconButton>
 
         {/* Preview / Browser view icon */}
-        <button
-          type="button"
+        <IconButton
           onClick={() => onModeSelect?.('browser')}
-          className={`relative ${getIconClass(cardMode === 'browser')}`}
+          size={34}
+          radius={10}
+          selected={cardMode === 'browser'}
+          className="relative"
           title={hasActiveBrowser ? 'Web Browser (active session)' : 'Web Browser'}
           aria-label="Web Browser"
         >
@@ -270,22 +275,22 @@ export const NavRail: React.FC<NavRailProps> = ({
           {hasActiveBrowser && cardMode !== 'browser' && (
             <span className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${isLight ? 'bg-black/75' : 'bg-white/85'}`} />
           )}
-        </button>
+        </IconButton>
 
         {/* Terminal view icon */}
-        <button
-          type="button"
+        <IconButton
           onClick={() => onModeSelect?.('terminal')}
-          className={getIconClass(cardMode === 'terminal')}
+          size={34}
+          radius={10}
+          selected={cardMode === 'terminal'}
           title="Terminal"
           aria-label="Terminal"
         >
           <Terminal size={18} strokeWidth={1.75} />
-        </button>
+        </IconButton>
 
         {/* Changes / Git icon */}
-        <button
-          type="button"
+        <IconButton
           onClick={() => {
             if (onGitClick) {
               onGitClick();
@@ -293,36 +298,40 @@ export const NavRail: React.FC<NavRailProps> = ({
               onModeSelect?.('changes');
             }
           }}
-          className={getIconClass(cardMode === 'changes')}
+          size={34}
+          radius={10}
+          selected={cardMode === 'changes'}
           title="Git Repository"
           aria-label="Git Repository"
         >
           <GitBranch size={18} strokeWidth={1.75} />
-        </button>
+        </IconButton>
 
         <div className={dividerClass} />
 
         {/* Skills modal trigger */}
-        <button
-          type="button"
+        <IconButton
           onClick={onSkillsClick}
-          className={getIconClass(isSkillsOpen)}
+          size={34}
+          radius={10}
+          selected={isSkillsOpen}
           title="Skills"
           aria-label="Skills"
         >
           <Sparkles size={18} strokeWidth={1.75} />
-        </button>
+        </IconButton>
 
         {/* MCP Servers modal trigger */}
-        <button
-          type="button"
+        <IconButton
           onClick={onMcpClick}
-          className={getIconClass(isMcpOpen)}
+          size={34}
+          radius={10}
+          selected={isMcpOpen}
           title="MCP Servers"
           aria-label="MCP Servers"
         >
           <Blocks size={18} strokeWidth={1.75} />
-        </button>
+        </IconButton>
 
         {/* Bookmarks Section */}
         {((bookmarks && bookmarks.length > 0) || onAddBookmark) && (
@@ -336,24 +345,19 @@ export const NavRail: React.FC<NavRailProps> = ({
                   currentBrowserUrl.replace(/\/+$/, '').toLowerCase() ===
                     bm.url.replace(/\/+$/, '').toLowerCase();
                 return (
-                  <button
+                  <IconButton
                     key={bm.id}
-                    type="button"
                     onClick={() => onBookmarkClick?.(bm)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       onBookmarkEdit?.(bm);
                     }}
                     title={`${bm.title}\n${bm.url}${bm.project ? `\n(Project: ${bm.project})` : '\n(Universal)'}\nRight-click to edit`}
-                    className={`w-[34px] h-[34px] rounded-[10px] flex items-center justify-center transition-all duration-150 cursor-pointer active:scale-90 relative group ${
-                      isCurrent
-                        ? isLight
-                          ? 'bg-black/15'
-                          : 'bg-white/18'
-                        : isLight
-                        ? 'hover:bg-black/[0.06]'
-                        : 'hover:bg-white/[0.08]'
-                    }`}
+                    size={34}
+                    radius={10}
+                    tone="inherit"
+                    selected={Boolean(isCurrent)}
+                    className="relative group"
                   >
                     <img
                       src={getFaviconUrl(bm.url, bm.favicon)}
@@ -371,20 +375,20 @@ export const NavRail: React.FC<NavRailProps> = ({
                         }`}
                       />
                     )}
-                  </button>
+                  </IconButton>
                 );
               })}
 
               {onAddBookmark && (
-                <button
-                  type="button"
+                <IconButton
                   onClick={onAddBookmark}
                   title="Add Web Bookmark"
                   aria-label="Add Web Bookmark"
-                  className={getIconClass(false)}
+                  size={34}
+                  radius={10}
                 >
                   <Plus size={18} strokeWidth={1.75} />
-                </button>
+                </IconButton>
               )}
             </div>
           </div>
@@ -398,10 +402,12 @@ export const NavRail: React.FC<NavRailProps> = ({
           isLight={isLight}
           fallbackVersion={appUpdateVersion}
         />
-        <button
-          type="button"
+        <IconButton
           onClick={onSettingsClick}
-          className={`relative ${getIconClass(isSettingsOpen)}`}
+          size={34}
+          radius={10}
+          selected={isSettingsOpen}
+          className="relative"
           title={hasAppUpdate && appUpdateVersion ? `Settings · Update v${appUpdateVersion} available` : 'Settings'}
           aria-label="Settings"
         >
@@ -409,7 +415,7 @@ export const NavRail: React.FC<NavRailProps> = ({
           {hasAppUpdate && !appUpdate?.status?.available && (
             <span className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${isLight ? 'bg-black/80' : 'bg-white/85'}`} />
           )}
-        </button>
+        </IconButton>
       </div>
 
       {/* Bottom-Left Agent ↔ Bot Mode Switcher */}

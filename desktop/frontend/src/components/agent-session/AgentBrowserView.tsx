@@ -1,3 +1,4 @@
+import { Button, IconButton, TextField } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserOpenURL, ClipboardSetText, EventsOn } from '../../../wailsjs/runtime/runtime';
 import { BrowserListTabs, ListProjects } from '../../../wailsjs/go/main/App';
@@ -926,21 +927,19 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               spin: Boolean(activeTab?.loading),
             },
           ].map((action) => (
-            <button
+            <IconButton
               key={action.title}
-              type="button"
               title={action.title}
               aria-label={action.title}
               disabled={!action.enabled}
               onClick={action.run}
-              className={`w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-all duration-150 ${
-                action.enabled
-                  ? 'text-white/75 hover:text-white hover:bg-white/[0.08] active:scale-90 cursor-pointer'
-                  : 'text-white/20 cursor-default'
-              }`}
+              size={26}
+              radius={7}
+              variant={action.enabled ? 'ghost' : 'plain'}
+              tone={action.enabled ? 'normal' : 'faint'}
             >
               <MaterialIcon name={action.icon} size={14} className={action.spin ? 'animate-spin' : ''} />
-            </button>
+            </IconButton>
           ))}
         </div>
 
@@ -951,7 +950,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               size={12}
               className="text-white/45 shrink-0"
             />
-            <input
+            <TextField
               type="text"
               value={inputUrl}
               placeholder="Search or enter URL…"
@@ -964,56 +963,51 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               onBlur={() => {
                 isInputEditingRef.current = false;
               }}
-              className="w-full bg-transparent text-[12px] font-medium font-(family-name:--app-font) text-white/90 placeholder:text-white/35 focus:outline-none tracking-tight select-text"
+              variant="plain" className="w-full text-[12px] font-medium font-(family-name:--app-font) tracking-tight select-text"
             />
             {activeTab?.loading && (
               <span className="w-2.5 h-2.5 rounded-full border border-white/60 border-t-transparent animate-spin shrink-0" />
             )}
             {!isBlank && (
-              <button
-                type="button"
+              <Button
                 title={isCurrentBookmarked ? 'Edit bookmark for this page' : 'Bookmark this page'}
                 onClick={handleStarClick}
-                className={`p-0.5 rounded-full hover:bg-white/10 transition-colors shrink-0 cursor-pointer ${
-                  isCurrentBookmarked ? 'text-white/90' : 'text-white/35 hover:text-white/80'
-                }`}
+                variant="ghost"
+                tone={isCurrentBookmarked ? 'normal' : 'faint'}
+                className="p-0.5 rounded-full shrink-0"
               >
                 <MaterialIcon name={isCurrentBookmarked ? 'star' : 'star_border'} size={13} />
-              </button>
+              </Button>
             )}
           </div>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
           {!isBlank && (
-            <button
-              type="button"
+            <IconButton
               onClick={() => setTool((t) => (t === 'interact' ? 'pin' : 'interact'))}
               title={tool === 'interact' ? 'Annotate page for agent' : 'Return to live page'}
               aria-label="Annotate page"
-              className={`w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
-                tool !== 'interact'
-                  ? 'bg-white/[0.14] text-white'
-                  : 'text-white/55 hover:text-white hover:bg-white/[0.08]'
-              }`}
+              size={26}
+              radius={7}
+              selected={tool !== 'interact'}
             >
               <Pin size={13} strokeWidth={1.85} />
-            </button>
+            </IconButton>
           )}
 
-          <button
-            type="button"
+          <IconButton
             title="Open in external browser"
             aria-label="Open in external browser"
             onClick={handleOpenExternal}
-            className="w-[26px] h-[26px] rounded-[7px] flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+            size={26}
+            radius={7}
           >
             <MaterialIcon name="open_in_new" size={13} />
-          </button>
+          </IconButton>
 
           {onFloatBrowser && (
-            <button
-              type="button"
+            <IconButton
               onClick={() =>
                 onFloatBrowser({
                   sessionId: activeTab?.sessionId || activeTab?.id,
@@ -1023,87 +1017,82 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               }
               title="Minimize to floating preview"
               aria-label="Minimize to floating preview"
-              className="w-[26px] h-[26px] rounded-[7px] flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              size={26}
+              radius={7}
             >
               <Minimize size={13} strokeWidth={1.85} />
-            </button>
+            </IconButton>
           )}
 
           {onToggleSplit && (
-            <button
-              type="button"
+            <Button
               onClick={onToggleSplit}
               title={isSplit ? 'Expand browser full width' : 'Split with chat'}
               aria-label={isSplit ? 'Expand browser full width' : 'Split with chat'}
-              className={`h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11px] font-medium transition-all cursor-pointer ${
-                isSplit
-                  ? 'bg-white/[0.12] text-white'
-                  : 'text-white/60 hover:text-white hover:bg-white/[0.08]'
-              }`}
+              variant="ghost"
+              tone="muted"
+              selected={isSplit}
+              className="h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11px] font-medium"
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" />
                 <line x1="8" y1="2.5" x2="8" y2="13.5" stroke="currentColor" strokeWidth="1.4" />
               </svg>
               <span>Split</span>
-            </button>
+            </Button>
           )}
 
           <div ref={overflowRef} className="relative">
-            <button
-              type="button"
+            <IconButton
               onClick={() => setOverflowOpen((v) => !v)}
               title="Browser options"
               aria-label="Browser options"
               aria-expanded={overflowOpen}
-              className={`w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-all cursor-pointer ${
-                overflowOpen
-                  ? 'bg-white/[0.14] text-white'
-                  : 'text-white/60 hover:text-white hover:bg-white/[0.08]'
-              }`}
+              size={26}
+              radius={7}
+              selected={overflowOpen}
             >
               <MoreHorizontal size={14} strokeWidth={1.9} />
-            </button>
+            </IconButton>
 
             {overflowOpen && (
               <div className="absolute right-0 top-[32px] z-50 w-[210px] rounded-xl bg-[#141418] border border-white/12 shadow-[0_18px_48px_rgba(0,0,0,0.7)] p-1.5 text-[12px] text-white/85">
-                <button
-                  type="button"
+                <Button
                   onClick={() => {
                     setOverflowOpen(false);
                     handleRetry();
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] hover:bg-white/[0.08] text-left cursor-pointer"
+                  variant="ghost"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] text-left"
                 >
                   <RefreshCw size={13} className="text-white/55" />
                   <span>Hard Reload</span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   disabled={isBlank}
                   onClick={() => {
                     void handleCopyUrl();
                     setOverflowOpen(false);
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] hover:bg-white/[0.08] disabled:opacity-40 text-left cursor-pointer"
+                  variant="ghost"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] disabled:opacity-40 text-left"
                 >
                   {copiedUrl ? <Check size={13} className="text-white" /> : <Copy size={13} className="text-white/55" />}
                   <span>{copiedUrl ? 'Copied URL' : 'Copy URL'}</span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={() => {
                     handleOpenExternal();
                     setOverflowOpen(false);
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] hover:bg-white/[0.08] text-left cursor-pointer"
+                  variant="ghost"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] text-left"
                 >
                   <MaterialIcon name="open_in_new" size={13} className="text-white/55" />
                   <span>Open in External Browser</span>
-                </button>
+                </Button>
                 {onFloatBrowser && (
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => {
                       setOverflowOpen(false);
                       onFloatBrowser({
@@ -1112,25 +1101,26 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                         title: activeTab?.title,
                       });
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] hover:bg-white/[0.08] text-left cursor-pointer"
+                    variant="ghost"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] text-left"
                   >
                     <Minimize size={13} className="text-white/55" />
                     <span>Float Mini Preview</span>
-                  </button>
+                  </Button>
                 )}
                 {activeSurfaceAction?.openDevTools && (
-                  <button
-                    type="button"
+                  <Button
                     disabled={isBlank}
                     onClick={() => {
                       activeSurfaceAction.openDevTools?.();
                       setOverflowOpen(false);
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] hover:bg-white/[0.08] disabled:opacity-40 text-left cursor-pointer"
+                    variant="ghost"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] disabled:opacity-40 text-left"
                   >
                     <MaterialIcon name="code" size={13} className="text-white/55" />
                     <span>Open DevTools</span>
-                  </button>
+                  </Button>
                 )}
 
                 <div className="my-1 border-t border-white/[0.08]" />
@@ -1145,36 +1135,36 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     { id: 390, label: 'Mobile 390', icon: <Smartphone size={12} /> },
                   ] as Array<{ id: ViewportPreset; label: string; icon: React.ReactNode }>
                 ).map((preset) => (
-                  <button
+                  <Button
                     key={String(preset.id)}
-                    type="button"
                     onClick={() => {
                       setViewportPreset(preset.id);
                       setOverflowOpen(false);
                     }}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] hover:bg-white/[0.08] text-left cursor-pointer"
+                    variant="ghost"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-left"
                   >
                     <span className="flex items-center gap-2 text-white/80">
                       <span className="text-white/50">{preset.icon}</span>
                       <span>{preset.label}</span>
                     </span>
                     {viewportPreset === preset.id && <Check size={12} className="text-white/90" />}
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}
           </div>
 
           {onCloseBrowser && (
-            <button
-              type="button"
+            <IconButton
               onClick={onCloseBrowser}
               title="Close browser"
               aria-label="Close browser"
-              className="w-[26px] h-[26px] rounded-[7px] flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.08] transition-all cursor-pointer"
+              size={26}
+              radius={7}
             >
               <X size={14} strokeWidth={2} />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>
@@ -1201,11 +1191,10 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     : 'text-white/50 hover:text-white/85 hover:bg-white/[0.04]'
                 }`}
               >
-                <button
-                  type="button"
+                <Button
                   onClick={() => setActiveTabId(tab.id)}
                   title={tab.url === 'about:blank' ? 'New Tab' : `${tab.title} — ${tab.url}`}
-                  className="flex items-center gap-1.5 pl-2 pr-1 py-0.5 text-[11.5px] font-medium min-w-0 flex-1 text-left cursor-pointer"
+                  className="flex items-center gap-1.5 pl-2 pr-1 py-0.5 text-[11.5px] font-medium min-w-0 flex-1 text-left"
                 >
                   {agentLogo && agentActiveTabs.has(tab.id) ? (
                     <img
@@ -1232,40 +1221,43 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                     <Globe size={12} className="text-white/45 shrink-0" />
                   )}
                   <span className="truncate">{tab.title || 'New Tab'}</span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <IconButton
                   onClick={(e) => handleCloseTab(e, tab.id)}
                   aria-label={`Close ${tab.title || 'tab'}`}
                   title="Close tab"
-                  className="w-4 h-4 rounded-full flex items-center justify-center opacity-40 group-hover:opacity-100 hover:bg-white/15 transition-opacity cursor-pointer shrink-0"
+                  size={16}
+                  tone="inherit"
+                  className="opacity-40 group-hover:opacity-100 shrink-0"
                 >
                   <X size={10} strokeWidth={2.2} />
-                </button>
+                </IconButton>
               </div>
             );
           })}
 
-          <button
-            type="button"
+          <IconButton
             onClick={handleNewTab}
             title="New tab"
             aria-label="New tab"
-            className="w-[24px] h-[24px] rounded-[6px] flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.06] transition-all cursor-pointer shrink-0"
+            size={24}
+            radius={6}
+            className="shrink-0"
           >
             <Plus size={13} strokeWidth={2} />
-          </button>
+          </IconButton>
         </div>
 
         {viewportPreset !== 'responsive' && (
-          <button
-            type="button"
+          <Button
             onClick={() => setViewportPreset('responsive')}
             title="Reset viewport preset to Responsive"
-            className="h-[22px] px-2 rounded-full bg-white/[0.08] text-white/80 text-[10.5px] font-mono cursor-pointer shrink-0"
+            variant="soft"
+            tone="normal"
+            className="h-[22px] px-2 rounded-full text-[10.5px] font-mono shrink-0"
           >
             {viewportPreset}px ×
-          </button>
+          </Button>
         )}
       </div>
 
@@ -1399,17 +1391,18 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               {webServers.length > 0 && (
                 <div className="flex flex-wrap items-center justify-center gap-2 max-w-lg mb-4">
                   {webServers.map((srv) => (
-                    <button
+                    <Button
                       key={`${srv.pid}-${srv.port}`}
-                      type="button"
                       onClick={() =>
                         activeTab && navigateTab(activeTab.id, `http://localhost:${srv.port}`)
                       }
-                      className="px-3.5 py-1.5 rounded-[10px] bg-white/[0.06] hover:bg-white/[0.11] text-white/85 text-[12px] font-mono flex items-center gap-2 active:scale-95 transition-all cursor-pointer"
+                      variant="soft"
+                      tone="normal"
+                      className="px-3.5 py-1.5 rounded-[10px] text-[12px] font-mono flex items-center gap-2"
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-white/80 animate-pulse" />
                       <span>localhost:{srv.port}</span>
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}
@@ -1417,11 +1410,12 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               {visibleBookmarks.length > 0 && (
                 <div className="flex flex-wrap items-center justify-center gap-2 max-w-lg">
                   {visibleBookmarks.slice(0, 8).map((bm) => (
-                    <button
+                    <Button
                       key={bm.id}
-                      type="button"
                       onClick={() => activeTab && navigateTab(activeTab.id, bm.url)}
-                      className="flex items-center gap-2 px-3 py-1.5 rounded-[10px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-white/15 text-white/85 text-[12px] font-medium transition-all active:scale-95 cursor-pointer"
+                      variant="soft"
+                      tone="normal"
+                      className="flex items-center gap-2 px-3 py-1.5 rounded-[10px] text-[12px] font-medium"
                     >
                       <img
                         src={getFaviconUrl(bm.url, bm.favicon)}
@@ -1432,7 +1426,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                         }}
                       />
                       <span className="truncate max-w-[140px]">{bm.title}</span>
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}
@@ -1459,22 +1453,24 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                 {activeTab.error}
               </p>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
+                <Button
                   onClick={handleRetry}
-                  className="px-3.5 py-1.5 rounded-[8px] bg-white/10 hover:bg-white/18 text-white/90 text-[12px] font-medium flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer border border-white/10"
+                  variant="soft"
+                  tone="normal"
+                  className="px-3.5 py-1.5 rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
                 >
                   <RefreshCw size={13} />
                   <span>Retry</span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={handleOpenExternal}
-                  className="px-3.5 py-1.5 rounded-[8px] bg-white/[0.06] hover:bg-white/10 text-white/70 hover:text-white text-[12px] font-medium flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer border border-white/10"
+                  variant="soft"
+                  tone="normal"
+                  className="px-3.5 py-1.5 rounded-[8px] text-[12px] font-medium flex items-center gap-1.5"
                 >
                   <span>Open in Default Browser</span>
                   <MaterialIcon name="open_in_new" className="text-[13px]" />
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -1506,7 +1502,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                 top: `${Math.min(85, Math.max(2, textDraft.y * 100))}%`,
               }}
             >
-              <input
+              <TextField
                 autoFocus
                 type="text"
                 value={textDraft.value}
@@ -1523,7 +1519,7 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
                   }
                 }}
                 onBlur={commitTextDraft}
-                className="h-[28px] min-w-[140px] px-2.5 rounded-lg bg-[#0f0f12]/95 border border-rose-500 text-white text-[12px] font-medium shadow-xl outline-none select-text"
+                className="h-[28px] min-w-[140px] px-2.5 rounded-lg text-[12px] font-medium select-text border-rose-500"
               />
             </div>
           )}
@@ -1534,97 +1530,87 @@ export const AgentBrowserView: React.FC<AgentBrowserViewProps> = ({
               data-browser-underlay={tool === 'interact' ? '' : undefined}
               className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[#16171a]/92 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
             >
-              <button
-                type="button"
+              <IconButton
                 onClick={() => setTool((t) => (t === 'select' ? 'interact' : 'select'))}
                 title={tool === 'select' ? 'Exit element selection' : 'Select element to send to chat'}
                 aria-label="Select element"
-                className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  tool === 'select' ? 'bg-white/15 text-white' : 'text-white/65 hover:text-white hover:bg-white/10'
-                }`}
+                size={28}
+                selected={tool === 'select'}
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M3 2l9.5 6.2-4.4 1.1-2.1 4.2L3 2z" />
                 </svg>
-              </button>
+              </IconButton>
 
-              <button
-                type="button"
+              <IconButton
                 onClick={() => setTool((t) => (t === 'pin' ? 'interact' : 'pin'))}
                 title="Drop a numbered pin"
                 aria-label="Drop a pin"
-                className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  tool === 'pin' ? 'bg-white/15 text-white' : 'text-white/65 hover:text-white hover:bg-white/10'
-                }`}
+                size={28}
+                selected={tool === 'pin'}
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 14.5s4.5-4.1 4.5-7.6A4.5 4.5 0 0 0 3.5 6.9c0 3.5 4.5 7.6 4.5 7.6z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
                 <circle cx="8" cy="6.9" r="1.6" fill="currentColor" />
               </svg>
-              </button>
+              </IconButton>
 
-              <button
-                type="button"
+              <IconButton
                 onClick={() => setTool((t) => (t === 'draw' ? 'interact' : 'draw'))}
                 title="Freehand draw"
                 aria-label="Freehand draw"
-                className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  tool === 'draw' ? 'bg-white/15 text-white' : 'text-white/65 hover:text-white hover:bg-white/10'
-                }`}
+                size={28}
+                selected={tool === 'draw'}
               >
                 <MaterialIcon name="edit" size={13} />
-              </button>
+              </IconButton>
 
-              <button
-                type="button"
+              <IconButton
                 onClick={() => setTool((t) => (t === 'rect' ? 'interact' : 'rect'))}
                 title="Rectangle highlight"
                 aria-label="Rectangle highlight"
-                className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  tool === 'rect' ? 'bg-white/15 text-white' : 'text-white/65 hover:text-white hover:bg-white/10'
-                }`}
+                size={28}
+                selected={tool === 'rect'}
               >
                 <Square size={12} strokeWidth={2} />
-              </button>
+              </IconButton>
 
-              <button
-                type="button"
+              <IconButton
                 onClick={() => setTool((t) => (t === 'text' ? 'interact' : 'text'))}
                 title="Text callout"
                 aria-label="Text callout"
-                className={`w-[28px] h-[28px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  tool === 'text' ? 'bg-white/15 text-white' : 'text-white/65 hover:text-white hover:bg-white/10'
-                }`}
+                size={28}
+                selected={tool === 'text'}
               >
                 <span className="font-serif font-semibold text-[13px] leading-none">T</span>
-              </button>
+              </IconButton>
 
               {hasAnnotations && (
-                <button
-                  type="button"
+                <IconButton
                   disabled={isCapturing}
                   onClick={() => void handleSendToChat()}
                   title="Send annotated screenshot to chat"
                   aria-label="Send to chat"
-                  className="w-[28px] h-[28px] rounded-full flex items-center justify-center text-white hover:bg-white/15 disabled:opacity-50 transition-colors cursor-pointer"
+                  size={28}
+                  tone="strong"
+                  className="disabled:opacity-50"
                 >
                   <Send size={12} strokeWidth={2.2} />
-                </button>
+                </IconButton>
               )}
 
               {(hasAnnotations || tool !== 'interact') && (
-                <button
-                  type="button"
+                <IconButton
                   onClick={() => {
                     clearAnnotations();
                     setUserMarks([]);
                   }}
                   title="Clear & return to interact"
                   aria-label="Clear annotations"
-                  className="w-[28px] h-[28px] rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  size={28}
                 >
                   <X size={13} />
-                </button>
+                </IconButton>
               )}
             </div>
           )}

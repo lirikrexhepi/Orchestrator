@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useEffect, useState } from 'react';
 import { MaterialIcon } from './icons';
 import { openArtifact } from '../overlay/artifactStore';
@@ -94,45 +95,49 @@ export const ArtifactContextMenu: React.FC<ArtifactContextMenuProps> = ({ menu, 
       onContextMenu={(e) => e.preventDefault()}
       className="fixed z-[120] min-w-[176px] p-1 rounded-[11px] bg-[#141414]/95 backdrop-blur-xl border border-white/12 shadow-[0_14px_36px_rgba(0,0,0,0.6)] flex flex-col gap-0.5 text-[12px] text-white/85 select-none"
     >
-      <button
-        type="button"
+      <Button
         onClick={handleOpen}
-        className="w-full px-2.5 py-1.5 rounded-[7px] flex items-center gap-2 text-left hover:bg-white/[0.08] text-white/90 transition-colors cursor-pointer"
+        variant="ghost"
+        tone="normal"
+        className="w-full px-2.5 py-1.5 rounded-[7px] flex items-center gap-2 text-left"
       >
         <MaterialIcon name="open_in_full" className="text-[14px] text-white/55" />
         <span>Open in Viewer</span>
-      </button>
+      </Button>
 
       {menu.isImage && source && actions?.CopyImageToClipboard && (
-        <button
-          type="button"
+        <Button
           onClick={handleCopyImage}
-          className="w-full px-2.5 py-1.5 rounded-[7px] flex items-center gap-2 text-left hover:bg-white/[0.08] text-white/90 transition-colors cursor-pointer"
+          variant="ghost"
+          tone="normal"
+          className="w-full px-2.5 py-1.5 rounded-[7px] flex items-center gap-2 text-left"
         >
           <MaterialIcon name={copiedAction === 'image' ? 'check' : 'content_copy'} className="text-[14px] text-white/55" />
           <span>{copiedAction === 'image' ? 'Copied Image' : 'Copy Image'}</span>
-        </button>
+        </Button>
       )}
 
       {menu.path && (
         <>
-          <button
-            type="button"
+          <Button
             onClick={handleCopyPath}
-            className="w-full px-2.5 py-1.5 rounded-[7px] flex items-center gap-2 text-left hover:bg-white/[0.08] text-white/90 transition-colors cursor-pointer"
+            variant="ghost"
+            tone="normal"
+            className="w-full px-2.5 py-1.5 rounded-[7px] flex items-center gap-2 text-left"
           >
             <MaterialIcon name={copiedAction === 'path' ? 'check' : 'link'} className="text-[14px] text-white/55" />
             <span>{copiedAction === 'path' ? 'Copied Path' : 'Copy Path'}</span>
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
             onClick={handleReveal}
-            className="w-full px-2.5 py-1.5 rounded-[7px] flex items-center gap-2 text-left hover:bg-white/[0.08] text-white/90 transition-colors cursor-pointer"
+            variant="ghost"
+            tone="normal"
+            className="w-full px-2.5 py-1.5 rounded-[7px] flex items-center gap-2 text-left"
           >
             <MaterialIcon name="folder_open" className="text-[14px] text-white/55" />
             <span>Reveal in Explorer</span>
-          </button>
+          </Button>
         </>
       )}
     </div>

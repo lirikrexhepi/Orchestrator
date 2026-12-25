@@ -1,3 +1,4 @@
+import { Button, IconButton, TextField } from '../../kit';
 import React from 'react';
 import { Blocks, Hash, Pause, Play, Plus, Search } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
@@ -64,66 +65,48 @@ export const BotRoster: React.FC<BotRosterProps> = ({
       <div className="px-3.5 pt-3 pb-2.5 flex items-center gap-1.5 relative">
         <div className={`flex-1 h-[30px] rounded-[9px] px-2.5 flex items-center gap-2 ${inputBg}`}>
           <Search size={13} className={muted} />
-          <input
+          <TextField
             type="text"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search bots"
-            className="w-full bg-transparent outline-none text-[12px] placeholder:text-white/30"
+            variant="plain" className="w-full text-[12px]"
           />
         </div>
-        <button
-          type="button"
+        <Button
           onClick={onCreateBot}
           title={setupDraft?.active ? 'Resume bot setup' : 'New bot'}
-          className={`w-[28px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
-            creating
-              ? isLight
-                ? 'bg-black/[0.1] text-black'
-                : 'bg-white/[0.12] text-white'
-              : isLight
-                ? 'text-black/70 hover:bg-black/[0.06]'
-                : 'text-white/70 hover:text-white hover:bg-white/[0.07]'
-          }`}
+          variant="ghost"
+          tone="normal"
+          selected={creating}
+          className="w-[28px] h-[30px] rounded-[9px] flex items-center justify-center relative"
         >
           <Plus size={15} />
-        </button>
+        </Button>
         {onToggleGlobalPause && (
-          <button
-            type="button"
+          <Button
             onClick={onToggleGlobalPause}
             title={globalPaused ? 'All bots paused · Click to resume' : 'Pause all bots'}
             aria-label={globalPaused ? 'Resume all bots' : 'Pause all bots'}
-            className={`w-[28px] h-[30px] rounded-[9px] flex items-center justify-center cursor-pointer transition-colors relative ${
-              globalPaused
-                ? isLight
-                  ? 'bg-black/[0.1] text-black'
-                  : 'bg-white/[0.14] text-white'
-                : isLight
-                  ? 'text-black/55 hover:bg-black/[0.06]'
-                  : 'text-white/55 hover:text-white hover:bg-white/[0.07]'
-            }`}
+            variant="ghost"
+            tone="muted"
+            selected={globalPaused}
+            className="w-[28px] h-[30px] rounded-[9px] flex items-center justify-center relative"
           >
             {globalPaused ? <Play size={12} /> : <Pause size={12} />}
-          </button>
+          </Button>
         )}
       </div>
 
       <ScrollArea className="flex-1 min-h-0 px-2 pb-14">
 
         {setupDraft?.active && (
-          <button
-            type="button"
+          <Button
             onClick={onCreateBot}
-            className={`w-full px-2.5 py-2 rounded-[10px] flex items-center gap-2.5 text-left transition-colors cursor-pointer mb-0.5 ${
-              creating && !creatingRoom
-                ? isLight
-                  ? 'bg-black/[0.07] text-black'
-                  : 'bg-white/[0.07] text-white'
-                : isLight
-                  ? 'text-black/70 hover:bg-black/[0.04]'
-                  : 'text-white/70 hover:bg-white/[0.04]'
-            }`}
+            variant="ghost"
+            tone="normal"
+            selected={creating && !creatingRoom}
+            className="w-full px-2.5 py-2 rounded-[10px] flex items-center gap-2.5 text-left mb-0.5"
           >
             <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
               <BotAvatar
@@ -154,7 +137,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                 {setupDraft.busy ? 'Setting up…' : 'Draft'}
               </div>
             </div>
-          </button>
+          </Button>
         )}
 
         {digest.map((row) => {
@@ -185,10 +168,9 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                     : 'text-white/70 hover:bg-white/[0.04]'
               }`}
             >
-              <button
-                type="button"
+              <Button
                 onClick={() => onSelectBot(row.botId)}
-                className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+                className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
               >
                 <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
                   <BotAvatar icon={row.botIcon} seed={row.botId} size={22} status={row.status} showStateBadge />
@@ -218,28 +200,24 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                   </div>
                   <div className={`text-[11px] truncate ${muted}`}>{subtitle}</div>
                 </div>
-              </button>
+              </Button>
               {onToggleBotEnabled && (
-                <button
-                  type="button"
+                <IconButton
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleBotEnabled(row.botId, !row.enabled);
                   }}
                   title={row.enabled ? 'Pause bot' : 'Resume bot'}
                   aria-label={row.enabled ? `Pause ${row.botName}` : `Resume ${row.botName}`}
-                  className={`w-[22px] h-[22px] rounded-[6px] shrink-0 flex items-center justify-center cursor-pointer transition-opacity ${
-                    !row.enabled
-                      ? isLight
-                        ? 'opacity-70 hover:opacity-100 text-black'
-                        : 'opacity-75 hover:opacity-100 text-white'
-                      : isLight
-                        ? 'opacity-0 group-hover:opacity-100 text-black/45 hover:text-black'
-                        : 'opacity-0 group-hover:opacity-100 text-white/40 hover:text-white'
-                  }`}
+                  size={22}
+                  radius={6}
+                  variant="plain"
+                  tone="faint"
+                  selected={!row.enabled}
+                  className={`shrink-0 ${row.enabled ? 'opacity-0 group-hover:opacity-100' : 'opacity-75 hover:opacity-100'}`}
                 >
                   {row.enabled ? <Pause size={11} /> : <Play size={11} />}
-                </button>
+                </IconButton>
               )}
             </div>
           );
@@ -249,14 +227,13 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         <div className="pt-3 mt-2 border-t border-white/[0.05]">
           <div className="px-2.5 pb-1 flex items-center justify-between">
             <span className={`text-[10.5px] uppercase tracking-wider ${muted}`}>Rooms</span>
-            <button
-              type="button"
+            <Button
               onClick={onCreateRoom}
               title="New multi-bot room"
-              className={`cursor-pointer transition-colors ${muted} hover:text-white`}
+              tone="faint"
             >
               <Plus size={12} />
-            </button>
+            </Button>
           </div>
           {rooms.map((room) => {
             const active = selectedRoomId === room.id && !creatingRoom;
@@ -264,19 +241,13 @@ export const BotRoster: React.FC<BotRosterProps> = ({
               .map((id) => botById.get(id))
               .filter((b): b is BotModel => Boolean(b));
             return (
-              <button
+              <Button
                 key={room.id}
-                type="button"
                 onClick={() => onSelectRoom(room.id)}
-                className={`w-full px-2.5 py-1.5 rounded-[9px] flex items-center gap-2.5 text-left transition-colors cursor-pointer mb-0.5 ${
-                  active
-                    ? isLight
-                      ? 'bg-black/[0.07] text-black'
-                      : 'bg-white/[0.07] text-white'
-                    : isLight
-                      ? 'text-black/65 hover:bg-black/[0.04]'
-                      : 'text-white/60 hover:bg-white/[0.04]'
-                }`}
+                variant="ghost"
+                tone="muted"
+                selected={active}
+                className="w-full px-2.5 py-1.5 rounded-[9px] flex items-center gap-2.5 text-left mb-0.5"
               >
                 <div className="w-[26px] h-[26px] shrink-0 flex items-center justify-center">
                   {memberBots.length === 0 ? (
@@ -303,7 +274,7 @@ export const BotRoster: React.FC<BotRosterProps> = ({
                     {room.memberBotIds.length} {room.memberBotIds.length === 1 ? 'bot' : 'bots'}
                   </div>
                 </div>
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -313,18 +284,15 @@ export const BotRoster: React.FC<BotRosterProps> = ({
         <div
           className={`shrink-0 px-3 py-2.5 pl-[58px] border-t flex items-center ${hairline}`}
         >
-          <button
-            type="button"
+          <Button
             onClick={onOpenApps}
-            className={`w-full h-[30px] px-2.5 rounded-[9px] flex items-center gap-2 text-[12px] cursor-pointer transition-colors ${
-              isLight
-                ? 'text-black/60 hover:text-black hover:bg-black/[0.05]'
-                : 'text-white/55 hover:text-white hover:bg-white/[0.05]'
-            }`}
+            variant="ghost"
+            tone="muted"
+            className="w-full h-[30px] px-2.5 rounded-[9px] flex items-center gap-2 text-[12px]"
           >
             <Blocks size={13} className="shrink-0 opacity-75" />
             <span className="truncate">Connect apps</span>
-          </button>
+          </Button>
         </div>
       )}
     </aside>

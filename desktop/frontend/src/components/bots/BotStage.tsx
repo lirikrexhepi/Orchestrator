@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -492,36 +493,22 @@ export const BotStage: React.FC<BotStageProps> = ({
               className="absolute top-[19px] left-7 z-[70] flex items-center gap-3 text-[12px]"
               style={{ ['--wails-draggable' as string]: 'no-drag' }}
             >
-              <button
-                type="button"
+              <Button
                 onClick={() => setStageTab('runs')}
-                className={`cursor-pointer transition-colors ${
-                  stageTab === 'runs'
-                    ? isLight
-                      ? 'text-black font-medium'
-                      : 'text-white font-medium'
-                    : isLight
-                      ? 'text-black/40 hover:text-black/70'
-                      : 'text-white/40 hover:text-white/70'
-                }`}
+                tone="faint"
+                selected={stageTab === 'runs'}
+                className={`${stageTab === 'runs' ? 'font-medium' : ''}`}
               >
                 Chat
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 onClick={() => setStageTab('browser')}
-                className={`cursor-pointer transition-colors ${
-                  stageTab === 'browser'
-                    ? isLight
-                      ? 'text-black font-medium'
-                      : 'text-white font-medium'
-                    : isLight
-                      ? 'text-black/40 hover:text-black/70'
-                      : 'text-white/40 hover:text-white/70'
-                }`}
+                tone="faint"
+                selected={stageTab === 'browser'}
+                className={`${stageTab === 'browser' ? 'font-medium' : ''}`}
               >
                 Browser
-              </button>
+              </Button>
             </div>
           )}
 
@@ -537,11 +524,10 @@ export const BotStage: React.FC<BotStageProps> = ({
               defaultAccount={selectedBot.accountIds?.[0] || selectedBot.account || 'default'}
               onOpenChange={onUsageOpenChange}
             >
-              <button
-                type="button"
+              <Button
                 onClick={onToggleBotInspector}
                 title="Bot settings"
-                className="inline-flex items-center gap-2 pl-0.5 pr-1 h-[28px] rounded-full cursor-pointer min-w-0"
+                className="inline-flex items-center gap-2 pl-0.5 pr-1 h-[28px] rounded-full min-w-0"
               >
                 <BotAvatar
                   icon={selectedBot.icon}
@@ -553,7 +539,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                 <span className={`text-[13.5px] font-medium truncate max-w-[190px] ${fg}`}>
                   {selectedBot.name}
                 </span>
-              </button>
+              </Button>
             </NotchMorphPill>
           </div>
         </>
@@ -563,16 +549,15 @@ export const BotStage: React.FC<BotStageProps> = ({
           {!selectedBot && !creating && (errorMsg || worktreeError) && (
             <div className={`flex items-center justify-between gap-2 text-[12px] px-1 py-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
               <span>{errorMsg || worktreeError}</span>
-              <button
-                type="button"
+              <Button
                 onClick={() => {
                   onDismissError();
                   setWorktreeError(null);
                 }}
-                className="cursor-pointer opacity-60 hover:opacity-100"
+                className="opacity-60 hover:opacity-100"
               >
                 <X size={13} />
-              </button>
+              </Button>
             </div>
           )}
 
@@ -603,21 +588,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                     <span>needs you</span>
                     <span className="text-right">
                       {onToggleGlobalPause && (
-                        <button
-                          type="button"
+                        <Button
                           onClick={onToggleGlobalPause}
-                          className={`cursor-pointer transition-colors ${
-                            overview.globalPaused
-                              ? isLight
-                                ? 'text-black font-medium'
-                                : 'text-white font-medium'
-                              : isLight
-                                ? 'text-black/40 hover:text-black/75'
-                                : 'text-white/40 hover:text-white/75'
-                          }`}
+                          tone="faint"
+                          selected={overview.globalPaused}
+                          className={`${overview.globalPaused ? 'font-medium' : ''}`}
                         >
                           {overview.globalPaused ? 'Resume all' : 'Pause all'}
-                        </button>
+                        </Button>
                       )}
                     </span>
                   </div>
@@ -645,44 +623,37 @@ export const BotStage: React.FC<BotStageProps> = ({
                           isLight ? 'hover:bg-black/[0.03]' : 'hover:bg-white/[0.03]'
                         }`}
                       >
-                        <button
-                          type="button"
+                        <Button
                           onClick={() => onSelectBot(row.botId)}
-                          className={`font-medium truncate text-left cursor-pointer ${fg}`}
+                          tone="normal"
+                          className="font-medium truncate text-left"
                         >
                           {row.botName}
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
                           onClick={() => onSelectBot(row.botId)}
-                          className={`truncate text-left cursor-pointer ${subtle}`}
+                          tone="muted"
+                          className="truncate text-left"
                         >
                           {!row.enabled ? 'Paused' : row.lastDid}
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
                           onClick={() => onSelectBot(row.botId)}
-                          className={`truncate text-left cursor-pointer ${row.needsYou !== 'No' ? fg : muted}`}
+                          tone={row.needsYou !== 'No' ? 'normal' : 'faint'}
+                          className="truncate text-left"
                         >
                           {row.needsYou}
-                        </button>
+                        </Button>
                         <div className="text-right">
                           {onToggleBotEnabled && (
-                            <button
-                              type="button"
+                            <Button
                               onClick={() => onToggleBotEnabled(row.botId, !row.enabled)}
-                              className={`text-[11.5px] cursor-pointer transition-opacity ${
-                                !row.enabled
-                                  ? isLight
-                                    ? 'text-black font-medium opacity-100'
-                                    : 'text-white font-medium opacity-100'
-                                  : isLight
-                                    ? 'text-black/40 hover:text-black opacity-0 group-hover:opacity-100'
-                                    : 'text-white/40 hover:text-white opacity-0 group-hover:opacity-100'
-                              }`}
+                              tone="faint"
+                              selected={!row.enabled}
+                              className={`text-[11.5px] ${row.enabled ? 'opacity-0 group-hover:opacity-100' : 'font-medium opacity-100'}`}
                             >
                               {row.enabled ? 'Pause' : 'Resume'}
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -708,14 +679,13 @@ export const BotStage: React.FC<BotStageProps> = ({
                           <span className={`tabular-nums ${muted}`}>
                             {new Date(item.resumeAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
-                          <button
-                            type="button"
+                          <Button
                             onClick={() => onCancelQuotaResume(item.id)}
-                            className={`cursor-pointer ${muted} hover:text-white`}
+                            tone="faint"
                             title="Cancel scheduled resume"
                           >
                             <X size={13} />
-                          </button>
+                          </Button>
                         </div>
                       </div>
                     ))}
@@ -747,22 +717,19 @@ export const BotStage: React.FC<BotStageProps> = ({
                       </h2>
                       <div className="mt-6 w-full max-w-[420px] space-y-1">
                         {SETUP_STARTERS.map((starter) => (
-                          <button
+                          <Button
                             key={starter}
-                            type="button"
                             onClick={() => onSendSetupMessage(starter)}
-                            className={`group w-full px-3.5 py-2 rounded-[10px] flex items-center justify-between gap-3 text-left text-[12.5px] transition-colors cursor-pointer ${
-                              isLight
-                                ? 'text-black/60 hover:text-black hover:bg-black/[0.04]'
-                                : 'text-white/55 hover:text-white/95 hover:bg-white/[0.04]'
-                            }`}
+                            variant="ghost"
+                            tone="muted"
+                            className="group w-full px-3.5 py-2 rounded-[10px] flex items-center justify-between gap-3 text-left text-[12.5px]"
                           >
                             <span className="truncate">{starter}</span>
                             <ArrowRight
                               size={13}
                               className="shrink-0 opacity-0 group-hover:opacity-60 transition-opacity"
                             />
-                          </button>
+                          </Button>
                         ))}
                       </div>
                     </div>
@@ -783,17 +750,13 @@ export const BotStage: React.FC<BotStageProps> = ({
                       </div>
                     </div>
                     {onResetSetup && (visibleMessages.length > 0 || setupProposal !== null || setupBusy) && (
-                      <button
-                        type="button"
+                      <Button
                         onClick={onResetSetup}
-                        className={`text-[12px] cursor-pointer transition-colors shrink-0 ${
-                          isLight
-                            ? 'text-black/40 hover:text-black/75'
-                            : 'text-white/40 hover:text-white/75'
-                        }`}
+                        tone="faint"
+                        className="text-[12px] shrink-0"
                       >
                         Start over
-                      </button>
+                      </Button>
                     )}
                   </div>
 
@@ -837,19 +800,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 {quickOptions.length > 0 && (
                                   <div className="flex flex-wrap gap-1.5 pt-0.5">
                                     {quickOptions.map((opt) => (
-                                      <button
+                                      <Button
                                         key={opt.key}
-                                        type="button"
                                         onClick={() => onSendSetupMessage(`${opt.key}) ${opt.label}`)}
-                                        className={`px-2.5 py-1 rounded-[9px] text-[12px] flex items-center gap-1.5 transition-colors cursor-pointer ${
-                                          isLight
-                                            ? 'bg-black/[0.05] hover:bg-black/[0.09] text-black/80'
-                                            : 'bg-white/[0.05] hover:bg-white/[0.1] text-white/80 hover:text-white'
-                                        }`}
+                                        variant="soft"
+                                        tone="normal"
+                                        className="px-2.5 py-1 rounded-[9px] text-[12px] flex items-center gap-1.5"
                                       >
                                         <span className={`text-[11px] font-medium ${muted}`}>{opt.key}</span>
                                         <span>{opt.label}</span>
-                                      </button>
+                                      </Button>
                                     ))}
                                   </div>
                                 )}
@@ -875,18 +835,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   </div>
                                 </div>
                               </div>
-                              <button
-                                type="button"
+                              <Button
                                 disabled={saving}
                                 onClick={() => onCreateFromProposal(parsed)}
-                                className={`h-[28px] px-3.5 rounded-[8px] text-[12px] font-medium cursor-pointer shrink-0 transition-opacity disabled:opacity-50 ${
-                                  isLight
-                                    ? 'bg-black text-white'
-                                    : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-                                }`}
+                                variant="solid"
+                                className="h-[28px] px-3.5 rounded-[8px] text-[12px] font-medium shrink-0 disabled:opacity-50"
                               >
                                 {saving ? 'Creating…' : 'Create bot'}
-                              </button>
+                              </Button>
                             </div>
                           )}
                         </div>
@@ -999,17 +955,17 @@ export const BotStage: React.FC<BotStageProps> = ({
                           {/* Folded overflow updates (only shown when a long run produced >4 bubbles) */}
                           {hasInterim && (
                             <div className="space-y-1">
-                              <button
-                                type="button"
+                              <Button
                                 onClick={() => toggleEarlier(run.id)}
-                                className={`inline-flex items-center gap-1 text-[11.5px] cursor-pointer transition-colors ${muted} hover:text-white`}
+                                tone="faint"
+                                className="inline-flex items-center gap-1 text-[11.5px]"
                               >
                                 {earlierOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                 <span>
                                   {turn.earlierSegments.length} earlier{' '}
                                   {turn.earlierSegments.length === 1 ? 'message' : 'messages'}
                                 </span>
-                              </button>
+                              </Button>
                               {earlierOpen && (
                                 <div className="space-y-1">
                                   {turn.earlierSegments.map((seg) => (
@@ -1063,28 +1019,22 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   {run.status === 'waiting_quota' && <span>Paused at quota limit</span>}
                                   {(run.status === 'cancelled' || run.status === 'failed') &&
                                     (turn.userPrompt || run.promptSnapshot || '').trim() && (
-                                      <button
-                                        type="button"
+                                      <Button
                                         onClick={() =>
                                           onTriggerRun(selectedBot.id, (turn.userPrompt || run.promptSnapshot).trim())
                                         }
-                                        className={`cursor-pointer transition-colors ${
-                                          isLight ? 'hover:text-black' : 'hover:text-white'
-                                        }`}
+                                        
                                       >
                                         Retry
-                                      </button>
+                                      </Button>
                                     )}
                                   {turn.toolCount > 0 && (
-                                    <button
-                                      type="button"
+                                    <Button
                                       onClick={() => inspectRun(run.id)}
-                                      className={`cursor-pointer transition-colors ${
-                                        isLight ? 'hover:text-black' : 'hover:text-white'
-                                      }`}
+                                      
                                     >
                                       {inspectedRunId === run.id ? 'Hide details' : 'Details'}
-                                    </button>
+                                    </Button>
                                   )}
                                 </div>
                               )}
@@ -1103,14 +1053,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 lastEventAt={turn.lastEventAt}
                                 isLight={isLight}
                               />
-                              <button
-                                type="button"
+                              <Button
                                 onClick={() => onCancelRun(run.id)}
-                                className={`cursor-pointer shrink-0 ${muted} hover:text-white`}
+                                tone="faint"
+                                className="shrink-0"
                                 title="Stop"
                               >
                                 <Square size={10} />
-                              </button>
+                              </Button>
                             </div>
                           )}
 
@@ -1137,10 +1087,9 @@ export const BotStage: React.FC<BotStageProps> = ({
                                     }`}
                                   >
                                     <div className="flex items-center justify-between gap-2">
-                                      <button
-                                        type="button"
+                                      <Button
                                         onClick={() => inspectRun(task.id)}
-                                        className="min-w-0 flex items-center gap-2 text-left cursor-pointer"
+                                        className="min-w-0 flex items-center gap-2 text-left"
                                       >
                                         <span className={`text-[12.5px] font-medium truncate ${fg}`}>
                                           {task.taskTitle || 'Worker task'}
@@ -1154,25 +1103,24 @@ export const BotStage: React.FC<BotStageProps> = ({
                                                 ? 'Done'
                                                 : task.status}
                                         </span>
-                                      </button>
+                                      </Button>
                                       <div className="flex items-center gap-2 shrink-0 text-[11px]">
                                         {taskLive && (
-                                          <button
-                                            type="button"
+                                          <Button
                                             onClick={() => onCancelRun(task.id)}
-                                            className={`cursor-pointer ${muted} hover:text-white`}
+                                            tone="faint"
                                           >
                                             Stop
-                                          </button>
+                                          </Button>
                                         )}
-                                        <button
-                                          type="button"
+                                        <Button
                                           onClick={() => inspectRun(task.id)}
-                                          className={`inline-flex items-center gap-0.5 cursor-pointer ${subtle} hover:text-white`}
+                                          tone="muted"
+                                          className="inline-flex items-center gap-0.5"
                                         >
                                           <span>Open</span>
                                           <ArrowRight size={11} />
-                                        </button>
+                                        </Button>
                                       </div>
                                     </div>
 
@@ -1209,13 +1157,12 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   <span className="truncate">
                                     → Asked <span className={fg}>{del.toBotName || del.toBotId}</span>: {del.brief}
                                   </span>
-                                  <button
-                                    type="button"
+                                  <Button
                                     onClick={() => onSelectBot(del.toBotId)}
-                                    className="shrink-0 cursor-pointer hover:text-white"
+                                    className="shrink-0"
                                   >
                                     {del.state} · Open
-                                  </button>
+                                  </Button>
                                 </div>
                               ))}
                             </div>
@@ -1240,54 +1187,52 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   {diff.files?.length || 0} files changed (+{diff.totalAdditions} / -{diff.totalDeletions})
                                 </span>
                                 <div className="flex items-center gap-2">
-                                  <button
-                                    type="button"
+                                  <Button
                                     disabled={worktreeActionBusy === run.id}
                                     onClick={() => void handleMerge(run, false)}
-                                    className={`h-[24px] px-2.5 rounded-[7px] text-[11px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
-                                      isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d]'
-                                    }`}
+                                    variant="solid"
+                                    className="h-[24px] px-2.5 rounded-[7px] text-[11px] font-medium flex items-center gap-1 disabled:opacity-40"
                                   >
                                     <GitMerge size={11} />
                                     <span>Merge</span>
-                                  </button>
-                                  <button
-                                    type="button"
+                                  </Button>
+                                  <Button
                                     disabled={worktreeActionBusy === run.id}
                                     onClick={() => void handleMerge(run, true)}
-                                    className={`h-[24px] px-2 rounded-[7px] text-[11px] cursor-pointer disabled:opacity-40 ${subtle} hover:text-white`}
+                                    tone="muted"
+                                    className="h-[24px] px-2 rounded-[7px] text-[11px] disabled:opacity-40"
                                   >
                                     Merge &amp; push
-                                  </button>
-                                  <button
-                                    type="button"
+                                  </Button>
+                                  <Button
                                     disabled={worktreeActionBusy === run.id}
                                     onClick={() => void handleDiscard(run)}
-                                    className={`h-[24px] px-1.5 rounded-[7px] text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-40 ${muted} hover:text-white`}
+                                    tone="faint"
+                                    className="h-[24px] px-1.5 rounded-[7px] text-[11px] flex items-center gap-1 disabled:opacity-40"
                                     title="Discard branch & worktree"
                                   >
                                     <Trash2 size={11} />
-                                  </button>
+                                  </Button>
                                 </div>
                               </div>
                               <div className="space-y-0.5">
                                 {diff.files?.slice(0, 12).map((f) => (
-                                  <button
+                                  <Button
                                     key={f.path}
-                                    type="button"
                                     onClick={() =>
                                       openArtifact({
                                         path: `${run.worktreePath}/${f.path}`,
                                         title: f.path,
                                       })
                                     }
-                                    className={`w-full flex items-center justify-between text-[11px] font-mono py-0.5 cursor-pointer text-left ${muted} hover:text-white`}
+                                    tone="faint"
+                                    className="w-full flex items-center justify-between text-[11px] font-mono py-0.5 text-left"
                                   >
                                     <span className="truncate">{f.path}</span>
                                     <span className="shrink-0 ml-2 tabular-nums">
                                       +{f.additions} -{f.deletions}
                                     </span>
-                                  </button>
+                                  </Button>
                                 ))}
                               </div>
                             </div>
@@ -1300,41 +1245,41 @@ export const BotStage: React.FC<BotStageProps> = ({
                               return (
                                 <div className="flex flex-wrap gap-2 px-1">
                                   {run.artifacts.map((art) => (
-                                    <button
+                                    <Button
                                       key={art}
-                                      type="button"
                                       onClick={() => openArtifact({ path: art })}
-                                      className={`text-[11.5px] cursor-pointer transition-colors ${muted} hover:text-white`}
+                                      tone="faint"
+                                      className="text-[11.5px]"
                                     >
                                       {art.split(/[/\\]/).pop()}
-                                    </button>
+                                    </Button>
                                   ))}
                                 </div>
                               );
                             }
                             return (
                               <div className="px-1 space-y-1">
-                                <button
-                                  type="button"
+                                <Button
                                   onClick={() =>
                                     setOpenArtifactsByRun((prev) => ({ ...prev, [run.id]: !prev[run.id] }))
                                   }
-                                  className={`inline-flex items-center gap-1 text-[11.5px] cursor-pointer transition-colors ${muted} hover:text-white`}
+                                  tone="faint"
+                                  className="inline-flex items-center gap-1 text-[11.5px]"
                                 >
                                   {artifactsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                   <span>{run.artifacts.length} files edited</span>
-                                </button>
+                                </Button>
                                 {artifactsOpen && (
                                   <div className="flex flex-wrap gap-x-2.5 gap-y-1 pl-4 max-w-[min(560px,80%)]">
                                     {run.artifacts.map((art) => (
-                                      <button
+                                      <Button
                                         key={art}
-                                        type="button"
                                         onClick={() => openArtifact({ path: art })}
-                                        className={`text-[11px] font-mono cursor-pointer transition-colors ${muted} hover:text-white`}
+                                        tone="faint"
+                                        className="text-[11px] font-mono"
                                       >
                                         {art.split(/[/\\]/).pop()}
-                                      </button>
+                                      </Button>
                                     ))}
                                   </div>
                                 )}
@@ -1345,23 +1290,21 @@ export const BotStage: React.FC<BotStageProps> = ({
                           {/* Offline Needs-Input Approval */}
                           {run.status === 'needs_input' && !parkedInputs.some((p) => p.runId === run.id) && (
                             <div className="pt-1 flex items-center gap-2">
-                              <button
-                                type="button"
+                              <Button
                                 onClick={() => onResolveOfflineNeedsInput(run.id, true)}
-                                className={`h-[26px] px-3 rounded-[7px] text-[11.5px] font-medium flex items-center gap-1 cursor-pointer ${
-                                  isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d]'
-                                }`}
+                                variant="solid"
+                                className="h-[26px] px-3 rounded-[7px] text-[11.5px] font-medium flex items-center gap-1"
                               >
                                 <Check size={12} />
                                 <span>Approve</span>
-                              </button>
-                              <button
-                                type="button"
+                              </Button>
+                              <Button
                                 onClick={() => onResolveOfflineNeedsInput(run.id, false)}
-                                className={`h-[26px] px-3 rounded-[7px] text-[11.5px] cursor-pointer ${muted} hover:text-white`}
+                                tone="faint"
+                                className="h-[26px] px-3 rounded-[7px] text-[11.5px]"
                               >
                                 Skip
-                              </button>
+                              </Button>
                             </div>
                           )}
                         </div>
@@ -1384,17 +1327,16 @@ export const BotStage: React.FC<BotStageProps> = ({
           {(errorMsg || worktreeError) && (
             <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
               <span className="min-w-0 truncate">{errorMsg || worktreeError}</span>
-              <button
-                type="button"
+              <Button
                 onClick={() => {
                   onDismissError();
                   setWorktreeError(null);
                 }}
-                className="cursor-pointer shrink-0 opacity-60 hover:opacity-100"
+                className="shrink-0 opacity-60 hover:opacity-100"
                 aria-label="Dismiss error"
               >
                 <X size={13} />
-              </button>
+              </Button>
             </div>
           )}
           <GlassInput
@@ -1429,31 +1371,25 @@ export const BotStage: React.FC<BotStageProps> = ({
             <div className="space-y-1">
               {dockedParked.length > 1 && (
                 <div className={`flex items-center justify-end gap-2 px-1 text-[11px] tabular-nums ${muted}`}>
-                  <button
-                    type="button"
+                  <Button
                     onClick={() =>
                       setParkedIdx((i) => (i - 1 + dockedParked.length) % dockedParked.length)
                     }
-                    className={`cursor-pointer transition-colors px-1 ${
-                      isLight ? 'hover:text-black' : 'hover:text-white'
-                    }`}
+                    className="px-1"
                     aria-label="Previous approval"
                   >
                     ‹
-                  </button>
+                  </Button>
                   <span>
                     {safeParkedIdx + 1} / {dockedParked.length}
                   </span>
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => setParkedIdx((i) => (i + 1) % dockedParked.length)}
-                    className={`cursor-pointer transition-colors px-1 ${
-                      isLight ? 'hover:text-black' : 'hover:text-white'
-                    }`}
+                    className="px-1"
                     aria-label="Next approval"
                   >
                     ›
-                  </button>
+                  </Button>
                 </div>
               )}
               <BotApprovalCard
@@ -1484,19 +1420,15 @@ export const BotStage: React.FC<BotStageProps> = ({
                     </span>
                     <div className="flex items-center gap-2.5 shrink-0">
                       {onSteerQueuedRun && (
-                        <button
-                          type="button"
+                        <Button
                           onClick={() => onSteerQueuedRun(r.id)}
-                          className={`cursor-pointer transition-colors ${
-                            isLight ? 'hover:text-black' : 'hover:text-white'
-                          }`}
+                          
                         >
                           {anyActiveRun ? 'Steer' : 'Run now'}
-                        </button>
+                        </Button>
                       )}
                       {!alreadySent && (
-                        <button
-                          type="button"
+                        <Button
                           onClick={() => {
                             onCancelRun(r.id);
                             window.dispatchEvent(
@@ -1505,23 +1437,18 @@ export const BotStage: React.FC<BotStageProps> = ({
                               }),
                             );
                           }}
-                          className={`cursor-pointer transition-colors ${
-                            isLight ? 'hover:text-black' : 'hover:text-white'
-                          }`}
+                          
                         >
                           Edit
-                        </button>
+                        </Button>
                       )}
-                      <button
-                        type="button"
+                      <Button
                         onClick={() => onCancelRun(r.id)}
                         aria-label="Remove queued message"
-                        className={`cursor-pointer transition-colors text-[13px] leading-none ${
-                          isLight ? 'hover:text-black' : 'hover:text-white'
-                        }`}
+                        className="text-[13px] leading-none"
                       >
                         ×
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 );
@@ -1533,17 +1460,16 @@ export const BotStage: React.FC<BotStageProps> = ({
             {(errorMsg || worktreeError) && (
               <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
                 <span className="min-w-0 truncate">{errorMsg || worktreeError}</span>
-                <button
-                  type="button"
+                <Button
                   onClick={() => {
                     onDismissError();
                     setWorktreeError(null);
                   }}
-                  className="cursor-pointer shrink-0 opacity-60 hover:opacity-100"
+                  className="shrink-0 opacity-60 hover:opacity-100"
                   aria-label="Dismiss error"
                 >
                   <X size={13} />
-                </button>
+                </Button>
               </div>
             )}
             <GlassInput

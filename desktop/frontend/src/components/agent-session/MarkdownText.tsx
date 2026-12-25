@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import { ArtifactContextMenu, ArtifactContextState } from '../common/ArtifactContextMenu';
 import { openArtifact } from '../overlay/artifactStore';
@@ -165,22 +166,19 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
       <pre className="px-3.5 py-2.5 pr-14 rounded-[10px] bg-black/35 border border-white/10 overflow-x-auto modern-scroll-area">
         {children}
       </pre>
-      <button
-        type="button"
+      <Button
         title={copied ? 'Copied to clipboard' : 'Copy command'}
         aria-label={copied ? 'Copied to clipboard' : 'Copy command'}
         onClick={handleCopy}
-        className={`absolute top-2 right-2 h-[22px] px-1.5 rounded-[6px] flex items-center gap-1 transition-all duration-150 cursor-pointer select-none ${
-          copied
-            ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 shadow-sm opacity-100'
-            : 'bg-white/10 hover:bg-white/20 text-white/50 hover:text-white border border-white/10 opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100 active:scale-90 shadow-sm'
-        }`}
+        variant={copied ? 'plain' : 'soft'}
+        tone={copied ? 'inherit' : 'muted'}
+        className={`absolute top-2 right-2 h-[22px] px-1.5 rounded-[6px] flex items-center gap-1 ${copied ? 'opacity-100 bg-emerald-500/25 text-emerald-300 border-emerald-500/40' : 'opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100'}`}
       >
         <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[13px]"/>
         <span className="text-[10px] font-(family-name:--app-font) font-medium leading-none">
           {copied ? 'Copied' : 'Copy'}
         </span>
-      </button>
+      </Button>
     </div>
   );
 };
@@ -258,17 +256,17 @@ const MarkdownImage: React.FC<{ src?: string; alt?: string }> = ({ src, alt }) =
           <MaterialIcon name="image" className="text-base text-white/50" />
           <span className="truncate max-w-[280px]" title={resolvedPath || src}>{fileName}</span>
           {isLocalFile && (
-            <button
-              type="button"
+            <Button
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 openViewer();
               }}
-              className="ml-1 text-[11px] font-medium text-white/85 hover:text-white underline cursor-pointer"
+              tone="normal"
+              className="ml-1 text-[11px] font-medium underline"
             >
               Open
-            </button>
+            </Button>
           )}
         </div>
         <ArtifactContextMenu menu={menu} onClose={() => setMenu(null)} />
@@ -539,37 +537,35 @@ const MarkdownCarousel: React.FC<{ slides: string[] }> = ({ slides }) => {
 
           <div className="flex items-center gap-1.5">
             {slides.map((_, i) => (
-              <button
+              <Button
                 key={i}
-                type="button"
                 aria-label={`Go to slide ${i + 1}`}
                 onClick={() => setIndex(i)}
-                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                  i === safeIndex ? 'w-3.5 bg-white/85' : 'w-1.5 bg-white/25 hover:bg-white/50'
-                }`}
+                variant={i === safeIndex ? 'solid' : 'soft'}
+                className={`h-1.5 rounded-full ${i === safeIndex ? 'w-3.5' : 'w-1.5'}`}
               />
             ))}
           </div>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
+            <Button
               aria-label="Previous slide"
               disabled={safeIndex === 0}
               onClick={() => setIndex((i) => Math.max(0, i - 1))}
-              className="p-1 text-white/55 hover:text-white disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+              tone="muted"
+              className="p-1 disabled:opacity-25"
             >
               <MaterialIcon name="chevron_left" size={15} />
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               aria-label="Next slide"
               disabled={safeIndex >= slides.length - 1}
               onClick={() => setIndex((i) => Math.min(slides.length - 1, i + 1))}
-              className="p-1 text-white/55 hover:text-white disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+              tone="muted"
+              className="p-1 disabled:opacity-25"
             >
               <MaterialIcon name="chevron_right" size={15} />
-            </button>
+            </Button>
           </div>
         </div>
       )}

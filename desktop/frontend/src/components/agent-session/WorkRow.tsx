@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useEffect, useState } from 'react';
 import { TextShimmer } from './TextShimmer';
@@ -68,13 +69,11 @@ function WorkRowImpl({
   return (
     <div className="relative flex flex-col min-w-0 font-(family-name:--app-font)">
       {inTimeline && <TimelineDot y={ROW_DOT_Y} tone={error ? 'error' : running ? 'running' : 'row'} />}
-      <button
-        type="button"
+      <Button
         disabled={!expandable}
         onClick={() => setOpen((value) => !value)}
-        className={`group/work flex items-center gap-2 min-w-0 max-w-full self-start py-[3px] text-left text-[12.5px] tracking-tight leading-[18px] ${
-          expandable ? 'cursor-pointer' : 'cursor-default'
-        } ${tone} ${expandable ? 'hover:text-current/85' : ''} transition-colors duration-150`}
+        tone={expandable ? (error ? 'inherit' : 'muted') : error ? 'inherit' : 'muted'}
+        className={`group/work flex items-center gap-2 min-w-0 max-w-full self-start py-[3px] text-left text-[12.5px] tracking-tight leading-[18px] ${expandable ? (error ? 'text-rose-400/90' : '') : error ? 'text-rose-400/90' : ''}`}
       >
         {iconNode && <span className="w-[15px] h-[18px] flex items-center justify-center shrink-0">{iconNode}</span>}
         {running ? (
@@ -89,7 +88,7 @@ function WorkRowImpl({
         )}
         {meta}
         {expandable && <Chevron open={open} direction={direction} />}
-      </button>
+      </Button>
       {expandable && (
         <Collapse open={open}>
           <div className="pt-1 pb-1.5">
@@ -113,14 +112,15 @@ export function OutputPanel({ text, prefix }: { text: string; prefix?: string })
   };
   return (
     <div className="relative group/out rounded-[10px] bg-current/[0.045] px-3 py-2 max-w-full">
-      <button
-        type="button"
+      <IconButton
         onClick={copy}
         title="Copy"
-        className="absolute top-1.5 right-1.5 w-[22px] h-[22px] rounded-[6px] flex items-center justify-center text-current/45 hover:text-current hover:bg-current/[0.08] opacity-0 group-hover/out:opacity-100 transition-all duration-150 cursor-pointer"
+        size={22}
+        radius={6}
+        className="absolute top-1.5 right-1.5 opacity-0 group-hover/out:opacity-100"
       >
         <MaterialIcon name={copied ? 'check' : 'content_copy'} className="text-[13px]"/>
-      </button>
+      </IconButton>
       <pre className="m-0 pr-6 max-h-[240px] overflow-auto custom-scrollbar whitespace-pre-wrap break-all font-['Geist_Mono',monospace] text-[11px] leading-[1.6] text-current/70 select-text">
         {prefix && <span className="text-current/90">{prefix}{text ? '\n' : ''}</span>}
         {text}

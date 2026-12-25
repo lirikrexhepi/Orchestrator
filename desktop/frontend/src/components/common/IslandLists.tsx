@@ -1,3 +1,4 @@
+import { Button, IconButton as GlassIconButton, TextField } from '../../kit';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Reorder, useDragControls, motion, AnimatePresence } from 'motion/react';
 import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, GripVertical, Plus, Search, X, MaterialIcon } from './icons';
@@ -56,8 +57,7 @@ export function IconButton({
   children: React.ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <GlassIconButton
       title={title}
       aria-label={title}
       disabled={disabled}
@@ -65,12 +65,11 @@ export function IconButton({
         event.stopPropagation();
         onClick();
       }}
-      className={`w-[26px] h-[26px] rounded-full flex items-center justify-center ${tone.sub} ${tone.hover} ${
-        tone.isLight ? 'hover:text-black' : 'hover:text-white'
-      } active:scale-90 transition-all duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-default shrink-0`}
+      size={26}
+      className="disabled:opacity-40 shrink-0"
     >
       {children}
-    </button>
+    </GlassIconButton>
   );
 }
 
@@ -127,17 +126,16 @@ export function IslandHeader({
   return (
     <div className="relative flex items-center justify-between h-[30px] mb-1.5 px-0.5">
       {onBack ? (
-        <button
-          type="button"
+        <Button
           onClick={onBack}
           {...spring}
-          className={`flex items-center gap-0.5 h-[26px] pl-0.5 pr-2 rounded-full text-[12px] font-medium ${tone.sub} ${tone.hover} ${
-            armed ? (tone.isLight ? 'bg-[#0A84FF]/15 text-[#0A84FF]' : 'bg-[#0A84FF]/25 text-white') : ''
-          } transition-colors cursor-pointer z-[1]`}
+          variant={armed ? 'accent' : 'ghost'}
+          tone={armed ? 'inherit' : 'muted'}
+          className="flex items-center gap-0.5 h-[26px] pl-0.5 pr-2 rounded-full text-[12px] font-medium z-[1]"
         >
           <ChevronLeft size={15} strokeWidth={2} />
           {backLabel}
-        </button>
+        </Button>
       ) : (
         <span className={`text-[13px] font-semibold tracking-tight ${tone.fg} pl-1.5`}>{title}</span>
       )}
@@ -265,25 +263,24 @@ const ProjectRow = React.memo(function ProjectRow({
             <span className={`text-[12px] font-medium tracking-tight truncate flex-1 ${tone.fg}`}>
               Remove {project.name}?
             </span>
-            <button
-              type="button"
+            <Button
               onClick={() => {
                 setConfirming(false);
                 onRemove();
               }}
-              className="h-[26px] px-3 rounded-full bg-rose-500/85 hover:bg-rose-500 text-white text-[11.5px] font-medium active:scale-95 transition-all cursor-pointer shrink-0"
+              variant="danger"
+              className="h-[26px] px-3 rounded-full text-[11.5px] font-medium shrink-0"
             >
               Remove
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={() => setConfirming(false)}
-              className={`h-[26px] px-3 rounded-full text-[11.5px] font-medium active:scale-95 transition-all cursor-pointer shrink-0 ${
-                tone.isLight ? 'bg-black/[0.06] hover:bg-black/[0.1] text-black/80' : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/80'
-              }`}
+              variant="soft"
+              tone="normal"
+              className="h-[26px] px-3 rounded-full text-[11.5px] font-medium shrink-0"
             >
               Keep
-            </button>
+            </Button>
           </motion.div>
         ) : (
           <motion.div
@@ -294,10 +291,9 @@ const ProjectRow = React.memo(function ProjectRow({
             transition={{ duration: 0.14 }}
             className="flex-1 min-w-0 flex items-center h-full"
           >
-            <button
-              type="button"
+            <Button
               onClick={onOpenChats}
-              className="flex-1 min-w-0 h-full flex items-center gap-2.5 text-left cursor-pointer"
+              className="flex-1 min-w-0 h-full flex items-center gap-2.5 text-left"
             >
               <span className="w-[18px] flex items-center justify-center shrink-0">
                 {project.missing ? (
@@ -321,40 +317,40 @@ const ProjectRow = React.memo(function ProjectRow({
                   </span>
                 )}
               </span>
-            </button>
+            </Button>
             {onRelocate && (
-              <button
-                type="button"
+              <GlassIconButton
                 title={project.missing ? 'Locate moved folder' : 'Change folder location'}
                 onClick={(event) => {
                   event.stopPropagation();
                   onRelocate();
                 }}
-                className={`w-[26px] h-[26px] rounded-full flex items-center justify-center ${
-                  project.missing ? `${tone.fg} opacity-80 hover:opacity-100` : `${tone.sub} opacity-0 group-hover:opacity-100 focus:opacity-100`
-                } ${tone.hover} transition-all duration-150 cursor-pointer shrink-0`}
+                size={26}
+                tone={project.missing ? 'strong' : 'muted'}
+                className={`shrink-0 ${project.missing ? 'opacity-80 hover:opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
               >
                 <MaterialIcon name="drive_file_move" size={14} />
-              </button>
+              </GlassIconButton>
             )}
             {canRemove && (
-              <button
-                type="button"
+              <GlassIconButton
                 title="Remove project"
                 onClick={() => setConfirming(true)}
-                className={`w-[26px] h-[26px] rounded-full flex items-center justify-center ${tone.sub} ${tone.hover} opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all duration-150 cursor-pointer shrink-0`}
+                size={26}
+                className="opacity-0 group-hover:opacity-100 shrink-0 focus:opacity-100"
               >
                 <X size={13} strokeWidth={2} />
-              </button>
+              </GlassIconButton>
             )}
-            <button
-              type="button"
+            <Button
               title={`${chatCount} chat${chatCount === 1 ? '' : 's'}`}
               onClick={onOpenChats}
-              className={`h-[30px] ml-0.5 mr-2 px-1.5 rounded-full flex items-center shrink-0 cursor-pointer ${tone.sub} ${tone.hover} transition-colors duration-150`}
+              variant="ghost"
+              tone="muted"
+              className="h-[30px] ml-0.5 mr-2 px-1.5 rounded-full flex items-center shrink-0"
             >
               <span className="text-[11.5px] tabular-nums font-medium">{chatCount}</span>
-            </button>
+            </Button>
           </motion.div>
         )}
       </AnimatePresence>
@@ -430,10 +426,9 @@ const OpenSessionRow = React.memo(function OpenSessionRow({
       ) : (
         <span className="w-[10px] shrink-0" />
       )}
-      <button
-        type="button"
+      <Button
         onClick={onSelect}
-        className="flex-1 min-w-0 h-full flex items-center gap-2 text-left cursor-pointer"
+        className="flex-1 min-w-0 h-full flex items-center gap-2 text-left"
       >
         <span className="w-[16px] flex items-center justify-center shrink-0">{icon}</span>
         <span className="flex items-baseline gap-1.5 min-w-0 flex-1">
@@ -464,19 +459,19 @@ const OpenSessionRow = React.memo(function OpenSessionRow({
             }`}
           />
         )}
-      </button>
+      </Button>
       {onClose && (
-        <button
-          type="button"
+        <GlassIconButton
           title="Close session"
           onClick={(e) => {
             e.stopPropagation();
             onClose();
           }}
-          className={`w-[24px] h-[24px] mr-1 rounded-full flex items-center justify-center ${tone.sub} ${tone.hover} opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all duration-150 cursor-pointer shrink-0`}
+          size={24}
+          className="mr-1 opacity-0 group-hover:opacity-100 shrink-0 focus:opacity-100"
         >
           <X size={12} strokeWidth={2} />
-        </button>
+        </GlassIconButton>
       )}
     </Reorder.Item>
   );
@@ -661,10 +656,10 @@ export function ProjectsView({
           </Reorder.Group>
         )}
         <div className={`h-px mx-2 my-1.5 ${tone.divider}`} />
-        <button
-          type="button"
+        <Button
           onClick={onOpenClaude}
-          className={`w-full flex items-center gap-2.5 h-[44px] pl-[22px] pr-1.5 rounded-[13px] text-left ${tone.hover} transition-colors duration-150 cursor-pointer`}
+          variant="ghost"
+          className="w-full flex items-center gap-2.5 h-[44px] pl-[22px] pr-1.5 rounded-[13px] text-left"
         >
           <span className="w-[18px] flex items-center justify-center shrink-0">
             <img src={providerIcon('claude', tone.isLight)} alt="" draggable={false} className="w-[16px] h-[16px] object-contain" />
@@ -677,21 +672,21 @@ export function ProjectsView({
             {claudeCount > 0 && <span className="text-[11.5px] tabular-nums font-medium">{claudeCount}</span>}
             <ChevronRight size={14} strokeWidth={2} />
           </span>
-        </button>
+        </Button>
         {recentClaude.length > 0 && (
           <div className="flex flex-col pl-[22px] pr-1.5 pb-1">
             {recentClaude.map((chat) => (
-              <button
+              <Button
                 key={chat.filePath}
-                type="button"
                 onClick={() => onOpenClaudeSession?.(chat)}
-                className={`w-full flex items-center gap-2.5 h-[32px] pl-[28px] pr-2 rounded-[11px] text-left ${tone.hover} transition-colors duration-150 cursor-pointer`}
+                variant="ghost"
+                className="w-full flex items-center gap-2.5 h-[32px] pl-[28px] pr-2 rounded-[11px] text-left"
               >
                 <span className={`flex-1 min-w-0 truncate text-[12px] tracking-tight ${tone.fg}`}>{chat.title || 'Untitled chat'}</span>
                 {relativeTime && (
                   <span className={`text-[10.5px] tabular-nums shrink-0 ${tone.sub}`}>{relativeTime(chat.updatedAt)}</span>
                 )}
-              </button>
+              </Button>
             ))}
           </div>
         )}
@@ -853,7 +848,7 @@ export function ProjectChatsView({
               commitRename(chat);
             }}
           >
-            <input
+            <TextField
               autoFocus
               value={renameDraft}
               onChange={(event) => setRenameDraft(event.target.value)}
@@ -864,29 +859,26 @@ export function ProjectChatsView({
                 }
               }}
               onBlur={() => commitRename(chat)}
-              className={`flex-1 min-w-0 h-[26px] px-2 rounded-[8px] text-[12px] font-medium tracking-tight outline-none border ${
-                tone.isLight
-                  ? 'bg-white/90 border-black/15 text-black'
-                  : 'bg-white/[0.08] border-white/15 text-white'
-              }`}
+              className="flex-1 min-w-0 h-[26px] px-2 rounded-[8px] text-[12px] font-medium tracking-tight"
             />
-            <button
+            <GlassIconButton
               type="submit"
               title="Save"
               onMouseDown={(event) => event.preventDefault()}
-              className={`w-[24px] h-[24px] rounded-full flex items-center justify-center ${tone.sub} ${tone.hover} shrink-0 cursor-pointer`}
+              size={24}
+              className="shrink-0"
             >
               <MaterialIcon name="check" size={13} />
-            </button>
-            <button
-              type="button"
+            </GlassIconButton>
+            <GlassIconButton
               title="Cancel"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => setRenamingId(null)}
-              className={`w-[24px] h-[24px] rounded-full flex items-center justify-center ${tone.sub} ${tone.hover} shrink-0 cursor-pointer`}
+              size={24}
+              className="shrink-0"
             >
               <X size={13} strokeWidth={2} />
-            </button>
+            </GlassIconButton>
           </form>
         ) : (
           <>
@@ -966,13 +958,13 @@ export function ProjectChatsView({
             <span className="truncate">Folder moved or missing</span>
           </span>
           {onRelocate && (
-            <button
-              type="button"
+            <Button
               onClick={onRelocate}
-              className={`shrink-0 font-medium underline underline-offset-2 cursor-pointer transition-opacity hover:opacity-80 ${tone.fg}`}
+              tone="strong"
+              className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80"
             >
               Locate…
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -988,10 +980,11 @@ export function ProjectChatsView({
         </div>
         {archived.length > 0 && (
           <div className="flex flex-col mt-1">
-            <button
-              type="button"
+            <Button
               onClick={() => setShowArchived((value) => !value)}
-              className={`flex items-center gap-1.5 h-[30px] px-2 rounded-[10px] text-[11.5px] font-medium ${tone.sub} ${tone.hover} transition-colors cursor-pointer self-start`}
+              variant="ghost"
+              tone="muted"
+              className="flex items-center gap-1.5 h-[30px] px-2 rounded-[10px] text-[11.5px] font-medium self-start"
             >
               <Archive size={12.5} strokeWidth={1.9} />
               Archived · {archived.length}
@@ -1000,7 +993,7 @@ export function ProjectChatsView({
                 strokeWidth={2}
                 className={`transition-transform duration-200 ${showArchived ? 'rotate-90' : ''}`}
               />
-            </button>
+            </Button>
             <AnimatePresence initial={false}>
               {showArchived && (
                 <motion.div
@@ -1123,13 +1116,11 @@ export function ClaudeChatsView({
           }`}
         >
           <Search size={13} strokeWidth={2} className={tone.sub} />
-          <input
+          <TextField
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search chats"
-            className={`flex-1 min-w-0 bg-transparent outline-none border-0 text-[12px] ${tone.fg} ${
-              tone.isLight ? 'placeholder:text-black/35' : 'placeholder:text-white/35'
-            }`}
+            variant="plain" className="flex-1 min-w-0 text-[12px]"
           />
         </label>
         <div
@@ -1140,22 +1131,17 @@ export function ClaudeChatsView({
           {CHAT_SOURCES.map((entry) => {
             const active = source === entry.id;
             return (
-              <button
+              <Button
                 key={entry.id}
-                type="button"
                 title={active ? `Showing ${entry.label} only` : entry.label}
                 aria-pressed={active}
                 onClick={() => {
                   setSource(active ? null : entry.id);
                   setShown(FIRST_VISIBLE);
                 }}
-                className={`w-[30px] h-[26px] rounded-[8px] flex items-center justify-center transition-all duration-150 cursor-pointer ${
-                  active
-                    ? tone.isLight
-                      ? 'bg-white shadow-sm'
-                      : 'bg-white/[0.16]'
-                    : `${tone.hover} ${source ? 'opacity-45' : ''}`
-                }`}
+                variant="ghost"
+                selected={active}
+                className={`w-[30px] h-[26px] rounded-[8px] flex items-center justify-center ${active ? '' : source ? 'opacity-45' : ''}`}
               >
                 <img
                   src={providerIcon(entry.id, tone.isLight)}
@@ -1163,7 +1149,7 @@ export function ClaudeChatsView({
                   draggable={false}
                   className="w-[14px] h-[14px] object-contain"
                 />
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -1182,13 +1168,13 @@ export function ClaudeChatsView({
               const sourceLabel = ENTRYPOINT_LABEL[s.entrypoint || ''];
               const isRowImporting = typeof importing === 'string' && importing === s.filePath;
               return (
-                <button
+                <Button
                   key={s.filePath}
-                  type="button"
                   disabled={Boolean(importing)}
                   title={provider === 'antigravity' ? "Opening Antigravity chats isn't supported yet" : undefined}
                   onClick={() => onOpen(s)}
-                  className={`w-full flex items-center gap-2.5 h-[42px] px-2 rounded-[12px] text-left transition-colors duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-default ${tone.hover}`}
+                  variant="ghost"
+                  className="w-full flex items-center gap-2.5 h-[42px] px-2 rounded-[12px] text-left disabled:opacity-60"
                 >
                   <img
                     src={providerIcon(provider, tone.isLight)}
@@ -1209,7 +1195,7 @@ export function ClaudeChatsView({
                   ) : (
                     <ChevronRight size={14} strokeWidth={2} className={`${tone.faint} shrink-0`} />
                   )}
-                </button>
+                </Button>
               );
             })}
           </div>

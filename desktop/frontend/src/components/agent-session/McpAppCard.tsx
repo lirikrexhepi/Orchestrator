@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import { MaterialIcon, Maximize } from '../common/icons';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { OrbitLoader } from './OrbitLoader';
@@ -154,13 +155,12 @@ export const McpAppCard: React.FC<McpAppCardProps> = ({
             UI resource reference: <code className="text-white/80">{activeUri || 'N/A'}</code>
           </span>
           {rawOutput && (
-            <button
-              type="button"
+            <Button
               onClick={() => setShowRawOutput(!showRawOutput)}
-              className="mt-3 text-[11.5px] text-sky-400 hover:text-sky-300 underline cursor-pointer"
+              className="mt-3 text-[11.5px] underline text-sky-400"
             >
               {showRawOutput ? 'Hide raw tool output' : 'Show raw tool output'}
-            </button>
+            </Button>
           )}
         </div>
       );
@@ -206,10 +206,9 @@ export const McpAppCard: React.FC<McpAppCardProps> = ({
         className={`w-full relative my-1.5 rounded-xl border border-white/[0.08] bg-[#0d0d0f] overflow-hidden font-(family-name:--app-font) ${className}`}
       >
         <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/[0.06] bg-white/[0.02]">
-          <button
-            type="button"
+          <Button
             onClick={() => setIsCollapsed((prev) => !prev)}
-            className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+            className="flex items-center gap-2 min-w-0 text-left"
             title={isCollapsed ? 'Expand MCP App' : 'Collapse MCP App'}
           >
             <MaterialIcon
@@ -222,56 +221,57 @@ export const McpAppCard: React.FC<McpAppCardProps> = ({
             <span className="text-[11.5px] font-medium text-white/85 truncate">
               {title || badge.label}
             </span>
-          </button>
+          </Button>
 
           <div className="flex items-center gap-1 shrink-0">
             {rawOutput && (
-              <button
-                type="button"
+              <Button
                 onClick={() => {
                   setShowRawOutput((prev) => !prev);
                   if (isCollapsed) setIsCollapsed(false);
                 }}
                 title={showRawOutput ? 'Show rendered app' : 'Show raw output'}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] transition-colors cursor-pointer ${
-                  showRawOutput
-                    ? 'bg-white/[0.14] text-white'
-                    : 'text-white/55 hover:text-white hover:bg-white/[0.06]'
-                }`}
+                variant="ghost"
+                tone="muted"
+                selected={showRawOutput}
+                className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px]"
               >
                 <MaterialIcon name="terminal" className="text-[12px]" />
                 <span>{showRawOutput ? 'App' : 'Raw'}</span>
-              </button>
+              </Button>
             )}
             {!showRawOutput && !isCollapsed && (embedUrl || currentHtml) && (
-              <button
-                type="button"
+              <Button
                 onClick={handleReload}
                 title="Reload app"
-                className="p-1 rounded text-white/55 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                variant="ghost"
+                tone="muted"
+                className="p-1 rounded"
               >
                 <MaterialIcon name="refresh" className="text-[13px]" />
-              </button>
+              </Button>
             )}
             {(embedUrl || activeUri.startsWith('ui://falacy/')) && (
-              <button
-                type="button"
+              <Button
                 onClick={handleOpenExternal}
                 title="Open in browser"
-                className="p-1 rounded text-white/55 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                variant="ghost"
+                tone="muted"
+                className="p-1 rounded"
               >
                 <MaterialIcon name="open_in_new" className="text-[13px]" />
-              </button>
+              </Button>
             )}
             {(embedUrl || currentHtml) && (
-              <button
-                type="button"
+              <Button
                 onClick={() => setIsFullscreen(true)}
                 title="Fullscreen"
-                className="p-1 rounded text-white/55 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                variant="ghost"
+                tone="muted"
+                className="p-1 rounded"
               >
                 <Maximize size={12} />
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -285,13 +285,14 @@ export const McpAppCard: React.FC<McpAppCardProps> = ({
             <div className="p-4 text-center text-rose-400 text-[12px] flex flex-col items-center gap-2 bg-[#0d0d0f]">
               <MaterialIcon name="error" className="text-[20px]" />
               <span>{error}</span>
-              <button
-                type="button"
+              <Button
                 onClick={handleReload}
-                className="px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-white text-[11px] mt-1 transition-all cursor-pointer"
+                variant="soft"
+                tone="strong"
+                className="px-3 py-1 rounded-full text-[11px] mt-1"
               >
                 Retry
-              </button>
+              </Button>
             </div>
           ) : (
             renderIframe(false)
@@ -311,22 +312,24 @@ export const McpAppCard: React.FC<McpAppCardProps> = ({
               </div>
               <div className="flex items-center gap-2">
                 {(embedUrl || activeUri.startsWith('ui://falacy/')) && (
-                  <button
-                    type="button"
+                  <Button
                     onClick={handleOpenExternal}
-                    className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] text-white/90 transition-all cursor-pointer"
+                    variant="soft"
+                    tone="normal"
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px]"
                   >
                     <span>Open in browser</span>
                     <MaterialIcon name="open_in_new" className="text-[13px]" />
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
+                <Button
                   onClick={() => setIsFullscreen(false)}
-                  className="p-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-white/80 hover:text-white transition-all cursor-pointer"
+                  variant="soft"
+                  tone="normal"
+                  className="p-1.5 rounded-full"
                 >
                   <MaterialIcon name="close" className="text-[16px]" />
-                </button>
+                </Button>
               </div>
             </div>
             <div className="flex-1 w-full h-full p-2 bg-[#0d0d0f] overflow-hidden">

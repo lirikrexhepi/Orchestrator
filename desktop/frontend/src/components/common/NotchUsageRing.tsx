@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
@@ -326,14 +327,13 @@ export interface NotchUsageRingButtonProps {
 
 export const NotchUsageRingButton = React.forwardRef<HTMLButtonElement, NotchUsageRingButtonProps>(
   ({ driverName, modelName, usedPercent, ringColor, isLight = false, onClick, className = '' }, ref) => (
-    <button
+    <IconButton
       ref={ref}
-      type="button"
       onClick={onClick}
       style={{ ['--wails-draggable' as string]: 'no-drag' }}
-      className={`relative flex items-center justify-center w-[28px] h-[28px] rounded-full ${
-        isLight ? 'hover:bg-black/[0.06]' : 'hover:bg-white/[0.08]'
-      } active:scale-95 transition-all cursor-pointer shrink-0${className ? ` ${className}` : ''}`}
+      size={28}
+      tone="inherit"
+      className={`relative shrink-0 ${className}`}
       title={
         usedPercent !== undefined
           ? `${modelName} · ${usedPercent}% used\nClick to inspect`
@@ -382,7 +382,7 @@ export const NotchUsageRingButton = React.forwardRef<HTMLButtonElement, NotchUsa
         alt={modelName}
         className="relative w-[15px] h-[15px] object-contain"
       />
-    </button>
+    </IconButton>
   ),
 );
 
@@ -422,58 +422,51 @@ export const NotchUsageCard: React.FC<NotchUsageCardProps> = ({ state, isLight =
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1 min-w-0">
           {usageDrivers.length > 1 && (
-            <button
-              type="button"
+            <IconButton
               title="Previous provider"
               aria-label="Previous provider"
               onClick={() => stepDriver(-1)}
-              className={`w-5 h-5 rounded-full ${
-                isLight ? 'hover:bg-black/10 text-black/40 hover:text-black' : 'hover:bg-white/10 text-white/40 hover:text-white'
-              } active:scale-90 flex items-center justify-center transition-all cursor-pointer`}
+              size={20}
+              tone="faint"
             >
               <ChevronLeft size={13} strokeWidth={2} />
-            </button>
+            </IconButton>
           )}
           <div className="w-5 h-5 flex items-center justify-center shrink-0">{modelTheme.icon}</div>
           <span className={`text-[13px] font-semibold font-(family-name:--app-font) tracking-tight truncate ${fg}`}>
             {driverAccounts.length > 1 ? modelTheme.name : `${modelTheme.name} Usage`}
           </span>
           {usageDrivers.length > 1 && (
-            <button
-              type="button"
+            <IconButton
               title="Next provider"
               aria-label="Next provider"
               onClick={() => stepDriver(1)}
-              className={`w-5 h-5 rounded-full ${
-                isLight ? 'hover:bg-black/10 text-black/40 hover:text-black' : 'hover:bg-white/10 text-white/40 hover:text-white'
-              } active:scale-90 flex items-center justify-center transition-all cursor-pointer`}
+              size={20}
+              tone="faint"
             >
               <ChevronRight size={13} strokeWidth={2} />
-            </button>
+            </IconButton>
           )}
           {driverAccounts.length > 1 && (
-            <button
-              type="button"
+            <Button
               title="Switch account"
               onClick={stepAccount}
-              className={`ml-1 h-[20px] pl-1.5 pr-1 rounded-full flex items-center gap-1 text-[10px] font-medium font-(family-name:--app-font) tracking-tight shrink-0 active:scale-95 transition-all cursor-pointer ${
-                isLight ? 'bg-black/[0.06] text-black/60 hover:bg-black/10' : 'bg-white/[0.08] text-white/60 hover:bg-white/[0.14]'
-              }`}
+              variant="soft"
+              tone="muted"
+              className="ml-1 h-[20px] pl-1.5 pr-1 rounded-full flex items-center gap-1 text-[10px] font-medium font-(family-name:--app-font) tracking-tight shrink-0"
             >
               <span className="max-w-[64px] truncate">{shownAccountName}</span>
               <RefreshCw size={10} strokeWidth={2} />
-            </button>
+            </Button>
           )}
         </div>
-        <button
-          type="button"
+        <IconButton
           onClick={onClose}
-          className={`w-5 h-5 rounded-full ${
-            isLight ? 'hover:bg-black/10 text-black/40 hover:text-black' : 'hover:bg-white/10 text-white/40 hover:text-white'
-          } active:scale-90 flex items-center justify-center transition-all cursor-pointer`}
+          size={20}
+          tone="faint"
         >
           <MaterialIcon name="close" className="text-[14px]" />
-        </button>
+        </IconButton>
       </div>
 
       {!hasQuota ? (
@@ -548,15 +541,13 @@ export const NotchUsageCard: React.FC<NotchUsageCardProps> = ({ state, isLight =
               );
             })}
             {isAntigravity && extraLimits.length > 0 && primaryLimits.length > 0 && (
-              <button
-                type="button"
+              <Button
                 onClick={() => setShowAllLimits((prev) => !prev)}
-                className={`self-start text-[10.5px] font-medium font-(family-name:--app-font) transition-colors cursor-pointer ${
-                  isLight ? 'text-black/45 hover:text-black/75' : 'text-white/40 hover:text-white/75'
-                }`}
+                tone="faint"
+                className="self-start text-[10.5px] font-medium font-(family-name:--app-font)"
               >
                 {showAllLimits ? 'Hide extra limits' : `Show ${extraLimits.length} more`}
-              </button>
+              </Button>
             )}
           </div>
         );

@@ -1,3 +1,4 @@
+import { Button, IconButton, Switch, TextField } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Check, ChevronLeft, MaterialIcon, Plus, X } from '../common/icons';
@@ -418,60 +419,47 @@ export default function McpServersWindow({
             <div className="px-6 pt-5 pb-3 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
                 <h2 className={`text-[15px] font-semibold tracking-tight ${fg}`}>Connect apps</h2>
-                <button
-                  type="button"
+                <Button
                   onClick={() => {
                     setSelectedApp(null);
                     setCustomMode(false);
                     setViewTab('installed');
                   }}
-                  className={`text-[12px] tabular-nums cursor-pointer transition-colors ${muted} ${
-                    isLight ? 'hover:text-black' : 'hover:text-white'
-                  }`}
+                  tone="faint"
+                  className="text-[12px] tabular-nums"
                 >
                   {connectedAppCount} connected
-                </button>
+                </Button>
               </div>
 
               <div className="flex items-center gap-2">
                 {!inForm && (
-                  <button
-                    type="button"
+                  <Button
                     onClick={openCustomForm}
-                    className={`h-7 px-2 rounded-[8px] flex items-center gap-1 text-[12px] transition-colors cursor-pointer ${
-                      isLight
-                        ? 'text-black/60 hover:text-black hover:bg-black/[0.05]'
-                        : 'text-white/55 hover:text-white hover:bg-white/[0.06]'
-                    }`}
+                    variant="ghost"
+                    tone="muted"
+                    className="h-7 px-2 rounded-[8px] flex items-center gap-1 text-[12px]"
                   >
                     <Plus size={13} />
                     <span>Custom</span>
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
+                <IconButton
                   onClick={() => void loadServers()}
                   title="Refresh"
-                  className={`w-7 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
-                    isLight
-                      ? 'text-black/45 hover:text-black hover:bg-black/[0.05]'
-                      : 'text-white/45 hover:text-white hover:bg-white/[0.07]'
-                  }`}
+                  size={28}
+                  radius={8}
                 >
                   <MaterialIcon name={loading ? 'hourglass_empty' : 'refresh'} size={15} />
-                </button>
-                <button
-                  type="button"
+                </IconButton>
+                <IconButton
                   onClick={onClose}
                   title="Close"
-                  className={`w-7 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
-                    isLight
-                      ? 'text-black/45 hover:text-black hover:bg-black/[0.05]'
-                      : 'text-white/45 hover:text-white hover:bg-white/[0.07]'
-                  }`}
+                  size={28}
+                  radius={8}
                 >
                   <X size={15} strokeWidth={1.9} />
-                </button>
+                </IconButton>
               </div>
             </div>
 
@@ -482,37 +470,40 @@ export default function McpServersWindow({
                 }`}
               >
                 <div className="flex items-center gap-4 text-[12.5px] overflow-x-auto no-scrollbar">
-                  <button type="button" onClick={() => setViewTab('apps')} className={tabClass(viewTab === 'apps')}>
+                  <Button onClick={() => setViewTab('apps')} tone="faint" selected={viewTab === 'apps'} className={`shrink-0 ${viewTab === 'apps' ? 'font-medium' : ''}`}>
                     Apps
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
                     onClick={() => setViewTab('installed')}
-                    className={tabClass(viewTab === 'installed')}
+                    tone="faint"
+                    selected={viewTab === 'installed'}
+                    className={`shrink-0 ${viewTab === 'installed' ? 'font-medium' : ''}`}
                   >
                     Installed <span className="tabular-nums opacity-60">{servers.length}</span>
-                  </button>
+                  </Button>
                   <span className={`w-px h-3 shrink-0 ${isLight ? 'bg-black/10' : 'bg-white/10'}`} />
                   {viewTab === 'apps'
                     ? APP_CATEGORIES.map((cat) => (
-                        <button
+                        <Button
                           key={cat.id}
-                          type="button"
                           onClick={() => setCategory(cat.id)}
-                          className={tabClass(category === cat.id)}
+                          tone="faint"
+                          selected={category === cat.id}
+                          className={`shrink-0 ${category === cat.id ? 'font-medium' : ''}`}
                         >
                           {cat.label}
-                        </button>
+                        </Button>
                       ))
                     : SOURCE_TABS.map((tab) => (
-                        <button
+                        <Button
                           key={tab.id}
-                          type="button"
                           onClick={() => setFilter(tab.id)}
-                          className={tabClass(filter === tab.id)}
+                          tone="faint"
+                          selected={filter === tab.id}
+                          className={`shrink-0 ${filter === tab.id ? 'font-medium' : ''}`}
                         >
                           {tab.label}
-                        </button>
+                        </Button>
                       ))}
                 </div>
 
@@ -522,12 +513,12 @@ export default function McpServersWindow({
                     size={13}
                     className={`absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${muted}`}
                   />
-                  <input
+                  <TextField
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search apps & servers..."
-                    className={`w-full h-7 pl-7 pr-2.5 rounded-[8px] text-[12px] focus:outline-none transition-colors ${inputBg}`}
+                    className="w-full h-7 pl-7 pr-2.5 rounded-[8px] text-[12px]"
                   />
                 </div>
               </div>
@@ -536,20 +527,18 @@ export default function McpServersWindow({
             <ScrollArea className="flex-1 px-6 py-4">
               {inForm ? (
                 <form onSubmit={(e) => void handleConnectSubmit(e)} className="max-w-[460px] space-y-5">
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => {
                       setSelectedApp(null);
                       setCustomMode(false);
                       setFormError(null);
                     }}
-                    className={`inline-flex items-center gap-1 text-[12px] cursor-pointer transition-colors ${muted} ${
-                      isLight ? 'hover:text-black' : 'hover:text-white'
-                    }`}
+                    tone="faint"
+                    className="inline-flex items-center gap-1 text-[12px]"
                   >
                     <ChevronLeft size={14} />
                     <span>Back to apps</span>
-                  </button>
+                  </Button>
 
                   {selectedApp ? (
                     <div className="flex items-center gap-3">
@@ -571,26 +560,27 @@ export default function McpServersWindow({
                       <div className="grid grid-cols-2 gap-3">
                         <div>
                           <label className={`block mb-1 text-[11px] ${muted}`}>Name</label>
-                          <input
+                          <TextField
                             type="text"
                             value={customName}
                             onChange={(e) => setCustomName(e.target.value)}
                             placeholder="my-server"
-                            className={`w-full h-8 px-2.5 rounded-[8px] text-[12px] outline-none ${inputBg}`}
+                            className="w-full h-8 px-2.5 rounded-[8px] text-[12px]"
                           />
                         </div>
                         <div>
                           <label className={`block mb-1 text-[11px] ${muted}`}>Transport</label>
                           <div className="h-8 flex items-center gap-3.5 text-[12px]">
                             {(['http', 'sse', 'stdio'] as const).map((t) => (
-                              <button
+                              <Button
                                 key={t}
-                                type="button"
                                 onClick={() => setCustomTransport(t)}
-                                className={`uppercase ${tabClass(customTransport === t)}`}
+                                tone="faint"
+                                selected={customTransport === t}
+                                className={`uppercase shrink-0 ${customTransport === t ? 'font-medium' : ''}`}
                               >
                                 {t}
-                              </button>
+                              </Button>
                             ))}
                           </div>
                         </div>
@@ -600,34 +590,34 @@ export default function McpServersWindow({
                         <div className="grid grid-cols-[140px_1fr] gap-3">
                           <div>
                             <label className={`block mb-1 text-[11px] ${muted}`}>Command</label>
-                            <input
+                            <TextField
                               type="text"
                               value={customCommand}
                               onChange={(e) => setCustomCommand(e.target.value)}
                               placeholder="npx"
-                              className={`w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px] outline-none ${inputBg}`}
+                              className="w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px]"
                             />
                           </div>
                           <div>
                             <label className={`block mb-1 text-[11px] ${muted}`}>Args</label>
-                            <input
+                            <TextField
                               type="text"
                               value={customArgs}
                               onChange={(e) => setCustomArgs(e.target.value)}
                               placeholder="-y @org/server"
-                              className={`w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px] outline-none ${inputBg}`}
+                              className="w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px]"
                             />
                           </div>
                         </div>
                       ) : (
                         <div>
                           <label className={`block mb-1 text-[11px] ${muted}`}>URL</label>
-                          <input
+                          <TextField
                             type="text"
                             value={customUrl}
                             onChange={(e) => setCustomUrl(e.target.value)}
                             placeholder="https://example.com/mcp"
-                            className={`w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px] outline-none ${inputBg}`}
+                            className="w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px]"
                           />
                         </div>
                       )}
@@ -639,14 +629,14 @@ export default function McpServersWindow({
                       {selectedApp.fields.map((field) => (
                         <div key={field.key}>
                           <label className={`block mb-1 text-[11px] ${muted}`}>{field.label}</label>
-                          <input
+                          <TextField
                             type={field.secret ? 'password' : 'text'}
                             value={fieldValues[field.key] || ''}
                             onChange={(e) =>
                               setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))
                             }
                             placeholder={field.placeholder}
-                            className={`w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px] outline-none ${inputBg}`}
+                            className="w-full h-8 px-2.5 rounded-[8px] font-mono text-[12px]"
                           />
                         </div>
                       ))}
@@ -659,13 +649,11 @@ export default function McpServersWindow({
                       {TARGET_OPTIONS.map((target) => {
                         const checked = selectedTargets.includes(target.id);
                         return (
-                          <button
+                          <Button
                             key={target.id}
-                            type="button"
                             onClick={() => toggleTarget(target.id)}
-                            className={`flex items-center gap-1.5 text-[12px] cursor-pointer transition-colors ${
-                              checked ? fg : muted
-                            }`}
+                            tone={checked ? 'normal' : 'faint'}
+                            className="flex items-center gap-1.5 text-[12px]"
                           >
                             <span
                               className={`w-3.5 h-3.5 rounded-[4px] flex items-center justify-center transition-colors ${
@@ -681,7 +669,7 @@ export default function McpServersWindow({
                               <Check size={10} strokeWidth={2.5} />
                             </span>
                             <span>{target.label}</span>
-                          </button>
+                          </Button>
                         );
                       })}
                     </div>
@@ -703,30 +691,27 @@ export default function McpServersWindow({
                   )}
 
                   <div className="flex items-center gap-3 pt-1">
-                    <button
+                    <Button
                       type="submit"
                       disabled={submitting}
-                      className={`h-8 px-4 rounded-[9px] text-[12px] font-medium cursor-pointer transition-opacity disabled:opacity-50 ${
-                        isLight ? 'bg-black text-white' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-                      }`}
+                      variant="solid"
+                      className="h-8 px-4 rounded-[9px] text-[12px] font-medium"
                     >
                       {submitting
                         ? 'Saving...'
                         : matchedForSelected.length > 0
                           ? 'Update'
                           : 'Connect'}
-                    </button>
+                    </Button>
                     {selectedApp && matchedForSelected.length > 0 && (
-                      <button
-                        type="button"
+                      <Button
                         disabled={submitting}
                         onClick={() => void handleDisconnectApp()}
-                        className={`h-8 px-3 rounded-[9px] text-[12px] cursor-pointer transition-colors disabled:opacity-40 ${muted} ${
-                          isLight ? 'hover:text-black' : 'hover:text-white'
-                        }`}
+                        tone="faint"
+                        className="h-8 px-3 rounded-[9px] text-[12px] disabled:opacity-40"
                       >
                         Disconnect
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </form>
@@ -761,21 +746,15 @@ export default function McpServersWindow({
                             </div>
                           </div>
 
-                          <button
-                            type="button"
+                          <Button
                             onClick={() => openAppForm(app)}
-                            className={`h-[26px] px-2.5 rounded-[7px] text-[11.5px] shrink-0 cursor-pointer transition-colors ${
-                              isConnected
-                                ? isLight
-                                  ? 'text-black font-medium bg-black/[0.07]'
-                                  : 'text-white font-medium bg-white/[0.09]'
-                                : isLight
-                                  ? 'text-black/70 hover:text-black bg-black/[0.04] hover:bg-black/[0.08]'
-                                  : 'text-white/70 hover:text-white bg-white/[0.05] hover:bg-white/[0.1]'
-                            }`}
+                            variant="soft"
+                            tone="normal"
+                            selected={isConnected}
+                            className={`h-[26px] px-2.5 rounded-[7px] text-[11.5px] shrink-0 ${isConnected ? 'font-medium' : ''}`}
                           >
                             {isConnected ? 'Connected' : 'Connect'}
-                          </button>
+                          </Button>
                         </div>
                       );
                     })}
@@ -802,34 +781,7 @@ export default function McpServersWindow({
                         <div className="flex flex-col gap-1 min-w-0">
                           <div className="flex items-center justify-between gap-2">
                             <span className={`text-[12.5px] font-medium truncate ${fg}`}>{srv.name}</span>
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={srv.enabled}
-                              aria-label={`Toggle ${srv.name}`}
-                              onClick={() => void handleToggle(srv)}
-                              className={`w-7 h-4 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center ${
-                                srv.enabled
-                                  ? isLight
-                                    ? 'bg-black/80 justify-end'
-                                    : 'bg-white/85 justify-end'
-                                  : isLight
-                                    ? 'bg-black/15 justify-start'
-                                    : 'bg-white/15 justify-start'
-                              }`}
-                            >
-                              <span
-                                className={`w-3 h-3 rounded-full block ${
-                                  srv.enabled
-                                    ? isLight
-                                      ? 'bg-white'
-                                      : 'bg-[#0B0B0D]'
-                                    : isLight
-                                      ? 'bg-white'
-                                      : 'bg-white/70'
-                                }`}
-                              />
-                            </button>
+                            <Switch size="small" checked={srv.enabled} onChange={() => void handleToggle(srv)} label={`Toggle ${srv.name}`} />
                           </div>
 
                           <div className={`text-[10.5px] flex items-center justify-between gap-2 ${muted}`}>
@@ -838,15 +790,12 @@ export default function McpServersWindow({
                               <span className="uppercase">{srv.transport}</span>
                             </span>
                             {canRemove && (
-                              <button
-                                type="button"
+                              <Button
                                 onClick={() => void handleRemoveServer(srv)}
-                                className={`opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer ${
-                                  isLight ? 'hover:text-black' : 'hover:text-white'
-                                }`}
+                                className="opacity-0 group-hover:opacity-100"
                               >
                                 Remove
-                              </button>
+                              </Button>
                             )}
                           </div>
 

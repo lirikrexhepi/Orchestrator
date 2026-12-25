@@ -1,3 +1,4 @@
+import { Button, TextField } from '../../kit';
 import React, { useEffect, useState } from 'react';
 import { Check, Eye, EyeOff, KeyRound, X } from '../common/icons';
 
@@ -127,7 +128,7 @@ export const SecretRequestCard: React.FC<SecretRequestCardProps> = ({
 
       <div className="flex items-center gap-2">
         <div className="relative flex-1 flex items-center">
-          <input
+          <TextField
             type={revealed ? 'text' : 'password'}
             value={value}
             onChange={(e) => setValue(e.target.value)}
@@ -135,35 +136,36 @@ export const SecretRequestCard: React.FC<SecretRequestCardProps> = ({
             autoComplete="off"
             spellCheck={false}
             disabled={busy}
-            className="w-full h-8 pl-2.5 pr-8 rounded-[8px] bg-black/35 text-[12px] text-white/90 placeholder:text-white/30 font-mono focus:outline-none focus:ring-1 focus:ring-white/20 transition-shadow"
+            className="w-full h-8 pl-2.5 pr-8 rounded-[8px] text-[12px] font-mono"
           />
-          <button
-            type="button"
+          <Button
             onClick={() => setRevealed((v) => !v)}
             title={revealed ? 'Hide value' : 'Show value'}
             aria-label={revealed ? 'Hide value' : 'Show value'}
-            className="absolute right-2 text-white/40 hover:text-white/80 cursor-pointer flex items-center"
+            tone="faint"
+            className="absolute right-2 flex items-center"
           >
             {revealed ? <EyeOff size={14} strokeWidth={1.75} /> : <Eye size={14} strokeWidth={1.75} />}
-          </button>
+          </Button>
         </div>
 
-        <button
-          type="button"
+        <Button
           onClick={handleCancel}
           disabled={busy}
-          className="h-8 px-2 text-white/45 hover:text-white/80 text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-40"
+          tone="muted"
+          className="h-8 px-2 text-[11.5px] font-medium"
         >
           Cancel
-        </button>
+        </Button>
 
-        <button
+        <Button
           type="submit"
           disabled={busy || !value}
-          className="h-8 px-3 rounded-[8px] bg-white/90 hover:bg-white text-[#0B0B0D] text-[11.5px] font-medium transition-all active:scale-95 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          variant="solid"
+          className="h-8 px-3 rounded-[8px] text-[11.5px] font-medium"
         >
           {busy ? 'Sending...' : 'Submit'}
-        </button>
+        </Button>
       </div>
 
       {error && (

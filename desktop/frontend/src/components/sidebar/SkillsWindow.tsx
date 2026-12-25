@@ -1,3 +1,4 @@
+import { Button, IconButton, TextField } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { MaterialIcon, X } from '../common/icons';
@@ -156,26 +157,22 @@ export default function SkillsWindow({
               </div>
 
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
+                <IconButton
                   onClick={() => void loadSkills()}
                   title="Refresh skills"
-                  className={`w-7 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
-                    isLight ? 'text-black/45 hover:text-black hover:bg-black/[0.05]' : 'text-white/45 hover:text-white hover:bg-white/[0.07]'
-                  }`}
+                  size={28}
+                  radius={8}
                 >
                   <MaterialIcon name={loading ? 'hourglass_empty' : 'refresh'} size={15} />
-                </button>
-                <button
-                  type="button"
+                </IconButton>
+                <IconButton
                   onClick={onClose}
                   title="Close"
-                  className={`w-7 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
-                    isLight ? 'text-black/45 hover:text-black hover:bg-black/[0.05]' : 'text-white/45 hover:text-white hover:bg-white/[0.07]'
-                  }`}
+                  size={28}
+                  radius={8}
                 >
                   <X size={15} strokeWidth={1.9} />
-                </button>
+                </IconButton>
               </div>
             </div>
 
@@ -186,22 +183,15 @@ export default function SkillsWindow({
                   const active = filter === tab;
                   const label = tab === 'all' ? 'All' : tab === 'user' ? 'User' : 'Project';
                   return (
-                    <button
+                    <Button
                       key={tab}
-                      type="button"
                       onClick={() => setFilter(tab)}
-                      className={`transition-colors cursor-pointer ${
-                        active
-                          ? isLight
-                            ? 'text-black font-medium'
-                            : 'text-white font-medium'
-                          : isLight
-                            ? 'text-black/40 hover:text-black/70'
-                            : 'text-white/40 hover:text-white/70'
-                      }`}
+                      tone="faint"
+                      selected={active}
+                      className={`${active ? 'font-medium' : ''}`}
                     >
                       {label}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -212,16 +202,12 @@ export default function SkillsWindow({
                   size={14}
                   className={`absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${muted}`}
                 />
-                <input
+                <TextField
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Filter skills..."
-                  className={`w-full h-7 pl-8 pr-2.5 rounded-[8px] text-[12px] focus:outline-none transition-colors ${
-                    isLight
-                      ? 'bg-black/[0.04] text-black placeholder:text-black/35 focus:bg-black/[0.06]'
-                      : 'bg-white/[0.05] text-white placeholder:text-white/30 focus:bg-white/[0.08]'
-                  }`}
+                  className="w-full h-7 pl-8 pr-2.5 rounded-[8px] text-[12px]"
                 />
               </div>
             </div>
@@ -239,9 +225,8 @@ export default function SkillsWindow({
                   {filtered.map((sk) => {
                     const targetFile = sk.filePath || (sk.path ? `${sk.path.replace(/[\\/]+$/, '')}/SKILL.md` : '');
                     return (
-                      <button
+                      <Button
                         key={`${sk.source}:${sk.path || sk.name}`}
-                        type="button"
                         onClick={() => {
                           if (targetFile) {
                             openArtifact({
@@ -251,11 +236,8 @@ export default function SkillsWindow({
                             });
                           }
                         }}
-                        className={`text-left rounded-[12px] p-3 flex flex-col justify-between gap-2 transition-colors cursor-pointer ${
-                          isLight
-                            ? 'bg-black/[0.03] hover:bg-black/[0.06]'
-                            : 'bg-white/[0.03] hover:bg-white/[0.07]'
-                        }`}
+                        variant="soft"
+                        className="text-left rounded-[12px] p-3 flex flex-col justify-between gap-2"
                       >
                         <div className="flex flex-col gap-1 min-w-0">
                           <div className="flex items-center justify-between gap-2">
@@ -269,7 +251,7 @@ export default function SkillsWindow({
                         <span className={`text-[10px] font-mono truncate ${isLight ? 'text-black/30' : 'text-white/30'}`}>
                           {shortenPath(sk.path)}
                         </span>
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>

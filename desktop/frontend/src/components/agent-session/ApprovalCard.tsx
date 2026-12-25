@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useEffect, useState } from 'react';
 import { ApprovalOptionItem } from './types';
@@ -142,15 +143,14 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
             }
 
             return (
-              <button
+              <Button
                 key={opt.id}
-                type="button"
                 disabled={submitting}
                 onClick={() => handleSelect(opt.kind || opt.id)}
-                className={btnClass}
+                className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium tracking-tight"
               >
                 {opt.name}
-              </button>
+              </Button>
             );
           })}
         </div>

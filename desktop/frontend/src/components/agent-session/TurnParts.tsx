@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useEffect, useMemo, useState } from 'react';
 import { fileIconForPath } from '../common/fileIcon';
 import { Chevron, Collapse, formatElapsed } from './WorkRow';
@@ -25,14 +26,14 @@ export function WorkedFor({ seconds, children }: { seconds: number | null; child
   const label = seconds !== null && seconds >= 1 ? `Worked for ${formatElapsed(seconds)}` : 'Worked';
   return (
     <div className="flex flex-col gap-2 font-(family-name:--app-font)">
-      <button
-        type="button"
+      <Button
         onClick={() => setOpen((value) => !value)}
-        className="group/work flex items-center gap-1 self-start text-[12.5px] tracking-tight leading-[18px] text-current/45 hover:text-current/80 transition-colors duration-150 cursor-pointer"
+        tone="muted"
+        className="group/work flex items-center gap-1 self-start text-[12.5px] tracking-tight leading-[18px]"
       >
         <span>{label}</span>
         <Chevron open={open} />
-      </button>
+      </Button>
       <Collapse open={open}>
         <div className="flex flex-col gap-2 pb-1">{children}</div>
       </Collapse>
@@ -52,12 +53,12 @@ const ChangedFile = React.memo(function ChangedFile({ edit }: { edit: EditToolBl
   const { dir, base } = splitPath(edit.filePath);
   return (
     <div className="flex flex-col">
-      <button
-        type="button"
+      <Button
         disabled={lines.length === 0}
         onClick={() => setOpen((value) => !value)}
         title={edit.filePath}
-        className="group/work flex items-center gap-2 min-w-0 px-3 py-[7px] text-left text-[12.5px] tracking-tight leading-[18px] enabled:hover:bg-current/[0.035] transition-colors duration-150 enabled:cursor-pointer"
+        variant="ghost"
+        className="group/work flex items-center gap-2 min-w-0 px-3 py-[7px] text-left text-[12.5px] tracking-tight leading-[18px] enabled:cursor-pointer"
       >
         <img src={fileIconForPath(edit.filePath)} alt="" draggable={false} className="w-[14px] h-[14px] shrink-0" />
         <span className="truncate min-w-0 flex-1">
@@ -66,7 +67,7 @@ const ChangedFile = React.memo(function ChangedFile({ edit }: { edit: EditToolBl
         </span>
         <DiffStat additions={edit.additions} deletions={edit.deletions} />
         {lines.length > 0 && <Chevron open={open} />}
-      </button>
+      </Button>
       {lines.length > 0 && (
         <Collapse open={open}>
           <div className="px-2 pb-2">

@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, SlidersHorizontal, Cpu, Palette, Smartphone, ScrollText, Bot } from '../common/icons';
@@ -98,17 +99,13 @@ export function SettingsWindow({
               {SECTIONS.map((item) => {
                 const active = item.id === section;
                 return (
-                  <button
+                  <Button
                     key={item.id}
-                    type="button"
                     onClick={() => setSection(item.id)}
-                    className={`relative h-[36px] px-3 rounded-[11px] flex items-center gap-2.5 text-[13px] tracking-tight cursor-pointer transition-colors duration-150 ${
-                      active
-                        ? fg
-                        : isLight
-                          ? 'text-black/55 hover:text-black hover:bg-black/[0.04]'
-                          : 'text-white/50 hover:text-white hover:bg-white/[0.05]'
-                    }`}
+                    variant="ghost"
+                    tone="muted"
+                    selected={active}
+                    className="relative h-[36px] px-3 rounded-[11px] flex items-center gap-2.5 text-[13px] tracking-tight"
                   >
                     {active && (
                       <motion.span
@@ -121,7 +118,7 @@ export function SettingsWindow({
                       {item.icon}
                       {item.label}
                     </span>
-                  </button>
+                  </Button>
                 );
               })}
             </nav>
@@ -131,16 +128,15 @@ export function SettingsWindow({
                 <span className={`text-[17px] font-semibold tracking-tight ${fg}`}>
                   {SECTIONS.find((s) => s.id === section)?.label}
                 </span>
-                <button
-                  type="button"
+                <IconButton
                   title="Close"
                   onClick={onClose}
-                  className={`w-[30px] h-[30px] rounded-full flex items-center justify-center active:scale-90 transition-all duration-150 cursor-pointer ${
-                    isLight ? 'bg-black/[0.05] hover:bg-black/[0.1] text-black/60' : 'bg-white/[0.07] hover:bg-white/[0.13] text-white/70'
-                  }`}
+                  size={30}
+                  variant="soft"
+                  tone="normal"
                 >
                   <X size={15} strokeWidth={2} />
-                </button>
+                </IconButton>
               </div>
               <ScrollArea ref={scrollRef} smoothScroll={false} className="flex-1 min-h-0 px-7 pb-10">
                 <div

@@ -1,4 +1,5 @@
 ﻿import React from 'react';
+import { Button } from '../../kit';
 import { servers } from '../../../wailsjs/go/models';
 import { Terminal, Globe, Square } from '../common/icons';
 import { ScrollArea } from '../common/ScrollArea';
@@ -110,27 +111,29 @@ export const AgentServersView: React.FC<AgentServersViewProps> = ({
                 {/* Actions */}
                 <div className="flex items-center gap-1.5 shrink-0">
                   {hasPort && onPreview && (
-                    <button
-                      type="button"
+                    <Button
                       title="Open in card web preview"
                       onClick={onPreview}
-                      className="flex items-center gap-1 h-[26px] px-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] active:scale-95 text-white text-[11px] font-medium font-(family-name:--app-font) transition-all cursor-pointer"
+                      variant="soft"
+                      tone="strong"
+                      className="flex items-center gap-1 h-[26px] px-2.5 rounded-full text-[11px] font-medium font-(family-name:--app-font)"
                     >
                       <Globe size={11} className="shrink-0" />
                       <span>Preview</span>
-                    </button>
+                    </Button>
                   )}
 
                   {onStopServer && (
-                    <button
-                      type="button"
+                    <Button
                       title="Stop server process"
                       onClick={() => onStopServer(server.pid)}
-                      className="flex items-center gap-1 h-[26px] px-2 rounded-full hover:bg-rose-500/20 active:scale-95 text-white/50 hover:text-rose-200 text-[11px] font-medium font-(family-name:--app-font) transition-all cursor-pointer"
+                      variant="ghost"
+                      tone="muted"
+                      className="flex items-center gap-1 h-[26px] px-2 rounded-full text-[11px] font-medium font-(family-name:--app-font)"
                     >
                       <Square size={10} className="shrink-0 fill-current" />
                       <span>Stop</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>

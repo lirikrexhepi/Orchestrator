@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { MaterialIcon } from '../common/icons';
@@ -43,17 +44,16 @@ const Row: React.FC<{
   title?: string;
 }> = ({ tone, icon, label, trailing, open, onClick, onToggle, title }) => (
   <div className={`group flex h-8 items-center gap-2.5 rounded-[10px] px-2 ${tone.hover}`} title={title}>
-    <button
-      type="button"
+    <Button
       onClick={onClick ?? onToggle}
-      className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
+      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
     >
       <span className={`flex w-4 shrink-0 justify-center ${tone.muted}`}>{icon}</span>
       <span className={`min-w-0 flex-1 truncate whitespace-nowrap text-[12.5px] font-medium tracking-tight font-(family-name:--app-font) ${tone.title}`}>
         {label}
       </span>
       {trailing}
-    </button>
+    </Button>
     {onToggle && (
       <button
         type="button"
@@ -290,10 +290,10 @@ export const SubagentFeedRow = React.memo(function SubagentFeedRow({
   const step = currentStep(agent);
   const resolved = resolveSubagentDriver(agent, driver);
   return (
-    <button
-      type="button"
+    <Button
       onClick={() => onOpen(agent.id)}
-      className={`group my-1 flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors cursor-pointer ${tone.hover}`}
+      variant="ghost"
+      className="group my-1 flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left"
     >
       <span className="relative flex h-[22px] w-[22px] shrink-0 items-center justify-center">
         {renderChatIcon(resolved.driver, resolved.model || modelId, isLight, 'w-[18px] h-[18px]')}
@@ -316,7 +316,7 @@ export const SubagentFeedRow = React.memo(function SubagentFeedRow({
         {elapsedOf(agent, now)}
       </span>
       <MaterialIcon name="chevron_right" size={16} className={`shrink-0 transition-transform group-hover:translate-x-0.5 ${tone.faint}`} />
-    </button>
+    </Button>
   );
 });
 

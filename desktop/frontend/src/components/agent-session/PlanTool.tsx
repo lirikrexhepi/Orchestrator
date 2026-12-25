@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useEffect, useState } from 'react';
 
@@ -59,12 +60,14 @@ const PlanToolImpl: React.FC<PlanToolProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          className="w-[18px] h-[18px] rounded flex items-center justify-center text-white/60 hover:text-white shrink-0"
+        <IconButton
+          size={18}
+          radius={4}
+          variant="plain"
+          className="shrink-0"
         >
           <MaterialIcon name="unfold_more" className={`text-[15px] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${ isExpanded ? 'rotate-180' : 'rotate-0' }`}/>
-        </button>
+        </IconButton>
       </div>
 
       {/* Plan Content */}
@@ -89,13 +92,13 @@ const PlanToolImpl: React.FC<PlanToolProps> = ({
 
             {/* Footer Action Controls */}
             <div className="flex items-center justify-between pt-1 mt-1">
-              <button
-                type="button"
+              <Button
                 onClick={onReadDetailedPlan}
-                className="text-[12px] text-white/70 hover:text-white underline underline-offset-2 transition-colors cursor-pointer"
+                tone="normal"
+                className="text-[12px] underline underline-offset-2"
               >
                 Read detailed plan
-              </button>
+              </Button>
 
               {isApproved ? (
                 <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-300 bg-emerald-500/15 px-2.5 py-1 rounded-md">
@@ -103,13 +106,13 @@ const PlanToolImpl: React.FC<PlanToolProps> = ({
                   Approved
                 </div>
               ) : (
-                <button
-                  type="button"
+                <Button
                   onClick={handleApprove}
-                  className="px-4 py-1.5 rounded-lg bg-blue-500 hover:bg-blue-600 active:scale-95 text-[12px] font-medium text-white transition-all cursor-pointer"
+                  variant="accent"
+                  className="px-4 py-1.5 rounded-lg text-[12px] font-medium"
                 >
                   Submit
-                </button>
+                </Button>
               )}
             </div>
           </div>

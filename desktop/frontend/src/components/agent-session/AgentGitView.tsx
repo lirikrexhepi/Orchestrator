@@ -1,3 +1,4 @@
+import { Button, IconButton, TextArea, TextField } from '../../kit';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { domain, files } from '../../../wailsjs/go/models';
 import { DiffView } from '../git/DiffView';
@@ -86,13 +87,12 @@ const Pill: React.FC<{
   onClick: () => void;
   title?: string;
 }> = ({ icon, label, caption, open, onClick, title }) => (
-  <button
-    type="button"
+  <Button
     title={title}
     onClick={onClick}
-    className={`h-[34px] pl-2.5 pr-2 rounded-[10px] flex items-center gap-2 min-w-0 max-w-[230px] transition-all duration-150 cursor-pointer active:scale-[0.98] ${
-      open ? 'bg-white/[0.12]' : 'bg-white/[0.05] hover:bg-white/[0.09]'
-    }`}
+    variant="soft"
+    selected={open}
+    className="h-[34px] pl-2.5 pr-2 rounded-[10px] flex items-center gap-2 min-w-0 max-w-[230px]"
   >
     <span className="text-white/55 shrink-0 flex">{icon}</span>
     <span className="flex flex-col items-start min-w-0 leading-none">
@@ -102,7 +102,7 @@ const Pill: React.FC<{
       </span>
     </span>
     <ChevronDown size={13} className={`text-white/40 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
-  </button>
+  </Button>
 );
 
 const MenuRow: React.FC<{
@@ -110,15 +110,15 @@ const MenuRow: React.FC<{
   onClick: () => void;
   children: React.ReactNode;
 }> = ({ active, onClick, children }) => (
-  <button
-    type="button"
+  <Button
     onClick={onClick}
-    className={`w-full text-left px-2.5 py-1.5 rounded-[8px] flex items-center gap-2 transition-colors cursor-pointer ${
-      active ? 'bg-white/[0.12] text-white' : 'text-white/75 hover:bg-white/[0.07] hover:text-white'
-    }`}
+    variant="ghost"
+    tone="normal"
+    selected={active}
+    className="w-full text-left px-2.5 py-1.5 rounded-[8px] flex items-center gap-2"
   >
     {children}
-  </button>
+  </Button>
 );
 
 const Checkbox: React.FC<{ checked: boolean; onChange: () => void; disabled?: boolean }> = ({
@@ -193,13 +193,13 @@ const ThreadRow = React.memo<{
 }>(({ change, selected, onSelect }) => {
   const { dir, base } = splitPath(change.path);
   return (
-    <button
-      type="button"
+    <Button
       onClick={onSelect}
       title={change.path}
-      className={`w-full text-left px-2 py-1.5 rounded-[8px] flex items-center gap-2 transition-colors cursor-pointer ${
-        selected ? 'bg-white/[0.14] text-white' : 'text-white/70 hover:bg-white/[0.06] hover:text-white'
-      }`}
+      variant="ghost"
+      tone="normal"
+      selected={selected}
+      className="w-full text-left px-2 py-1.5 rounded-[8px] flex items-center gap-2"
     >
       <img src={fileIconForPath(change.path)} alt="" draggable={false} className="w-[14px] h-[14px] shrink-0" />
       <div className="flex-1 min-w-0">
@@ -213,7 +213,7 @@ const ThreadRow = React.memo<{
         {change.additions > 0 && <span className="text-emerald-300">+{change.additions}</span>}
         {change.deletions > 0 && <span className="text-rose-300">−{change.deletions}</span>}
       </span>
-    </button>
+    </Button>
   );
 });
 ThreadRow.displayName = 'ThreadChangeRow';
@@ -229,14 +229,14 @@ const SectionHeader: React.FC<{
     <span className={`text-[10px] font-semibold uppercase tracking-wider text-white/35 ${FONT}`}>
       {label} · {count}
     </span>
-    <button
-      type="button"
+    <Button
       disabled={busy}
       onClick={onAction}
-      className={`text-[10.5px] font-medium text-white/45 hover:text-white transition-colors cursor-pointer disabled:opacity-40 ${FONT}`}
+      tone="muted"
+      className="text-[10.5px] font-medium font-(family-name:--app-font)"
     >
       {action}
-    </button>
+    </Button>
   </div>
 );
 
@@ -512,46 +512,47 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                 <span className="font-semibold text-white">{lane?.branch}</span>. What should happen to {changedFiles.length === 1 ? 'it' : 'them'} when switching to{' '}
                 <span className="font-semibold text-white">{pendingBranch}</span>?
               </p>
-              <button
-                type="button"
+              <Button
                 onClick={() => {
                   void actions.checkout(pendingBranch, 'leave');
                   setPendingBranch(null);
                   close();
                 }}
-                className={`h-[30px] rounded-[8px] bg-white/[0.08] hover:bg-white/[0.14] text-[12px] font-medium text-white transition-colors cursor-pointer ${FONT}`}
+                variant="soft"
+                tone="strong"
+                className="h-[30px] rounded-[8px] text-[12px] font-medium font-(family-name:--app-font)"
               >
                 Leave them on {lane?.branch}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 onClick={() => {
                   void actions.checkout(pendingBranch, 'bring');
                   setPendingBranch(null);
                   close();
                 }}
-                className={`h-[30px] rounded-[8px] bg-[#3b82f6] hover:bg-[#4f8ff7] text-[12px] font-semibold text-white transition-colors cursor-pointer ${FONT}`}
+                variant="accent"
+                className="h-[30px] rounded-[8px] text-[12px] font-semibold font-(family-name:--app-font)"
               >
                 Bring them to {pendingBranch}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 onClick={() => setPendingBranch(null)}
-                className={`h-[26px] text-[11.5px] text-white/50 hover:text-white transition-colors cursor-pointer ${FONT}`}
+                tone="muted"
+                className="h-[26px] text-[11.5px] font-(family-name:--app-font)"
               >
                 Cancel
-              </button>
+              </Button>
             </div>
           ) : (
             <div className="flex flex-col">
               <div className="flex items-center gap-2 px-3 py-2 border-b border-white/[0.07]">
                 <Search size={13} className="text-white/35 shrink-0" />
-                <input
+                <TextField
                   autoFocus
                   value={branchQuery}
                   onChange={(event) => setBranchQuery(event.target.value)}
                   placeholder="Filter or create a branch"
-                  className={`flex-1 min-w-0 bg-transparent outline-none text-[12px] text-white placeholder:text-white/30 ${FONT}`}
+                  variant="plain" className="flex-1 min-w-0 text-[12px] font-(family-name:--app-font)"
                 />
               </div>
               <div className="p-1 max-h-[280px] overflow-y-auto custom-scrollbar">
@@ -612,11 +613,11 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
             </span>
           )}
 
-          <button
-            type="button"
+          <Button
             disabled={busy}
             onClick={() => void syncState.run()}
-            className="h-[34px] px-3 rounded-[10px] bg-white/[0.08] hover:bg-white/[0.14] active:scale-[0.98] disabled:opacity-60 flex items-center gap-2 transition-all duration-150 cursor-pointer"
+            variant="soft"
+            className="h-[34px] px-3 rounded-[10px] disabled:opacity-60 flex items-center gap-2"
           >
             <span className={`text-white/80 flex ${syncBusy ? 'animate-spin' : ''}`}>
               {syncBusy ? <Loader2 size={14} /> : syncState.icon}
@@ -625,55 +626,62 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
               <span className={`text-[12px] font-medium text-white/90 tracking-tight ${FONT}`}>{syncState.label}</span>
               <span className={`text-[9.5px] text-white/40 mt-0.5 ${FONT}`}>{syncState.caption}</span>
             </span>
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <IconButton
             title="Refresh"
             onClick={() => {
               void git.refresh();
               if (leftTab === 'files') void tree.refresh();
             }}
-            className="w-[34px] h-[34px] rounded-[10px] flex items-center justify-center text-white/55 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] active:scale-95 transition-all cursor-pointer"
+            size={34}
+            radius={10}
+            variant="soft"
           >
             <RefreshCw size={14} className={git.isLoading ? 'animate-spin' : ''} />
-          </button>
+          </IconButton>
         </div>
       </div>
 
       <div className="flex-1 min-h-0 flex gap-2.5">
         <div className="w-[290px] shrink-0 flex flex-col min-h-0 rounded-xl bg-black/40 overflow-hidden">
           <div className="flex items-center p-1 bg-white/[0.02] shrink-0">
-            <button
-              type="button"
+            <Button
               onClick={() => setLeftTab('thread')}
-              className={tabClass(leftTab === 'thread')}
+              variant="ghost"
+              tone="muted"
+              selected={leftTab === 'thread'}
+              className={`flex-1 py-1 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'thread' ? 'font-semibold' : ''}`}
             >
               Thread {threadChanges.length > 0 && `(${threadChanges.length})`}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={() => {
                 setLeftTab('worktree');
                 git.selectView({ kind: 'changes' });
               }}
-              className={tabClass(leftTab === 'worktree')}
+              variant="ghost"
+              tone="muted"
+              selected={leftTab === 'worktree'}
+              className={`flex-1 py-1 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'worktree' ? 'font-semibold' : ''}`}
             >
               Worktree {changedFiles.length > 0 && `(${changedFiles.length})`}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               onClick={() => {
                 setLeftTab('commits');
                 if (commits[0]) git.selectView({ kind: 'commit', sha: commits[0].sha });
               }}
-              className={tabClass(leftTab === 'commits')}
+              variant="ghost"
+              tone="muted"
+              selected={leftTab === 'commits'}
+              className={`flex-1 py-1 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'commits' ? 'font-semibold' : ''}`}
             >
               History
-            </button>
-            <button type="button" onClick={() => setLeftTab('files')} className={tabClass(leftTab === 'files')}>
+            </Button>
+            <Button onClick={() => setLeftTab('files')} variant="ghost" tone="muted" selected={leftTab === 'files'} className={`flex-1 py-1 rounded-[7px] text-[11px] font-medium font-(family-name:--app-font) text-center ${leftTab === 'files' ? 'font-semibold' : ''}`}>
               Files
-            </button>
+            </Button>
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-1">
@@ -761,13 +769,13 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
               commits.map((c) => {
                 const isSelected = git.view.kind === 'commit' && git.view.sha === c.sha;
                 return (
-                  <button
+                  <Button
                     key={c.sha}
-                    type="button"
                     onClick={() => git.selectView({ kind: 'commit', sha: c.sha })}
-                    className={`w-full text-left px-2 py-1.5 rounded-[8px] flex flex-col gap-0.5 transition-colors cursor-pointer mb-0.5 ${
-                      isSelected ? 'bg-white/[0.14] text-white' : 'text-white/70 hover:bg-white/[0.06] hover:text-white'
-                    }`}
+                    variant="ghost"
+                    tone="normal"
+                    selected={isSelected}
+                    className="w-full text-left px-2 py-1.5 rounded-[8px] flex flex-col gap-0.5 mb-0.5"
                   >
                     <div className={`text-[12px] font-medium truncate ${FONT} ${c.onBase ? 'text-white/50' : ''}`}>
                       {c.subject}
@@ -778,7 +786,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                       </span>
                       <span className="shrink-0">{whenAgo(c.at)}</span>
                     </div>
-                  </button>
+                  </Button>
                 );
               })
             )}
@@ -786,40 +794,41 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
 
           {leftTab === 'worktree' && (
             <div className="shrink-0 p-2 flex flex-col gap-1.5 border-t border-white/[0.07]">
-              <input
+              <TextField
                 value={summary}
                 onChange={(event) => setSummary(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !commitDisabled) void submitCommit();
                 }}
                 placeholder="Commit message"
-                className={`h-[30px] px-2.5 rounded-[8px] bg-white/[0.06] focus:bg-white/[0.09] outline-none text-[12px] text-white placeholder:text-white/30 transition-colors select-text ${FONT}`}
+                className="h-[30px] px-2.5 rounded-[8px] text-[12px] select-text font-(family-name:--app-font)"
               />
               {showDescription && (
-                <textarea
+                <TextArea
                   value={description}
                   onChange={(event) => setDescription(event.target.value)}
                   placeholder="Description"
                   rows={2}
-                  className={`px-2.5 py-1.5 rounded-[8px] bg-white/[0.06] focus:bg-white/[0.09] outline-none text-[12px] text-white placeholder:text-white/30 resize-none transition-colors select-text custom-scrollbar ${FONT}`}
+                  className="px-2.5 py-1.5 rounded-[8px] text-[12px] resize-none select-text custom-scrollbar font-(family-name:--app-font)"
                 />
               )}
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
+                <IconButton
                   title={showDescription ? 'Hide description' : 'Add description'}
                   onClick={() => setShowDescription((value) => !value)}
-                  className={`h-[28px] w-[28px] rounded-[8px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                    showDescription ? 'bg-white/[0.12] text-white' : 'bg-white/[0.05] text-white/50 hover:text-white hover:bg-white/[0.1]'
-                  }`}
+                  size={28}
+                  radius={8}
+                  variant="soft"
+                  selected={showDescription}
+                  className="shrink-0"
                 >
                   <Plus size={14} />
-                </button>
-                <button
-                  type="button"
+                </IconButton>
+                <Button
                   disabled={commitDisabled}
                   onClick={() => void submitCommit()}
-                  className={`flex-1 min-w-0 h-[28px] rounded-[8px] text-[12px] font-semibold text-white bg-[#3b82f6] hover:bg-[#4f8ff7] active:scale-[0.98] disabled:bg-white/[0.07] disabled:text-white/30 flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer disabled:cursor-default ${FONT}`}
+                  variant="accent"
+                  className="flex-1 min-w-0 h-[28px] rounded-[8px] text-[12px] font-semibold flex items-center justify-center gap-1.5 font-(family-name:--app-font)"
                 >
                   {actions.busy === 'commit' && <Loader2 size={13} className="animate-spin" />}
                   <span className="truncate px-2">
@@ -827,7 +836,7 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                       ? `Commit ${staged.length} to ${lane?.branch ?? 'branch'}`
                       : `Commit all to ${lane?.branch ?? 'branch'}`}
                   </span>
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -855,14 +864,15 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                     <span className="text-rose-300/80">−{selectedChange.deletions}</span>
                   </span>
                   {selectedDiffFile && (
-                    <button
-                      type="button"
+                    <IconButton
                       title="Copy diff"
                       onClick={() => void copyThreadDiff()}
-                      className="w-[24px] h-[24px] rounded-[7px] flex items-center justify-center text-white/45 hover:text-white hover:bg-white/10 active:scale-90 transition-all cursor-pointer shrink-0"
+                      size={24}
+                      radius={7}
+                      className="shrink-0"
                     >
                       {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
-                    </button>
+                    </IconButton>
                   )}
                 </div>
                 {selectedDiffFile ? (
@@ -899,16 +909,16 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                   {treeHasDiff && (
                     <div className="flex items-center gap-0.5 shrink-0">
                       {(['diff', 'file'] as const).map((mode) => (
-                        <button
+                        <Button
                           key={mode}
-                          type="button"
                           onClick={() => setTreeMode(mode)}
-                          className={`h-[20px] px-2 rounded-[5px] text-[10.5px] font-medium transition-all cursor-pointer ${FONT} ${
-                            treeMode === mode ? 'bg-white/15 text-white' : 'text-white/45 hover:text-white/80'
-                          }`}
+                          variant="ghost"
+                          tone="muted"
+                          selected={treeMode === mode}
+                          className="h-[20px] px-2 rounded-[5px] text-[10.5px] font-medium font-(family-name:--app-font)"
                         >
                           {mode === 'diff' ? 'Diff' : 'File'}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   )}
@@ -940,14 +950,15 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
                       <span className="text-rose-300/80">−{git.diffs.reduce((n, d) => n + d.deletions, 0)}</span>
                     </span>
                   </BreakdownHover>
-                  <button
-                    type="button"
+                  <IconButton
                     title="Copy diff"
                     onClick={() => void copyDiff()}
-                    className="w-[24px] h-[24px] rounded-[7px] flex items-center justify-center text-white/45 hover:text-white hover:bg-white/10 active:scale-90 transition-all cursor-pointer shrink-0"
+                    size={24}
+                    radius={7}
+                    className="shrink-0"
                   >
                     {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
-                  </button>
+                  </IconButton>
                 </div>
               )}
               <DiffView

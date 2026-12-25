@@ -1,8 +1,8 @@
+import { Button, IconButton, Select } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ActiveProject, InstructionSources, ListProjects, OpenPath, RevealPath } from '../../../wailsjs/go/main/App';
 import { instructions, projects } from '../../../wailsjs/go/models';
-import { CleanDropdown } from '../common/CleanDropdown';
 import { ChevronRight, CircleAlert, FolderOpen, RefreshCw, SquareArrowOutUpRight } from '../common/icons';
 import { providerIcon } from '../orchestrator/providerIcons';
 import { SettingsGroup } from './SettingsParts';
@@ -51,12 +51,10 @@ function FileRow({ file, isLight, open, onToggle }: { file: instructions.File; i
 
   return (
     <div className="flex flex-col">
-      <button
-        type="button"
+      <Button
         onClick={expandable ? onToggle : undefined}
-        className={`flex items-start gap-2.5 px-3.5 py-2.5 text-left ${expandable ? 'cursor-pointer' : 'cursor-default'} ${
-          expandable ? (isLight ? 'hover:bg-black/[0.025]' : 'hover:bg-white/[0.025]') : ''
-        }`}
+        variant={expandable ? 'ghost' : 'plain'}
+        className="flex items-start gap-2.5 px-3.5 py-2.5 text-left"
       >
         <span className={`mt-[3px] shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''} ${expandable ? muted : 'opacity-0'}`}>
           <ChevronRight size={12} strokeWidth={2} />
@@ -79,7 +77,7 @@ function FileRow({ file, isLight, open, onToggle }: { file: instructions.File; i
         <span className={`shrink-0 text-[11px] tracking-tight tabular-nums mt-[1px] ${muted}`}>
           {file.exists ? (file.path ? `${formatSize(file.size)}${file.modified ? ` · ${formatAge(file.modified)}` : ''}` : '') : 'Not created'}
         </span>
-      </button>
+      </Button>
       <AnimatePresence initial={false}>
         {open && expandable && (
           <motion.div
@@ -100,14 +98,14 @@ function FileRow({ file, isLight, open, onToggle }: { file: instructions.File; i
               </pre>
               {file.path && (
                 <div className="flex items-center gap-1.5">
-                  <button type="button" className={button} onClick={() => void run(OpenPath)}>
+                  <Button variant="soft" tone="normal" className="h-[26px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-medium tracking-tight" onClick={() => void run(OpenPath)}>
                     <SquareArrowOutUpRight size={12} strokeWidth={2} />
                     Open
-                  </button>
-                  <button type="button" className={button} onClick={() => void run(RevealPath)}>
+                  </Button>
+                  <Button variant="soft" tone="normal" className="h-[26px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-medium tracking-tight" onClick={() => void run(RevealPath)}>
                     <FolderOpen size={12} strokeWidth={2} />
                     Show in folder
-                  </button>
+                  </Button>
                   {error && <span className="text-[11px] text-red-400 truncate">{error}</span>}
                 </div>
               )}
@@ -186,33 +184,33 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
 
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0">
-          <CleanDropdown value={scope ?? GLOBAL_ONLY} options={options} onChange={(value) => setScope(value)} />
+          <Select value={scope ?? GLOBAL_ONLY} options={options} onChange={(value) => setScope(value)} />
         </div>
-        <button
-          type="button"
+        <IconButton
           title="Refresh"
           onClick={() => void load()}
-          className={`w-[34px] h-[34px] shrink-0 rounded-[11px] flex items-center justify-center cursor-pointer transition-colors duration-150 active:scale-90 ${
-            isLight ? 'bg-black/[0.05] hover:bg-black/[0.09] text-black/60' : 'bg-white/[0.07] hover:bg-white/[0.12] text-white/70'
-          }`}
+          size={34}
+          radius={11}
+          variant="soft"
+          tone="normal"
+          className="shrink-0"
         >
           <span className={loading ? 'animate-spin' : ''}>
             <RefreshCw size={14} strokeWidth={2} />
           </span>
-        </button>
+        </IconButton>
       </div>
 
       {warnings.length > 0 && (
         <div className={`flex flex-col gap-1 px-3 py-2.5 rounded-[12px] border ${isLight ? 'bg-amber-500/10 border-amber-500/25' : 'bg-amber-500/10 border-amber-400/20'}`}>
           {warnings.map(({ driver: owner, name, file }) => (
-            <button
+            <Button
               key={file.id}
-              type="button"
               onClick={() => {
                 setDriver(owner);
                 setOpenId(file.id);
               }}
-              className={`flex items-start gap-2 text-left text-[11.5px] leading-snug cursor-pointer ${isLight ? 'text-amber-800' : 'text-amber-200/90'}`}
+              className="flex items-start gap-2 text-left text-[11.5px] leading-snug text-amber-200/90"
             >
               <span className="mt-[2px] shrink-0">
                 <CircleAlert size={12} strokeWidth={2} />
@@ -220,7 +218,7 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
               <span>
                 <span className="font-semibold">{name}{file.account ? ` · ${file.account}` : ''}:</span> {file.note}
               </span>
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -230,13 +228,12 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
           const selected = item.driver === driver;
           const icon = providerIcon(item.driver, isLight);
           return (
-            <button
+            <Button
               key={item.driver}
-              type="button"
               onClick={() => setDriver(item.driver)}
-              className={`relative h-[32px] px-2 rounded-[10px] flex items-center justify-center gap-1.5 text-[12px] font-medium tracking-tight cursor-pointer transition-colors duration-150 ${
-                selected ? (isLight ? 'text-black' : 'text-white') : isLight ? 'text-black/50 hover:text-black/80' : 'text-white/45 hover:text-white/80'
-              }`}
+              tone="muted"
+              selected={selected}
+              className="relative h-[32px] px-2 rounded-[10px] flex items-center justify-center gap-1.5 text-[12px] font-medium tracking-tight"
             >
               {selected && (
                 <motion.span
@@ -250,7 +247,7 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
                 <span className="truncate">{item.name}</span>
                 <span className={`tabular-nums text-[10.5px] ${muted}`}>{activeCount(item)}</span>
               </span>
-            </button>
+            </Button>
           );
         })}
       </div>

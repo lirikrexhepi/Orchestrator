@@ -1,3 +1,4 @@
+import { Button, TextField } from '../../kit';
 import React, { useRef, useState } from 'react';
 import { Check, ShieldCheck, X } from '../common/icons';
 import type { ParkedInputModel } from './types';
@@ -124,15 +125,14 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
         </div>
         <div className="space-y-1">
           {opts.map((opt, idx) => (
-            <button
+            <Button
               key={opt}
-              type="button"
               disabled={busy}
               onMouseEnter={() => setActiveIdx(idx)}
               onClick={() => onRespond(input.runId, input.requestId, 'allow', [opt])}
-              className={`w-full px-2.5 py-1.5 rounded-[8px] flex items-center gap-2.5 text-left text-[12px] transition-colors cursor-pointer disabled:opacity-40 ${
-                activeIdx === idx ? activeBg : hoverBg
-              }`}
+              variant="ghost"
+              selected={activeIdx === idx}
+              className="w-full px-2.5 py-1.5 rounded-[8px] flex items-center gap-2.5 text-left text-[12px] disabled:opacity-40"
             >
               <span
                 className={`w-[18px] h-[18px] rounded-[5px] flex items-center justify-center text-[10.5px] font-medium shrink-0 ${
@@ -142,7 +142,7 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
                 {OPTION_LETTERS[idx] || idx + 1}
               </span>
               <span className={fg}>{opt}</span>
-            </button>
+            </Button>
           ))}
           <div
             onMouseEnter={() => setActiveIdx(opts.length)}
@@ -158,7 +158,7 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
             >
               {OPTION_LETTERS[opts.length] || opts.length + 1}
             </span>
-            <input
+            <TextField
               ref={customInputRef}
               type="text"
               disabled={busy}
@@ -173,9 +173,7 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
                 }
               }}
               placeholder="Something else…"
-              className={`flex-1 min-w-0 bg-transparent border-0 outline-none text-[12px] disabled:opacity-40 ${
-                isLight ? 'text-black/90 placeholder:text-black/35' : 'text-white/90 placeholder:text-white/35'
-              }`}
+              variant="plain" className="flex-1 min-w-0 text-[12px] disabled:opacity-40"
             />
           </div>
         </div>
@@ -204,15 +202,13 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
             <code>{displayedCommand}</code>
           </pre>
           {isLongCommand && (
-            <button
-              type="button"
+            <Button
               onClick={() => setCmdExpanded((prev) => !prev)}
-              className={`text-[11px] font-medium cursor-pointer transition-colors ${
-                isLight ? 'text-black/45 hover:text-black/80' : 'text-white/40 hover:text-white/75'
-              }`}
+              tone="faint"
+              className="text-[11px] font-medium"
             >
               {cmdExpanded ? 'Less' : 'More'}
-            </button>
+            </Button>
           )}
         </div>
       ) : (
@@ -224,43 +220,39 @@ export const BotApprovalCard: React.FC<BotApprovalCardProps> = ({
       )}
 
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
-        <button
-          type="button"
+        <Button
           disabled={busy}
           onClick={() => onRespond(input.runId, input.requestId, 'allow', [])}
-          className={`h-[26px] px-3 rounded-[7px] text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors ${
-            isLight ? 'bg-black text-white hover:bg-black/85' : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-          }`}
+          variant="solid"
+          className="h-[26px] px-3 rounded-[7px] text-[11.5px] font-medium inline-flex items-center gap-1 disabled:opacity-40"
         >
           <Check size={12} />
           <span>Approve</span>
-        </button>
+        </Button>
 
-        <button
-          type="button"
+        <Button
           disabled={busy}
           onClick={() => onRespond(input.runId, input.requestId, 'deny', [])}
-          className={`h-[26px] px-2.5 rounded-[7px] text-[11.5px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors ${
-            isLight ? 'text-black/60 hover:text-black hover:bg-black/[0.06]' : 'text-white/55 hover:text-white hover:bg-white/[0.06]'
-          }`}
+          variant="ghost"
+          tone="muted"
+          className="h-[26px] px-2.5 rounded-[7px] text-[11.5px] inline-flex items-center gap-1 disabled:opacity-40"
         >
           <X size={12} />
           <span>Deny</span>
-        </button>
+        </Button>
 
         {input.ruleEligible && input.command && onAlwaysAllowRule && (
-          <button
-            type="button"
+          <Button
             disabled={busy}
             onClick={() => void handleRule()}
             title="Save this exact command as an approval rule for this bot"
-            className={`h-[26px] px-2.5 rounded-[7px] text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors ${
-              isLight ? 'bg-black/[0.06] text-black/80 hover:bg-black/[0.1]' : 'bg-white/[0.07] text-white/80 hover:bg-white/[0.12]'
-            }`}
+            variant="soft"
+            tone="normal"
+            className="h-[26px] px-2.5 rounded-[7px] text-[11.5px] inline-flex items-center gap-1.5 disabled:opacity-40"
           >
             <ShieldCheck size={12} />
             <span>Always allow for {botName}</span>
-          </button>
+          </Button>
         )}
       </div>
     </div>

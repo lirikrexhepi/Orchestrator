@@ -1,3 +1,4 @@
+import { Button } from '../../kit';
 import React from 'react';
 import { fileIconForPath } from '../common/fileIcon';
 import { WorkRow } from './WorkRow';
@@ -34,15 +35,15 @@ const SearchToolImpl: React.FC<SearchToolProps> = ({
       {count > 0 ? (
         <div className="flex flex-col max-h-[240px] overflow-y-auto custom-scrollbar">
           {files.map((file, index) => (
-            <button
-              type="button"
+            <Button
               key={`${file}-${index}`}
               onClick={() => onFileClick?.(file)}
-              className="flex items-center gap-2 min-w-0 py-[3px] text-left text-[12px] tracking-tight text-current/55 hover:text-current transition-colors duration-150 cursor-pointer"
+              tone="muted"
+              className="flex items-center gap-2 min-w-0 py-[3px] text-left text-[12px] tracking-tight"
             >
               <img src={fileIconForPath(file)} alt="" draggable={false} className="w-[14px] h-[14px] shrink-0" />
               <span className="truncate select-text">{file}</span>
-            </button>
+            </Button>
           ))}
         </div>
       ) : undefined}

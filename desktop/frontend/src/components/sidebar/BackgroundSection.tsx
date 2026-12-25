@@ -1,7 +1,7 @@
+import { Select, Switch } from '../../kit';
 import React, { useEffect, useState } from 'react';
-import { CleanDropdown } from '../common/CleanDropdown';
 import { GetBackgroundSettings, SetKeepRunningOnClose, SetStartMode } from '../../../wailsjs/go/main/App';
-import { SettingsRow, Switch } from './SettingsParts';
+import { SettingsRow } from './SettingsParts';
 
 type StartMode = 'off' | 'login' | 'boot';
 
@@ -57,7 +57,7 @@ export const BackgroundRows: React.FC<{ isLight: boolean }> = ({ isLight }) => {
         hint={busy === 'start' && state.startMode !== 'boot' ? 'Waiting for Windows to confirm…' : START_DETAIL[state.startMode]}
         isLight={isLight}
         control={
-          <CleanDropdown
+          <Select
             value={state.startMode}
             options={START_OPTIONS}
             disabled={busy !== null}
@@ -78,7 +78,7 @@ export const BackgroundRows: React.FC<{ isLight: boolean }> = ({ isLight }) => {
         hint="Phone and notifications keep working; running agents stop"
         isLight={isLight}
         control={
-          <Switch on={keep} onChange={() => busy === null && void apply('keep', () => SetKeepRunningOnClose(!keep))} isLight={isLight} label="Keep running after closing" />
+          <Switch checked={keep} onChange={() => busy === null && void apply('keep', () => SetKeepRunningOnClose(!keep))} label="Keep running after closing" />
         }
       />
     </>

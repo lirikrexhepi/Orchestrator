@@ -1,3 +1,4 @@
+import { Button, IconButton, Switch } from '../../kit';
 import { MaterialIcon } from '../common/icons';
 import React, { useEffect, useRef, useState } from 'react';
 import { WallpaperState } from './useWallpaper';
@@ -9,33 +10,6 @@ import { APP_ICONS, DEFAULT_APP_ICON } from '../../appIcons';
 import { BackgroundRows } from './BackgroundSection';
 import { addFontFiles, applyFont, currentFontChoice, FONT_PRESETS, fontStack, isFontAvailable, loadFontCss, removeFamily, storedFaces } from '../../fonts';
 import { AppUpdateState } from './useAppUpdate';
-
-export function Switch({ on, onChange, isLight, label }: { on: boolean; onChange: () => void; isLight: boolean; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={onChange}
-      className={`w-9 h-5 rounded-full p-0.5 transition-colors duration-200 ease-out cursor-pointer shrink-0 ${
-        on ? (isLight ? 'bg-[#007AFF]' : 'bg-white/90') : isLight ? 'bg-black/15' : 'bg-white/15'
-      }`}
-    >
-      <div
-        className={`w-4 h-4 rounded-full transition-transform duration-200 ease-out ${
-          on
-            ? isLight
-              ? 'translate-x-4 bg-white shadow-sm'
-              : 'translate-x-4 bg-black shadow-sm'
-            : isLight
-              ? 'translate-x-0 bg-white shadow-sm'
-              : 'translate-x-0 bg-white/60'
-        }`}
-      />
-    </button>
-  );
-}
 
 export function SectionLabel({ children, isLight, action }: { children: React.ReactNode; isLight: boolean; action?: React.ReactNode }) {
   return (
@@ -53,23 +27,17 @@ export function ThemePicker({ isLight }: { isLight: boolean }) {
       {availableThemes.map((t) => {
         const selected = t.id === themeId;
         return (
-          <button
+          <Button
             key={t.id}
-            type="button"
             onClick={() => setTheme(t.id)}
-            className={`h-[34px] px-2.5 rounded-[11px] flex items-center gap-2 transition-all duration-150 cursor-pointer active:scale-95 ${
-              selected
-                ? isLight
-                  ? 'bg-black/10 text-black ring-1 ring-black/10'
-                  : 'bg-white/[0.16] text-white'
-                : isLight
-                  ? 'bg-black/[0.04] hover:bg-black/[0.07] text-black/70'
-                  : 'bg-white/[0.05] hover:bg-white/[0.09] text-white/70'
-            }`}
+            variant="soft"
+            tone="normal"
+            selected={selected}
+            className="h-[34px] px-2.5 rounded-[11px] flex items-center gap-2"
           >
             <span className="w-3.5 h-3.5 rounded-full shrink-0" style={{ background: t.previewGradient }} />
             <span className="text-[12px] font-medium tracking-tight truncate">{t.name}</span>
-          </button>
+          </Button>
         );
       })}
     </div>
@@ -209,44 +177,34 @@ export function GeneralSettings({
             control={
               updateStatus?.available ? (
                 appUpdate.queued ? (
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => void appUpdate.cancelQueued()}
-                    className={`h-[26px] px-3 rounded-full text-[11.5px] font-medium active:scale-95 transition-all cursor-pointer shrink-0 ${
-                      isLight
-                        ? 'bg-black/[0.06] hover:bg-black/[0.11] text-black/80'
-                        : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85'
-                    }`}
+                    variant="soft"
+                    tone="normal"
+                    className="h-[26px] px-3 rounded-full text-[11.5px] font-medium shrink-0"
                   >
                     Queued · Cancel
-                  </button>
+                  </Button>
                 ) : (
-                <button
-                  type="button"
+                <Button
                   disabled={appUpdate.installing}
                   onClick={() => void appUpdate.installOrConfirm()}
-                  className={`h-[26px] px-3 rounded-full text-[11.5px] font-medium active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0 ${
-                    isLight
-                      ? 'bg-black text-white hover:bg-black/85'
-                      : 'bg-white text-[#0b0b0d] hover:bg-white/90'
-                  }`}
+                  variant="solid"
+                  className="h-[26px] px-3 rounded-full text-[11.5px] font-medium disabled:opacity-50 shrink-0"
                 >
                   {appUpdate.installing ? 'Updating…' : `Update to v${updateStatus.latestVersion}`}
-                </button>
+                </Button>
                 )
               ) : (
-                <button
-                  type="button"
+                <Button
                   disabled={appUpdate.checking || appUpdate.installing}
                   onClick={() => void appUpdate.checkNow()}
-                  className={`h-[26px] px-3 rounded-full text-[11.5px] font-medium active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0 ${
-                    isLight
-                      ? 'bg-black/[0.06] hover:bg-black/[0.11] text-black/80'
-                      : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85'
-                  }`}
+                  variant="soft"
+                  tone="normal"
+                  className="h-[26px] px-3 rounded-full text-[11.5px] font-medium disabled:opacity-50 shrink-0"
                 >
                   {appUpdate.checking ? 'Checking…' : 'Check for updates'}
-                </button>
+                </Button>
               )
             }
           >
@@ -266,13 +224,13 @@ export function GeneralSettings({
         <SettingsRow
           title="Auto-start agents"
           isLight={isLight}
-          control={<Switch on={toggles.autoStart.on} onChange={toggles.autoStart.toggle} isLight={isLight} label="Auto-start agents" />}
+          control={<Switch checked={toggles.autoStart.on} onChange={toggles.autoStart.toggle} label="Auto-start agents" />}
         />
         <SettingsRow
           title="Auto-approve permissions"
           hint="Skip prompts for folders and commands"
           isLight={isLight}
-          control={<Switch on={toggles.autoApprove.on} onChange={toggles.autoApprove.toggle} isLight={isLight} label="Auto-approve permissions" />}
+          control={<Switch checked={toggles.autoApprove.on} onChange={toggles.autoApprove.toggle} label="Auto-approve permissions" />}
         />
       </SettingsGroup>
 
@@ -281,19 +239,19 @@ export function GeneralSettings({
           title="Interface sounds"
           hint="Chime when an agent finishes"
           isLight={isLight}
-          control={<Switch on={toggles.sounds.on} onChange={toggles.sounds.toggle} isLight={isLight} label="Interface sounds" />}
+          control={<Switch checked={toggles.sounds.on} onChange={toggles.sounds.toggle} label="Interface sounds" />}
         />
         <SettingsRow
           title="Project favicons"
           hint="Show each app's icon instead of a folder"
           isLight={isLight}
-          control={<Switch on={toggles.favicons.on} onChange={toggles.favicons.toggle} isLight={isLight} label="Project favicons" />}
+          control={<Switch checked={toggles.favicons.on} onChange={toggles.favicons.toggle} label="Project favicons" />}
         />
         <SettingsRow
           title="Open chats in full screen"
           hint="Chats fill the window instead of floating over the wallpaper"
           isLight={isLight}
-          control={<Switch on={toggles.chatsFullscreen.on} onChange={toggles.chatsFullscreen.toggle} isLight={isLight} label="Open chats in full screen" />}
+          control={<Switch checked={toggles.chatsFullscreen.on} onChange={toggles.chatsFullscreen.toggle} label="Open chats in full screen" />}
         />
       </SettingsGroup>
 
@@ -305,13 +263,12 @@ export function GeneralSettings({
           isLight={isLight}
           control={
             <Switch
-              on={launchFullscreen}
+              checked={launchFullscreen}
               onChange={() => {
                 const next = !launchFullscreen;
                 setLaunchFullscreen(next);
                 void SetUserPreference('launch_fullscreen', next ? 'true' : 'false');
               }}
-              isLight={isLight}
               label="Launch maximized"
             />
           }
@@ -322,13 +279,12 @@ export function GeneralSettings({
           isLight={isLight}
           control={
             <Switch
-              on={restoreOpenChats}
+              checked={restoreOpenChats}
               onChange={() => {
                 const next = !restoreOpenChats;
                 setRestoreOpenChats(next);
                 void SetUserPreference('restore_open_chats', next ? 'true' : 'false');
               }}
-              isLight={isLight}
               label="Reopen open chats on startup"
             />
           }
@@ -339,14 +295,13 @@ export function GeneralSettings({
           isLight={isLight}
           control={
             <Switch
-              on={gpu}
+              checked={gpu}
               onChange={() => {
                 const next = !gpu;
                 setGpu(next);
                 setGpuChanged(true);
                 void SetUserPreference('disable_gpu_acceleration', next ? 'false' : 'true');
               }}
-              isLight={isLight}
               label="GPU acceleration"
             />
           }
@@ -356,17 +311,14 @@ export function GeneralSettings({
             title="Welcome guide"
             isLight={isLight}
             control={
-              <button
-                type="button"
+              <Button
                 onClick={onOpenOnboarding}
-                className={`h-[26px] px-3 rounded-full text-[11.5px] font-medium active:scale-95 transition-all cursor-pointer shrink-0 ${
-                  isLight
-                    ? 'bg-black/[0.06] hover:bg-black/[0.11] text-black/80'
-                    : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85'
-                }`}
+                variant="soft"
+                tone="normal"
+                className="h-[26px] px-3 rounded-full text-[11.5px] font-medium shrink-0"
               >
                 Show
-              </button>
+              </Button>
             }
           />
         )}
@@ -382,15 +334,13 @@ export function WallpaperPicker({ wallpaper, isLight, columns = 3 }: { wallpaper
       <SectionLabel
         isLight={isLight}
         action={
-          <button
-            type="button"
+          <Button
             onClick={() => fileRef.current?.click()}
-            className={`text-[11.5px] font-medium tracking-tight transition-colors cursor-pointer ${
-              isLight ? 'text-black/60 hover:text-black' : 'text-white/55 hover:text-white'
-            }`}
+            tone="muted"
+            className="text-[11.5px] font-medium tracking-tight"
           >
             Upload
-          </button>
+          </Button>
         }
       >
         Wallpaper
@@ -414,31 +364,24 @@ export function WallpaperPicker({ wallpaper, isLight, columns = 3 }: { wallpaper
           const selected = wallpaper.selected?.id === item.id;
           return (
             <div key={item.id} className="relative group">
-              <button
-                type="button"
+              <Button
                 title={item.label}
                 onClick={() => wallpaper.select(item.id)}
-                className={`w-full aspect-[16/10] rounded-[10px] overflow-hidden transition-all duration-150 cursor-pointer active:scale-95 ${
-                  selected
-                    ? isLight
-                      ? 'ring-2 ring-inset ring-black/80'
-                      : 'ring-2 ring-inset ring-white/80'
-                    : isLight
-                      ? 'ring-1 ring-inset ring-black/15 hover:ring-black/40'
-                      : 'ring-1 ring-inset ring-white/15 hover:ring-white/40'
-                }`}
+                className="w-full aspect-[16/10] rounded-[10px] overflow-hidden"
               >
                 <img src={item.url} alt={item.label} loading="lazy" draggable={false} className="w-full h-full object-cover" />
-              </button>
+              </Button>
               {isCustom(item.id) && (
-                <button
-                  type="button"
+                <IconButton
                   title="Remove"
                   onClick={() => wallpaper.remove(item.id)}
-                  className="absolute top-1 right-1 w-[18px] h-[18px] rounded-full bg-black/60 hover:bg-rose-500/80 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all duration-150 cursor-pointer"
+                  size={18}
+                  variant="float"
+                  tone="inherit"
+                  className="absolute top-1 right-1 opacity-0 group-hover:opacity-100"
                 >
                   <MaterialIcon name="close" className="text-[12px] text-white"/>
-                </button>
+                </IconButton>
               )}
             </div>
           );
@@ -509,13 +452,13 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
       <SectionLabel
         isLight={isLight}
         action={
-          <button
-            type="button"
+          <Button
             onClick={() => fileRef.current?.click()}
-            className={`text-[11.5px] font-medium tracking-tight transition-colors cursor-pointer ${isLight ? 'text-black/60 hover:text-black' : 'text-white/55 hover:text-white'}`}
+            tone="muted"
+            className="text-[11.5px] font-medium tracking-tight"
           >
             Upload font
-          </button>
+          </Button>
         }
       >
         Font
@@ -535,11 +478,12 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
         {FONT_PRESETS.map((preset) => {
           const missing = preset.id === 'matter' && available.Matter === false;
           return (
-            <button
+            <Button
               key={preset.id}
-              type="button"
               onClick={() => (missing ? fileRef.current?.click() : pick(preset.id))}
-              className={tile(choice === preset.id)}
+              variant="soft"
+              selected={choice === preset.id}
+              className="relative h-[76px] rounded-[13px] flex flex-col items-start justify-between p-3 text-left"
             >
               <span className={`text-[22px] leading-none tracking-tight ${missing ? sub : fg}`} style={{ fontFamily: fontStack(preset.family) }}>
                 Aa
@@ -548,19 +492,18 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
                 <span className={`text-[11.5px] font-medium tracking-tight truncate ${fg}`}>{preset.label}</span>
                 {missing && <span className={`text-[10px] tracking-tight ${sub}`}>Upload its files</span>}
               </span>
-            </button>
+            </Button>
           );
         })}
         {custom.map((family) => (
           <div key={family} className="relative group">
-            <button type="button" onClick={() => pick(`custom:${family}`)} className={`w-full ${tile(choice === `custom:${family}`)}`}>
+            <Button onClick={() => pick(`custom:${family}`)} variant="soft" selected={choice === `custom:${family}`} className="w-full relative h-[76px] rounded-[13px] flex flex-col items-start justify-between p-3 text-left">
               <span className={`text-[22px] leading-none tracking-tight ${fg}`} style={{ fontFamily: fontStack(family) }}>
                 Aa
               </span>
               <span className={`text-[11.5px] font-medium tracking-tight truncate ${fg}`}>{family}</span>
-            </button>
-            <button
-              type="button"
+            </Button>
+            <IconButton
               title="Remove font"
               onClick={() => {
                 void removeFamily(family).then(() => {
@@ -568,10 +511,13 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
                   void refresh();
                 });
               }}
-              className="absolute top-1.5 right-1.5 w-[20px] h-[20px] rounded-full bg-black/60 hover:bg-rose-500/80 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all duration-150 cursor-pointer"
+              size={20}
+              variant="float"
+              tone="strong"
+              className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100"
             >
               <MaterialIcon name="close" className="text-[12px]"/>
-            </button>
+            </IconButton>
           </div>
         ))}
       </div>
@@ -607,25 +553,17 @@ export function AppIconPicker({ isLight }: { isLight: boolean }) {
         {APP_ICONS.map((icon) => {
           const active = icon.id === current;
           return (
-            <button
+            <Button
               key={icon.id}
-              type="button"
               title={icon.label}
               aria-label={icon.label}
               aria-pressed={active}
               onClick={() => choose(icon.id)}
-              className={`aspect-square rounded-[16px] p-1.5 transition-all duration-150 cursor-pointer active:scale-95 ${
-                active
-                  ? isLight
-                    ? 'ring-2 ring-black/70'
-                    : 'ring-2 ring-white/80'
-                  : isLight
-                    ? 'hover:bg-black/[0.05]'
-                    : 'hover:bg-white/[0.06]'
-              }`}
+              variant={active ? 'plain' : 'ghost'}
+              className="aspect-square rounded-[16px] p-1.5"
             >
               <img src={icon.src} alt="" draggable={false} className="w-full h-full object-contain" />
-            </button>
+            </Button>
           );
         })}
       </div>
