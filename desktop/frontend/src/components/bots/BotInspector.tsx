@@ -1365,7 +1365,7 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
             {selectedBot &&
               botUsageStats &&
               (() => {
-                const entry = botUsageStats.bots.find((b) => b.botId === selectedBot.id);
+                const entry = botUsageStats.bots?.find((b) => b.botId === selectedBot.id);
                 const tokens5h = botWindowUsageByBotId[selectedBot.id] || 0;
                 const tokens7d = entry?.tokens7d || 0;
                 if (!entry && tokens5h <= 0) return null;

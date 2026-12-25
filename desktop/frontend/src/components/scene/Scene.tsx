@@ -1111,7 +1111,7 @@ export const Scene: React.FC<SceneProps> = () => {
         {/* Top Window TitleBar with Drag Handle & Traffic Lights (Minimise / Maximise / Close) */}
         <TitleBar>
           {appMode === 'agents' && (
-          <OverContent on={cardMode === 'terminal' || cardMode === 'browser'}>
+          <OverContent on={cardMode === 'terminal' || cardMode === 'browser' || (activeView === 'chat' && Boolean(artifactTarget))}>
             <DynamicIsland
               cardMode={activeView === 'chat' || cardMode === 'browser' ? cardMode : 'chat'}
               projects={projects}
