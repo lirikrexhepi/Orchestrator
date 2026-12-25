@@ -38,6 +38,7 @@ type Server struct {
 	upgrader     websocket.Upgrader
 	transcripts  transcriptCache
 	epoch        int64
+	localOnly    bool
 	botsDirty    atomic.Bool
 	botRuns      botLineCache
 	manager      *session.Manager
@@ -110,6 +111,15 @@ func NewServer(
 	return s
 }
 
+func (s *Server) ServeLocally(port int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running || port <= 0 {
+		return
+	}
+	s.port, s.localOnly = port, true
+}
+
 func (s *Server) Start(ctx context.Context) error {
 	s.mu.Lock()
 	if s.running {
@@ -152,7 +162,9 @@ func (s *Server) Start(ctx context.Context) error {
 	go s.watchAwake(s.awakeStop)
 
 	// Publish through Tailscale Funnel for stable worldwide access
-	go s.tunnel.KeepPublicTunnel(ctx)
+	if !s.localOnly {
+		go s.tunnel.KeepPublicTunnel(ctx)
+	}
 
 	go func() {
 		logger.Infof("RemoteServer", "Mobile remote gateway listening on 0.0.0.0:%d", s.port)
@@ -179,7 +191,9 @@ func (s *Server) Stop() {
 		s.cancelNotify()
 	}
 
-	s.tunnel.Stop()
+	if !s.localOnly {
+		s.tunnel.Stop()
+	}
 
 	if s.awakeStop != nil {
 		close(s.awakeStop)
@@ -969,6 +983,11 @@ func (s *Server) Info() RemoteInfo {
 	token := s.auth.Token()
 	pin := s.auth.PIN()
 	public, best, connecting, downloading, lastError := s.tunnel.Status(token)
+	if s.localOnly {
+		addrs, _ := net.InterfaceAddrs()
+		best = localAddress(addrs, s.port, token)
+		connecting, lastError = false, ""
+	}
 
 	var qrSVG string
 	if best != "" {

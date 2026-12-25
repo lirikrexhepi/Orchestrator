@@ -205,6 +205,9 @@ func NewApp() *App {
 	projectsStore := projects.New(configRoot())
 	manager.SetAccountResolver(defaultAccountResolver(registry, projectsStore))
 	remoteServer := remote.NewServer(4545, manager, coordinator, constructor, spawner, projectsStore, recorder, store)
+	if profileName() != "" {
+		remoteServer.ServeLocally(4546)
+	}
 	remoteServer.SetStoragePath(filepath.Join(configRoot(), "remote_auth.json"))
 
 	var quotaSource *claude.QuotaSource
