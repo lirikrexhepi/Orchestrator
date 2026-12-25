@@ -1194,7 +1194,7 @@ const ScreencastBrowserSurface: React.FC<CdpBrowserSurfaceProps> = ({
             </div>
 
             {agentCursor.label && (
-              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-md bg-[#141518]/90 text-white/90 text-[11px] font-mono tracking-tight shadow-md backdrop-blur-sm whitespace-nowrap">
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-md bg-[#141518]/90 text-white/90 text-[11px] font-mono tracking-tight shadow-md whitespace-nowrap">
                 {agentCursor.label}
               </div>
             )}

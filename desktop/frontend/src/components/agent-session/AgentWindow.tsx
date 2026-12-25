@@ -936,7 +936,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
               {isGrid && ((cardWidth && cardWidth !== 680) || (cardHeight && cardHeight !== 690)) && (
                 <div
                   title={`Expanded tab size: ${cardWidth || 680}px × ${cardHeight || 690}px`}
-                  className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-mono font-medium tracking-tight border backdrop-blur-md shrink-0 shadow-sm ${
+                  className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-mono font-medium tracking-tight border shrink-0 shadow-sm ${
                     isLight
                       ? 'bg-black/[0.06] text-black/75 border-black/10'
                       : 'bg-white/[0.12] text-white/85 border-white/15'

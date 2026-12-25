@@ -85,7 +85,7 @@ const UserImageThumbnail: React.FC<ThumbnailProps> = ({ file, onOpen }) => {
     return (
       <div
         title={file.path}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-white/20 border border-white/30 text-white text-[11.5px] max-w-[280px] shadow-sm backdrop-blur-sm"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-white/20 border border-white/30 text-white text-[11.5px] max-w-[280px] shadow-sm"
       >
         <MaterialIcon name="forum" className="text-[15px] text-sky-200 shrink-0" />
         <span className="truncate font-medium">{name}</span>
@@ -264,7 +264,7 @@ const UserChatBubbleImpl: React.FC<UserChatBubbleProps> = ({
                 onClick={(e) => e.stopPropagation()}
                 draggable={false}
               />
-              <div className="mt-3 text-xs text-white/80 font-(family-name:--app-font) bg-black/60 backdrop-blur px-3.5 py-1.5 rounded-full border border-white/15 max-w-[80vw] truncate">
+              <div className="mt-3 text-xs text-white/80 font-(family-name:--app-font) bg-black/60 px-3.5 py-1.5 rounded-full border border-white/15 max-w-[80vw] truncate">
                 {openedImage.name}
               </div>
               <IconButton

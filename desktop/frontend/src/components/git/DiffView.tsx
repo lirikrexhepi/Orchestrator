@@ -90,7 +90,7 @@ const FileDiff: React.FC<{ diff: domain.DiffFile; showHeader: boolean }> = ({
   return (
   <div className="flex flex-col">
     {showHeader && (
-      <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-[#15171c]/95 border-b border-white/[0.07] backdrop-blur-sm">
+      <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-[#15171c]/95 border-b border-white/[0.07]">
         <span className="text-[11.5px] font-medium font-(family-name:--app-font) text-white/80 tracking-tight truncate">
           {diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path}
         </span>
