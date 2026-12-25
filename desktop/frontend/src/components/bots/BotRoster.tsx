@@ -27,7 +27,6 @@ interface BotRosterProps {
   onOpenSettings?: () => void;
 }
 
-
 const DAY_MS = 86_400_000;
 
 function listTime(iso?: string): string {
@@ -40,7 +39,7 @@ function listTime(iso?: string): string {
   return at.toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
-function previewOf(row: BotDigestRow): string {
+export function previewOf(row: BotDigestRow): string {
   if (row.status === 'needs_input') return `Waiting: ${row.needsYou}`;
   if (!row.enabled) return 'Paused';
   if (row.status === 'running' && ['', 'running', 'queued', 'Up next'].includes(row.lastDid || '')) return 'Working…';

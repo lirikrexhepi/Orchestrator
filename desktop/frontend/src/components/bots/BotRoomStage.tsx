@@ -1,6 +1,6 @@
 import { Button } from '../../kit';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Hash, Square, X } from '../common/icons';
+import { Hash, Square, X } from '../common/icons';
 import type { session } from '../../../wailsjs/go/models';
 import { NotchMorphPill, UsageDriverName } from '../common/NotchUsageRing';
 import { ScrollArea } from '../common/ScrollArea';
@@ -25,7 +25,7 @@ import {
 } from './types';
 
 interface BotRoomStageProps {
-  onBack: () => void;
+  entering: boolean;
   isLight: boolean;
   room: BotRoomModel | null;
   creatingRoom: boolean;
@@ -59,7 +59,7 @@ function localDayKey(ms: number): number {
 }
 
 export const BotRoomStage: React.FC<BotRoomStageProps> = ({
-  onBack,
+  entering,
   isLight,
   room,
   creatingRoom,
@@ -121,23 +121,11 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
     }
   }, [room?.id, creatingRoom, messages.length, activeRuns.length]);
 
-  const back = (
-      <Button
-        onClick={onBack}
-        title="Back to bots"
-        aria-label="Back to bots"
-        className="k-ios-link absolute left-[84px] top-[5px] z-[70] flex h-[32px] items-center gap-0.5 rounded-full pr-2 text-[15px]"
-        style={{ ['--wails-draggable' as string]: 'no-drag' }}
-      >
-        <ChevronLeft size={20} />
-        Bots
-      </Button>
-  );
+  const [entrance] = useState(entering ? 'k-push' : '');
 
   if (creatingRoom || !room) {
     return (
-      <main className="k-push flex-1 min-w-0 h-full flex flex-col relative">
-        {back}
+      <main className={`flex-1 min-w-0 h-full flex flex-col relative ${entrance}`}>
         <div className="flex-1 flex flex-col items-center justify-center gap-2 p-8 text-center">
           <div className="flex items-center justify-center mb-2">
             <Hash size={22} className={muted} />
@@ -190,8 +178,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
   }, [memberBots]);
 
   return (
-    <main className="k-push flex-1 min-w-0 h-full flex flex-col relative">
-      {back}
+    <main className={`flex-1 min-w-0 h-full flex flex-col relative ${entrance}`}>
       <div
         className="absolute top-3 left-1/2 -translate-x-1/2 z-[70] pointer-events-auto"
         style={{ ['--wails-draggable' as string]: 'no-drag' }}
@@ -232,7 +219,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
       </div>
 
       <ScrollArea className="flex-1 min-h-0">
-        <div className="max-w-[720px] mx-auto px-7 pt-[60px] pb-6 space-y-6">
+        <div className="max-w-[696px] mx-auto px-7 pt-[60px] pb-6 space-y-6">
 
           {/* Messaging-style room conversation */}
           <div className="space-y-4">
@@ -379,7 +366,7 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
       </ScrollArea>
 
       {/* Shared GlassInput composer matching BotStage */}
-      <div className="px-7 pb-6 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+      <div className="px-7 pb-6 pt-2 max-w-[696px] w-full mx-auto space-y-2">
         {errorMsg && (
           <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
             <span className="min-w-0 truncate">{errorMsg}</span>

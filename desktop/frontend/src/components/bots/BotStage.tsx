@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   GitBranch,
   GitMerge,
@@ -70,7 +69,7 @@ function stripBotConfigJson(text: string, streaming = false): string {
 
 interface BotStageProps {
   home: React.ReactNode;
-  onBack: () => void;
+  entering: boolean;
   isLight: boolean;
   overview: BotsOverviewModel;
   selectedBot: BotModel | null;
@@ -264,7 +263,7 @@ function extractLetteredOptions(text: string): Array<{ key: string; label: strin
 
 export const BotStage: React.FC<BotStageProps> = ({
   home,
-  onBack,
+  entering,
   isLight,
   overview,
   selectedBot,
@@ -490,21 +489,11 @@ export const BotStage: React.FC<BotStageProps> = ({
     : undefined;
   const headerAvatarStatus = anyActiveRun ? 'running' : selectedDigestStatus;
 
+  const [entrance] = useState(entering ? (selectedBot || creating ? 'k-push' : 'k-pop') : '');
+
   return (
     <div className="flex-1 min-w-0 h-full flex overflow-hidden">
-    <main className={`flex-1 min-w-0 h-full flex flex-col relative ${selectedBot || creating ? 'k-push' : 'k-pop'}`}>
-      {(selectedBot || creating) && (
-      <Button
-        onClick={onBack}
-        title="Back to bots"
-        aria-label="Back to bots"
-        className="k-ios-link absolute left-[84px] top-[5px] z-[70] flex h-[32px] items-center gap-0.5 rounded-full pr-2 text-[15px]"
-        style={{ ['--wails-draggable' as string]: 'no-drag' }}
-      >
-        <ChevronLeft size={20} />
-        Bots
-      </Button>
-      )}
+    <main className={`flex-1 min-w-0 h-full flex flex-col relative ${entrance}`}>
       {selectedBot && !creating && (
         <>
           {selectedBot.allowBrowser && (
@@ -564,7 +553,7 @@ export const BotStage: React.FC<BotStageProps> = ({
         </>
       )}
       <ScrollArea className="flex-1 min-h-0">
-        <div className={`max-w-[720px] mx-auto px-7 space-y-6 ${selectedBot && !creating ? 'pt-[64px] pb-6' : 'pt-[60px] pb-6'}`}>
+        <div className={`max-w-[696px] mx-auto px-7 space-y-6 ${selectedBot && !creating ? 'pt-[64px] pb-6' : 'pt-[60px] pb-6'}`}>
           {!selectedBot && !creating && (errorMsg || worktreeError) && (
             <div className={`flex items-center justify-between gap-2 text-[12px] px-1 py-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
               <span>{errorMsg || worktreeError}</span>
@@ -731,7 +720,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                               </div>
                               <div className="min-w-0 flex-1 space-y-2">
                                 {displayText && (
-                                  <div className={`text-[13px] leading-relaxed select-text min-w-0 [overflow-wrap:anywhere] ${fg}`}>
+                                  <div className="w-fit max-w-[80%] min-w-0 rounded-[18px] rounded-bl-[6px] bg-[#26262a] px-3.5 py-[7px] text-[14px] leading-[1.42] text-white select-text [overflow-wrap:anywhere]">
                                     <MarkdownText content={displayText} />
                                   </div>
                                 )}
@@ -1269,7 +1258,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
       {/* Bottom Setup Chat Composer (shared GlassInput) */}
       {creating && (
-        <div className="px-7 pb-6 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+        <div className="px-7 pb-6 pt-2 max-w-[696px] w-full mx-auto space-y-2">
           {(errorMsg || worktreeError) && (
             <div className={`flex items-center justify-between gap-2 text-[12px] px-1 ${isLight ? 'text-black/75' : 'text-white/75'}`}>
               <span className="min-w-0 truncate">{errorMsg || worktreeError}</span>
@@ -1290,6 +1279,7 @@ export const BotStage: React.FC<BotStageProps> = ({
             compact
             isBusy={setupBusy}
             activeChatKey="bot-setup"
+            hideModelPicker
             activeChatDriver={setupDriver}
             activeChatModel={setupModel}
             activeChatAccount={setupAccount}
@@ -1297,14 +1287,14 @@ export const BotStage: React.FC<BotStageProps> = ({
             onSubmit={(prompt, modelId, providerId, accountId) => {
               const text = prompt.trim();
               if (!text || setupBusy) return;
-              if (providerId && providerId !== setupDriver) onSetupDriverChange(providerId);
-              if (modelId !== undefined && modelId !== setupModel) onSetupModelChange(modelId);
-              if (accountId !== undefined && accountId !== setupAccount) onSetupAccountChange(accountId);
-              onSendSetupMessage(text, {
-                driver: providerId || setupDriver,
-                model: modelId ?? setupModel,
-                account: accountId ?? setupAccount,
-              });
+              const starting = setupMessages.length <= 1;
+              const driver = (starting && providerId) || setupDriver;
+              const model = starting ? (modelId ?? setupModel) : setupModel;
+              const account = starting ? (accountId ?? setupAccount) : setupAccount;
+              if (driver !== setupDriver) onSetupDriverChange(driver);
+              if (model !== setupModel) onSetupModelChange(model);
+              if (account !== setupAccount) onSetupAccountChange(account);
+              onSendSetupMessage(text, { driver, model, account });
             }}
           />
         </div>
@@ -1312,7 +1302,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
       {/* Bottom Bot Chat Composer (always open for mid-chat quick questions without interrupting active work) */}
       {selectedBot && !creating && (
-        <div className="px-7 pb-6 pt-2 max-w-[720px] w-full mx-auto space-y-2">
+        <div className="px-7 pb-6 pt-2 max-w-[696px] w-full mx-auto space-y-2">
           {activeDockedParked && (
             <div className="space-y-1">
               {dockedParked.length > 1 && (

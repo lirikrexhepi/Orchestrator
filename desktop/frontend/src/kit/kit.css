@@ -400,6 +400,27 @@
   animation: k-push 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.k-side {
+  background: #0d0d0f;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.07);
+  animation: k-side 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.k-side-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.k-side-row.k-side-row-on {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+@keyframes k-side {
+  from {
+    opacity: 0;
+    margin-left: -48px;
+  }
+}
+
 @keyframes k-push {
   from {
     opacity: 0;
@@ -411,6 +432,10 @@
   .k-push,
   .k-pop {
     --k-from: 0px;
+  }
+
+  .k-side {
+    animation: none;
   }
 }
 

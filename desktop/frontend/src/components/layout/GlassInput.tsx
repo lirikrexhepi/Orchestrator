@@ -666,7 +666,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         radius={26}
         className="flex flex-col"
         style={{
-          padding: inlineCompact ? '8px 10px 8px 16px' : compact ? '10px 14px' : '14px 18px 12px',
+          padding: inlineCompact ? '8px 9px 8px 20px' : compact ? '12px 14px 10px 20px' : '14px 18px 12px',
           gap: compact ? 6 : 10,
         }}
       >

@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import type { session } from '../../../wailsjs/go/models';
 import { BotRoster } from './BotRoster';
+import { BotSidebar } from './BotSidebar';
 import { BotStage, SetupChatMessage } from './BotStage';
 import { BotRoomStage } from './BotRoomStage';
 import { BotInspector } from './BotInspector';
@@ -861,37 +862,49 @@ export const BotsView: React.FC<BotsViewProps> = ({
     setErrorMsg(null);
   };
 
+  const openBot = (id: string) => {
+    setCreating(false);
+    setCreatingRoom(false);
+    setPendingTemplate(null);
+    setSelectedRoomId(null);
+    setSelectedBotId(id);
+  };
+
+  const openRoom = (id: string) => {
+    setCreating(false);
+    setCreatingRoom(false);
+    setShowRoomInspector(false);
+    setPendingTemplate(null);
+    setSelectedBotId(null);
+    setSelectedRoomId(id);
+  };
+
+  const draftRow = {
+    active: hasSetupDraft,
+    name: setupDraft.name,
+    icon: setupDraft.icon,
+    busy: setupBusy,
+  };
+  const inChat = creating || creatingRoom || Boolean(selectedRoom) || Boolean(selectedBot);
+  const wasInChat = useRef<boolean | null>(null);
+  const entering = wasInChat.current !== null && wasInChat.current !== inChat;
+  useEffect(() => {
+    wasInChat.current = inChat;
+  }, [inChat]);
+
   const home = (
       <BotRoster
         bots={overview.bots}
         digest={filteredDigest}
         rooms={overview.rooms}
         globalPaused={overview.globalPaused}
-        setupDraft={{
-          active: hasSetupDraft,
-          name: setupDraft.name,
-          icon: setupDraft.icon,
-          busy: setupBusy,
-        }}
+        setupDraft={draftRow}
         search={search}
         onSearchChange={setSearch}
         onToggleGlobalPause={() => void handleToggleGlobalPause()}
         onToggleBotEnabled={(id, enabled) => void handleToggleBotEnabled(id, enabled)}
-        onSelectBot={(id) => {
-          setCreating(false);
-          setCreatingRoom(false);
-          setPendingTemplate(null);
-          setSelectedRoomId(null);
-          setSelectedBotId(id);
-        }}
-        onSelectRoom={(id) => {
-          setCreating(false);
-          setCreatingRoom(false);
-          setShowRoomInspector(false);
-          setPendingTemplate(null);
-          setSelectedBotId(null);
-          setSelectedRoomId(id);
-        }}
+        onSelectBot={openBot}
+        onSelectRoom={openRoom}
         onCreateRoom={() => {
           setCreating(false);
           setSelectedBotId(null);
@@ -916,10 +929,22 @@ export const BotsView: React.FC<BotsViewProps> = ({
 
   return (
     <div className="k-flat flex-1 min-h-0 flex overflow-hidden font-(family-name:--app-font)">
+      {inChat && (
+        <BotSidebar
+          digest={overview.digest}
+          rooms={overview.rooms}
+          setupDraft={draftRow}
+          selected={creating ? 'setup' : (selectedRoom?.id ?? selectedBot?.id ?? '')}
+          onBack={goHome}
+          onCreateBot={handleCreateBot}
+          onSelectBot={openBot}
+          onSelectRoom={openRoom}
+        />
+      )}
       {creatingRoom || selectedRoom ? (
         <BotRoomStage
           key={selectedRoom?.id ?? 'new-room'}
-          onBack={goHome}
+          entering={entering}
           isLight={isLight}
           room={selectedRoom}
           creatingRoom={creatingRoom}
@@ -960,7 +985,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
         <BotStage
           key={creating ? 'setup' : (selectedBot?.id ?? 'home')}
           home={home}
-          onBack={goHome}
+          entering={entering}
           isLight={isLight}
           overview={overview}
           selectedBot={selectedBot}
