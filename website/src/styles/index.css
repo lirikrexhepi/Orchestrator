@@ -1,0 +1,127 @@
+@import "tailwindcss";
+@import "../vendor/liquid-glass/style.css";
+
+@font-face {
+  font-family: "Geist Variable";
+  src: url("../assets/fonts/geist-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono Variable";
+  src: url("../assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --surface-page: #ffffff;
+  --surface-gallery: #f6f6f7;
+  --surface-wash: #f2f2f4;
+  --surface-obsidian: #070709;
+  --surface-obsidian-card: #101013;
+
+  --ink-primary: #111113;
+  --ink-secondary: #52525b;
+  --ink-muted: #8a8a93;
+  --ink-inverse: #ffffff;
+  --ink-inverse-muted: #8e8e93;
+
+  --radius-stage: 28px;
+  --radius-inner: 20px;
+  --radius-card: 14px;
+  --radius-pill: 999px;
+
+  --ease-calm: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background-color: var(--surface-page);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  background-color: var(--surface-page);
+  color: var(--ink-primary);
+  overflow-x: hidden;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.squircle-stage {
+  border-radius: var(--radius-stage);
+}
+
+.squircle-inner {
+  border-radius: var(--radius-inner);
+}
+
+.glass-host {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.kbd-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.kbd-key-light {
+  color: #111113;
+  background: #f2f2f4;
+  box-shadow: inset 0 0 0 0.5px rgba(17, 17, 19, 0.1), 0 1px 0 rgba(17, 17, 19, 0.08);
+}
+
+:focus-visible {
+  outline: 2px solid #111113;
+  outline-offset: 2px;
+}
+
+.on-dark :focus-visible {
+  outline-color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+.shot-layer {
+  will-change: opacity, transform;
+  backface-visibility: hidden;
+  transform: translateZ(0);
+}

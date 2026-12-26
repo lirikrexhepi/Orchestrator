@@ -1,3 +1,5 @@
+node_modules/
+dist/
 scratch/
 shots/raw/
 tools/node_modules/

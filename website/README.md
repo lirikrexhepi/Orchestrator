@@ -1,37 +1,43 @@
-# Orchestrator website
+# Orchestrator Website
 
-One static page for the desktop app and the phone app. No build step: open `index.html` through any static server, or deploy this folder as its own Vercel project (root directory `website`).
+Product page for **Orchestrator**, built with Vite, React 19, TypeScript, Tailwind CSS v4, and Motion.
 
-Set the download link in `js/site.js` (`LINKS.download`). While it is empty the download buttons scroll to the end of the page.
+Live site: https://lirikrexhepi.github.io/Orchestrator/
+
+## Development
+
+```bash
+npm install
+npm run dev      # local dev server
+npm run build    # type-check (tsc --noEmit) and build dist/
+npm run preview  # preview production build locally
+```
+
+To build for the GitHub Pages subpath:
+
+```bash
+VITE_BASE=/Orchestrator/ npm run build
+```
 
 ## Layout
 
-- `index.html`, `css/site.css`, `js/site.js`: the page
-- `js/kit.js`: glass rim, squircle clip and spring helpers, bundled from the lirik-skills `performant-glass` kit
-- `assets/`: optimized screenshots (`shots/`), wallpapers, icons
-- `fonts/`: Geist and Geist Mono
-- `tools/`: everything used to generate the screenshots and assets
+- `src/components/`: `Header`, `HeroSection`, `MultiAgentSection`, `WorkspaceSection`, `BotsSection`, `MeshSection`, `FooterSection`
+- `src/lib/`: asset URL helper (`asset.ts`), glass material presets (`glass.ts`), release links (`release.ts`), and screenshot preloading (`preload.ts`)
+- `src/assets/fonts/`: bundled Geist and Geist Mono variable fonts
+- `src/styles/index.css`: fonts, tokens, and layout helpers
+- `public/`: golden Mojave dune backdrop (`assets/dune.webp`), app and provider icons, 2x screenshots (`assets/shots/`), and `og.jpg`
+- `tools/`: Playwright screenshot scripts for regenerating real UI captures against mocked backends
 
-## Regenerating the screenshots
+## Deploying
 
-The screenshots are the real apps running in headless Chromium against mocked backends, so they show the current UI.
+Push changes on `dev`, then run `.\scripts\publish-website.ps1` from the repo root. It updates `website/`, `.github/workflows/website.yml`, and `README.md` on `main` without touching the hosted phone app, and GitHub Actions deploys `website/dist` to GitHub Pages.
 
-```
+## Regenerating screenshots
+
+```bash
 cd tools
 npm install
-
-node serve-demo.mjs 5317
-npm run dev --prefix ../../desktop/frontend
-npm run dev --prefix ../../internal/remote/mobile -- --port 5199 --strictPort
-
 node shoot-desktop.mjs
-node shoot-mobile.mjs
-node build-assets.mjs
-node extra-assets.mjs
-node serve-site.mjs 4173
 ```
 
-- `desk-story.mjs` and `story.mjs` hold the demo data (agents, chats, diffs, quotas)
-- `desktop.mjs` and `mobile.mjs` mock the Wails bindings and the phone API
-- `demo/` is the small fictional web app shown in the preview panes
-- Raw captures land in `shots/raw/` (not committed), `build-assets.mjs` turns them into `assets/shots/`
+Raw 2x PNG captures land in `shots/raw/` (gitignored). Optimized `1000w` and `2000w` WebP files and `og.jpg` are written to `public/assets/shots/` and `public/assets/og.jpg`.
