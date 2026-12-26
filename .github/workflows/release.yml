@@ -192,14 +192,17 @@ jobs:
           path: desktop/frontend/node_modules
           key: frontend-deps-${{ runner.os }}-${{ hashFiles('desktop/frontend/package-lock.json') }}
 
+      - name: Install desktop frontend packages
+        if: steps.cache-frontend-deps.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GLASS_DEPLOY_KEY: ${{ secrets.GLASS_DEPLOY_KEY }}
+        run: bash scripts/install-frontend.sh
+
       - name: Build desktop frontend
         shell: pwsh
         working-directory: desktop/frontend
-        run: |
-          if ("${{ steps.cache-frontend-deps.outputs.cache-hit }}" -ne "true") {
-            npm ci --prefer-offline --no-audit --no-fund
-          }
-          npm run build
+        run: npm run build
 
       - name: Build Windows NSIS installer
         shell: pwsh

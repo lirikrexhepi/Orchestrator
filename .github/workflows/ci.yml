@@ -21,10 +21,13 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Desktop frontend packages
+        shell: bash
+        env:
+          GLASS_DEPLOY_KEY: ${{ secrets.GLASS_DEPLOY_KEY }}
+        run: bash scripts/install-frontend.sh
       - name: Desktop frontend
         working-directory: desktop/frontend
-        run: |
-          npm ci
-          npm run build
+        run: npm run build
       - run: go vet ./...
       - run: go test ./...
