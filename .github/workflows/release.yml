@@ -175,7 +175,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: internal/remote/mobile/dist
-          key: mobile-dist-${{ hashFiles('internal/remote/mobile/src/**', 'internal/remote/mobile/package-lock.json', 'internal/remote/mobile/index.html', 'internal/remote/mobile/vite.config.*') }}
+          key: mobile-dist-${{ hashFiles('internal/remote/mobile/src/**', 'internal/remote/mobile/public/**', 'internal/remote/mobile/scripts/**', 'internal/remote/mobile/patches/**', 'internal/remote/mobile/package-lock.json', 'internal/remote/mobile/index.html', 'internal/remote/mobile/vite.config.*') }}
 
       - name: Build mobile web UI
         if: steps.cache-mobile.outputs.cache-hit != 'true'

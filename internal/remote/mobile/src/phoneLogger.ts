@@ -1,3 +1,4 @@
+import { buildStamp } from './buildInfo'
 import { api, type PhoneLogPayloadItem } from './api'
 import { readLocal, writeLocal } from './cache'
 
@@ -141,6 +142,7 @@ export function initPhoneLogger() {
   // Capture basic device context
   const conn = (navigator as unknown as { connection?: { effectiveType?: string; downlink?: number; rtt?: number } }).connection
   const netDetails: Record<string, unknown> = {
+    build: buildStamp(),
     onLine: navigator.onLine,
     userAgent: navigator.userAgent.slice(0, 120),
   }

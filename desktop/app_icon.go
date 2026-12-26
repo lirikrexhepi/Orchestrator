@@ -100,6 +100,9 @@ func publishAppIcon(id string) {
 		logger.Warnf("App", "Could not stage full-size app icon: %v", err)
 		return
 	}
+	if profileSuffix() != "" {
+		return
+	}
 	if err := retargetAppShortcuts(icoPath); err != nil {
 		logger.Warnf("App", "Could not retarget app shortcuts: %v", err)
 	}

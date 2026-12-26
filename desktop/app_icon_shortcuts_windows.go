@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -23,7 +24,7 @@ func retargetAppShortcuts(icoPath string) error {
 	}()
 
 	psScript := `
-param([string]$ico)
+$ico = $env:ORCHESTRATOR_ICON_PATH
 $ws = New-Object -ComObject WScript.Shell
 $targets = @(
     "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Orchestrator.lnk",
@@ -43,7 +44,8 @@ foreach ($p in $targets) {
 }
 [System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws) | Out-Null
 `
-	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psScript, "-ico", icoPath)
+	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psScript)
+	cmd.Env = append(os.Environ(), "ORCHESTRATOR_ICON_PATH="+icoPath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	return cmd.Run()
 }
