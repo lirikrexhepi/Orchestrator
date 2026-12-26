@@ -1,37 +1,35 @@
-# Orchestrator website
+# Orchestrator Website
 
-One static page for the desktop app and the phone app. No build step: open `index.html` through any static server, or deploy this folder as its own Vercel project (root directory `website`).
+Product page for **Orchestrator**, built with Vite, React 19, TypeScript, Tailwind CSS v4, Motion, and the vendored `@lirikrexhepi/liquid-glass` WebGL2 engine (`src/vendor/liquid-glass/`).
 
-Set the download link in `js/site.js` (`LINKS.download`). While it is empty the download buttons scroll to the end of the page.
+Deploy this directory as its own Vercel project (root directory `website`). `vercel.json` is preconfigured for Vite (`npm run build` -> `dist/`).
+
+## Development
+
+```bash
+npm install
+npm run dev      # local dev server
+npm run build    # type-check (tsc --noEmit) and build dist/
+npm run preview  # preview production build locally
+```
 
 ## Layout
 
-- `index.html`, `css/site.css`, `js/site.js`: the page
-- `js/kit.js`: glass rim, squircle clip and spring helpers, bundled from the lirik-skills `performant-glass` kit
-- `assets/`: optimized screenshots (`shots/`), wallpapers, icons
-- `fonts/`: Geist and Geist Mono
-- `tools/`: everything used to generate the screenshots and assets
+- `src/components/`: `Header`, `HeroSection`, `WorkflowSection`, `MeshSection`, `CraftSection`, `FooterSection`
+- `src/vendor/liquid-glass/`: vendored `@lirikrexhepi/liquid-glass` v0.1.4 + `.d.ts` declarations (no private registry auth needed on Vercel)
+- `src/lib/`: static release metadata (`release.ts`) and eager screenshot preloading (`preload.ts`)
+- `src/styles/index.css`: Geist fonts, gallery tokens, frosted header capsule, and crossfade utilities
+- `public/`: golden Mojave dune backdrop (`assets/dune.webp`), app/provider icons, 2x screenshots (`assets/shots/`), `og.jpg`, and Geist variable fonts (`fonts/`)
+- `tools/`: Playwright screenshot scripts for regenerating real UI captures against mocked backends
 
-## Regenerating the screenshots
+## Regenerating screenshots
 
-The screenshots are the real apps running in headless Chromium against mocked backends, so they show the current UI.
+The screenshots capture the real Orchestrator desktop app over the golden Mojave dune wallpaper (`builtin-5`) against mocked Wails bindings in `tools/desktop.mjs`:
 
-```
+```bash
 cd tools
 npm install
-
-node serve-demo.mjs 5317
-npm run dev --prefix ../../desktop/frontend
-npm run dev --prefix ../../internal/remote/mobile -- --port 5199 --strictPort
-
 node shoot-desktop.mjs
-node shoot-mobile.mjs
-node build-assets.mjs
-node extra-assets.mjs
-node serve-site.mjs 4173
 ```
 
-- `desk-story.mjs` and `story.mjs` hold the demo data (agents, chats, diffs, quotas)
-- `desktop.mjs` and `mobile.mjs` mock the Wails bindings and the phone API
-- `demo/` is the small fictional web app shown in the preview panes
-- Raw captures land in `shots/raw/` (not committed), `build-assets.mjs` turns them into `assets/shots/`
+Raw 2x PNG captures land in `shots/raw/` (gitignored). Optimized `1000w` / `2000w` WebP files and `og.jpg` are written to `public/assets/shots/` and `public/assets/og.jpg`.
