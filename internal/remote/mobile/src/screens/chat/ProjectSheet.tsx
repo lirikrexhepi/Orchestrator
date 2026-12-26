@@ -17,6 +17,12 @@ export function ProjectSheet({ projects, value, onPick, onAdd, onClose }: Projec
     <Sheet title="Project" onClose={onClose}>
       {(dismiss) => (
         <SheetList scroll>
+          <SheetRow
+            icon={FolderGit2}
+            label="No project"
+            selected={value === ''}
+            onClick={() => dismiss(() => onPick(''))}
+          />
           {projects.map((p) => (
             <SheetRow
               key={p.path}

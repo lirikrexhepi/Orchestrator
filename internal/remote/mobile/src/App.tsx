@@ -5,6 +5,8 @@ import { resyncPush } from './push'
 import AuthScreen from './screens/Auth'
 import Drawer from './screens/Drawer'
 import Chat from './screens/Chat'
+import { BotsHome } from './screens/bots/BotsHome'
+import { BotConversation } from './screens/bots/BotConversation'
 import ProjectScreen from './screens/Project'
 import { useDrawer } from './screens/shell/useDrawer'
 import { PcDownNotice } from './components/status/PcDownNotice'
@@ -23,10 +25,21 @@ function projectFromHash(): string | null {
   return m ? decodeURIComponent(m[1]) : null
 }
 
+type BotRoute = { bot: string } | { room: string } | 'list'
+
+function botFromHash(): BotRoute | null {
+  const m = window.location.hash.match(/^#\/(b|r)(?:\/(.+))?$/)
+  if (!m) return null
+  if (!m[2]) return 'list'
+  const id = decodeURIComponent(m[2])
+  return m[1] === 'r' ? { room: id } : { bot: id }
+}
+
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null | 'offline'>(() => (getToken() ? true : null))
   const [threadId, setThreadId] = useState<string | null>(routeFromHash())
   const [project, setProject] = useState<string | null>(projectFromHash())
+  const [bots, setBots] = useState<BotRoute | null>(botFromHash())
 
   const probe = useCallback(() => {
     const token = getToken()
@@ -71,8 +84,8 @@ export default function App() {
   }, [authenticated])
 
   useEffect(() => {
-    setPresence(project ? null : threadId)
-  }, [threadId, project])
+    setPresence(project || bots ? null : threadId)
+  }, [threadId, project, bots])
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
@@ -90,6 +103,7 @@ export default function App() {
     const onHash = () => {
       setThreadId(routeFromHash())
       setProject(projectFromHash())
+      setBots(botFromHash())
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -97,10 +111,10 @@ export default function App() {
 
   if (authenticated === null) return <div className="screen" />
   if (authenticated === false) return <AuthScreen onDone={checkAuth} />
-  return <Shell threadId={threadId} project={project} />
+  return <Shell threadId={threadId} project={project} bots={bots} />
 }
 
-function Shell({ threadId, project }: { threadId: string | null; project: string | null }) {
+function Shell({ threadId, project, bots }: { threadId: string | null; project: string | null; bots: BotRoute | null }) {
   const { shell, open, covered, setOpen, handlers } = useDrawer()
 
   useEffect(() => {
@@ -123,14 +137,23 @@ function Shell({ threadId, project }: { threadId: string | null; project: string
     [setOpen],
   )
 
+  const openBots = useCallback(() => {
+    replaceRoute('#/b')
+    setOpen(false)
+  }, [setOpen])
+
   return (
     <div className="shell" ref={shell} {...handlers}>
       <nav className="drawer" aria-hidden={!open} {...({ inert: open ? undefined : '' } as object)} aria-label="Chats">
-        <Drawer current={project ? null : threadId} project={project} go={go} openProject={openProject} />
+        <Drawer current={project || bots ? null : threadId} project={project} bots={Boolean(bots)} go={go} openProject={openProject} openBots={openBots} />
       </nav>
       <main className="main">
         {project ? (
           <ProjectScreen key={project} path={project} openDrawer={() => setOpen(true)} />
+        ) : bots === 'list' ? (
+          <BotsHome openDrawer={() => setOpen(true)} />
+        ) : bots ? (
+          <BotConversation key={'bot' in bots ? bots.bot : bots.room} target={bots} />
         ) : (
           <Chat key={threadId ?? 'new'} threadId={threadId} openDrawer={() => setOpen(true)} go={go} />
         )}

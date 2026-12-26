@@ -16,6 +16,7 @@ import { readLocal, readThread, writeLocal, writeThread } from './cache'
 import { setBadge } from './push'
 import type { AgentStreamBlock } from './feed/types'
 import type {
+  BotList,
   FileRef,
   ModelChoice,
   ProviderInfo,
@@ -53,7 +54,15 @@ export interface ThreadState {
   sending: boolean
   context?: { tokens: number; window?: number }
   subagents: SubagentData[]
+  start: number
+  tailStart?: number
+  olderCount: number
+  version?: string
+  stale: boolean
+  loadingOlder: boolean
 }
+
+const PAGE_TURNS = 10
 
 export type Connection = 'connecting' | 'live' | 'offline'
 
@@ -68,6 +77,8 @@ interface State {
   pcDown: boolean
   /** Model picked on the phone for a thread's next sends; overrides its summary. */
   choices: Record<string, ModelChoice>
+  bots: BotList | null
+  botsTick: number
 }
 
 const PROVIDERS_CACHE_KEY = 'orchestrator_providers_cache'
@@ -92,6 +103,7 @@ function withDriver(list: string[], driver: string): string[] {
   return [...list.filter((d) => d !== driver), driver]
 }
 
+const BOTS_CACHE_KEY = 'orchestrator_bots_cache'
 const SUMMARIES_CACHE_KEY = 'orchestrator_summaries_cache'
 const initialSummaries = readLocal<ThreadSummary[]>(SUMMARIES_CACHE_KEY, []).map((s) => ({ ...s, busy: false }))
 
@@ -105,6 +117,8 @@ let state: State = {
   connection: 'connecting',
   pcDown: false,
   choices: loadChoices(),
+  bots: readLocal<BotList | null>(BOTS_CACHE_KEY, null),
+  botsTick: 0,
 }
 
 const listeners = new Set<() => void>()
@@ -134,7 +148,7 @@ export function getState(): State {
 // ---------------------------------------------------------------------------
 
 function emptyThread(): ThreadState {
-  return { blocks: [], lastSeq: 0, loaded: false, loading: false, busy: false, turnMs: {}, queued: [], sending: false, subagents: [] }
+  return { blocks: [], lastSeq: 0, loaded: false, loading: false, busy: false, turnMs: {}, queued: [], sending: false, subagents: [], start: 0, olderCount: 0, stale: false, loadingOlder: false }
 }
 
 function patchThread(threadId: string, patch: (t: ThreadState) => ThreadState) {
@@ -185,7 +199,7 @@ function scheduleSave(threadId: string) {
     window.setTimeout(() => {
       saveTimers.delete(threadId)
       const t = state.threads[threadId]
-      if (t?.loaded) void writeThread({ id: threadId, blocks: t.blocks, lastSeq: t.lastSeq, turnMs: t.turnMs })
+      if (t?.loaded) void writeThread({ id: threadId, blocks: t.blocks.slice(t.olderCount), lastSeq: t.lastSeq, turnMs: t.turnMs })
     }, 1500),
   )
 }
@@ -202,12 +216,15 @@ async function hydrateThread(threadId: string) {
 
 export async function loadThread(threadId: string, force = false) {
   const current = state.threads[threadId]
-  if (current?.loading || (current?.loaded && !force)) return
+  if (current?.loading || (current?.loaded && !force && !current.stale)) return
   patchThread(threadId, (t) => ({ ...t, loading: true, error: undefined }))
   if (!current?.loaded) await hydrateThread(threadId)
   try {
-    const snapshot = await api.thread(threadId)
+    const snapshot = await api.thread(threadId, { turns: PAGE_TURNS, from: current?.tailStart, version: current?.version })
     patchThread(threadId, (t) => {
+      if (snapshot.unchanged) return { ...t, loading: false, stale: false }
+      const start = snapshot.start ?? 0
+      const olderCount = start === t.tailStart ? t.olderCount : 0
       const base: ThreadState = { ...emptyThread(), queued: t.queued, loaded: true }
       const folded = fold(base, snapshot.events ?? [])
       // Keep optimistic bubbles the snapshot does not contain yet.
@@ -218,7 +235,13 @@ export async function loadThread(threadId: string, force = false) {
       const stale = liveSeq === 0
       return {
         ...folded,
-        blocks: [...folded.blocks, ...pending],
+        blocks: [...t.blocks.slice(0, olderCount), ...folded.blocks, ...pending],
+        turnMs: olderCount > 0 ? { ...t.turnMs, ...folded.turnMs } : folded.turnMs,
+        olderCount,
+        start: olderCount > 0 ? t.start : start,
+        tailStart: start,
+        version: snapshot.version,
+        loadingOlder: t.loadingOlder,
         lastSeq: liveSeq,
         busy: stale ? false : folded.busy,
         turnStartedAt: stale ? undefined : folded.turnStartedAt,
@@ -232,6 +255,37 @@ export async function loadThread(threadId: string, force = false) {
     const error = failure(e)
     patchThread(threadId, (t) => ({ ...t, loading: false, error }))
   }
+}
+
+export async function loadOlder(threadId: string) {
+  const current = state.threads[threadId]
+  if (!current?.loaded || current.loadingOlder || current.start <= 0) return
+  const before = current.start
+  patchThread(threadId, (t) => ({ ...t, loadingOlder: true }))
+  try {
+    const page = await api.thread(threadId, { turns: PAGE_TURNS, before })
+    const folded = fold(emptyThread(), page.events ?? [])
+    const start = page.start ?? 0
+    const prefix = `p${start}:`
+    const blocks = folded.blocks.map((b) => ({ ...b, id: prefix + b.id }))
+    const turnMs = Object.fromEntries(Object.entries(folded.turnMs).map(([id, ms]) => [prefix + id, ms]))
+    patchThread(threadId, (t) =>
+      t.start !== before
+        ? { ...t, loadingOlder: false }
+        : { ...t, blocks: [...blocks, ...t.blocks], turnMs: { ...t.turnMs, ...turnMs }, start, olderCount: t.olderCount + blocks.length, loadingOlder: false },
+    )
+  } catch (e) {
+    failure(e)
+    patchThread(threadId, (t) => ({ ...t, loadingOlder: false }))
+  }
+}
+
+function resyncThreads() {
+  const threads = { ...state.threads }
+  for (const [id, t] of Object.entries(threads)) if (t.loaded) threads[id] = { ...t, stale: true }
+  set({ threads })
+  const open = threads[presenceThread]
+  if (open && (open.loaded || open.error)) void loadThread(presenceThread, true)
 }
 
 // ---------------------------------------------------------------------------
@@ -396,6 +450,22 @@ export async function refreshSummaries() {
   } catch {
     set({ summariesLoaded: true })
   }
+}
+
+export async function refreshBots() {
+  try {
+    const bots = await api.bots()
+    if (!Array.isArray(bots?.bots)) return
+    writeLocal(BOTS_CACHE_KEY, bots)
+    set({ bots })
+  } catch {
+    return
+  }
+}
+
+function botsChanged() {
+  set({ botsTick: state.botsTick + 1 })
+  if (document.visibilityState === 'visible') void refreshBots()
 }
 
 export async function loadProviders(refresh = false) {
@@ -587,9 +657,8 @@ function connect() {
     void flushPhoneLogs()
     // Anything missed while disconnected comes back through fresh snapshots.
     void refreshSummaries()
-    for (const [threadId, t] of Object.entries(state.threads)) {
-      if (t.loaded || t.error) void loadThread(threadId, true)
-    }
+    botsChanged()
+    resyncThreads()
   }
   socket.onmessage = (event) => {
     let msg: ServerMessage
@@ -598,7 +667,8 @@ function connect() {
     } catch {
       return
     }
-    if (msg.type === 'events' && msg.events) applyEvents(msg.events)
+    if (msg.type === 'bots') botsChanged()
+    else if (msg.type === 'events' && msg.events) applyEvents(msg.events)
     else if (msg.type === 'event' && msg.event) applyEvents([msg.event])
   }
   socket.onclose = (event) => {
@@ -655,9 +725,7 @@ export function retryNow() {
     connect()
   } else {
     void refreshSummaries()
-    for (const [threadId, t] of Object.entries(state.threads)) {
-      if (t.error) void loadThread(threadId, true)
-    }
+    if (state.threads[presenceThread]?.error) void loadThread(presenceThread, true)
   }
   if (state.providers.length === 0) void loadProviders()
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronRight, FolderGit2, MessageCirclePlus, Plus, Settings } from '../icons'
+import { Bot, ChevronRight, FolderGit2, MessageCirclePlus, Plus, Settings } from '../icons'
 import { providerIcon } from '../components/providerIcons'
 import { api } from '../api'
 import AddProjectSheet from './AddProjectSheet'
@@ -31,13 +31,16 @@ function bucket(at?: number): string {
 interface DrawerProps {
   current: string | null
   project: string | null
+  bots: boolean
+  openBots: () => void
   go: (id: string | null) => void
   openProject: (path: string) => void
 }
 
-export default function Drawer({ current, project, go, openProject }: DrawerProps) {
+export default function Drawer({ current, project, bots, go, openProject, openBots }: DrawerProps) {
   const summaries = useStore((s) => s.summaries)
   const loaded = useStore((s) => s.summariesLoaded)
+  const botList = useStore((s) => s.bots)
   const connection = useStore((s) => s.connection)
   const [settings, setSettings] = useState(false)
   const [allSettings, setAllSettings] = useState(false)
@@ -99,6 +102,13 @@ export default function Drawer({ current, project, go, openProject }: DrawerProp
       </div>
       <div className="dw-scroll">
         <section className="dw-section">
+          <button className="dw-project" aria-current={bots} onClick={openBots}>
+            <Bot size={24} strokeWidth={ICON_STROKE} aria-hidden />
+            <span className="dw-project-name">Bots</span>
+            {botList?.bots.some((b) => b.status === 'needs_input') ? <span className="bot-badge" aria-label="A bot needs you" /> : null}
+          </button>
+        </section>
+        <section className="dw-section">
           <div className="dw-section-head">
             <span>Projects</span>
             <button className="dw-add" onClick={() => setAdding(true)} aria-label="Add project">
@@ -150,7 +160,7 @@ export default function Drawer({ current, project, go, openProject }: DrawerProp
         {loaded && groups.length === 0 && claudeChats.length === 0 ? <div className="dw-empty">No chats yet. Start one and it shows up here.</div> : null}
       </div>
       <div className="dw-foot">
-        <GlassPill as="button" width={100} height={44} fill="#00417F" className="dw-new" onClick={() => go(null)}>
+        <GlassPill as="button" width={100} height={44} fill="rgba(var(--ink), 0.14)" className="dw-new" onClick={() => go(null)}>
           <MessageCirclePlus size={24} strokeWidth={ICON_STROKE} aria-hidden />
           <span>Chat</span>
         </GlassPill>

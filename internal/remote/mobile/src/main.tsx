@@ -12,6 +12,8 @@ import './styles/drawer.css'
 import './styles/sheet.css'
 import './styles/ask.css'
 import './styles/settings.css'
+import './styles/bots.css'
+import './styles/pair.css'
 import App from './App'
 import { trackVisualViewport } from './platform/viewport'
 import { installSpringEasing } from './ui/motion/springEasing'
@@ -35,20 +37,14 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator && window.isSecureConte
   const hadController = Boolean(navigator.serviceWorker.controller)
   let refreshing = false
 
-  function agentBusy(): boolean {
-    try {
-      const raw = localStorage.getItem('orchestrator_summaries_cache')
-      if (!raw) return false
-      const list = JSON.parse(raw)
-      return Array.isArray(list) && list.some((s) => s && s.busy === true)
-    } catch {
-      return false
-    }
+  function hasUnsentMessage(): boolean {
+    if (document.querySelector('.attachments')) return true
+    return [...document.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>('textarea, input[type="text"]')].some((el) => el.value.trim() !== '')
   }
 
   function reloadWhenIdle() {
     if (refreshing) return
-    if (agentBusy()) {
+    if (hasUnsentMessage()) {
       window.setTimeout(reloadWhenIdle, 5000)
       return
     }

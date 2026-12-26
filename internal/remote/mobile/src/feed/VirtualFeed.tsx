@@ -5,6 +5,7 @@ import { duration } from '../format'
 import type { AgentStreamBlock } from './types'
 
 const NEAR_BOTTOM = 80
+const NEAR_TOP = 900
 
 interface Memory {
   offset: number
@@ -26,6 +27,7 @@ interface VirtualFeedProps {
   insetTop?: number
   insetBottom?: number
   onPinnedChange: (pinned: boolean) => void
+  onNearTop?: () => void
 }
 
 interface ScrollLike {
@@ -37,7 +39,7 @@ interface ScrollLike {
 }
 
 export const VirtualFeed = forwardRef<VirtualFeedHandle, VirtualFeedProps>(function VirtualFeed(
-  { threadId, blocks, turnMs, header, footer, insetTop = 0, insetBottom = 0, onPinnedChange },
+  { threadId, blocks, turnMs, header, footer, insetTop = 0, insetBottom = 0, onPinnedChange, onNearTop },
   handle,
 ) {
   const list = useRef<LegendListRef | null>(null)
@@ -76,6 +78,7 @@ export const VirtualFeed = forwardRef<VirtualFeedHandle, VirtualFeedProps>(funct
     (event: ScrollLike) => {
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
       const pinned = contentSize.height - contentOffset.y - layoutMeasurement.height < NEAR_BOTTOM
+      if (!pinned && contentOffset.y < NEAR_TOP) onNearTop?.()
       memories.set(threadId, { offset: contentOffset.y, pinned })
       if (pinned !== pinnedRef.current) {
         pinnedRef.current = pinned
@@ -83,7 +86,7 @@ export const VirtualFeed = forwardRef<VirtualFeedHandle, VirtualFeedProps>(funct
         onPinnedChange(pinned)
       }
     },
-    [threadId, onPinnedChange],
+    [threadId, onPinnedChange, onNearTop],
   )
 
   const renderItem = useCallback(

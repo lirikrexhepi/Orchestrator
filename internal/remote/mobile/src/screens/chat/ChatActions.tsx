@@ -1,4 +1,4 @@
-import { Power, RotateCcw, Square } from '../../icons'
+import { Play, Power, RotateCcw, Square } from '../../icons'
 import { Sheet } from '../../components/sheet'
 import { ICON_STROKE } from '../../components/chrome/BarButton'
 import { MorphButtons } from '../../ui/glass/MorphButtons'
@@ -8,13 +8,14 @@ interface ChatActionsProps {
   busy: boolean
   coordinator: boolean
   live: boolean
+  onPreview?: () => void
   onStop: () => void
   onStartOver: () => void
   onEndAgent: () => void
   onClose: () => void
 }
 
-export function ChatActions({ title, busy, coordinator, live, onStop, onStartOver, onEndAgent, onClose }: ChatActionsProps) {
+export function ChatActions({ title, busy, coordinator, live, onPreview, onStop, onStartOver, onEndAgent, onClose }: ChatActionsProps) {
   return (
     <Sheet title={title} onClose={onClose}>
       {(dismiss) => (
@@ -23,6 +24,7 @@ export function ChatActions({ title, busy, coordinator, live, onStop, onStartOve
           size={52}
           spacing={16}
           items={[
+            ...(onPreview ? [{ id: 'preview', label: 'Preview', icon: <Play size={24} strokeWidth={ICON_STROKE} />, onClick: () => dismiss(onPreview) }] : []),
             { id: 'stop', label: 'Stop responding', icon: <Square size={24} strokeWidth={ICON_STROKE} />, disabled: !busy, onClick: () => dismiss(onStop) },
             coordinator
               ? {

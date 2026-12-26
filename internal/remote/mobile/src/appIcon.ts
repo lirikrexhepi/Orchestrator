@@ -23,7 +23,7 @@ function applyToDom(id: string) {
   if (typeof document === 'undefined') return
   const src = appIconSrc(id)
   setLink('link[rel="icon"][sizes="192x192"]', src)
-  setLink('link[rel="apple-touch-icon"]', src)
+  setLink('link[rel="apple-touch-icon"]', id === DEFAULT_APP_ICON ? '/apple-touch-icon.png' : src)
 }
 
 export function getAppIcon(): string {

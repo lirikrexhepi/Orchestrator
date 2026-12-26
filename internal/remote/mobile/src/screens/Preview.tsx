@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Bot, Check, ChevronLeft, GitBranch, Loader2, Minus, Monitor, Play, Plus, Square, RotateCw, Smartphone, SquareArrowOutUpRight, SquareTerminal } from '../icons'
-import { BarButton, ICON_STROKE } from '../components/chrome/BarButton'
-import { GlassPill, GlassSegmented } from '../ui'
+import { Bot, Check, ChevronLeft, GitBranch, Loader2, Minimize, Minus, Monitor, MoreHorizontal, Play, Plus, Smartphone, SquareTerminal } from '../icons'
+import { ICON_STROKE } from '../components/chrome/BarButton'
+import { GlassCircle, GlassPill } from '../ui'
 import { MorphButtons } from '../ui/glass/MorphButtons'
 import { Sheet, SheetEmpty, SheetList, SheetNote, SheetPrimary, SheetRow } from '../components/sheet'
 import SiteCard from '../components/SiteCard'
@@ -17,11 +17,6 @@ import type { Checkout } from '../workspaceTypes'
 const DESKTOP_WIDTHS = [1024, 1280, 1440, 1600, 1920] as const
 const PHONE_FACTORS = [0.8, 0.9, 1, 1.15, 1.3, 1.5] as const
 const DEFAULT_LEVEL = { phone: 2, desktop: 1 } as const
-
-const DEVICE_OPTIONS = [
-  { value: 'phone', label: 'Phone layout', icon: <Smartphone size={24} strokeWidth={ICON_STROKE} /> },
-  { value: 'desktop', label: 'Desktop layout', icon: <Monitor size={24} strokeWidth={ICON_STROKE} /> },
-] as const
 
 const START_TIMEOUT_MS = 120_000
 const START_POLL_MS = 600
@@ -310,6 +305,7 @@ export function PreviewScreen({
   const [mode, setMode] = useState<'phone' | 'desktop'>('phone')
   const [levels, setLevels] = useState<{ phone: number; desktop: number }>({ ...DEFAULT_LEVEL })
   const [adjusting, setAdjusting] = useState(false)
+  const [barCollapsed, setBarCollapsed] = useState(false)
   const [resolution, setResolution] = useState<{ w: number; h: number } | null>(null)
   const hold = useLongPress(() => setAdjusting((a) => !a))
   const steps = mode === 'desktop' ? DESKTOP_WIDTHS.length : PHONE_FACTORS.length
@@ -372,63 +368,82 @@ export function PreviewScreen({
       .catch((e) => setError(message(e)))
   }
 
+  const ModeIcon = mode === 'desktop' ? Monitor : Smartphone
+
   return (
     <div className="screen viewer preview">
-      <header className="topbar preview-bar">
-        <div className="topbar-row">
-          <BarButton icon={ChevronLeft} label="Back" onClick={onBack} />
-          <div className="preview-device" {...hold}>
-            <GlassSegmented options={DEVICE_OPTIONS} value={mode} onChange={setMode} height={44} padding={0} gap={6} fill="var(--glass-control)" lensFill="rgba(var(--ink), 0.2)" />
+      {barCollapsed ? (
+        <div className="preview-float-bar">
+          <GlassPill as="button" height={30} fill="var(--glass-control)" className="preview-float-pill" onClick={() => setBarCollapsed(false)} aria-label="Show browser bar">
+            <Minimize size={14} strokeWidth={ICON_STROKE} aria-hidden />
+            <span>localhost:{port}</span>
+          </GlassPill>
+        </div>
+      ) : (
+        <header className="topbar preview-bar">
+          <div className="topbar-row">
+            <GlassCircle size={36} fill="var(--glass-control)" onClick={onBack} aria-label="Back">
+              <ChevronLeft size={20} strokeWidth={ICON_STROKE} aria-hidden />
+            </GlassCircle>
+
+            {adjusting ? (
+              <GlassPill height={36} fill="var(--glass-control)" className="preview-scale preview-bar-center">
+                <button type="button" className="preview-scale-step" aria-label="Lower resolution" disabled={level === 0} onClick={() => shift(-1)}>
+                  <Minus size={16} strokeWidth={ICON_STROKE} />
+                </button>
+                <button type="button" className="preview-scale-value" onClick={() => setLevels((l) => ({ ...l, [mode]: DEFAULT_LEVEL[mode] }))}>
+                  {resolution ? `${resolution.w} × ${resolution.h}` : '…'}
+                </button>
+                <button type="button" className="preview-scale-step" aria-label="Higher resolution" disabled={level === steps - 1} onClick={() => shift(1)}>
+                  <Plus size={16} strokeWidth={ICON_STROKE} />
+                </button>
+                <button type="button" className="preview-scale-step" aria-label="Done" onClick={() => setAdjusting(false)}>
+                  <Check size={16} strokeWidth={ICON_STROKE} />
+                </button>
+              </GlassPill>
+            ) : (
+              <GlassPill
+                as="button"
+                height={36}
+                fill="var(--glass-control)"
+                className="preview-site-pill preview-bar-center"
+                onClick={() => setMode((m) => (m === 'phone' ? 'desktop' : 'phone'))}
+                aria-label={`${name} on localhost:${port}. Tap to switch phone or desktop layout`}
+                {...hold}
+              >
+                <ModeIcon size={15} strokeWidth={ICON_STROKE} aria-hidden />
+                <span className="preview-site-label">
+                  localhost:{port}
+                  {resolution ? ` · ${resolution.w}×${resolution.h}` : ''}
+                </span>
+              </GlassPill>
+            )}
+
+            <MorphButtons
+              className="preview-actions"
+              size={36}
+              anchor="end"
+              items={[
+                {
+                  id: 'more',
+                  label: 'Browser options',
+                  icon: <MoreHorizontal size={20} strokeWidth={ICON_STROKE} />,
+                  actions: [
+                    { id: 'phone', label: 'Phone layout', selected: mode === 'phone', onSelect: () => setMode('phone') },
+                    { id: 'desktop', label: 'Desktop layout', selected: mode === 'desktop', onSelect: () => setMode('desktop') },
+                    { id: 'scale', label: adjusting ? 'Done scaling' : 'Scale resolution', onSelect: () => setAdjusting((a) => !a) },
+                    { id: 'hide', label: 'Fullscreen', onSelect: () => setBarCollapsed(true) },
+                    { id: 'reload', label: 'Reload', onSelect: () => live && setReloadKey((k) => k + 1) },
+                    ...(live ? [{ id: 'open', label: 'Open in browser', onSelect: () => preview?.url && window.open(preview.url, '_blank', 'noopener,noreferrer') }] : []),
+                    ...(pid && !stopping ? [{ id: 'stop', label: 'Stop server', tone: 'danger' as const, onSelect: stop }] : []),
+                    { id: 'cancel', label: 'Cancel', dismiss: true },
+                  ],
+                },
+              ]}
+            />
           </div>
-          <MorphButtons
-            className="topbar-end preview-actions"
-            anchor="end"
-            items={[
-              {
-                id: 'stop',
-                label: 'Stop dev server',
-                icon: <Square size={24} strokeWidth={ICON_STROKE} />,
-                disabled: !pid || stopping,
-                actions: [
-                  { id: 'stop', label: 'Stop server', tone: 'danger', onSelect: stop },
-                  { id: 'cancel', label: 'Cancel', dismiss: true },
-                ],
-              },
-              { id: 'reload', label: 'Reload', icon: <RotateCw size={24} strokeWidth={ICON_STROKE} />, disabled: !live, onClick: () => setReloadKey((k) => k + 1) },
-              {
-                id: 'open',
-                label: 'Open in browser',
-                icon: <SquareArrowOutUpRight size={24} strokeWidth={ICON_STROKE} />,
-                disabled: !live,
-                onClick: () => preview?.url && window.open(preview.url, '_blank', 'noopener,noreferrer'),
-              },
-            ]}
-          />
-        </div>
-        <div className="preview-site">
-          {adjusting ? (
-            <GlassPill height={36} fill="var(--glass-control)" className="preview-scale">
-              <button type="button" className="preview-scale-step" aria-label="Lower resolution" disabled={level === 0} onClick={() => shift(-1)}>
-                <Minus size={18} strokeWidth={ICON_STROKE} />
-              </button>
-              <button type="button" className="preview-scale-value" onClick={() => setLevels((l) => ({ ...l, [mode]: DEFAULT_LEVEL[mode] }))}>
-                {resolution ? `${resolution.w} × ${resolution.h}` : '…'}
-              </button>
-              <button type="button" className="preview-scale-step" aria-label="Higher resolution" disabled={level === steps - 1} onClick={() => shift(1)}>
-                <Plus size={18} strokeWidth={ICON_STROKE} />
-              </button>
-              <button type="button" className="preview-scale-step" aria-label="Done" onClick={() => setAdjusting(false)}>
-                <Check size={18} strokeWidth={ICON_STROKE} />
-              </button>
-            </GlassPill>
-          ) : (
-            <GlassPill height={30} fill="var(--glass-control)" className="preview-site-pill">
-              {name} · localhost:{port}
-              {resolution ? ` · ${resolution.w}×${resolution.h}` : ''}
-            </GlassPill>
-          )}
-        </div>
-      </header>
+        </header>
+      )}
 
       <div className="preview-stage">
         {live ? (

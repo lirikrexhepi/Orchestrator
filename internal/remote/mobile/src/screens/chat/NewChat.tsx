@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ModelPicker } from '../../components/modelPicker/ModelPicker'
 import { ChatFrame } from '../../components/chrome/ChatFrame'
-import { TopBar } from '../../components/chrome/TopBar'
+import { PlainButton, TopBar } from '../../components/chrome/TopBar'
 import { ModelSwitch } from '../../components/chrome/ModelSwitch'
 import { Composer } from '../../components/composer/Composer'
 import { providerIcon } from '../../components/providerIcons'
@@ -13,6 +13,8 @@ import { HistoryScrubber } from '../../components/scrubber/HistoryScrubber'
 import { StartOptions } from './StartOptions'
 import { usePreviewFlow } from './usePreviewFlow'
 import { PROJECTS_CACHE_KEY, readLocal, writeLocal } from '../../cache'
+import { Play } from '../../icons'
+import { Welcome } from './Welcome'
 import { ProjectSheet } from './ProjectSheet'
 import { StatusCard } from '../../components/status/StatusCard'
 import AddProjectSheet from '../AddProjectSheet'
@@ -90,14 +92,10 @@ export function NewChat({ openDrawer, go }: NewChatProps) {
       setError(checking ? 'Detecting agent CLIs on your PC, please wait a moment...' : 'No agent CLI is available on your PC. Check Settings on the desktop.')
       return false
     }
-    if (!cwd) {
-      setError('Pick a project first.')
-      return false
-    }
     setError(null)
     try {
-      const { threadId } = await api.newAgent({ prompt, cwd, choice, autoApprove, files })
-      remember({ cwd, choice, autoApprove })
+      const { threadId } = await api.newAgent({ prompt, cwd: cwd || '', choice, autoApprove, files })
+      remember({ cwd: cwd || '', choice, autoApprove })
       void refreshSummaries()
       go(threadId)
       return true
@@ -107,26 +105,29 @@ export function NewChat({ openDrawer, go }: NewChatProps) {
     }
   }
 
-  const header = (
-    <TopBar
-      onMenu={openDrawer}
-      onNew={() => go(null)}
-      onPreview={preview.open}
+  const header = <TopBar onMenu={openDrawer} end={cwd ? <PlainButton icon={Play} label="Preview the site" onClick={preview.open} /> : undefined} />
+  const dock = (
+    <Composer
+      placeholder="Ask for anything"
+      onCreate={create}
       model={<ModelSwitch label={label} icon={choice?.driver ? providerIcon(choice.driver) : undefined} onClick={() => setSheet('model')} />}
+      above={
+        <StartOptions
+          projectName={cwd ? project?.name ?? 'Project' : 'No project'}
+          projectId={cwd ? project?.id : undefined}
+          onProject={() => setSheet('project')}
+          autoApprove={autoApprove}
+          onAutoApprove={setAutoApprove}
+        />
+      }
     />
   )
 
   return (
     <div className="screen">
-      <ChatFrame header={header} dock={<Composer placeholder="Enter your text here...." onCreate={create} />} floating={<HistoryScrubber chats={summaries} onPick={go} />}>
+      <ChatFrame header={header} dock={dock} floating={<HistoryScrubber chats={summaries} onPick={go} />}>
+        <Welcome go={go} />
         {error && !isUnreachable(error) ? <StatusCard className="start-error">{error}</StatusCard> : null}
-        <StartOptions
-          projectName={project?.name ?? (projects.length ? undefined : 'None')}
-          projectId={project?.id}
-          onProject={() => setSheet('project')}
-          autoApprove={autoApprove}
-          onAutoApprove={setAutoApprove}
-        />
       </ChatFrame>
 
       {sheet === 'model' ? <ModelPicker value={choice} onChange={setLocalChoice} onClose={() => setSheet(null)} /> : null}
