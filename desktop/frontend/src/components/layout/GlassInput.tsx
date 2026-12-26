@@ -9,6 +9,14 @@ import { ModelPicker } from '../orchestrator/ModelPicker';
 import { AttachmentsState, filesFromTransfer } from '../common/useAttachments';
 import { AttachmentStrip } from '../common/AttachmentStrip';
 import { ProjectsState } from '../orchestrator/useProjects';
+import type { DevicesState } from '../orchestrator/useDevices';
+import {
+  formatLastSeen,
+  getSendBlockReason,
+  isDeviceSelectable,
+  splitDevicesForStrip,
+} from '../orchestrator/deviceRouting';
+import { peerApp } from '../orchestrator/peerBindings';
 import { readChatDrag, isChatDrag } from '../common/chatDrag';
 import { markChatContextTarget, leaveChatContextTarget } from '../common/ChatDragLayer';
 import { AIModel } from '../orchestrator/types';
@@ -120,6 +128,9 @@ export interface GlassInputProps {
   attachments?: AttachmentsState;
   isLight?: boolean;
   projects?: ProjectsState;
+  devices?: DevicesState;
+  remoteBlockedReason?: string;
+  onSwitchToLocal?: () => void;
   activeChatKey?: string;
   activeChatModel?: string;
   activeChatDriver?: string;
@@ -138,6 +149,9 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   attachments,
   isLight = false,
   projects,
+  devices,
+  remoteBlockedReason,
+  onSwitchToLocal,
   activeChatKey,
   activeChatModel,
   activeChatDriver,
@@ -182,6 +196,11 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   }, [setText, draftKey]);
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
   const [isProjectPickerOpen, setIsProjectPickerOpen] = useState(false);
+  const [isDeviceOverflowOpen, setIsDeviceOverflowOpen] = useState(false);
+  const [remoteBrowseOpen, setRemoteBrowseOpen] = useState(false);
+  const [remoteBrowsePath, setRemoteBrowsePath] = useState('');
+  const [remoteBrowseParent, setRemoteBrowseParent] = useState<string | undefined>(undefined);
+  const [remoteBrowseEntries, setRemoteBrowseEntries] = useState<Array<{ name: string; path: string }>>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelPickerRef = useRef<HTMLDivElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
@@ -189,6 +208,32 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   const { dock, lift } = useModeDock();
   const projectPickerRef = useRef<HTMLDivElement>(null);
   const projectButtonRef = useRef<HTMLButtonElement>(null);
+  const deviceOverflowRef = useRef<HTMLDivElement>(null);
+
+  const isRemoteSelected = Boolean(devices?.selectedHostId);
+  const homeBlock = devices && devices.selectedHostId ? getSendBlockReason(devices.devices, devices.selectedHostId) : { blocked: false };
+  const blockedMessage = remoteBlockedReason || (homeBlock.blocked ? homeBlock.reason : undefined);
+  const deviceStrip = devices ? splitDevicesForStrip(devices.devices, devices.selectedHostId, 2) : { inline: [], overflow: [], visible: false };
+
+  const loadRemoteDir = React.useCallback(async (dir: string) => {
+    if (!devices?.selectedHostId) return;
+    const fn = peerApp().BrowseRemoteFolders;
+    if (!fn) return;
+    try {
+      const res = await fn(devices.selectedHostId, dir);
+      if (res?.places && !dir) {
+        setRemoteBrowsePath('');
+        setRemoteBrowseParent(undefined);
+        setRemoteBrowseEntries(res.places);
+      } else if (res?.folder) {
+        setRemoteBrowsePath(res.folder.path);
+        setRemoteBrowseParent(res.folder.parent);
+        setRemoteBrowseEntries(res.folder.entries ?? []);
+      }
+    } catch {
+      // ignore unreachable browse errors
+    }
+  }, [devices?.selectedHostId]);
 
   useEffect(() => {
     const el = paneRef.current;
@@ -203,7 +248,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isModelPickerOpen && !isProjectPickerOpen) return;
+    if (!isModelPickerOpen && !isProjectPickerOpen && !isDeviceOverflowOpen) return;
     const handleDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (modelPickerRef.current && !modelPickerRef.current.contains(target) && !modelButtonRef.current?.contains(target)) {
@@ -215,6 +260,10 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         !projectButtonRef.current?.contains(target)
       ) {
         setIsProjectPickerOpen(false);
+        setRemoteBrowseOpen(false);
+      }
+      if (deviceOverflowRef.current && !deviceOverflowRef.current.contains(target)) {
+        setIsDeviceOverflowOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
@@ -223,6 +272,8 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         e.stopPropagation();
         setIsModelPickerOpen(false);
         setIsProjectPickerOpen(false);
+        setRemoteBrowseOpen(false);
+        setIsDeviceOverflowOpen(false);
       }
     };
     document.addEventListener('mousedown', handleDown);
@@ -231,7 +282,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       document.removeEventListener('mousedown', handleDown);
       document.removeEventListener('keydown', handleKey, true);
     };
-  }, [isModelPickerOpen, isProjectPickerOpen]);
+  }, [isModelPickerOpen, isProjectPickerOpen, isDeviceOverflowOpen]);
 
   const store = useOrchestratorStore();
   const selectedModel = store.getSelectedModel();
@@ -483,6 +534,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   };
 
   const handleSend = () => {
+    if (blockedMessage) return;
     const trimmed = text.trim();
     if (!trimmed && (!attachments || attachments.items.length === 0)) return;
     const activeProvider = selectedModel?.providerId || store.selectedProviderId || undefined;
@@ -494,7 +546,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
     }
   };
 
-  const canSubmit = text.trim().length > 0 || (attachments && attachments.items.length > 0);
+  const canSubmit = !blockedMessage && (text.trim().length > 0 || (attachments && attachments.items.length > 0));
   const inlineCompact = compact && hideModelPicker && !projects && !onNewChat;
 
   const renderRightActions = () => (
@@ -670,34 +722,344 @@ export const GlassInput: React.FC<GlassInputProps> = ({
           gap: compact ? 6 : 10,
         }}
       >
-        {/* Top: Project Selector (Visible only when projects prop is provided, e.g. Home view before sending first chat) */}
-        {projects && (
-          <div className="relative flex items-center -mt-1 -mb-0.5">
-            <Button
-              ref={projectButtonRef}
-              onClick={() => setIsProjectPickerOpen((prev) => !prev)}
-              title="Select Project (Ctrl+;)"
-              variant="ghost"
-              tone="muted"
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[12px] font-medium"
-            >
-              <MaterialIcon name={projects.active?.missing ? 'folder_off' : 'folder'} size={14} className="opacity-70" />
-              <span className={`truncate max-w-[200px] ${projects.active?.missing ? 'opacity-65' : ''}`}>
-                {projects.active?.name || 'No Project'}
-              </span>
-              <ChevronDown size={12} className="opacity-60" />
-            </Button>
-            {projects.active?.missing && (
-              <Button
-                onClick={() => void projects.relocate(projects.active!.id)}
-                title={`Folder not found: ${projects.active.path}`}
-                tone="muted"
-                className="ml-2 text-[11px] font-medium underline underline-offset-2"
-              >
-                Folder moved · Locate…
-              </Button>
-            )}
+        {/* Top: Project Selector + inline monochrome device strip (only visible when peers are linked) */}
+        {(projects || (devices && deviceStrip.visible)) && (
+          <div className="relative flex items-center justify-between gap-3 -mt-1 -mb-0.5">
+            <div className="flex items-center gap-3 min-w-0">
+              {projects && (
+                <Button
+                  ref={projectButtonRef}
+                  onClick={() => setIsProjectPickerOpen((prev) => !prev)}
+                  title="Select Project (Ctrl+;)"
+                  variant="ghost"
+                  tone="muted"
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[12px] font-medium shrink-0"
+                >
+                  <MaterialIcon name={!isRemoteSelected && projects.active?.missing ? 'folder_off' : 'folder'} size={14} className="opacity-70" />
+                  <span className={`truncate max-w-[180px] ${!isRemoteSelected && projects.active?.missing ? 'opacity-65' : ''}`}>
+                    {isRemoteSelected
+                      ? (devices?.selectedRemoteProject?.name || 'No Project')
+                      : (projects.active?.name || 'No Project')}
+                  </span>
+                  <ChevronDown size={12} className="opacity-60" />
+                </Button>
+              )}
 
+              {/* Monochrome typography-driven device strip matching Home's Today/Week/Month style */}
+              {devices && deviceStrip.visible && (
+                <div className="flex items-center gap-2.5 text-[11.5px] min-w-0" role="tablist" aria-label="Target device">
+                  {deviceStrip.inline.map((dev) => {
+                    const selected = dev.isSelf ? devices.selectedHostId === '' : devices.selectedHostId === dev.id;
+                    const selectable = isDeviceSelectable(dev);
+                    const cls = selected
+                      ? isLight ? 'text-black font-medium cursor-pointer' : 'text-white font-medium cursor-pointer'
+                      : selectable
+                        ? isLight ? 'text-black/40 hover:text-black/75 cursor-pointer' : 'text-white/40 hover:text-white/75 cursor-pointer'
+                        : isLight ? 'text-black/20 cursor-not-allowed' : 'text-white/20 cursor-not-allowed';
+                    return (
+                      <button
+                        key={dev.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        disabled={!selectable}
+                        title={
+                          dev.isSelf
+                            ? `${dev.name} (this device)`
+                            : selectable
+                              ? `${dev.name} · Online`
+                              : `${dev.name} · ${formatLastSeen(dev.lastSeenAt)}`
+                        }
+                        onClick={() => devices.selectHost(dev.isSelf ? '' : dev.id)}
+                        className={`truncate max-w-[110px] transition-colors ${cls}`}
+                      >
+                        {dev.name}
+                      </button>
+                    );
+                  })}
+                  {deviceStrip.overflow.length > 0 && (
+                    <div ref={deviceOverflowRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setIsDeviceOverflowOpen((v) => !v)}
+                        className={`inline-flex items-center gap-0.5 cursor-pointer transition-colors ${
+                          isLight ? 'text-black/40 hover:text-black/75' : 'text-white/40 hover:text-white/75'
+                        }`}
+                      >
+                        +{deviceStrip.overflow.length}
+                        <ChevronDown size={11} className="opacity-60" />
+                      </button>
+                      {isDeviceOverflowOpen && (
+                        <div className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[180px]">
+                          <Popover
+                            open={isDeviceOverflowOpen}
+                            origin={[0, 1]}
+                            radius={12}
+                            bodyClassName="flex flex-col p-1.5 text-[11.5px] gap-0.5"
+                          >
+                            {deviceStrip.overflow.map((dev) => {
+                              const selectable = isDeviceSelectable(dev);
+                              const selected = devices.selectedHostId === dev.id;
+                              return (
+                                <button
+                                  key={dev.id}
+                                  type="button"
+                                  disabled={!selectable}
+                                  onClick={() => {
+                                    devices.selectHost(dev.id);
+                                    setIsDeviceOverflowOpen(false);
+                                  }}
+                                  className={`flex items-center justify-between px-2 py-1 rounded-[7px] text-left transition-colors ${
+                                    selected
+                                      ? isLight ? 'text-black font-medium' : 'text-white font-medium'
+                                      : selectable
+                                        ? isLight ? 'text-black/65 hover:text-black cursor-pointer' : 'text-white/65 hover:text-white cursor-pointer'
+                                        : isLight ? 'text-black/25 cursor-not-allowed' : 'text-white/25 cursor-not-allowed'
+                                  }`}
+                                >
+                                  <span className="truncate">{dev.name}</span>
+                                  {!dev.online && <span className="text-[10px] opacity-70">offline</span>}
+                                </button>
+                              );
+                            })}
+                          </Popover>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!isRemoteSelected && projects?.active?.missing && (
+                <Button
+                  onClick={() => void projects.relocate(projects.active!.id)}
+                  title={`Folder not found: ${projects.active.path}`}
+                  tone="muted"
+                  className="ml-2 text-[11px] font-medium underline underline-offset-2 shrink-0"
+                >
+                  Folder moved · Locate…
+                </Button>
+              )}
+            </div>
+
+            {/* Floating Glass Project Picker Menu (local OR remote host-scoped) */}
+            {projects && isProjectPickerOpen && (
+              <div
+                ref={projectPickerRef}
+                className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[230px]"
+              >
+                <Popover
+                  open={isProjectPickerOpen}
+                  origin={[0, 1]}
+                  radius={14}
+                  bodyClassName="flex flex-col p-1.5 text-[12px]"
+                >
+                  {isRemoteSelected && remoteBrowseOpen ? (
+                    <>
+                      <div className="flex items-center justify-between px-2 py-1 text-[10.5px] opacity-60">
+                        <button
+                          type="button"
+                          onClick={() => (remoteBrowseParent ? void loadRemoteDir(remoteBrowseParent) : setRemoteBrowseOpen(false))}
+                          className="cursor-pointer hover:opacity-100"
+                        >
+                          ← Back
+                        </button>
+                        <span className="truncate max-w-[130px]" title={remoteBrowsePath}>{remoteBrowsePath || devices?.selectedDevice?.name}</span>
+                      </div>
+                      <div className="max-h-[200px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
+                        {remoteBrowseEntries.map((entry) => (
+                          <button
+                            key={entry.path}
+                            type="button"
+                            onClick={() => void loadRemoteDir(entry.path)}
+                            className={`flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left cursor-pointer ${
+                              isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
+                            }`}
+                          >
+                            <MaterialIcon name="folder" size={14} className="opacity-60 shrink-0" />
+                            <span className="truncate">{entry.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {remoteBrowsePath && (
+                        <>
+                          <div className="my-1 border-t border-white/10" />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (devices?.selectedHostId) {
+                                await devices.addRemoteProject(devices.selectedHostId, remoteBrowsePath);
+                              }
+                              setRemoteBrowseOpen(false);
+                              setIsProjectPickerOpen(false);
+                            }}
+                            className={`px-2 py-1.5 rounded-[8px] text-left font-medium cursor-pointer ${
+                              isLight ? 'hover:bg-black/[0.05] text-black' : 'hover:bg-white/[0.08] text-white'
+                            }`}
+                          >
+                            Select this folder
+                          </button>
+                        </>
+                      )}
+                    </>
+                  ) : isRemoteSelected && devices ? (
+                    <>
+                      <div className="px-2 py-1 text-[10.5px] uppercase tracking-wider font-semibold opacity-40 truncate">
+                        {devices.selectedDevice?.name}
+                      </div>
+                      <div className="max-h-[220px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            devices.selectRemoteProject(null);
+                            setIsProjectPickerOpen(false);
+                          }}
+                          className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left cursor-pointer ${
+                            !devices.selectedRemoteProject
+                              ? isLight ? 'bg-black/[0.08] font-semibold text-black' : 'bg-white/15 font-semibold text-white'
+                              : isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
+                          }`}
+                        >
+                          <span className="truncate">No project</span>
+                          {!devices.selectedRemoteProject && <MaterialIcon name="check" size={14} className="opacity-80 shrink-0" />}
+                        </button>
+                        {devices.remoteProjects.map((p) => {
+                          const isCurrent = devices.selectedRemoteProject?.path === p.path;
+                          return (
+                            <button
+                              key={p.id || p.path}
+                              type="button"
+                              onClick={() => {
+                                devices.selectRemoteProject(p);
+                                setIsProjectPickerOpen(false);
+                              }}
+                              className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left cursor-pointer ${
+                                isCurrent
+                                  ? isLight ? 'bg-black/[0.08] font-semibold text-black' : 'bg-white/15 font-semibold text-white'
+                                  : isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 truncate">
+                                <MaterialIcon name="folder" size={14} className="opacity-70 shrink-0" />
+                                <span className="truncate">{p.name}</span>
+                              </span>
+                              {isCurrent && <MaterialIcon name="check" size={14} className="opacity-80 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="my-1 border-t border-white/10" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRemoteBrowseOpen(true);
+                          void loadRemoteDir('');
+                        }}
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left cursor-pointer ${
+                          isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
+                        }`}
+                      >
+                        <Plus size={14} className="opacity-70 shrink-0" />
+                        <span>Browse folder…</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <div className="px-2 py-1 text-[10.5px] uppercase tracking-wider font-semibold opacity-40">
+                        Projects
+                      </div>
+                      <div className="max-h-[220px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void projects.clear();
+                            setIsProjectPickerOpen(false);
+                          }}
+                          className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
+                            !projects.active
+                              ? isLight ? 'bg-black/[0.08] font-semibold text-black' : 'bg-white/15 font-semibold text-white'
+                              : isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            <MaterialIcon name="chat" size={14} className="opacity-70 shrink-0" />
+                            <span className="truncate">No project</span>
+                          </span>
+                          {!projects.active && (
+                            <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
+                          )}
+                        </button>
+                        {projects.projects.length === 0 ? (
+                          <div className="px-2 py-1.5 text-[11.5px] opacity-50">
+                            No projects yet
+                          </div>
+                        ) : (
+                          projects.projects.map((p) => {
+                            const isCurrent = projects.active?.id === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  void projects.select(p.id);
+                                  setIsProjectPickerOpen(false);
+                                }}
+                                className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
+                                  isCurrent
+                                    ? isLight ? 'bg-black/[0.08] font-semibold text-black' : 'bg-white/15 font-semibold text-white'
+                                    : isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 truncate">
+                                  <MaterialIcon name={p.missing ? 'folder_off' : 'folder'} size={14} className="opacity-70 shrink-0" />
+                                  <span className={`truncate ${p.missing ? 'opacity-60' : ''}`}>{p.name}</span>
+                                </span>
+                                {p.missing ? (
+                                  <span className="text-[10px] opacity-45 shrink-0">moved</span>
+                                ) : isCurrent ? (
+                                  <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
+                                ) : null}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                      <div className="my-1 border-t border-white/10" />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setIsProjectPickerOpen(false);
+                          await projects.choose();
+                        }}
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
+                          isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
+                        }`}
+                      >
+                        <Plus size={14} className="opacity-70 shrink-0" />
+                        <span>Open Folder…</span>
+                      </button>
+                    </>
+                  )}
+                </Popover>
+              </div>
+            )}
+          </div>
+        )}
+
+        {blockedMessage && (
+          <div className={`flex items-center justify-between gap-2 text-[11.5px] ${isLight ? 'text-black/50' : 'text-white/45'}`}>
+            <span className="truncate">{blockedMessage}</span>
+            {onSwitchToLocal && (
+              <button
+                type="button"
+                onClick={onSwitchToLocal}
+                className={`shrink-0 font-medium cursor-pointer transition-opacity hover:opacity-80 ${
+                  isLight ? 'text-black' : 'text-white'
+                }`}
+              >
+                Switch to {devices?.self?.name || 'this device'}
+              </button>
+            )}
           </div>
         )}
 

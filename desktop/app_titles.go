@@ -205,6 +205,13 @@ func (a *App) RenameChat(threadID, title string) error {
 	if len([]rune(title)) > 120 {
 		title = string([]rune(title)[:120])
 	}
+	if hostID := a.hostOfThread(threadID); hostID != "" {
+		client, err := a.peerClient(a.ctx, hostID)
+		if err != nil {
+			return err
+		}
+		return client.RenameThread(a.ctx, threadID, title)
+	}
 	rootID := history.RootThreadID(threadID)
 	if err := a.applyTitle(rootID, title, titler.SourceUser, 0); err != nil {
 		return err

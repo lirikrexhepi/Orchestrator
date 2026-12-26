@@ -53,6 +53,7 @@ export interface AgentSessionFeedProps {
   blocks: AgentStreamBlock[];
   virtual?: VirtualFeedOptions;
   threadId?: string;
+  hostId?: string;
   workspaceCwd?: string;
   className?: string;
   modelId?: string;
@@ -408,6 +409,7 @@ const FeedBlock = React.memo(function FeedBlock({
       return (
         <MediaBlock
           threadId={handlers.current.threadId}
+          hostId={handlers.current.hostId}
           items={block.items}
           caption={block.caption}
         />

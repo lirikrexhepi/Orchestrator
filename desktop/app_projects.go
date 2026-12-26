@@ -9,6 +9,7 @@ import (
 	"composer/internal/git"
 	"composer/internal/history"
 	"composer/internal/logger"
+	"composer/internal/peers"
 	"composer/internal/projects"
 	"composer/internal/session"
 
@@ -67,6 +68,12 @@ func (a *App) AddProject(dir string) (*projects.Project, error) {
 	project, err := a.projects.Add(dir, isGit)
 	if err != nil {
 		return nil, err
+	}
+	if isGit {
+		if gr := peers.ProjectGitRemote(a.ctx, dir); gr != "" {
+			a.projects.SetGitRemote(project.ID, gr)
+			project.GitRemote = gr
+		}
 	}
 	return &project, nil
 }

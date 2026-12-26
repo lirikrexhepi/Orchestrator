@@ -31,8 +31,9 @@ type Project struct {
 	// same millisecond still order correctly.
 	Order    int64             `json:"order,omitempty"`
 	Missing  bool              `json:"missing,omitempty"`
-	Accounts map[string]string `json:"accounts,omitempty"`
-	Driver   string            `json:"driver,omitempty"`
+	Accounts  map[string]string `json:"accounts,omitempty"`
+	Driver    string            `json:"driver,omitempty"`
+	GitRemote string            `json:"gitRemote,omitempty"`
 }
 
 // state is the on-disk shape: the list plus which entry is active.
@@ -420,6 +421,23 @@ func (s *Store) SetAccount(id, driver, account string) (Project, error) {
 	}
 	updated.Missing = !isDir(updated.Path)
 	return updated, nil
+}
+
+// SetGitRemote stores the normalized origin remote URL for cross-device project correlation.
+func (s *Store) SetGitRemote(id, remoteURL string) {
+	s.mu.Lock()
+	changed := false
+	for i := range s.saved.Projects {
+		if s.saved.Projects[i].ID == id && s.saved.Projects[i].GitRemote != remoteURL {
+			s.saved.Projects[i].GitRemote = remoteURL
+			changed = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if changed {
+		_ = s.persist()
+	}
 }
 
 func (s *Store) AccountFor(dir, driver string) string {

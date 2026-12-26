@@ -44,6 +44,7 @@ const (
 
 type RuntimeEvent struct {
 	Kind       EventKind  `json:"kind"`
+	HostID     string     `json:"hostId,omitempty"`
 	ThreadID   string     `json:"threadId"`
 	TurnID     string     `json:"turnId,omitempty"`
 	InstanceID string     `json:"instanceId,omitempty"`

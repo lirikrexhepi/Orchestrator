@@ -4,6 +4,7 @@ import { motion, AnimatePresence, type Variants } from 'motion/react';
 import { ChevronLeft, ChevronRight } from '../common/icons';
 import { useWallpaper } from '../sidebar/useWallpaper';
 import { useProjects } from '../orchestrator/useProjects';
+import { useDevices } from '../orchestrator/useDevices';
 import { useChatDefaults } from '../orchestrator/useChatDefaults';
 import { useSpawner } from '../orchestrator/useSpawner';
 import { useAttachments } from '../common/useAttachments';
@@ -107,6 +108,7 @@ export interface SceneProps {
 export const Scene: React.FC<SceneProps> = () => {
   const wallpaper = useWallpaper();
   const projects = useProjects();
+  const devices = useDevices();
   useChatDefaults(projects.active?.path ?? '');
   const spawner = useSpawner();
   const { currentTheme } = useTheme();
@@ -145,7 +147,6 @@ export const Scene: React.FC<SceneProps> = () => {
   const history = useHistory(true);
   const usage = useUsage(isIslandUsageOpen || isBotUsageOpen || isSettingsOpen);
   const runningServers = useServers(true);
-  const git = useGit(true);
   const claudeImport = useClaudeImport();
   const activeTasks = spawner.tasks;
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -191,6 +192,11 @@ export const Scene: React.FC<SceneProps> = () => {
 
   // Active task object
   const activeTask = activeTasks[activeCardIndex] ?? null;
+  const git = useGit(
+    true,
+    activeTask?.hostId ? activeTask.projectPath || '' : undefined,
+    activeTask?.hostId || undefined,
+  );
   const activeTaskThreadIdRef = useRef<string | undefined>(activeTask?.threadId);
   activeTaskThreadIdRef.current = activeTask?.threadId;
   const activeViewRef = useRef(activeView);
@@ -790,6 +796,18 @@ export const Scene: React.FC<SceneProps> = () => {
     [providers],
   );
 
+  // Keep provider catalog synced to the focused chat's owning host or Home's selected host.
+  const desiredStoreHost = activeView === 'chat' && activeTask ? (activeTask.hostId || '') : devices.selectedHostId;
+  useEffect(() => {
+    void useOrchestratorStore.getState().setActiveHost(desiredStoreHost);
+  }, [desiredStoreHost]);
+
+  const activeTaskHostOnline = useMemo(() => {
+    if (!activeTask?.hostId) return true;
+    const found = devices.devices.find((d) => d.id === activeTask.hostId);
+    return found ? found.online : false;
+  }, [activeTask?.hostId, devices.devices]);
+
   // Submit prompt from GlassInput (Home view or Chat view)
   const handleSubmitPrompt = async (
     promptText: string,
@@ -808,15 +826,23 @@ export const Scene: React.FC<SceneProps> = () => {
     }
 
     const prevCount = activeTasks.length;
+    const remoteHostId = devices.selectedHostId;
+    const targetProject = remoteHostId
+      ? (devices.selectedRemoteProject ? { name: devices.selectedRemoteProject.name, path: devices.selectedRemoteProject.path } : undefined)
+      : (projects.active ? { name: projects.active.name, path: projects.active.path } : undefined);
+    const targetHost = remoteHostId
+      ? { id: remoteHostId, name: devices.selectedDevice?.name || 'Remote device' }
+      : undefined;
     const threadId = await spawner.spawnAgent(
       trimmed,
       undefined,
       modelId,
-      projects.active ? { name: projects.active.name, path: projects.active.path } : undefined,
+      targetProject,
       refs,
       undefined,
       providerId,
       accountId,
+      targetHost,
     );
     attachments.release();
     if (threadId) {
@@ -1169,6 +1195,16 @@ export const Scene: React.FC<SceneProps> = () => {
               claudeError={claudeImport.error}
               onRefreshClaude={claudeImport.list}
               onLoadMoreClaude={claudeImport.loadMore}
+              devices={devices}
+              onOpenRemoteThread={async (summary, hostName) => {
+                const idx = await spawner.openRemoteThread(summary, hostName);
+                if (idx >= 0) {
+                  setDirection(idx >= activeCardIndex ? 1 : -1);
+                  setActiveCardIndex(idx);
+                  setActiveView('chat');
+                  setCardMode('chat');
+                }
+              }}
               onImportClaudeSession={async (filePath) => {
                 const imported = await claudeImport.importOne(filePath);
                 if (!imported?.workspaceId) return;
@@ -1323,6 +1359,9 @@ export const Scene: React.FC<SceneProps> = () => {
                     onClose={() => handleCloseTask(activeTask.threadId)}
                     projectName={activeTask.projectName}
                     projectPath={activeTask.projectPath}
+                    hostId={activeTask.hostId}
+                    hostName={activeTask.hostName}
+                    hostOnline={activeTaskHostOnline}
                     isPreviousChat={Boolean(activeTask.isHistory || activeTask.isLive === false)}
                     accountName={accountLabel(activeTask.driver, activeTask.account)}
                     browserTargetUrl={browserTarget?.url}
@@ -1450,6 +1489,13 @@ export const Scene: React.FC<SceneProps> = () => {
                 attachments={attachments}
                 isLight={isLight}
                 projects={activeView === 'home' ? projects : undefined}
+                devices={activeView === 'home' ? devices : undefined}
+                remoteBlockedReason={
+                  activeView === 'chat' && activeTask?.hostId && !activeTaskHostOnline
+                    ? `${activeTask.hostName || 'Remote device'} is offline`
+                    : undefined
+                }
+                onSwitchToLocal={activeView === 'home' ? () => devices.selectHost('') : undefined}
                 activeChatKey={activeView === 'chat' ? (activeTask?.threadId || String(activeCardIndex)) : '__home__'}
                 activeChatModel={activeView === 'chat' ? activeTaskModel : undefined}
                 activeChatDriver={activeView === 'chat' ? activeTaskDriver : undefined}

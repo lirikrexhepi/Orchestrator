@@ -197,6 +197,9 @@ type SessionStartInput struct {
 	// SkipDefaultCustomizations passes `--include-default-customizations=false` to
 	// Antigravity ACP so background bots avoid ~15k tokens of built-in CLI workflow overhead.
 	SkipDefaultCustomizations bool `json:"skipDefaultCustomizations,omitempty"`
+	// OriginHostID marks a session spawned by a remote peer delegation so MCP
+	// fences prevent A->B->C chaining.
+	OriginHostID string `json:"originHostId,omitempty"`
 }
 
 type SkillMode string

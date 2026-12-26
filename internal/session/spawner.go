@@ -37,6 +37,7 @@ type SpawnRequest struct {
 	Subagent       bool                  `json:"subagent,omitempty"`
 	ParentThreadID string                `json:"parentThreadId,omitempty"`
 	Hidden         bool                  `json:"hidden,omitempty"`
+	OriginHostID   string                `json:"originHostId,omitempty"`
 }
 
 // SpawnOptions carries the choices the user makes once per plan.
@@ -54,6 +55,7 @@ type SpawnOptions struct {
 	Subagent       bool                  `json:"subagent,omitempty"`
 	ParentThreadID string                `json:"parentThreadId,omitempty"`
 	Hidden         bool                  `json:"hidden,omitempty"`
+	OriginHostID   string                `json:"originHostId,omitempty"`
 }
 
 // Spawner turns a plan into running agent sessions, each optionally isolated in
@@ -242,6 +244,7 @@ func (s *Spawner) spawnOne(
 	subagent := request.Subagent || opts.Subagent || request.IsSubagent
 	parentThreadID := firstNonEmpty(request.ParentThreadID, opts.ParentThreadID)
 	hidden := request.Hidden || opts.Hidden
+	originHostID := firstNonEmpty(request.OriginHostID, opts.OriginHostID)
 
 	task, ok := s.workspaces.AddTask(workspace.ID, domain.Task{
 		Permission:     permission,
@@ -258,6 +261,7 @@ func (s *Spawner) spawnOne(
 		Subagent:       subagent,
 		ParentThreadID: parentThreadID,
 		Hidden:         hidden,
+		OriginHostID:   originHostID,
 	})
 	if !ok {
 		return nil, fmt.Errorf("workspace %s is gone", workspace.ID)
@@ -271,14 +275,15 @@ func (s *Spawner) spawnOne(
 	}
 
 	if _, err := s.manager.Start(ctx, driver, domain.SessionStartInput{
-		ThreadID:   threadID,
-		Account:    account,
-		Cwd:        workdir,
-		Model:      model,
-		Options:    options,
-		Permission: permission,
-		Skills:     request.Skills,
-		IsSubagent: request.IsSubagent,
+		ThreadID:     threadID,
+		Account:      account,
+		Cwd:          workdir,
+		Model:        model,
+		Options:      options,
+		Permission:   permission,
+		Skills:       request.Skills,
+		IsSubagent:   request.IsSubagent,
+		OriginHostID: originHostID,
 	}); err != nil {
 		s.workspaces.SetState(threadID, domain.TaskFailed)
 		return nil, err

@@ -13,3 +13,4 @@ internal/remote/mobile/dist/
 tools/perf/*.png
 tools/perf/*.cpuprofile
 desktop/frontend/tmp/
+.agent-shots/

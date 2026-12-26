@@ -9,6 +9,7 @@ import { SubagentBlockData } from './types';
 import { BreakdownHover, StatFile } from './ChangeBreakdown';
 import { DARK_TONE, DOT_TONE, EntryRow, LIGHT_TONE, STATUS_WORD, Tone, elapsedOf, resolveSubagentDriver, useNow } from './SubagentMenu';
 import { AvailableEditors, GitPullRequestURL, GitPush, OpenInEditor } from '../../../wailsjs/go/main/App';
+import { peerApp } from '../orchestrator/peerBindings';
 import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
 import { domain } from '../../../wailsjs/go/models';
 import { useTheme } from '../../themes';
@@ -93,6 +94,8 @@ const Reveal: React.FC<{ open: boolean; children: React.ReactNode }> = ({ open, 
 
 export interface WorkspaceSectionProps {
   isLight: boolean;
+  hostId?: string;
+  hostName?: string;
   projectName?: string;
   path?: string;
   lane?: domain.WorktreeChanges | null;
@@ -114,6 +117,8 @@ export function laneStatFiles(lane?: domain.WorktreeChanges | null): StatFile[] 
 
 export const WorkspaceSection = React.memo(function WorkspaceSection({
   isLight,
+  hostId,
+  hostName,
   projectName,
   path,
   lane,
@@ -171,11 +176,11 @@ export const WorkspaceSection = React.memo(function WorkspaceSection({
       <Row
         tone={tone}
         icon={<MaterialIcon name="folder" size={15} />}
-        label={projectName || root.split(/[\\/]/).filter(Boolean).pop() || 'Project'}
+        label={hostName ? `${hostName} · ${projectName || root.split(/[\\/]/).filter(Boolean).pop() || 'Project'}` : (projectName || root.split(/[\\/]/).filter(Boolean).pop() || 'Project')}
         title={root}
-        onClick={() => root && void run('reveal', () => OpenInEditor(root, 'explorer'))}
+        onClick={() => !hostId && root && void run('reveal', () => OpenInEditor(root, 'explorer'))}
       />
-      {root && (
+      {root && !hostId && (
         <>
           <Row
             tone={tone}
@@ -230,12 +235,19 @@ export const WorkspaceSection = React.memo(function WorkspaceSection({
           />
           <Reveal open={menu === 'git'}>
             <SubRow tone={tone} label="Commit…" onClick={() => onOpenChanges?.()} />
-            <SubRow tone={tone} label="Push" busy={busy === 'push'} onClick={() => void run('push', () => GitPush(lane.path))} />
+            <SubRow tone={tone} label="Push" busy={busy === 'push'} onClick={() => void run('push', () => (hostId ? (peerApp().GitPushForHost?.(hostId, lane.path) ?? Promise.resolve()) : GitPush(lane.path)))} />
             <SubRow
               tone={tone}
               label="Create pull request"
               busy={busy === 'pr'}
-              onClick={() => void run('pr', async () => BrowserOpenURL(await GitPullRequestURL(lane.path)))}
+              onClick={() =>
+                void run('pr', async () => {
+                  const prUrl = hostId
+                    ? await peerApp().GitPullRequestURLForHost?.(hostId, lane.path)
+                    : await GitPullRequestURL(lane.path);
+                  if (prUrl) BrowserOpenURL(prUrl);
+                })
+              }
             />
           </Reveal>
           <Row

@@ -15,6 +15,7 @@ type ToolAnnotations struct {
 
 var readOnlyTools = map[string]bool{
 	"orchestrator_capabilities": true,
+	"list_devices":              true,
 	"list_threads":              true,
 	"search_threads":            true,
 	"read_thread":               true,

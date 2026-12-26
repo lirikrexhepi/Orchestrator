@@ -195,10 +195,15 @@ func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput)
 		streamedItems: make(map[string]bool),
 	}
 
+	devInstructions := provider.RuntimeInstructions
+	if !in.PlanOnly {
+		devInstructions = provider.MergeInstructions(provider.RuntimeInstructions, in.SystemAppend)
+	}
+
 	if in.Resume != "" {
 		params := ThreadResumeParams{
 			ThreadID: in.Resume, Cwd: in.Cwd, Model: model, Effort: effort, ApprovalPolicy: approval,
-			DeveloperInstructions: provider.RuntimeInstructions,
+			DeveloperInstructions: devInstructions,
 		}
 		var resumed ThreadStartResponse
 		if err := conn.Call(ctx, "thread/resume", params, &resumed); err != nil {
@@ -206,7 +211,7 @@ func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput)
 		}
 		t.codexID = firstNonEmpty(resumed.Thread.ID, in.Resume)
 	} else {
-		params := ThreadStartParams{Cwd: in.Cwd, Model: model, Effort: effort, ApprovalPolicy: approval, DeveloperInstructions: provider.RuntimeInstructions}
+		params := ThreadStartParams{Cwd: in.Cwd, Model: model, Effort: effort, ApprovalPolicy: approval, DeveloperInstructions: devInstructions}
 		var started ThreadStartResponse
 		if err := conn.Call(ctx, "thread/start", params, &started); err != nil {
 			return domain.Session{}, fmt.Errorf("codex thread/start: %w", err)

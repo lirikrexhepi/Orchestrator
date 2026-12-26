@@ -11,12 +11,14 @@ import {
   TerminalClose,
   TerminalResize,
 } from '../../../wailsjs/go/main/App';
+import { peerApp } from '../orchestrator/peerBindings';
 import { terminal } from '../../../wailsjs/go/models';
 import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
 import { Plus, X, Send, RotateCw, Terminal as TerminalIcon } from '../common/icons';
 
 export interface AgentTerminalViewProps {
   threadId: string;
+  hostId?: string;
   projectPath?: string;
   isFocused?: boolean;
   isLight?: boolean;
@@ -78,6 +80,7 @@ interface PaneHandle {
 
 interface TerminalTabPaneProps {
   session: terminal.SessionInfo;
+  hostId?: string;
   endpoint: { wsUrl: string; token: string };
   isActive: boolean;
   isFocused: boolean;
@@ -87,7 +90,7 @@ interface TerminalTabPaneProps {
 }
 
 const TerminalTabPane: React.FC<TerminalTabPaneProps> = React.memo(
-  ({ session, endpoint, isActive, isFocused, isLight, onExit, registerHandle }) => {
+  ({ session, hostId, endpoint, isActive, isFocused, isLight, onExit, registerHandle }) => {
     const hostRef = useRef<HTMLDivElement>(null);
     const termRef = useRef<Terminal | null>(null);
     const fitAddonRef = useRef<FitAddon | null>(null);
@@ -103,11 +106,13 @@ const TerminalTabPane: React.FC<TerminalTabPaneProps> = React.memo(
       (term: Terminal, ws: WebSocket | null) => {
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+        } else if (hostId) {
+          void peerApp().TerminalResizeForHost?.(hostId, session.id, term.cols, term.rows);
         } else {
           void TerminalResize(session.id, term.cols, term.rows);
         }
       },
-      [session.id],
+      [session.id, hostId],
     );
 
     // Mount once per session.id + endpoint so switching tabs preserves scrollback & WS
@@ -168,7 +173,9 @@ const TerminalTabPane: React.FC<TerminalTabPaneProps> = React.memo(
         },
       });
 
-      const url = `${endpoint.wsUrl}?id=${encodeURIComponent(session.id)}&token=${encodeURIComponent(endpoint.token)}`;
+      const url = endpoint.wsUrl.includes('/remote-ws')
+        ? endpoint.wsUrl
+        : `${endpoint.wsUrl}?id=${encodeURIComponent(session.id)}&token=${encodeURIComponent(endpoint.token)}`;
       const ws = new WebSocket(url);
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
@@ -312,6 +319,7 @@ function computeNextTabNum(list: terminal.SessionInfo[]): number {
 
 export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
   threadId,
+  hostId,
   projectPath,
   isFocused = true,
   isLight = false,
@@ -354,24 +362,32 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
 
     async function init() {
       try {
-        const ep = await TerminalEndpoint();
-        if (cancelled) return;
-        setEndpoint(ep);
-
-        const list = await TerminalList(threadId);
+        const list = hostId
+          ? ((await peerApp().TerminalListForHost?.(hostId, threadId)) ?? [])
+          : await TerminalList(threadId);
         if (cancelled) return;
 
+        let activeSess: terminal.SessionInfo;
         if (list && list.length > 0) {
           setSessions(list);
           setActiveSessionId(list[0].id);
+          activeSess = list[0];
           nextTabNumRef.current = computeNextTabNum(list);
         } else {
-          const initial = await TerminalOpen(threadId, projectPath ?? '', 'Terminal 1', 100, 28);
-          if (cancelled) return;
+          const initial = hostId
+            ? await peerApp().TerminalOpenForHost?.(hostId, threadId, projectPath ?? '', 'Terminal 1', 100, 28)
+            : await TerminalOpen(threadId, projectPath ?? '', 'Terminal 1', 100, 28);
+          if (cancelled || !initial) return;
           setSessions([initial]);
           setActiveSessionId(initial.id);
+          activeSess = initial;
           nextTabNumRef.current = 2;
         }
+        const ep = hostId
+          ? await peerApp().TerminalRemoteWSURL?.(hostId, activeSess.id)
+          : await TerminalEndpoint();
+        if (cancelled || !ep) return;
+        setEndpoint(ep);
       } catch (err) {
         console.error('Failed to initialize terminal sessions:', err);
       } finally {
@@ -383,7 +399,7 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [threadId, projectPath]);
+  }, [threadId, hostId, projectPath]);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
@@ -404,7 +420,14 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
     try {
       const num = nextTabNumRef.current++;
       const title = `Terminal ${num}`;
-      const newSess = await TerminalOpen(threadId, projectPath ?? '', title, 100, 28);
+      const newSess = hostId
+        ? await peerApp().TerminalOpenForHost?.(hostId, threadId, projectPath ?? '', title, 100, 28)
+        : await TerminalOpen(threadId, projectPath ?? '', title, 100, 28);
+      if (!newSess) return;
+      if (hostId) {
+        const ep = await peerApp().TerminalRemoteWSURL?.(hostId, newSess.id);
+        if (ep) setEndpoint(ep);
+      }
       setSessions((prev) => [...prev, newSess]);
       setActiveSessionId(newSess.id);
     } catch (err) {
@@ -416,7 +439,8 @@ export const AgentTerminalView: React.FC<AgentTerminalViewProps> = ({
   const handleCloseTab = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     try {
-      await TerminalClose(id);
+      if (hostId) await peerApp().TerminalCloseForHost?.(hostId, id);
+      else await TerminalClose(id);
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== id);
         if (activeSessionId === id) {

@@ -23,7 +23,7 @@ const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode }[] = [
   { id: 'bots', label: 'Bots', icon: <Bot size={15} strokeWidth={1.9} /> },
   { id: 'instructions', label: 'Instructions & memory', icon: <ScrollText size={15} strokeWidth={1.9} /> },
   { id: 'appearance', label: 'Appearance', icon: <Palette size={15} strokeWidth={1.9} /> },
-  { id: 'remote', label: 'Phone access', icon: <Smartphone size={15} strokeWidth={1.9} /> },
+  { id: 'remote', label: 'Devices', icon: <Smartphone size={15} strokeWidth={1.9} /> },
 ];
 
 export function SettingsWindow({

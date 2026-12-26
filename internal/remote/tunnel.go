@@ -13,12 +13,25 @@ import (
 	"composer/internal/logger"
 )
 
+// DiscoveredTailnetPeer is an online machine seen via `tailscale status --json`.
+type DiscoveredTailnetPeer struct {
+	HostName string `json:"hostName"`
+	DNSName  string `json:"dnsName"`
+	IP       string `json:"ip"`
+	OS       string `json:"os"`
+	Online   bool   `json:"online"`
+}
+
 type TunnelManager struct {
-	mu         sync.RWMutex
-	port       int
-	publicURL  string
-	connecting bool
-	lastError  string
+	mu           sync.RWMutex
+	port         int
+	publicURL    string
+	serveURL     string
+	tailscaleIP  string
+	startedFun   bool
+	startedServe bool
+	connecting   bool
+	lastError    string
 	// stop ends a KeepPublicTunnel retry loop; replaced on every start.
 	stop chan struct{}
 }
@@ -32,6 +45,8 @@ var funnelURLRegex = regexp.MustCompile(`https://[A-Za-z0-9.-]+\.ts\.net`)
 // StartPublicTunnel publishes the remote server through Tailscale Funnel.
 // The Funnel URL is stable across restarts, unlike ephemeral quick tunnels.
 // It is started automatically with the remote server and torn down on Stop.
+// When Funnel is unavailable on the tailnet, it falls back to private
+// `tailscale serve` so tailnet peers still get HTTPS.
 func (tm *TunnelManager) StartPublicTunnel(ctx context.Context) {
 	tm.mu.Lock()
 	tm.connecting = true
@@ -44,6 +59,12 @@ func (tm *TunnelManager) StartPublicTunnel(ctx context.Context) {
 		tm.lastError = "Tailscale is not installed. Install it from tailscale.com/download, sign in, then retry."
 		tm.mu.Unlock()
 		return
+	}
+
+	if ip := detectTailscaleIP(ctx); ip != "" {
+		tm.mu.Lock()
+		tm.tailscaleIP = ip
+		tm.mu.Unlock()
 	}
 
 	target := fmt.Sprintf("http://127.0.0.1:%d", tm.port)
@@ -64,6 +85,18 @@ func (tm *TunnelManager) StartPublicTunnel(ctx context.Context) {
 	out, err := funnelCmd.CombinedOutput()
 	output := string(out)
 	if err != nil {
+		// Fall back to private Tailscale Serve when Funnel isn't enabled, so
+		// linked desktop peers still get HTTPS over the private tailnet.
+		if serveURL := tm.tryStartServeLockedSafe(ctx, target); serveURL != "" {
+			tm.mu.Lock()
+			tm.serveURL = serveURL
+			tm.startedServe = true
+			tm.connecting = false
+			tm.lastError = funnelFailure(strings.TrimSpace(output), target)
+			tm.mu.Unlock()
+			logger.Infof("RemoteTunnel", "Tailscale Serve (private tailnet) serving: %s", serveURL)
+			return
+		}
 		msg := funnelFailure(strings.TrimSpace(output), target)
 		if msg == "" {
 			msg = err.Error()
@@ -79,6 +112,7 @@ func (tm *TunnelManager) StartPublicTunnel(ctx context.Context) {
 	if match := funnelURLRegex.FindString(output); match != "" {
 		tm.mu.Lock()
 		tm.publicURL = match
+		tm.startedFun = true
 		tm.connecting = false
 		tm.mu.Unlock()
 		logger.Infof("RemoteTunnel", "Tailscale Funnel established: %s", match)
@@ -88,6 +122,7 @@ func (tm *TunnelManager) StartPublicTunnel(ctx context.Context) {
 	if url := funnelStatusURL(ctx, target); url != "" {
 		tm.mu.Lock()
 		tm.publicURL = url
+		tm.startedFun = true
 		tm.connecting = false
 		tm.mu.Unlock()
 		logger.Infof("RemoteTunnel", "Tailscale Funnel established: %s", url)
@@ -98,6 +133,95 @@ func (tm *TunnelManager) StartPublicTunnel(ctx context.Context) {
 	tm.connecting = false
 	tm.lastError = "Tailscale Funnel started but no public URL was found"
 	tm.mu.Unlock()
+}
+
+func (tm *TunnelManager) tryStartServeLockedSafe(ctx context.Context, target string) string {
+	if url := funnelStatusURL(ctx, target); url != "" {
+		return url
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, "tailscale", "serve", "--bg", target)
+	setSysProcAttr(cmd)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	if match := funnelURLRegex.FindString(string(out)); match != "" {
+		return match
+	}
+	return funnelStatusURL(ctx, target)
+}
+
+func detectTailscaleIP(ctx context.Context) string {
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, "tailscale", "ip", "-4")
+	setSysProcAttr(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		ip := strings.TrimSpace(line)
+		if ip != "" {
+			return ip
+		}
+	}
+	return ""
+}
+
+// DiscoverTailnetPeers returns machines on the local Tailscale tailnet using
+// `tailscale status --json`. Returns an empty slice when Tailscale is absent or stopped.
+func DiscoverTailnetPeers(ctx context.Context) []DiscoveredTailnetPeer {
+	if _, err := exec.LookPath("tailscale"); err != nil {
+		return []DiscoveredTailnetPeer{}
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, "tailscale", "status", "--json")
+	setSysProcAttr(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return []DiscoveredTailnetPeer{}
+	}
+	var st struct {
+		Peer map[string]struct {
+			HostName     string   `json:"HostName"`
+			DNSName      string   `json:"DNSName"`
+			TailscaleIPs []string `json:"TailscaleIPs"`
+			OS           string   `json:"OS"`
+			Online       bool     `json:"Online"`
+		} `json:"Peer"`
+	}
+	if json.Unmarshal(out, &st) != nil {
+		return []DiscoveredTailnetPeer{}
+	}
+	peers := make([]DiscoveredTailnetPeer, 0, len(st.Peer))
+	for _, p := range st.Peer {
+		ip := ""
+		for _, candidate := range p.TailscaleIPs {
+			if !strings.Contains(candidate, ":") {
+				ip = candidate
+				break
+			}
+		}
+		if ip == "" && len(p.TailscaleIPs) > 0 {
+			ip = p.TailscaleIPs[0]
+		}
+		dns := strings.TrimSuffix(p.DNSName, ".")
+		if p.HostName == "" && dns == "" && ip == "" {
+			continue
+		}
+		peers = append(peers, DiscoveredTailnetPeer{
+			HostName: p.HostName,
+			DNSName:  dns,
+			IP:       ip,
+			OS:       p.OS,
+			Online:   p.Online,
+		})
+	}
+	return peers
 }
 
 var tailscaleStateRegex = regexp.MustCompile(`unexpected state: (\w+)`)
@@ -126,7 +250,7 @@ func funnelFailure(output, target string) string {
 }
 
 // funnelStatusURL reads `tailscale serve status --json` and returns the public
-// Funnel URL whose handler proxies the given target, or "" if none.
+// Funnel/Serve URL whose handler proxies the given target, or "" if none.
 func funnelStatusURL(ctx context.Context, target string) string {
 	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -174,7 +298,7 @@ func (tm *TunnelManager) KeepPublicTunnel(ctx context.Context) {
 	for {
 		tm.StartPublicTunnel(ctx)
 		tm.mu.RLock()
-		up := tm.publicURL != ""
+		up := tm.publicURL != "" || tm.serveURL != ""
 		tm.mu.RUnlock()
 		if up {
 			return
@@ -200,14 +324,23 @@ func (tm *TunnelManager) Stop() {
 		close(tm.stop)
 		tm.stop = nil
 	}
-	if tm.publicURL != "" {
+	if tm.publicURL != "" && tm.startedFun {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		offCmd := exec.CommandContext(ctx, "tailscale", "funnel", "--https=443", "off")
 		setSysProcAttr(offCmd)
 		_ = offCmd.Run()
+	} else if tm.serveURL != "" && tm.startedServe {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		offCmd := exec.CommandContext(ctx, "tailscale", "serve", "--https=443", "off")
+		setSysProcAttr(offCmd)
+		_ = offCmd.Run()
 	}
 	tm.publicURL = ""
+	tm.serveURL = ""
+	tm.startedFun = false
+	tm.startedServe = false
 	tm.connecting = false
 }
 
@@ -227,7 +360,23 @@ func (tm *TunnelManager) Status(token string) (public, best string, connecting, 
 	}
 
 	public = withToken(tm.publicURL)
-	best = public
+	if public != "" {
+		best = public
+	} else if tm.serveURL != "" {
+		best = withToken(tm.serveURL)
+	}
 
 	return public, best, tm.connecting, false, tm.lastError
+}
+
+// TailscaleEndpoints returns the current Tailscale HTTPS URL (Funnel or Serve) and Tailscale IPv4.
+func (tm *TunnelManager) TailscaleEndpoints() (httpsURL, ip string) {
+	tm.mu.RLock()
+	defer tm.mu.RUnlock()
+	if tm.publicURL != "" {
+		httpsURL = tm.publicURL
+	} else if tm.serveURL != "" {
+		httpsURL = tm.serveURL
+	}
+	return httpsURL, tm.tailscaleIP
 }

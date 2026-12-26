@@ -3,6 +3,7 @@ import { AIModel, CLIProvider, ModelSettings, ThinkingEffort, ThinkingMode } fro
 import { DEFAULT_MODELS, DEFAULT_PROVIDERS, hasConfigurableOptions, toModel, toProvider } from './orchestratorData';
 import { GetAccountModels, ListProviders } from '../../../wailsjs/go/main/App';
 import { domain } from '../../../wailsjs/go/models';
+import { peerApp } from './peerBindings';
 import {
   ChatDefaultsSnapshot,
   EMPTY_CHAT_DEFAULTS,
@@ -25,7 +26,21 @@ interface PendingAccount {
   account: string;
 }
 
+interface HostProviderCache {
+  providers: CLIProvider[];
+  models: AIModel[];
+  accountModels: Record<string, AIModel[]>;
+  fetchedAccountModels: Record<string, boolean>;
+  preferredModels: Record<string, string>;
+  preferredAccountModels: Record<string, string>;
+  preferredAccountEfforts: Record<string, string>;
+  selectedProviderId: string;
+  selectedModelId: string;
+}
+
 interface OrchestratorStore {
+  activeHostId: string;
+  hostCaches: Record<string, HostProviderCache>;
   providers: CLIProvider[];
   models: AIModel[];
   selectedProviderId: string;
@@ -73,6 +88,7 @@ interface OrchestratorStore {
   setShowProjectFavicons: (enabled: boolean) => void;
   setChatsFullscreen: (enabled: boolean) => void;
   loadProviders: (force?: boolean) => Promise<void>;
+  setActiveHost: (hostId: string, force?: boolean) => Promise<void>;
   setProviders: (providers: CLIProvider[]) => void;
   setModels: (models: AIModel[]) => void;
   setPreferredModel: (providerId: string, modelId: string) => void;
@@ -169,6 +185,8 @@ function findAccountModelMatch(list: AIModel[], rawTarget: string): AIModel | un
 }
 
 export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
+  activeHostId: '',
+  hostCaches: {},
   providers: DEFAULT_PROVIDERS,
   models: DEFAULT_MODELS,
   selectedProviderId: '',
@@ -650,7 +668,7 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
         (preferred?.providerId === startProvider ? preferred : undefined) ||
         models.find((model) => model.providerId === startProvider);
 
-      set({
+      const nextLocalCache: HostProviderCache = {
         providers,
         models,
         accountModels: nextAccountModels,
@@ -658,25 +676,183 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
         preferredModels,
         preferredAccountModels,
         preferredAccountEfforts,
-        modelSettings: settings,
-        selectedModelId: selected?.id || '',
         selectedProviderId: selected?.providerId || startProvider || providers[0]?.id || '',
-        isLoadingProviders: false,
-        providersError: snapshots.length === 0 ? 'No agent CLIs detected' : null,
-      });
+        selectedModelId: selected?.id || '',
+      };
+      const onLocal = get().activeHostId === '';
+      set((state) => ({
+        hostCaches: { ...state.hostCaches, '': nextLocalCache },
+        ...(onLocal
+          ? {
+              providers,
+              models,
+              accountModels: nextAccountModels,
+              fetchedAccountModels: nextFetchedAccountModels,
+              preferredModels,
+              preferredAccountModels,
+              preferredAccountEfforts,
+              modelSettings: settings,
+              selectedModelId: nextLocalCache.selectedModelId,
+              selectedProviderId: nextLocalCache.selectedProviderId,
+              isLoadingProviders: false,
+              providersError: snapshots.length === 0 ? 'No agent CLIs detected' : null,
+            }
+          : { isLoadingProviders: false }),
+      }));
       // First load or forced refresh: honour the shown account's pinned default
       // and refresh account-scoped models (e.g. Antigravity accounts).
-      const initialProvider = get().selectedProviderId;
-      if (initialProvider) {
-        const initialAccount = get().shownAccount(initialProvider);
-        const preferredId =
-          get().preferredAccountModels[`${initialProvider}:${initialAccount}`] ||
-          get().preferredModels[initialProvider];
-        void get().applyAccountDefault(initialProvider, initialAccount, preferredId || undefined);
+      if (onLocal) {
+        const initialProvider = get().selectedProviderId;
+        if (initialProvider) {
+          const initialAccount = get().shownAccount(initialProvider);
+          const preferredId =
+            get().preferredAccountModels[`${initialProvider}:${initialAccount}`] ||
+            get().preferredModels[initialProvider];
+          void get().applyAccountDefault(initialProvider, initialAccount, preferredId || undefined);
+        }
       }
     } catch (cause) {
       set({
         isLoadingProviders: false,
+        providersError: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+  },
+
+  setActiveHost: async (hostId, force = false) => {
+    const prevHostId = get().activeHostId;
+    if (prevHostId !== hostId) {
+      const snap = get();
+      const prevCache: HostProviderCache = {
+        providers: snap.providers,
+        models: snap.models,
+        accountModels: snap.accountModels,
+        fetchedAccountModels: snap.fetchedAccountModels,
+        preferredModels: snap.preferredModels,
+        preferredAccountModels: snap.preferredAccountModels,
+        preferredAccountEfforts: snap.preferredAccountEfforts,
+        selectedProviderId: snap.selectedProviderId,
+        selectedModelId: snap.selectedModelId,
+      };
+      set((state) => ({
+        activeHostId: hostId,
+        hostCaches: { ...state.hostCaches, [prevHostId]: prevCache },
+      }));
+    }
+
+    if (hostId === '') {
+      const cached = get().hostCaches[''];
+      if (cached && !force) {
+        set({
+          providers: cached.providers,
+          models: cached.models,
+          accountModels: cached.accountModels,
+          fetchedAccountModels: cached.fetchedAccountModels,
+          preferredModels: cached.preferredModels,
+          preferredAccountModels: cached.preferredAccountModels,
+          preferredAccountEfforts: cached.preferredAccountEfforts,
+          selectedProviderId: cached.selectedProviderId,
+          selectedModelId: cached.selectedModelId,
+          providersError: cached.providers.length === 0 ? 'No agent CLIs detected' : null,
+          isLoadingProviders: false,
+        });
+      } else {
+        await get().loadProviders(force);
+      }
+      return;
+    }
+
+    const existing = get().hostCaches[hostId];
+    if (existing && !force) {
+      set({
+        providers: existing.providers,
+        models: existing.models,
+        accountModels: existing.accountModels,
+        fetchedAccountModels: existing.fetchedAccountModels,
+        preferredModels: existing.preferredModels,
+        preferredAccountModels: existing.preferredAccountModels,
+        preferredAccountEfforts: existing.preferredAccountEfforts,
+        selectedProviderId: existing.selectedProviderId,
+        selectedModelId: existing.selectedModelId,
+        providersError: existing.providers.length === 0 ? 'No providers ready on remote device' : null,
+        isLoadingProviders: false,
+      });
+      return;
+    }
+
+    const fn = peerApp().ListProvidersForHost;
+    if (!fn) return;
+    set({ isLoadingProviders: true, providersError: null });
+    try {
+      const snapshots = (await fn(hostId, force)) ?? [];
+      if (get().activeHostId !== hostId) return;
+      const ready = snapshots.filter((s) => s.availability === 'ready' || !s.availability);
+      const providers = ready.map(toProvider);
+      const nextAccountModels: Record<string, AIModel[]> = {};
+      const nextFetched: Record<string, boolean> = {};
+      for (const s of ready) {
+        for (const acc of s.accounts ?? []) {
+          if (acc.models && acc.models.length > 0) {
+            const key = `${s.driver}:${acc.id}`;
+            nextAccountModels[key] = acc.models
+              .map((m) => toModel(s, m))
+              .filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
+            nextFetched[key] = true;
+          }
+        }
+      }
+      const models: AIModel[] = ready.flatMap((s) => (s.models ?? []).map((m) => toModel(s, m)));
+      const seen = new Set(models.map((m) => `${m.providerId}:${m.id}`));
+      for (const list of Object.values(nextAccountModels)) {
+        for (const m of list) {
+          const pk = `${m.providerId}:${m.id}`;
+          if (!seen.has(pk)) {
+            seen.add(pk);
+            models.push(m);
+          }
+        }
+      }
+      const nextSettings = { ...get().modelSettings };
+      for (const m of models) {
+        const sKey = modelSettingsKey(m.providerId, m.id);
+        if (!nextSettings[sKey]) nextSettings[sKey] = defaultModelSettings(m);
+      }
+      const firstProvider = providers[0]?.id || '';
+      const firstModel = models.find((m) => m.providerId === firstProvider)?.id || models[0]?.id || '';
+      const cache: HostProviderCache = {
+        providers,
+        models,
+        accountModels: nextAccountModels,
+        fetchedAccountModels: nextFetched,
+        preferredModels: {},
+        preferredAccountModels: {},
+        preferredAccountEfforts: {},
+        selectedProviderId: firstProvider,
+        selectedModelId: firstModel,
+      };
+      set((state) => ({
+        hostCaches: { ...state.hostCaches, [hostId]: cache },
+        providers,
+        models,
+        accountModels: nextAccountModels,
+        fetchedAccountModels: nextFetched,
+        preferredModels: {},
+        preferredAccountModels: {},
+        preferredAccountEfforts: {},
+        modelSettings: nextSettings,
+        selectedProviderId: firstProvider,
+        selectedModelId: firstModel,
+        isLoadingProviders: false,
+        providersError: providers.length === 0 ? 'No providers ready on remote device' : null,
+      }));
+    } catch (cause) {
+      if (get().activeHostId !== hostId) return;
+      set({
+        isLoadingProviders: false,
+        providers: [],
+        models: [],
+        selectedProviderId: '',
+        selectedModelId: '',
         providersError: cause instanceof Error ? cause.message : String(cause),
       });
     }

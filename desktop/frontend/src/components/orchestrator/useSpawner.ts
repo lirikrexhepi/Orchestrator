@@ -26,9 +26,13 @@ import { ContextUsage, latestContext, nextContext } from '../agent-session/conte
 import { useOrchestratorStore } from './useOrchestratorStore';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import { toModelOptions } from './orchestratorData';
+import { peerApp } from './peerBindings';
+import type { RemoteThreadSummary } from './deviceRouting';
 
 export interface SpawnedTask {
   threadId: string;
+  hostId?: string;
+  hostName?: string;
   cardKey: string;
   title: string;
   branch?: string;
@@ -88,11 +92,14 @@ export interface Spawner {
     replaceDraftId?: string,
     providerId?: string,
     accountId?: string,
+    targetHost?: { id: string; name: string },
   ) => Promise<string | undefined>;
   /** Opens a blank local tab. Project/CLI are decided on first send. */
   openDraft: () => string;
   /** Opens a specific task from a past session directly into the active deck (always 1 chat) */
   openHistorySession: (workspaceId: string, threadId?: string) => Promise<number>;
+  /** Opens a thread owned by a linked remote device. */
+  openRemoteThread: (summary: RemoteThreadSummary, hostName: string) => Promise<number>;
   loadEarlier: (threadId: string) => Promise<void>;
   /** Drops every window after the backend has stopped their sessions. */
   clear: () => void;
@@ -269,8 +276,11 @@ function applyBatch(
 ): SpawnedTask[] {
   let changed = false;
   const next = list.map((task) => {
-    const events = byThread.get(task.threadId);
-    if (!events) return task;
+    const rawEvents = byThread.get(task.threadId);
+    if (!rawEvents) return task;
+    const taskHost = task.hostId || '';
+    const events = rawEvents.filter((ev) => (((ev as { hostId?: string }).hostId) || '') === taskHost);
+    if (events.length === 0) return task;
     changed = true;
     let updated = task;
     for (const event of events) {
@@ -472,6 +482,50 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
       const store = useOrchestratorStore.getState();
       const currentTask = tasksRef.current.find((t) => t.threadId === threadId);
       if (currentTask?.isDraft) return undefined;
+
+      // Remote-owned threads strictly forward to their host and never touch local resume/history/send.
+      if (currentTask?.hostId) {
+        const sendRemote = peerApp().SendRemoteTurn;
+        if (!sendRemote) {
+          setError('Remote send unavailable');
+          return undefined;
+        }
+        const targetProvider = providerId || store.selectedProviderId || currentTask.driver;
+        const desired = modelId
+          ? store.findModel(modelId, targetProvider, accountId)
+          : undefined;
+        const choice = desired
+          ? {
+              driver: desired.providerId,
+              account: accountId || store.shownAccount(desired.providerId),
+              model: desired.id,
+              options: toModelOptions(desired, store.getCurrentModelSettings(desired.id, desired.providerId)),
+            }
+          : null;
+        const stamp = Date.now();
+        setTasks((previous) =>
+          previous.map((t) =>
+            t.threadId === threadId
+              ? {
+                  ...t,
+                  isBusy: true,
+                  isLive: true,
+                  blocks: [...t.blocks, userBlock(trimmed, `user-${stamp}`, files, stamp)],
+                  ...(desired ? { model: desired.id, driver: desired.providerId } : {}),
+                }
+              : t,
+          ),
+        );
+        try {
+          await sendRemote(currentTask.hostId, threadId, trimmed, files, choice);
+        } catch (cause) {
+          setTasks((previous) =>
+            previous.map((t) => (t.threadId === threadId ? { ...t, isBusy: false } : t)),
+          );
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+        return threadId;
+      }
 
       const targetProvider = providerId || store.selectedProviderId;
       const pendingBeforeLookup = store.pendingAccount(threadId, targetProvider);
@@ -969,11 +1023,23 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
   }, []);
 
   const close = useCallback(async (threadId: string) => {
+    const existing =
+      tasksRef.current.find((t) => t.threadId === threadId) ||
+      backgroundRef.current.find((t) => t.threadId === threadId);
     threads.current.delete(threadId);
     const isDraft = threadId.startsWith('draft-');
     setTasks((previous) => previous.filter((t) => t.threadId !== threadId));
     setBackgroundTasks((previous) => previous.filter((t) => t.threadId !== threadId));
     if (isDraft) return;
+    // Closing a remote tab only detaches locally; it never kills the remote agent.
+    if (existing?.hostId) {
+      try {
+        await peerApp().DetachRemoteThread?.(existing.hostId, threadId);
+      } catch {
+        // Ignore detach errors.
+      }
+      return;
+    }
     try {
       await StopSession(threadId);
     } catch {
@@ -982,8 +1048,16 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
   }, []);
 
   const terminate = useCallback(async (threadId: string) => {
-    await close(threadId);
-  }, [close]);
+    threads.current.delete(threadId);
+    setTasks((previous) => previous.filter((t) => t.threadId !== threadId));
+    setBackgroundTasks((previous) => previous.filter((t) => t.threadId !== threadId));
+    if (threadId.startsWith('draft-')) return;
+    try {
+      await StopSession(threadId);
+    } catch {
+      // Ignore teardown errors.
+    }
+  }, []);
 
   const spawnAgent = useCallback(
     async (
@@ -995,6 +1069,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
       replaceDraftId?: string,
       providerId?: string,
       accountId?: string,
+      targetHost?: { id: string; name: string },
     ) => {
       const trimmed = prompt.trim();
       if (!trimmed && files.length === 0) return;
@@ -1005,12 +1080,76 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
           store.getSelectedModel())
         : store.getSelectedModel();
       if (!chosen) {
-        setError('No agent CLI available');
+        setError(targetHost?.id ? `No agent CLI available on ${targetHost.name}` : 'No agent CLI available');
         return;
       }
 
       setError(null);
       const taskTitle = title || (trimmed.length > 28 ? `${trimmed.slice(0, 28)}…` : trimmed) || 'New chat';
+
+      // Remote spawn: route strictly to targetHost without touching local projects or spawner.
+      if (targetHost?.id) {
+        const remoteSpawn = peerApp().SpawnRemoteAgent;
+        if (!remoteSpawn) {
+          setError('Remote spawning is unavailable');
+          return;
+        }
+        const pendingId = replaceDraftId || `pending-remote-${Date.now()}`;
+        const pendingStamp = Date.now();
+        const projCwd = project?.path || '';
+        const resolvedAccount = store.spawnAccount(chosen.providerId, projCwd, accountId);
+        const chosenOptions = toModelOptions(chosen, store.getCurrentModelSettings(chosen.id, chosen.providerId));
+        const optimisticCard: SpawnedTask = {
+          threadId: pendingId,
+          hostId: targetHost.id,
+          hostName: targetHost.name,
+          cardKey: pendingId,
+          title: taskTitle,
+          model: chosen.id,
+          driver: chosen.providerId,
+          account: resolvedAccount,
+          blocks: [userBlock(trimmed, `orch-prompt-${pendingId}`, files, pendingStamp)],
+          isBusy: true,
+          isLive: true,
+          projectName: project?.name || 'No Project',
+          projectPath: projCwd,
+        };
+        setTasks((previous) => [...previous, optimisticCard]);
+        try {
+          const spawned = await remoteSpawn(targetHost.id, {
+            prompt: trimmed,
+            title: taskTitle,
+            cwd: projCwd,
+            choice: {
+              driver: chosen.providerId,
+              account: resolvedAccount,
+              model: chosen.id,
+              options: chosenOptions,
+            },
+            autoApprove: store.autoApprovePermissions,
+            files,
+          });
+          const created = withEarlyEvents({
+            ...optimisticCard,
+            threadId: spawned.threadId,
+            hostId: spawned.hostId,
+            hostName: spawned.hostName || targetHost.name,
+            blocks: [userBlock(trimmed, `orch-prompt-${spawned.threadId}`, files, pendingStamp)],
+          });
+          setTasks((previous) => {
+            const idx = previous.findIndex((t) => t.threadId === pendingId);
+            if (idx === -1) return [...previous, created];
+            const next = [...previous];
+            next.splice(idx, 1, created);
+            return next;
+          });
+          return spawned.threadId;
+        } catch (cause) {
+          setTasks((previous) => previous.filter((t) => t.threadId !== pendingId));
+          setError(cause instanceof Error ? cause.message : String(cause));
+          return undefined;
+        }
+      }
 
       try {
         const currentProj = project || (await ActiveProject().catch(() => null));
@@ -1454,6 +1593,52 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
     });
   }, [withEarlyEvents]);
 
+  const openRemoteThread = useCallback(
+    async (summary: RemoteThreadSummary, hostName: string): Promise<number> => {
+      const hostId = summary.hostId || '';
+      if (!hostId || !summary.threadId) return -1;
+      const existingIdx = tasksRef.current.findIndex(
+        (t) => t.threadId === summary.threadId && (t.hostId || '') === hostId,
+      );
+      if (existingIdx !== -1) return existingIdx;
+      const loader = peerApp().LoadRemoteThread;
+      if (!loader) return -1;
+      try {
+        setError(null);
+        const loaded = await loader(hostId, summary.threadId);
+        threads.current.add(summary.threadId);
+        const events = (loaded.events ?? []) as RuntimeEvent[];
+        const blocks = settleAllBlocks(replay(events));
+        const taskObj: SpawnedTask = {
+          threadId: summary.threadId,
+          hostId,
+          hostName: loaded.hostName || hostName,
+          cardKey: `${hostId}:${summary.threadId}`,
+          title: summary.title || 'Remote chat',
+          branch: summary.branch,
+          model: summary.model,
+          driver: summary.driver,
+          account: summary.account,
+          blocks,
+          isBusy: Boolean(summary.busy),
+          isLive: Boolean(summary.live),
+          isHistory: !summary.live,
+          projectName: summary.projectName,
+          projectPath: summary.projectCwd || summary.cwd,
+          context: latestContext(events),
+          lastTurnMs: lastTurnDuration(events),
+        };
+        const newIdx = tasksRef.current.length;
+        setTasks((prev) => [...prev, taskObj]);
+        return newIdx;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        return -1;
+      }
+    },
+    [],
+  );
+
   return useMemo(
     () => ({
       tasks,
@@ -1471,6 +1656,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
       spawnAgent,
       openDraft,
       openHistorySession,
+      openRemoteThread,
       loadEarlier,
       clear,
       deleteTurn,
@@ -1482,7 +1668,7 @@ export function useSpawner(options?: UseSpawnerOptions): Spawner {
     [
       tasks, backgroundTasks, allActiveTasks, error, workspaceId, canUseWorktree,
       adoptSpawned, send, sendWithModel, interrupt, close,
-      terminate, spawnAgent, openDraft, openHistorySession, loadEarlier, clear, deleteTurn, moveChat, renameChat,
+      terminate, spawnAgent, openDraft, openHistorySession, openRemoteThread, loadEarlier, clear, deleteTurn, moveChat, renameChat,
       reorderTasks, moveTask,
     ],
   );

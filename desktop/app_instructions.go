@@ -30,7 +30,7 @@ func (a *App) InstructionSources(cwd string) []instructions.Source {
 		Cwd:            cwd,
 		ClaudeAccounts: a.claudeAccountsFor(cwd, home),
 		OpenCodeMajor:  opencode.MajorVersion(ctx, domain.ProviderSettings{}),
-		AppNote:        provider.RuntimeInstructions,
+		AppNote:        provider.MergeInstructions(provider.RuntimeInstructions, a.buildHostRuntimeNote()),
 	}
 	if a.memory != nil && cwd != "" {
 		input.ProjectMemoryPath = a.memory.ProjectMemoryPath(cwd)

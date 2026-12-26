@@ -14,6 +14,9 @@ import (
 	"composer/internal/domain"
 	"composer/internal/servers"
 	"composer/internal/session"
+	"composer/internal/slashcmd"
+	"composer/internal/terminal"
+	"io"
 )
 
 // ModelChoice is the provider, model and options the phone picked for a send.
@@ -34,9 +37,28 @@ type NewAgentRequest struct {
 	Files       []domain.FileRef `json:"files,omitempty"`
 }
 
-// Hooks connect the phone API to app-level behaviour that lives outside the
+// TerminalHooks back remote interactive terminal sessions via the host's ConPTY/PTY manager.
+type TerminalHooks struct {
+	Open   func(threadID, cwd, title string, cols, rows int) (terminal.SessionInfo, error)
+	List   func(threadID string) []terminal.SessionInfo
+	Resize func(id string, cols, rows int) error
+	Close  func(id string) error
+	WSURL  func() (string, string)
+}
+
+// PeerMCPHooks back /api/peer/mcp/* routes called by linked desktop peers.
+type PeerMCPHooks struct {
+	Delegate      func(ctx context.Context, req PeerDelegateRequest, scope ClientScope) (PeerDelegateResponse, error)
+	ListThreads   func(ctx context.Context, limit int) (any, error)
+	SearchThreads func(ctx context.Context, query, cwd string, limit int) (any, error)
+	ReadThread    func(ctx context.Context, threadID, view string, limit, maxChars int) (any, error)
+	SendToThread  func(ctx context.Context, callerThreadID, targetThreadID, message string) error
+	StopThread    func(ctx context.Context, callerThreadID, targetThreadID string, interruptOnly bool) error
+}
+
+// Hooks connect the remote API to app-level behaviour that lives outside the
 // session layer (model switching with handoff, spawning with project
-// context, provider discovery, attachment storage). All are optional.
+// context, provider discovery, attachment storage, and peer-to-peer links). All are optional.
 type Hooks struct {
 	Providers     func(force bool) []domain.ProviderSnapshot
 	SendAgent     func(ctx context.Context, threadID, text string, files []domain.FileRef, choice *ModelChoice) error
@@ -44,14 +66,31 @@ type Hooks struct {
 	SaveUpload    func(name, mime, payload string) (domain.FileRef, error)
 	PreviewUpload func(path string) (string, error)
 	DeleteThread  func(threadID string) error
+	RenameThread  func(threadID, title string) error
+	SlashCommands func(driver, cwd string) []slashcmd.Command
+	Media         func(ctx context.Context, threadID, mediaID string) (io.ReadCloser, string, string, error)
 	Servers       func() []servers.Group
 	DevServers    DevServerHooks
 	PC            PCHooks
 	// PowerOff shuts the PC down. Only set when the app runs headless.
 	PowerOff func() error
-	// Workspace backs the phone's project explorer, diffs and folder picker.
+	// Workspace backs the remote project explorer, diffs and folder picker.
 	Workspace WorkspaceHooks
-	Bots      BotHooks
+	Bots BotHooks
+	// Identity reports this host's persistent device identity for pre-auth checks.
+	Identity func() IdentityInfo
+	// OnMutualPaired persists the reverse peer entry during a 1-step mutual pairing handshake.
+	OnMutualPaired func(info MutualPairInfo) error
+	// DeviceStatus / UpdateDevicePrefs back agent-controllable operational prefs.
+	DeviceStatus      func() DeviceStatusPayload
+	UpdateDevicePrefs func(update DevicePrefsUpdate) (DeviceStatusPayload, error)
+	// Terminal backs remote interactive shells.
+	Terminal TerminalHooks
+	// WorktreeProbe / SyncWorktree back isolated hybrid working-tree offloading.
+	WorktreeProbe func(ctx context.Context, req WorktreeProbeRequest) (WorktreeProbeResponse, error)
+	SyncWorktree  func(ctx context.Context, req SyncWorktreeRequest) (SyncWorktreeResponse, error)
+	// PeerMCP backs delegated MCP operations from linked peers.
+	PeerMCP PeerMCPHooks
 }
 
 // SetHooks installs the app-level hooks.
@@ -70,6 +109,8 @@ func (s *Server) currentHooks() Hooks {
 // ThreadSummary is one row of the phone's inbox: who is working, who needs
 // an answer, and what they last said.
 type ThreadSummary struct {
+	WorkspaceID      string              `json:"workspaceId,omitempty"`
+	HostID           string              `json:"hostId,omitempty"`
 	ThreadID         string              `json:"threadId"`
 	Title            string              `json:"title"`
 	Kind             string              `json:"kind"` // "coordinator" | "agent"
@@ -214,31 +255,42 @@ func (s *Server) threadSummaries() []ThreadSummary {
 	out := make([]ThreadSummary, 0)
 
 	coord := ThreadSummary{ThreadID: session.CoordinatorThreadID, Title: "Orchestrator", Kind: "coordinator", Live: true}
-	if cfg, ok := s.coordinator.CurrentConfig(); ok {
-		coord.Driver, coord.Account, coord.Model, coord.Options, coord.Cwd = cfg.Driver, cfg.Account, cfg.Model, cfg.Options, cfg.Cwd
-	} else if cfg := s.orchestrator.LastConfig(); cfg.Driver != "" {
-		coord.Driver, coord.Account, coord.Model, coord.Options, coord.Cwd = cfg.Driver, cfg.Account, cfg.Model, cfg.Options, cfg.Cwd
+	if s.coordinator != nil {
+		if cfg, ok := s.coordinator.CurrentConfig(); ok {
+			coord.Driver, coord.Account, coord.Model, coord.Options, coord.Cwd = cfg.Driver, cfg.Account, cfg.Model, cfg.Options, cfg.Cwd
+		}
+	}
+	if coord.Driver == "" && s.orchestrator != nil {
+		if cfg := s.orchestrator.LastConfig(); cfg.Driver != "" {
+			coord.Driver, coord.Account, coord.Model, coord.Options, coord.Cwd = cfg.Driver, cfg.Account, cfg.Model, cfg.Options, cfg.Cwd
+		}
 	}
 	coord.ProjectName = projectName(coord.Cwd)
-	events, _ := s.manager.HistorySnapshot(session.CoordinatorThreadID)
-	summarize(&coord, events)
+	if s.manager != nil {
+		events, _ := s.manager.HistorySnapshot(session.CoordinatorThreadID)
+		summarize(&coord, events)
+	}
 	out = append(out, coord)
 
 	// Every agent the desktop knows, keyed so history rows reuse live state.
 	agents := make(map[string]ThreadSummary)
-	for _, agent := range s.orchestrator.ListAgents() {
-		row := ThreadSummary{
-			ThreadID: agent.ThreadID, Title: agent.Title, Kind: "agent",
-			Driver: string(agent.Driver), Account: agent.Account, Model: agent.Model, State: agent.State,
-			Cwd: agent.Cwd, ProjectCwd: agent.ProjectCwd, ProjectName: projectName(agent.ProjectCwd),
-			Branch: agent.Branch, Live: agent.Live,
+	if s.orchestrator != nil {
+		for _, agent := range s.orchestrator.ListAgents() {
+			row := ThreadSummary{
+				ThreadID: agent.ThreadID, Title: agent.Title, Kind: "agent",
+				Driver: string(agent.Driver), Account: agent.Account, Model: agent.Model, State: agent.State,
+				Cwd: agent.Cwd, ProjectCwd: agent.ProjectCwd, ProjectName: projectName(agent.ProjectCwd),
+				Branch: agent.Branch, Live: agent.Live,
+			}
+			if s.manager != nil {
+				events, _ := s.manager.HistorySnapshot(agent.ThreadID)
+				summarize(&row, events)
+				if row.LastActivity == 0 {
+					row.LastActivity = s.manager.LastActivity(agent.ThreadID)
+				}
+			}
+			agents[agent.ThreadID] = row
 		}
-		events, _ := s.manager.HistorySnapshot(agent.ThreadID)
-		summarize(&row, events)
-		if row.LastActivity == 0 {
-			row.LastActivity = s.manager.LastActivity(agent.ThreadID)
-		}
-		agents[agent.ThreadID] = row
 	}
 
 	// The chat list mirrors the desktop's history panel: every stored chat,
@@ -259,10 +311,13 @@ func (s *Server) threadSummaries() []ThreadSummary {
 				row, ok := agents[task.ThreadID]
 				if !ok {
 					row = ThreadSummary{
-						ThreadID: task.ThreadID, Kind: "agent", Driver: string(task.Driver), Account: domain.NormalizeAccount(task.Account), Model: task.Model,
+						WorkspaceID: meta.Workspace.ID,
+						ThreadID:    task.ThreadID, Kind: "agent", Driver: string(task.Driver), Account: domain.NormalizeAccount(task.Account), Model: task.Model,
 						Options: task.Options, State: task.State, Cwd: meta.Workspace.Cwd, ProjectCwd: meta.Workspace.Cwd,
 						ProjectName: projectName(meta.Workspace.Cwd),
 					}
+				} else if row.WorkspaceID == "" {
+					row.WorkspaceID = meta.Workspace.ID
 				}
 				if row.Title == "" {
 					row.Title = firstNonEmpty(task.Title, meta.Workspace.Title, "Chat")
@@ -340,8 +395,9 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		Options []domain.OptionDescriptor `json:"options,omitempty"`
 	}
 	type account struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		ID     string  `json:"id"`
+		Name   string  `json:"name"`
+		Models []model `json:"models,omitempty"`
 	}
 	type provider struct {
 		Driver   string    `json:"driver"`
@@ -359,7 +415,11 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 			p.Models = append(p.Models, model{ID: m.ID, Name: firstNonEmpty(m.DisplayName, m.ID), Default: m.Default, Options: m.Options})
 		}
 		for _, a := range snap.Accounts {
-			p.Accounts = append(p.Accounts, account{ID: a.ID, Name: a.Name})
+			acc := account{ID: a.ID, Name: a.Name}
+			for _, m := range a.Models {
+				acc.Models = append(acc.Models, model{ID: m.ID, Name: firstNonEmpty(m.DisplayName, m.ID), Default: m.Default, Options: m.Options})
+			}
+			p.Accounts = append(p.Accounts, acc)
 		}
 		out = append(out, p)
 	}
@@ -391,8 +451,16 @@ func (s *Server) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("threadId and text are required"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
+
+	// Only inject the phone session note for phone clients — never for linked
+	// desktop peers or delegated agents.
+	client, _ := ClientFromContext(r.Context())
+	note := ""
+	if client == nil || client.Kind == "" || client.Kind == ClientPhone {
+		note = SessionNote
+	}
 
 	if body.ThreadID == session.CoordinatorThreadID {
 		cfg := s.currentCoordinatorConfig()
@@ -400,7 +468,7 @@ func (s *Server) handleThreadSend(w http.ResponseWriter, r *http.Request) {
 			cfg.Driver, cfg.Account, cfg.Model, cfg.Options = c.Driver, c.Account, c.Model, c.Options
 		}
 		s.orchestrator.Remember(cfg)
-		turnID, err := s.coordinator.SendWithContext(ctx, cfg, body.Text, SessionNote, body.Files)
+		turnID, err := s.coordinator.SendWithContext(ctx, cfg, body.Text, note, body.Files)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return

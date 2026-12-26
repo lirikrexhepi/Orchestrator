@@ -20,13 +20,21 @@ import (
 
 // Server provides a secure loopback HTTP and WebSocket endpoint for streaming terminal sessions.
 type Server struct {
-	mgr      *Manager
-	token    string
-	wsURL    string
-	listener net.Listener
-	httpSrv  *http.Server
-	upgrader websocket.Upgrader
-	mu       sync.RWMutex
+	mgr         *Manager
+	token       string
+	wsURL       string
+	listener    net.Listener
+	httpSrv     *http.Server
+	upgrader    websocket.Upgrader
+	remoteDial  func(ctx context.Context, hostID, termID string) (*websocket.Conn, error)
+	mu          sync.RWMutex
+}
+
+// SetRemoteDialer registers a handler that attaches to a paired peer's terminal WebSocket.
+func (s *Server) SetRemoteDialer(dial func(ctx context.Context, hostID, termID string) (*websocket.Conn, error)) {
+	s.mu.Lock()
+	s.remoteDial = dial
+	s.mu.Unlock()
 }
 
 // NewServer initializes a terminal server with a random 32-byte secret token.
@@ -85,6 +93,7 @@ func (s *Server) Start(ctx context.Context) (string, string, error) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWebSocket)
+	mux.HandleFunc("/remote-ws", s.handleRemoteWebSocket)
 
 	s.httpSrv = &http.Server{
 		Handler: mux,
@@ -238,4 +247,65 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// handleRemoteWebSocket relays an authenticated local WebView terminal socket
+// to a paired peer's /api/terminal/ws without exposing the peer's bearer token.
+func (s *Server) handleRemoteWebSocket(w http.ResponseWriter, r *http.Request) {
+	origin := r.Header.Get("Origin")
+	if origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !isAllowedOrigin(u.Hostname()) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+	}
+	token := r.URL.Query().Get("token")
+	if token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) != 1 {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	hostID := r.URL.Query().Get("host")
+	termID := r.URL.Query().Get("id")
+	if hostID == "" || termID == "" {
+		http.Error(w, "Missing host or id", http.StatusBadRequest)
+		return
+	}
+	s.mu.RLock()
+	dial := s.remoteDial
+	s.mu.RUnlock()
+	if dial == nil {
+		http.Error(w, "Remote terminal relay unavailable", http.StatusNotImplemented)
+		return
+	}
+	remoteConn, err := dial(r.Context(), hostID, termID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer remoteConn.Close()
+
+	localConn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer localConn.Close()
+
+	done := make(chan struct{}, 2)
+	pump := func(dst, src *websocket.Conn) {
+		defer func() { done <- struct{}{} }()
+		for {
+			msgType, data, err := src.ReadMessage()
+			if err != nil {
+				return
+			}
+			_ = dst.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := dst.WriteMessage(msgType, data); err != nil {
+				return
+			}
+		}
+	}
+	go pump(remoteConn, localConn)
+	go pump(localConn, remoteConn)
+	<-done
 }

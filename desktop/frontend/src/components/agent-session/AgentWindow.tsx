@@ -35,6 +35,7 @@ import {
 } from './sessionInspector';
 import { SessionInspectorSections } from './SessionInspectorSections';
 import { ResolveFileRepos } from '../../../wailsjs/go/main/App';
+import { peerApp } from '../orchestrator/peerBindings';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { parseSwitchNotice } from './NoticeDivider';
 import { formatModelBadge, renderChatIcon } from '../common/DynamicIsland';
@@ -89,6 +90,9 @@ export interface AgentWindowProps {
   onResizeEnd?: () => void;
   projectName?: string;
   projectPath?: string;
+  hostId?: string;
+  hostName?: string;
+  hostOnline?: boolean;
   accountName?: string;
   isPreviousChat?: boolean;
   isFullscreen?: boolean;
@@ -185,6 +189,9 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
   onResizeEnd,
   projectName,
   projectPath,
+  hostId,
+  hostName,
+  hostOnline = true,
   accountName,
   isPreviousChat = false,
   isFullscreen = false,
@@ -663,7 +670,10 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
       return;
     }
     let cancelled = false;
-    ResolveFileRepos(needed)
+    const req = hostId
+      ? (peerApp().ResolveFileReposForHost?.(hostId, needed) ?? Promise.resolve({}))
+      : ResolveFileRepos(needed);
+    req
       .then((resolved) => {
         if (cancelled || !resolved) return;
         Object.assign(resolvedPathsRef.current, resolved);
@@ -675,7 +685,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [uniqueDirsKey]);
+  }, [uniqueDirsKey, hostId]);
   const showOverview = isDraft && streamBlocks.length === 0;
   const reduceMotion = useReducedMotion();
   const chatCrossfade = reduceMotion
@@ -773,6 +783,8 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
     () => (
       <WorkspaceSection
         isLight={isLight}
+        hostId={hostId}
+        hostName={hostName}
         projectName={effectiveProjectName}
         path={projectPath}
         lane={matchingLane ?? null}
@@ -781,7 +793,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
         onClose={onClose}
       />
     ),
-    [isLight, effectiveProjectName, projectPath, matchingLane, hasMultiRepoChanges, openChanges, onClose],
+    [isLight, hostId, hostName, effectiveProjectName, projectPath, matchingLane, hasMultiRepoChanges, openChanges, onClose],
   );
 
   const inspectorSection = useMemo(
@@ -803,6 +815,16 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
 
   const projectMeta = (
     <>
+      {hostId && hostName && (
+        <span
+          className={`inline-flex items-center gap-1 shrink-0 font-medium font-(family-name:--app-font) tracking-tight ${
+            isFullscreen ? 'text-[13px]' : 'text-[11px]'
+          } ${hostOnline ? (isLight ? 'text-black/55' : 'text-white/50') : isLight ? 'text-black/30' : 'text-white/30'}`}
+          title={hostOnline ? `Running on ${hostName}` : `${hostName} is offline`}
+        >
+          {hostName}{!hostOnline ? ' (offline)' : ''} ·
+        </span>
+      )}
       {shouldShowProject && (
         <span className={'inline-flex items-center gap-1 shrink-0 font-medium font-(family-name:--app-font) tracking-tight ' + (isFullscreen ? 'text-[13px] gap-1.5 ' : 'text-[11px] ') + (isLight ? 'text-black/55' : 'text-white/50')} title={'Project: ' + effectiveProjectName}>
           <Folder size={isFullscreen ? 15 : 12} strokeWidth={1.75} />
@@ -1057,6 +1079,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
                       <AgentSessionFeed
                         blocks={streamBlocks}
                         threadId={id}
+                        hostId={hostId}
                         workspaceCwd={projectPath}
                         modelId={activeModel}
                         driver={activeDriver}
@@ -1197,6 +1220,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
               {visited.has('terminal') && (
                 <AgentTerminalView
                   threadId={id ?? ''}
+                  hostId={hostId}
                   projectPath={projectPath}
                   isFocused={isFocused && activeMode === 'terminal' && !isGrid}
                   isLight={isLight}
@@ -1232,6 +1256,7 @@ const AgentWindowImpl: React.FC<AgentWindowProps> = ({
               {visited.has('changes') && (
                 <AgentGitView
                   threadId={id}
+                  hostId={hostId}
                   branch={subtitle}
                   git={laneGit}
                   threadChanges={threadChanges}

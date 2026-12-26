@@ -172,6 +172,9 @@ func systemPromptAppend(in domain.SessionStartInput) string {
 	parts := []string{}
 	if !in.PlanOnly {
 		parts = append(parts, provider.RuntimeInstructions)
+		if extra := strings.TrimSpace(in.SystemAppend); extra != "" {
+			parts = append(parts, extra)
+		}
 	}
 	if skills := skillPrompt(in.Skills); skills != "" {
 		parts = append(parts, skills)

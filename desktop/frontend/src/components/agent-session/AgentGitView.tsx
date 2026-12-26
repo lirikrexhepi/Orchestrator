@@ -33,6 +33,7 @@ type LeftTab = 'thread' | 'worktree' | 'commits' | 'files';
 
 export interface AgentGitViewProps {
   threadId?: string;
+  hostId?: string;
   branch?: string;
   git?: GitState;
   threadChanges?: ThreadFileChange[];
@@ -238,6 +239,7 @@ const SectionHeader: React.FC<{
 
 export const AgentGitView: React.FC<AgentGitViewProps> = ({
   threadId,
+  hostId,
   branch,
   git,
   threadChanges = [],
@@ -297,10 +299,10 @@ export const AgentGitView: React.FC<AgentGitViewProps> = ({
     }
   }, [lane?.path, git?.activeLanePath, git?.selectLane]);
 
-  const actions = useGitActions(lane?.path ?? null, git?.refresh ?? (async () => undefined));
+  const actions = useGitActions(lane?.path ?? null, git?.refresh ?? (async () => undefined), hostId);
 
   const treeRoot = lane?.path ?? null;
-  const tree = useProjectTree(treeRoot, leftTab === 'files');
+  const tree = useProjectTree(treeRoot, leftTab === 'files', hostId);
   useEffect(() => setTreeFile(null), [treeRoot]);
 
   const changedFiles = lane?.files ?? [];

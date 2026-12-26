@@ -53,10 +53,11 @@ type thread struct {
 	threadID   string
 	sessionID  string
 	model      string
-	options    domain.ModelOptions
-	permission domain.PermissionMode
-	skills     *domain.SkillPolicy
-	api        *httpClient
+	options      domain.ModelOptions
+	permission   domain.PermissionMode
+	skills       *domain.SkillPolicy
+	systemAppend string
+	api          *httpClient
 	serverKey  string
 
 	mu           sync.Mutex
@@ -428,6 +429,7 @@ func (a *Adapter) StartSession(ctx context.Context, in domain.SessionStartInput)
 		options:      in.Options,
 		permission:   in.Permission,
 		skills:       in.Skills,
+		systemAppend: strings.TrimSpace(in.SystemAppend),
 		api:          api,
 		serverKey:    key,
 		tools:        make(map[string]string),
@@ -519,7 +521,7 @@ func (a *Adapter) SendTurn(ctx context.Context, in domain.SendTurnInput) error {
 	variant := t.options.String(domain.OptionEffort)
 	model := t.model
 	t.mu.Unlock()
-	request := PromptRequest{Model: parseModelRef(model), Variant: variant, System: provider.RuntimeInstructions, Parts: parts}
+	request := PromptRequest{Model: parseModelRef(model), Variant: variant, System: provider.MergeInstructions(provider.RuntimeInstructions, t.systemAppend), Parts: parts}
 	applySkills(&request, t.skills)
 	if err := api.do(ctx, http.MethodPost, "/session/"+t.sessionID+"/prompt_async", request, nil); err != nil {
 		t.mu.Lock()

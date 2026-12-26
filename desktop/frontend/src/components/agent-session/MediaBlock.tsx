@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { MaterialIcon, X } from '../common/icons';
 import { openArtifact } from '../overlay/artifactStore';
 import { formatMediaSize, isVideoMedia, MediaItemData } from './media';
+import { peerApp } from '../orchestrator/peerBindings';
 
 interface MediaAppBindings {
   ResolveShownMedia?: (threadId: string, mediaId: string) => Promise<string>;
@@ -64,10 +65,12 @@ const MediaLightbox: React.FC<{
 
 const MediaItemView = React.memo(function MediaItemView({
   threadId,
+  hostId,
   item,
   caption,
 }: {
   threadId?: string;
+  hostId?: string;
   item: MediaItemData;
   caption?: string;
 }) {
@@ -80,7 +83,9 @@ const MediaItemView = React.memo(function MediaItemView({
     setFailed(false);
     setUrl(null);
     if (video) return;
-    const resolve = mediaBindings()?.ResolveShownMedia;
+    const resolve = hostId
+      ? (tid: string, mid: string) => peerApp().ResolveRemoteMedia?.(hostId, tid, mid) ?? Promise.resolve('')
+      : mediaBindings()?.ResolveShownMedia;
     if (!resolve || !item.id) {
       setFailed(true);
       return;
@@ -98,7 +103,7 @@ const MediaItemView = React.memo(function MediaItemView({
     return () => {
       cancelled = true;
     };
-  }, [threadId, item.id, video]);
+  }, [threadId, hostId, item.id, video]);
 
   if (video) {
     const size = formatMediaSize(item.size);
@@ -172,10 +177,12 @@ const MediaItemView = React.memo(function MediaItemView({
 
 export const MediaBlock = React.memo(function MediaBlock({
   threadId,
+  hostId,
   items,
   caption,
 }: {
   threadId?: string;
+  hostId?: string;
   items: MediaItemData[];
   caption?: string;
 }) {
@@ -183,7 +190,7 @@ export const MediaBlock = React.memo(function MediaBlock({
     <div className="flex flex-col items-start gap-1.5 py-0.5 font-(family-name:--app-font)">
       <div className="flex flex-wrap items-start gap-2">
         {items.map((item) => (
-          <MediaItemView key={item.id} threadId={threadId} item={item} caption={caption} />
+          <MediaItemView key={item.id} threadId={threadId} hostId={hostId} item={item} caption={caption} />
         ))}
       </div>
       {caption && (

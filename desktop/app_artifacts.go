@@ -82,6 +82,7 @@ func (s *artifactMediaServer) Start() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/media", s.handleMedia)
 	mux.HandleFunc("/shown-media", s.handleShownMedia)
+	mux.HandleFunc("/remote-media", s.handleRemoteMedia)
 	s.httpSrv = &http.Server{Handler: mux}
 
 	go func() {

@@ -28,6 +28,8 @@ type CallerScope struct {
 	ControlWithoutAsking bool
 	AllowBrowser         bool
 	HasAllowedSecrets    bool
+	HasLinkedDevices     bool
+	OriginHostID         string
 	IssuedAt             time.Time
 }
 

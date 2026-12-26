@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ProjectTree, ProjectTreeStatus } from '../../../wailsjs/go/main/App';
+import { peerApp } from '../orchestrator/peerBindings';
 import { files } from '../../../wailsjs/go/models';
 import { onRuntimeEvents } from '../agent-session/runtimeEvents';
 
@@ -29,7 +30,7 @@ function message(cause: unknown): string {
  * timer refreshes it at most every SETTLE_MS: open folders are re-read and the
  * status recomputed, without collapsing anything the user opened.
  */
-export function useProjectTree(root: string | null, active: boolean): ProjectTreeState {
+export function useProjectTree(root: string | null, active: boolean, hostId?: string): ProjectTreeState {
   const [children, setChildren] = useState<Record<string, files.Entry[]>>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [status, setStatus] = useState<files.TreeStatus | null>(null);
@@ -49,7 +50,9 @@ export function useProjectTree(root: string | null, active: boolean): ProjectTre
     if (at === null) return;
     setLoading((prev) => new Set(prev).add(dir));
     try {
-      const entries = await ProjectTree(at, dir);
+      const entries = hostId
+        ? await peerApp().ProjectTreeForHost?.(hostId, at, dir)
+        : await ProjectTree(at, dir);
       if (rootRef.current !== at) return;
       setChildren((prev) => ({ ...prev, [dir]: entries ?? [] }));
       setError(null);
@@ -62,13 +65,16 @@ export function useProjectTree(root: string | null, active: boolean): ProjectTre
         return next;
       });
     }
-  }, []);
+  }, [hostId]);
 
   const reload = useCallback(async () => {
     const at = rootRef.current;
     if (at === null) return;
     const dirs = ['', ...expandedRef.current];
-    const statusCall = ProjectTreeStatus(at)
+    const statusReq = hostId
+      ? (peerApp().ProjectTreeStatusForHost?.(hostId, at) ?? Promise.resolve(null))
+      : ProjectTreeStatus(at);
+    const statusCall = statusReq
       .then((next) => {
         if (rootRef.current === at) setStatus(next);
       })
@@ -77,7 +83,7 @@ export function useProjectTree(root: string | null, active: boolean): ProjectTre
         if (rootRef.current === at) setStatus(null);
       });
     await Promise.all([statusCall, ...dirs.map((dir) => load(dir))]);
-  }, [load]);
+  }, [load, hostId]);
 
   const refresh = useCallback(async () => {
     if (inFlight.current) {

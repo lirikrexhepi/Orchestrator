@@ -442,9 +442,9 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
 
                     <div className={`rounded-[14px] p-4 flex flex-col justify-between gap-5 ${cardBg}`}>
                       <div className="space-y-1.5">
-                        <div className={`text-[13.5px] font-medium ${fg}`}>Phone access</div>
+                        <div className={`text-[13.5px] font-medium ${fg}`}>Devices</div>
                         <p className={`text-[12px] leading-relaxed ${subtle}`}>
-                          Check progress and approve agent actions from your phone anywhere.
+                          Link computers or check progress and approve actions from your phone anywhere.
                         </p>
                       </div>
                       <Button
@@ -452,7 +452,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
                         tone="strong"
                         className="text-[12px] font-medium inline-flex items-center gap-1 hover:opacity-80 self-start"
                       >
-                        <span>Open Phone access</span>
+                        <span>Open Devices</span>
                         <ArrowRight size={12} />
                       </Button>
                     </div>

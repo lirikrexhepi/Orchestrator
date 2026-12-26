@@ -8,6 +8,7 @@ import {
   RemoveGitWorktree,
   RevealPath,
 } from '../../../wailsjs/go/main/App';
+import { peerApp } from '../orchestrator/peerBindings';
 import { domain } from '../../../wailsjs/go/models';
 
 const IDLE_REFRESH_MS = 6_000;
@@ -59,7 +60,7 @@ function sameFile(left: FileKey | null, right: FileKey | null): boolean {
  * rebase — so failures are held per concern rather than as one flag. A diff that
  * fails to load must not blank the lane list that is still perfectly valid.
  */
-export function useGit(isOpen: boolean, root?: string): GitState {
+export function useGit(isOpen: boolean, root?: string, hostId?: string): GitState {
   const [lanes, setLanes] = useState<domain.WorktreeChanges[]>([]);
   const [activeLanePath, setActiveLanePath] = useState<string | null>(null);
   const [view, setView] = useState<GitView>({ kind: 'changes' });
@@ -82,7 +83,9 @@ export function useGit(isOpen: boolean, root?: string): GitState {
 
   const load = useCallback(async () => {
     try {
-      const next = (await (root ? GitOverviewAt(root) : GitOverview())) ?? [];
+      const next = hostId
+        ? ((await peerApp().GitOverviewForHost?.(hostId, root ?? '')) ?? [])
+        : ((await (root ? GitOverviewAt(root) : GitOverview())) ?? []);
       const key = JSON.stringify(next);
       if (key !== lanesKey.current) {
         lanesKey.current = key;
@@ -92,7 +95,7 @@ export function useGit(isOpen: boolean, root?: string): GitState {
     } catch (cause) {
       setError(message(cause));
     }
-  }, [root]);
+  }, [root, hostId]);
 
   const refresh = useCallback(
     async (silent = false) => {
@@ -130,7 +133,7 @@ export function useGit(isOpen: boolean, root?: string): GitState {
     setSelectedFile(null);
     setDiffs([]);
     setDiffError(null);
-  }, [root]);
+  }, [root, hostId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -213,7 +216,10 @@ export function useGit(isOpen: boolean, root?: string): GitState {
 
     if (view.kind === 'commit') {
       if (!sameSelection) setIsDiffLoading(true);
-      GitCommitDiff(activeLane.path, view.sha)
+      const req = hostId
+        ? (peerApp().GitCommitDiffForHost?.(hostId, activeLane.path, view.sha) ?? Promise.resolve([]))
+        : GitCommitDiff(activeLane.path, view.sha);
+      req
         .then((next) => apply(next ?? [], null))
         .catch((cause) => apply([], message(cause)));
       return;
@@ -225,10 +231,13 @@ export function useGit(isOpen: boolean, root?: string): GitState {
     }
 
     if (!sameSelection) setIsDiffLoading(true);
-    GitFileDiff(activeLane.path, selectedFile.path, selectedFile.staged)
+    const req = hostId
+      ? (peerApp().GitFileDiffForHost?.(hostId, activeLane.path, selectedFile.path, selectedFile.staged) ?? Promise.resolve(null))
+      : GitFileDiff(activeLane.path, selectedFile.path, selectedFile.staged);
+    req
       .then((next) => apply(next ? [next] : [], null))
       .catch((cause) => apply([], message(cause)));
-  }, [isOpen, activeLane, view, selectedFile]);
+  }, [isOpen, activeLane, view, selectedFile, hostId]);
 
   const selectLane = useCallback((path: string) => {
     setActiveLanePath(path);
@@ -254,6 +263,9 @@ export function useGit(isOpen: boolean, root?: string): GitState {
   // holding uncommitted work, and that refusal is the prompt the user needs.
   const removeWorktree = useCallback(
     async (path: string, force: boolean): Promise<string | null> => {
+      if (hostId) {
+        return 'Removing worktrees on a remote device is not supported here.';
+      }
       try {
         await RemoveGitWorktree(path, force);
         await refresh();
@@ -262,16 +274,20 @@ export function useGit(isOpen: boolean, root?: string): GitState {
         return message(cause);
       }
     },
-    [refresh],
+    [refresh, hostId],
   );
 
-  const reveal = useCallback(async (path: string) => {
-    try {
-      await RevealPath(path);
-    } catch (cause) {
-      setError(message(cause));
-    }
-  }, []);
+  const reveal = useCallback(
+    async (path: string) => {
+      if (hostId) return;
+      try {
+        await RevealPath(path);
+      } catch (cause) {
+        setError(message(cause));
+      }
+    },
+    [hostId],
+  );
 
   return {
     lanes,

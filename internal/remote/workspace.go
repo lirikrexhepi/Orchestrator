@@ -14,13 +14,18 @@ import (
 // WorkspaceHooks are the app-level operations behind the phone's project
 // screens. The app owns which folders may be opened; the phone only asks.
 type WorkspaceHooks struct {
-	GitOverview   func(ctx context.Context, project string) ([]domain.WorktreeChanges, error)
-	GitFileDiff   func(ctx context.Context, checkout, file string, staged bool) (domain.DiffFile, error)
-	GitCommitDiff func(ctx context.Context, checkout, sha string) ([]domain.DiffFile, error)
-	Tree          func(ctx context.Context, root, dir string) ([]files.Entry, error)
-	TreeStatus    func(ctx context.Context, root string) (files.TreeStatus, error)
-	ReadFile      func(ctx context.Context, root, path string) (files.Content, error)
-	AddProject    func(ctx context.Context, path string) (projects.Project, error)
+	GitOverview      func(ctx context.Context, project string) ([]domain.WorktreeChanges, error)
+	GitFileDiff      func(ctx context.Context, checkout, file string, staged bool) (domain.DiffFile, error)
+	GitCommitDiff    func(ctx context.Context, checkout, sha string) ([]domain.DiffFile, error)
+	GitStage         func(ctx context.Context, checkout string, paths []string, staged bool) error
+	GitCommit        func(ctx context.Context, checkout, message string) (string, error)
+	GitPush          func(ctx context.Context, checkout string) error
+	GitPRURL         func(ctx context.Context, checkout string) (string, error)
+	ResolveFileRepos func(ctx context.Context, paths []string) (map[string]any, error)
+	Tree             func(ctx context.Context, root, dir string) ([]files.Entry, error)
+	TreeStatus       func(ctx context.Context, root string) (files.TreeStatus, error)
+	ReadFile         func(ctx context.Context, root, path string) (files.Content, error)
+	AddProject       func(ctx context.Context, path string) (projects.Project, error)
 }
 
 var errUnavailable = errors.New("not available on this version of the desktop app")
@@ -29,11 +34,16 @@ func (s *Server) registerWorkspaceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/git/overview", s.requireAuth(s.handleGitOverview))
 	mux.HandleFunc("/api/git/diff", s.requireAuth(s.handleGitDiff))
 	mux.HandleFunc("/api/git/commit", s.requireAuth(s.handleGitCommit))
+	mux.HandleFunc("/api/git/stage", s.requireWrite(s.handleGitStage))
+	mux.HandleFunc("/api/git/commit/create", s.requireWrite(s.handleGitCommitCreate))
+	mux.HandleFunc("/api/git/push", s.requireWrite(s.handleGitPush))
+	mux.HandleFunc("/api/git/pr-url", s.requireAuth(s.handleGitPRURL))
+	mux.HandleFunc("/api/git/resolve-repos", s.requireAuth(s.handleResolveFileRepos))
 	mux.HandleFunc("/api/tree", s.requireAuth(s.handleTree))
 	mux.HandleFunc("/api/tree/status", s.requireAuth(s.handleTreeStatus))
 	mux.HandleFunc("/api/file", s.requireAuth(s.handleFile))
 	mux.HandleFunc("/api/folders", s.requireAuth(s.handleFolders))
-	mux.HandleFunc("/api/projects/add", s.requireAuth(s.handleAddProject))
+	mux.HandleFunc("/api/projects/add", s.requireWrite(s.handleAddProject))
 	mux.HandleFunc("/api/project/icon", s.requireAuth(s.handleProjectIcon))
 }
 

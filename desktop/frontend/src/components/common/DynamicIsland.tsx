@@ -11,6 +11,8 @@ import claudeLogo from '../../assets/logo/claude-icon-logo.png';
 import antigravityLogo from '../../assets/logo/antigravity-icon-logo.png';
 import { useTheme } from '../../themes';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
+import type { DevicesState } from '../orchestrator/useDevices';
+import type { RemoteThreadSummary } from '../orchestrator/deviceRouting';
 import { providerIcon } from '../orchestrator/providerIcons';
 import { useSuppressNativeBrowser } from '../browser/nativeOverlay';
 import {
@@ -89,6 +91,8 @@ export interface DynamicIslandProps {
   onRefreshClaude?: () => void;
   /** Imports the session invisibly and opens it. */
   onImportClaudeSession?: (filePath: string) => void | Promise<void>;
+  devices?: DevicesState;
+  onOpenRemoteThread?: (summary: RemoteThreadSummary, hostName: string) => void;
   openProjectsTrigger?: number;
   openHistoryTrigger?: number;
   className?: string;
@@ -531,12 +535,15 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
   claudeError,
   onRefreshClaude,
   onImportClaudeSession,
+  devices,
+  onOpenRemoteThread,
   openProjectsTrigger,
   openHistoryTrigger,
   className = '',
 }) => {
   // Mode: 'idle' (compact), 'projects' (expanded project picker), 'project-chats' (project's past chats), 'claude-chats' (native Claude Code chats), 'usage' (expanded usage card)
   const [mode, setMode] = useState<'idle' | 'projects' | 'project-chats' | 'claude-chats' | 'usage'>('idle');
+  const [hostFilter, setHostFilter] = useState<'all' | string>('all');
   useSuppressNativeBrowser(mode !== 'idle');
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const islandRef = useRef<HTMLDivElement>(null);
@@ -933,6 +940,76 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
 
         {mode === 'projects' && (
           <motion.div key="projects-view" {...viewMotion} className="w-full">
+            {devices?.hasPeers && (
+              <div className="flex items-center gap-2.5 px-3 pt-2.5 pb-1 text-[11px] overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setHostFilter('all')}
+                  className={`shrink-0 cursor-pointer transition-colors ${
+                    hostFilter === 'all' ? `${tone.fg} font-medium` : `${tone.sub} hover:${tone.fg}`
+                  }`}
+                >
+                  All
+                </button>
+                {devices.devices.map((dev) => {
+                  const key = dev.isSelf ? 'self' : dev.id;
+                  const active = hostFilter === key;
+                  return (
+                    <button
+                      key={dev.id}
+                      type="button"
+                      onClick={() => setHostFilter(key)}
+                      className={`shrink-0 cursor-pointer transition-colors ${
+                        active
+                          ? `${tone.fg} font-medium`
+                          : dev.online || dev.isSelf
+                            ? `${tone.sub} hover:${tone.fg}`
+                            : `${tone.faint}`
+                      }`}
+                    >
+                      {dev.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {devices?.hasPeers && hostFilter !== 'all' && hostFilter !== 'self' ? (
+              <div className="px-3 py-2 flex flex-col gap-1 max-h-[300px] overflow-y-auto custom-scrollbar">
+                <div className={`text-[10.5px] font-medium px-1 pb-1 ${tone.sub}`}>
+                  {devices.devices.find((d) => d.id === hostFilter)?.name || 'Remote'}
+                </div>
+                {devices.remoteThreads
+                  .filter((rt) => rt.hostId === hostFilter && rt.kind !== 'coordinator')
+                  .slice(0, 12)
+                  .map((rt) => {
+                    const hostName = devices.devices.find((d) => d.id === rt.hostId)?.name || 'Remote';
+                    return (
+                      <button
+                        key={rt.threadId}
+                        type="button"
+                        onClick={() => {
+                          onOpenRemoteThread?.(rt, hostName);
+                          setMode('idle');
+                        }}
+                        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[9px] text-left cursor-pointer ${tone.hover}`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {renderChatIcon(rt.driver, rt.model, isLight, 'w-[14px] h-[14px]')}
+                          <span className={`text-[12px] truncate ${tone.fg}`}>{rt.title || 'Chat'}</span>
+                        </div>
+                        <span className={`text-[10.5px] shrink-0 ${tone.sub}`}>
+                          {rt.busy ? 'Working' : relativeTime(rt.lastActivity || 0)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                {devices.remoteThreads.filter((rt) => rt.hostId === hostFilter && rt.kind !== 'coordinator').length === 0 && (
+                  <div className={`py-4 text-center text-[11.5px] ${tone.sub}`}>
+                    No remote chats yet
+                  </div>
+                )}
+              </div>
+            ) : (
             <ProjectsView
               tone={tone}
               projects={projects}
@@ -987,6 +1064,37 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
                 })();
               }}
             />
+            )}
+            {devices?.hasPeers && hostFilter === 'all' && devices.remoteThreads.filter((rt) => rt.kind !== 'coordinator').length > 0 && (
+              <div className="px-3 pb-2.5 pt-1 border-t border-white/[0.06] flex flex-col gap-0.5">
+                <span className={`text-[10.5px] px-1.5 py-0.5 ${tone.sub}`}>Linked devices</span>
+                {devices.remoteThreads
+                  .filter((rt) => rt.kind !== 'coordinator')
+                  .slice(0, 4)
+                  .map((rt) => {
+                    const hostName = devices.devices.find((d) => d.id === rt.hostId)?.name || 'Remote';
+                    return (
+                      <button
+                        key={`${rt.hostId}:${rt.threadId}`}
+                        type="button"
+                        onClick={() => {
+                          onOpenRemoteThread?.(rt, hostName);
+                          setMode('idle');
+                        }}
+                        className={`flex items-center justify-between gap-2 px-2 py-1 rounded-[8px] text-left cursor-pointer ${tone.hover}`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          {renderChatIcon(rt.driver, rt.model, isLight, 'w-[13px] h-[13px]')}
+                          <span className={`text-[11.5px] truncate ${tone.fg}`}>{rt.title || 'Chat'}</span>
+                        </span>
+                        <span className={`text-[10px] shrink-0 ${tone.sub}`}>
+                          {hostName} · {rt.busy ? 'Working' : relativeTime(rt.lastActivity || 0)}
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
           </motion.div>
         )}
 

@@ -12,10 +12,13 @@ import (
 	"composer/internal/domain"
 	"composer/internal/git"
 	"composer/internal/logger"
+	"composer/internal/peers"
 	"composer/internal/projects"
 	"composer/internal/remote"
 	"composer/internal/servers"
 	"composer/internal/session"
+	"composer/internal/slashcmd"
+	"composer/internal/terminal"
 )
 
 func (a *App) GetRemoteInfo() remote.RemoteInfo {
@@ -76,6 +79,69 @@ func (a *App) wireRemote() {
 	}
 	a.remoteServer.SetHooks(remote.Hooks{
 		PowerOff: powerOff,
+		Identity: a.remoteIdentityInfo,
+		OnMutualPaired: func(info remote.MutualPairInfo) error {
+			if a.peerManager == nil {
+				return nil
+			}
+			return a.peerManager.UpsertPeer(peers.PeerRecord{
+				ID:                   info.DeviceID,
+				Name:                 info.Name,
+				OS:                   info.OS,
+				Routes:               info.Routes,
+				TLSFingerprint:       info.TLSFingerprint,
+				Token:                info.Token,
+				Scope:                info.Scope,
+				Enabled:              true,
+				AcceptingDelegations: true,
+				ProtocolVersion:      info.ProtocolVersion,
+				Capabilities:         info.Capabilities,
+				AddedAt:              time.Now().UnixMilli(),
+			})
+		},
+		DeviceStatus:      a.remoteDeviceStatus,
+		UpdateDevicePrefs: a.remoteUpdateDevicePrefs,
+		RenameThread:      a.RenameChat,
+		SlashCommands: func(driver, cwd string) []slashcmd.Command {
+			return a.ListSlashCommands(driver, cwd)
+		},
+		Media: a.remoteServeMedia,
+		Terminal: remote.TerminalHooks{
+			Open: func(threadID, cwd, title string, cols, rows int) (terminal.SessionInfo, error) {
+				return a.TerminalOpen(threadID, cwd, title, cols, rows)
+			},
+			List: func(threadID string) []terminal.SessionInfo {
+				return a.TerminalList(threadID)
+			},
+			Resize: a.TerminalResize,
+			Close:  a.TerminalClose,
+			WSURL: func() (string, string) {
+				if a.terminalServer == nil {
+					return "", ""
+				}
+				return a.terminalServer.Endpoint()
+			},
+		},
+		WorktreeProbe: a.remoteWorktreeProbe,
+		SyncWorktree:  a.remoteSyncWorktree,
+		PeerMCP: remote.PeerMCPHooks{
+			Delegate: a.remotePeerMCPDelegate,
+			ListThreads: func(ctx context.Context, limit int) (any, error) {
+				return (&appMCPBackend{app: a}).ListThreads(ctx, limit)
+			},
+			SearchThreads: func(ctx context.Context, query, cwd string, limit int) (any, error) {
+				return (&appMCPBackend{app: a}).SearchThreads(ctx, query, cwd, limit)
+			},
+			ReadThread: func(ctx context.Context, threadID, view string, limit, maxChars int) (any, error) {
+				return (&appMCPBackend{app: a}).ReadThread(ctx, threadID, view, limit, maxChars)
+			},
+			SendToThread: func(ctx context.Context, callerThreadID, targetThreadID, message string) error {
+				return (&appMCPBackend{app: a}).SendToThread(ctx, callerThreadID, targetThreadID, message)
+			},
+			StopThread: func(ctx context.Context, callerThreadID, targetThreadID string, interruptOnly bool) error {
+				return (&appMCPBackend{app: a}).StopThread(ctx, callerThreadID, targetThreadID, interruptOnly)
+			},
+		},
 		Workspace: remote.WorkspaceHooks{
 			GitOverview: a.remoteGitOverview,
 			GitFileDiff: func(ctx context.Context, checkout, file string, staged bool) (domain.DiffFile, error) {
@@ -89,6 +155,50 @@ func (a *App) wireRemote() {
 					return nil, err
 				}
 				return a.GitCommitDiff(checkout, sha)
+			},
+			GitStage: func(ctx context.Context, checkout string, paths []string, staged bool) error {
+				if _, err := a.treeRoot(ctx, checkout); err != nil {
+					return err
+				}
+				if staged {
+					return a.GitStage(checkout, paths)
+				}
+				return a.GitUnstage(checkout, paths)
+			},
+			GitCommit: func(ctx context.Context, checkout, message string) (string, error) {
+				if _, err := a.treeRoot(ctx, checkout); err != nil {
+					return "", err
+				}
+				parts := strings.SplitN(strings.TrimSpace(message), "\n", 2)
+				summary := strings.TrimSpace(parts[0])
+				desc := ""
+				if len(parts) > 1 {
+					desc = strings.TrimSpace(parts[1])
+				}
+				if err := a.GitCommit(checkout, summary, desc); err != nil {
+					return "", err
+				}
+				return "", nil
+			},
+			GitPush: func(ctx context.Context, checkout string) error {
+				if _, err := a.treeRoot(ctx, checkout); err != nil {
+					return err
+				}
+				return a.GitPush(checkout)
+			},
+			GitPRURL: func(ctx context.Context, checkout string) (string, error) {
+				if _, err := a.treeRoot(ctx, checkout); err != nil {
+					return "", err
+				}
+				return a.GitPullRequestURL(checkout)
+			},
+			ResolveFileRepos: func(ctx context.Context, paths []string) (map[string]any, error) {
+				res := a.ResolveFileRepos(paths)
+				out := make(map[string]any, len(res))
+				for k, v := range res {
+					out[k] = v
+				}
+				return out, nil
 			},
 			Tree:       a.projectTree,
 			TreeStatus: a.projectTreeStatus,
@@ -160,7 +270,11 @@ func (a *App) remoteSendAgent(ctx context.Context, threadID, text string, files 
 	turnID := fmt.Sprintf("%s-turn-%d", threadID, time.Now().UnixMilli())
 	a.manager.RecordUserMessage(threadID, turnID, text, files...)
 	a.workspaces.SetState(threadID, domain.TaskRunning)
-	return a.manager.Send(ctx, domain.SendTurnInput{ThreadID: threadID, TurnID: turnID, Text: text + "\n\n" + remote.SessionNote, Files: files})
+	payloadText := text
+	if c, ok := remote.ClientFromContext(ctx); !ok || c.Kind == "" || c.Kind == remote.ClientPhone {
+		payloadText = text + "\n\n" + remote.SessionNote
+	}
+	return a.manager.Send(ctx, domain.SendTurnInput{ThreadID: threadID, TurnID: turnID, Text: payloadText, Files: files})
 }
 
 // remoteNewAgent starts an agent from the phone and puts it on the desktop
@@ -222,6 +336,12 @@ func (a *App) remoteAddProject(ctx context.Context, path string) (projects.Proje
 	project, err := a.projects.Remember(path, isGit)
 	if err != nil {
 		return projects.Project{}, err
+	}
+	if isGit {
+		if gr := peers.ProjectGitRemote(ctx, path); gr != "" {
+			a.projects.SetGitRemote(project.ID, gr)
+			project.GitRemote = gr
+		}
 	}
 	a.emit(projectsChangedChannel)
 	return project, nil

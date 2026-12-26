@@ -153,8 +153,53 @@ type CallerInfo struct {
 }
 
 type CapabilitiesResult struct {
-	Caller    CallerInfo     `json:"caller"`
-	Providers []ProviderInfo `json:"providers"`
+	Caller        CallerInfo     `json:"caller"`
+	Providers     []ProviderInfo `json:"providers"`
+	Host          *DeviceInfo    `json:"host,omitempty"`
+	LinkedDevices int            `json:"linkedDevices,omitempty"`
+}
+
+// DeviceInfo describes this machine or a paired peer returned by list_devices.
+type DeviceInfo struct {
+	ID                   string         `json:"id"`
+	Name                 string         `json:"name"`
+	OS                   string         `json:"os"`
+	IsSelf               bool           `json:"isSelf"`
+	Online               bool           `json:"online"`
+	Scope                string         `json:"scope"`
+	AcceptingDelegations bool           `json:"acceptingDelegations"`
+	ActiveAgents         int            `json:"activeAgents"`
+	ConnectedRoute       string         `json:"connectedRoute,omitempty"`
+	LatencyMs            int64          `json:"latencyMs,omitempty"`
+	Providers            []ProviderInfo `json:"providers,omitempty"`
+	Projects             []string       `json:"projects,omitempty"`
+}
+
+// DeviceControlUpdate mutates only safe operational peer preferences (never pairing, auth, or scopes).
+type DeviceControlUpdate struct {
+	AcceptingDelegations   *bool   `json:"acceptingDelegations,omitempty"`
+	PreferredOffloadDevice *string `json:"preferredOffloadDevice,omitempty"`
+	KeepAwakeForPeers      *bool   `json:"keepAwakeForPeers,omitempty"`
+}
+
+// DeviceControlResult reports the updated safe operational peer preferences.
+type DeviceControlResult struct {
+	AcceptingDelegations   bool   `json:"acceptingDelegations"`
+	PreferredOffloadDevice string `json:"preferredOffloadDevice,omitempty"`
+	KeepAwakeForPeers      bool   `json:"keepAwakeForPeers"`
+}
+
+// PeerBackend is an optional extension of Backend for multi-device awareness and offloading.
+type PeerBackend interface {
+	HostDeviceInfo(ctx context.Context) (DeviceInfo, error)
+	ListDevices(ctx context.Context) ([]DeviceInfo, error)
+	DeviceControl(ctx context.Context, update DeviceControlUpdate) (DeviceControlResult, error)
+	DelegateTaskRemote(ctx context.Context, scope CallerScope, device string, syncWorkingTree bool, req DelegateRequest) (DelegateResult, error)
+	ListThreadsOnDevice(ctx context.Context, device string, limit int) ([]ThreadSummary, error)
+	SearchThreadsOnDevice(ctx context.Context, device string, query, cwd string, limit int) ([]ThreadSearchMatch, error)
+	ReadThreadOnDevice(ctx context.Context, device, threadID, view string, limit, maxChars int) (ThreadReadResult, error)
+	SendToThreadOnDevice(ctx context.Context, scope CallerScope, device, targetThreadID, message string) error
+	StopThreadOnDevice(ctx context.Context, scope CallerScope, device, targetThreadID string, interruptOnly bool) error
 }
 
 var allTools = []Tool{
@@ -171,13 +216,15 @@ var allTools = []Tool{
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"title":          {Type: "string"},
-				"task":           {Type: "string"},
-				"driver":         {Type: "string", Enum: []string{"claude", "antigravity", "opencode", "codex"}},
-				"model":          {Type: "string"},
-				"cwd":            {Type: "string"},
-				"useWorktree":    {Type: "boolean"},
-				"permissionMode": {Type: "string", Enum: []string{"inherit", "plan", "default", "acceptEdits", "bypassPermissions"}},
+				"title":           {Type: "string"},
+				"task":            {Type: "string"},
+				"driver":          {Type: "string", Enum: []string{"claude", "antigravity", "opencode", "codex"}},
+				"model":           {Type: "string"},
+				"cwd":             {Type: "string"},
+				"useWorktree":     {Type: "boolean"},
+				"permissionMode":  {Type: "string", Enum: []string{"inherit", "plan", "default", "acceptEdits", "bypassPermissions"}},
+				"device":          {Type: "string", Description: "Optional linked device name or ID to offload this task to (must be online and accepting delegations)"},
+				"syncWorkingTree": {Type: "boolean", Description: "When offloading to a remote device, snapshot unpushed commits and uncommitted changes into an isolated worktree on that peer"},
 			},
 			Required: []string{"title", "task"},
 		},
@@ -188,7 +235,9 @@ var allTools = []Tool{
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"limit": {Type: "integer"},
+				"limit":  {Type: "integer"},
+				"query":  {Type: "string", Description: "Optional keyword or phrase to filter threads by title, workspace path, or message content"},
+				"device": {Type: "string", Description: "Optional linked device name or ID"},
 			},
 		},
 	},
@@ -198,9 +247,10 @@ var allTools = []Tool{
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"query": {Type: "string", Description: "Keyword or space-separated terms to search"},
-				"limit": {Type: "integer", Description: "Max results (default 15, max 50)"},
-				"cwd":   {Type: "string", Description: "Optional workspace path filter"},
+				"query":  {Type: "string", Description: "Keyword or space-separated terms to search"},
+				"limit":  {Type: "integer", Description: "Max results (default 15, max 50)"},
+				"cwd":    {Type: "string", Description: "Optional workspace path filter"},
+				"device": {Type: "string", Description: "Optional linked device name or ID"},
 			},
 			Required: []string{"query"},
 		},
@@ -215,6 +265,7 @@ var allTools = []Tool{
 				"view":     {Type: "string", Enum: []string{"messages", "activity"}},
 				"limit":    {Type: "integer"},
 				"maxChars": {Type: "integer"},
+				"device":   {Type: "string", Description: "Optional linked device name or ID"},
 			},
 			Required: []string{"threadId"},
 		},
@@ -227,6 +278,7 @@ var allTools = []Tool{
 			Properties: map[string]PropertySchema{
 				"threadId": {Type: "string"},
 				"message":  {Type: "string"},
+				"device":   {Type: "string", Description: "Optional linked device name or ID"},
 			},
 			Required: []string{"threadId", "message"},
 		},
@@ -239,6 +291,7 @@ var allTools = []Tool{
 			Properties: map[string]PropertySchema{
 				"threadId":      {Type: "string"},
 				"interruptOnly": {Type: "boolean"},
+				"device":        {Type: "string", Description: "Optional linked device name or ID"},
 			},
 			Required: []string{"threadId"},
 		},
@@ -260,10 +313,54 @@ var allTools = []Tool{
 	showMediaTool,
 }
 
-// AllTools returns a slice of registered normal-agent tools.
+var peerTools = []Tool{
+	{
+		Name:        "list_devices",
+		Description: "List this computer and all linked Orchestrator devices with online status, active agents, ready providers, and projects.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+		},
+	},
+	{
+		Name:        "device_control",
+		Description: "Inspect or update safe local multi-device delegation preferences (acceptingDelegations, preferredOffloadDevice, keepAwakeForPeers). Never modifies pairing, auth, or scopes.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"acceptingDelegations":   {Type: "boolean", Description: "Allow or pause incoming delegated tasks from linked devices"},
+				"preferredOffloadDevice": {Type: "string", Description: "Preferred linked device ID or name for offloading (empty string clears)"},
+				"keepAwakeForPeers":      {Type: "boolean", Description: "Prefer staying awake while linked devices may offload work"},
+			},
+		},
+	},
+}
+
+func cloneToolWithoutPeerFields(t Tool) Tool {
+	if len(t.InputSchema.Properties) == 0 {
+		return t
+	}
+	_, hasDevice := t.InputSchema.Properties["device"]
+	_, hasSync := t.InputSchema.Properties["syncWorkingTree"]
+	if !hasDevice && !hasSync {
+		return t
+	}
+	props := make(map[string]PropertySchema, len(t.InputSchema.Properties))
+	for k, v := range t.InputSchema.Properties {
+		if k == "device" || k == "syncWorkingTree" {
+			continue
+		}
+		props[k] = v
+	}
+	t.InputSchema.Properties = props
+	return t
+}
+
+// AllTools returns a slice of registered normal-agent tools (without conditional peer tools).
 func AllTools() []Tool {
 	out := make([]Tool, 0, len(allTools)+len(browserTools))
-	out = append(out, allTools...)
+	for _, t := range allTools {
+		out = append(out, cloneToolWithoutPeerFields(t))
+	}
 	out = append(out, browserTools...)
 	return listedTools(out)
 }
@@ -273,20 +370,40 @@ func AllTools() []Tool {
 //   - Subagents see standard + browser tools only.
 //   - Bots see standard tools (workers cannot delegate further), browser tools ONLY if AllowBrowser is enabled,
 //     and bot orchestration tools scoped to their role and secret permissions.
+//   - Peer tools (list_devices, device_control) and device/syncWorkingTree fields appear ONLY when
+//     HasLinkedDevices is true and OriginHostID is empty (preventing zero-peer bloat and A->B->C chaining).
 func ToolsForScope(scope CallerScope) []Tool {
+	allowPeers := scope.HasLinkedDevices && scope.OriginHostID == ""
 	if !scope.IsBot {
-		base := AllTools()
-		if scope.IsSubagent {
-			return base
+		out := make([]Tool, 0, len(allTools)+len(peerTools)+len(browserTools)+len(botTools))
+		for _, t := range allTools {
+			if !allowPeers {
+				t = cloneToolWithoutPeerFields(t)
+			}
+			out = append(out, t)
 		}
-		return append(base, listedTools(botToolsForScope(scope))...)
+		if allowPeers {
+			out = append(out, peerTools...)
+		}
+		out = append(out, browserTools...)
+		base := listedTools(out)
+		if !scope.IsSubagent {
+			return append(base, listedTools(botToolsForScope(scope))...)
+		}
+		return base
 	}
-	out := make([]Tool, 0, len(allTools)+len(browserTools)+len(botTools))
+	out := make([]Tool, 0, len(allTools)+len(peerTools)+len(browserTools)+len(botTools))
 	for _, t := range allTools {
 		if scope.BotMode == "worker" && t.Name == "delegate_task" {
 			continue
 		}
+		if !allowPeers {
+			t = cloneToolWithoutPeerFields(t)
+		}
 		out = append(out, t)
+	}
+	if allowPeers {
+		out = append(out, peerTools...)
 	}
 	if scope.AllowBrowser {
 		out = append(out, browserTools...)
@@ -302,6 +419,11 @@ func IsKnownTool(name string) bool {
 			return true
 		}
 	}
+	for _, t := range peerTools {
+		if t.Name == name {
+			return true
+		}
+	}
 	for _, t := range browserTools {
 		if t.Name == name {
 			return true
@@ -313,12 +435,14 @@ func IsKnownTool(name string) bool {
 // ToolAcceptedKeys maps each tool to its allowed top-level argument keys.
 var toolAcceptedKeys = map[string][]string{
 	"orchestrator_capabilities": {},
-	"delegate_task":             {"cwd", "driver", "model", "permissionMode", "task", "title", "useWorktree"},
-	"list_threads":              {"limit", "query"},
-	"search_threads":            {"cwd", "limit", "query"},
-	"read_thread":               {"limit", "maxChars", "threadId", "view"},
-	"send_to_thread":            {"message", "threadId"},
-	"stop_thread":               {"interruptOnly", "threadId"},
+	"list_devices":              {},
+	"device_control":            {"acceptingDelegations", "keepAwakeForPeers", "preferredOffloadDevice"},
+	"delegate_task":             {"cwd", "device", "driver", "model", "permissionMode", "syncWorkingTree", "task", "title", "useWorktree"},
+	"list_threads":              {"device", "limit", "query"},
+	"search_threads":            {"cwd", "device", "limit", "query"},
+	"read_thread":               {"device", "limit", "maxChars", "threadId", "view"},
+	"send_to_thread":            {"device", "message", "threadId"},
+	"stop_thread":               {"device", "interruptOnly", "threadId"},
 	"request_secret":            {"description", "envVar", "name", "placeholder"},
 	"show_media":                {"caption", "path", "paths"},
 }
@@ -428,7 +552,7 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 		if providers == nil {
 			providers = []ProviderInfo{}
 		}
-		return toolSuccess(CapabilitiesResult{
+		res := CapabilitiesResult{
 			Caller: CallerInfo{
 				ThreadID:       scope.ThreadID,
 				Driver:         string(scope.Driver),
@@ -437,17 +561,73 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 				IsSubagent:     scope.IsSubagent,
 			},
 			Providers: providers,
-		})
+		}
+		if pb, ok := backend.(PeerBackend); ok {
+			if host, hErr := pb.HostDeviceInfo(ctx); hErr == nil && (host.ID != "" || host.Name != "") {
+				res.Host = &host
+			}
+			if scope.OriginHostID == "" {
+				if devs, dErr := pb.ListDevices(ctx); dErr == nil {
+					linked := 0
+					for _, d := range devs {
+						if !d.IsSelf {
+							linked++
+						}
+					}
+					res.LinkedDevices = linked
+				}
+			}
+		}
+		return toolSuccess(res)
+
+	case "list_devices":
+		if scope.OriginHostID != "" {
+			return toolError("list_devices is not available inside a remotely delegated session")
+		}
+		pb, ok := backend.(PeerBackend)
+		if !ok {
+			return toolError("linked devices are not supported")
+		}
+		devs, err := pb.ListDevices(ctx)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		if devs == nil {
+			devs = []DeviceInfo{}
+		}
+		return toolSuccess(devs)
+
+	case "device_control":
+		if scope.OriginHostID != "" {
+			return toolError("device_control is not available inside a remotely delegated session")
+		}
+		pb, ok := backend.(PeerBackend)
+		if !ok {
+			return toolError("device preferences are not supported")
+		}
+		var update DeviceControlUpdate
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &update); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+		}
+		updated, err := pb.DeviceControl(ctx, update)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(updated)
 
 	case "delegate_task":
 		var args struct {
-			Title          string `json:"title"`
-			Task           string `json:"task"`
-			Driver         string `json:"driver"`
-			Model          string `json:"model"`
-			Cwd            string `json:"cwd"`
-			UseWorktree    bool   `json:"useWorktree"`
-			PermissionMode string `json:"permissionMode"`
+			Title           string `json:"title"`
+			Task            string `json:"task"`
+			Driver          string `json:"driver"`
+			Model           string `json:"model"`
+			Cwd             string `json:"cwd"`
+			UseWorktree     bool   `json:"useWorktree"`
+			PermissionMode  string `json:"permissionMode"`
+			Device          string `json:"device"`
+			SyncWorkingTree bool   `json:"syncWorkingTree"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -459,6 +639,14 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 		}
 		if strings.TrimSpace(args.Task) == "" {
 			return toolError("task is required")
+		}
+
+		device := strings.TrimSpace(args.Device)
+		if device != "" && scope.OriginHostID != "" {
+			return toolError("remote peer delegation cannot be chained across multiple hops")
+		}
+		if args.SyncWorkingTree && device == "" {
+			return toolError("syncWorkingTree requires an online target device")
 		}
 
 		driver := args.Driver
@@ -485,7 +673,7 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			return toolError(err.Error())
 		}
 
-		res, err := backend.DelegateTask(ctx, DelegateRequest{
+		req := DelegateRequest{
 			CallerThreadID: scope.ThreadID,
 			Title:          args.Title,
 			Prompt:         args.Task,
@@ -494,7 +682,20 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			Cwd:            cwd,
 			UseWorktree:    args.UseWorktree,
 			Permission:     childPerm,
-		})
+		}
+		if device != "" {
+			pb, ok := backend.(PeerBackend)
+			if !ok {
+				return toolError("linked devices are not supported")
+			}
+			res, err := pb.DelegateTaskRemote(ctx, scope, device, args.SyncWorkingTree, req)
+			if err != nil {
+				return toolError(err.Error())
+			}
+			return toolSuccess(res)
+		}
+
+		res, err := backend.DelegateTask(ctx, req)
 		if err != nil {
 			return toolError(err.Error())
 		}
@@ -502,16 +703,54 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 
 	case "list_threads":
 		var args struct {
-			Limit int    `json:"limit"`
-			Query string `json:"query"`
+			Limit  int    `json:"limit"`
+			Query  string `json:"query"`
+			Device string `json:"device"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
 				return toolError(fmt.Sprintf("invalid arguments: %v", err))
 			}
 		}
+		device := strings.TrimSpace(args.Device)
+		if device != "" && scope.OriginHostID != "" {
+			return toolError("remote peer calls cannot be chained across multiple hops")
+		}
 		limit := clampThreadLimit(args.Limit)
 		query := strings.TrimSpace(args.Query)
+		if device != "" {
+			pb, ok := backend.(PeerBackend)
+			if !ok {
+				return toolError("linked devices are not supported")
+			}
+			if query != "" {
+				matches, err := pb.SearchThreadsOnDevice(ctx, device, query, "", limit)
+				if err != nil {
+					return toolError(err.Error())
+				}
+				threads := make([]ThreadSummary, 0, len(matches))
+				for _, m := range matches {
+					threads = append(threads, ThreadSummary{
+						ThreadID:   m.ThreadID,
+						Title:      m.Title,
+						Driver:     m.Driver,
+						Model:      m.Model,
+						Cwd:        m.Cwd,
+						Status:     m.Status,
+						Permission: domain.PermissionDefault,
+					})
+				}
+				return toolSuccess(threads)
+			}
+			threads, err := pb.ListThreadsOnDevice(ctx, device, limit)
+			if err != nil {
+				return toolError(err.Error())
+			}
+			if threads == nil {
+				threads = []ThreadSummary{}
+			}
+			return toolSuccess(threads)
+		}
 		if query != "" {
 			if sb, ok := backend.(SearchBackend); ok {
 				matches, err := sb.SearchThreads(ctx, query, "", limit)
@@ -554,20 +793,39 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 
 	case "search_threads":
 		var args struct {
-			Query string `json:"query"`
-			Limit int    `json:"limit"`
-			Cwd   string `json:"cwd"`
+			Query  string `json:"query"`
+			Limit  int    `json:"limit"`
+			Cwd    string `json:"cwd"`
+			Device string `json:"device"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
 				return toolError(fmt.Sprintf("invalid arguments: %v", err))
 			}
 		}
+		device := strings.TrimSpace(args.Device)
+		if device != "" && scope.OriginHostID != "" {
+			return toolError("remote peer calls cannot be chained across multiple hops")
+		}
 		query := strings.TrimSpace(args.Query)
 		if query == "" {
 			return toolError("query is required")
 		}
 		limit := clampThreadLimit(args.Limit)
+		if device != "" {
+			pb, ok := backend.(PeerBackend)
+			if !ok {
+				return toolError("linked devices are not supported")
+			}
+			matches, err := pb.SearchThreadsOnDevice(ctx, device, query, strings.TrimSpace(args.Cwd), limit)
+			if err != nil {
+				return toolError(err.Error())
+			}
+			if matches == nil {
+				matches = []ThreadSearchMatch{}
+			}
+			return toolSuccess(matches)
+		}
 		if sb, ok := backend.(SearchBackend); ok {
 			matches, err := sb.SearchThreads(ctx, query, strings.TrimSpace(args.Cwd), limit)
 			if err != nil {
@@ -607,11 +865,16 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			View     string `json:"view"`
 			Limit    int    `json:"limit"`
 			MaxChars int    `json:"maxChars"`
+			Device   string `json:"device"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
 				return toolError(fmt.Sprintf("invalid arguments: %v", err))
 			}
+		}
+		device := strings.TrimSpace(args.Device)
+		if device != "" && scope.OriginHostID != "" {
+			return toolError("remote peer calls cannot be chained across multiple hops")
 		}
 		if strings.TrimSpace(args.ThreadID) == "" {
 			return toolError("threadId is required")
@@ -639,6 +902,17 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			maxChars = 16000
 		}
 
+		if pb, ok := backend.(PeerBackend); ok && scope.OriginHostID == "" {
+			res, err := pb.ReadThreadOnDevice(ctx, device, args.ThreadID, view, limit, maxChars)
+			if err != nil {
+				return toolError(err.Error())
+			}
+			TrimThreadReadResult(&res, maxChars)
+			return toolSuccess(res)
+		}
+		if device != "" {
+			return toolError("linked devices are not supported")
+		}
 		res, err := backend.ReadThread(ctx, args.ThreadID, view, limit, maxChars)
 		if err != nil {
 			return toolError(err.Error())
@@ -650,11 +924,16 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 		var args struct {
 			ThreadID string `json:"threadId"`
 			Message  string `json:"message"`
+			Device   string `json:"device"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
 				return toolError(fmt.Sprintf("invalid arguments: %v", err))
 			}
+		}
+		device := strings.TrimSpace(args.Device)
+		if device != "" && scope.OriginHostID != "" {
+			return toolError("remote peer calls cannot be chained across multiple hops")
 		}
 		if strings.TrimSpace(args.ThreadID) == "" {
 			return toolError("threadId is required")
@@ -666,11 +945,29 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			return toolError("cannot send message to caller's own thread")
 		}
 
+		if device != "" {
+			pb, ok := backend.(PeerBackend)
+			if !ok {
+				return toolError("linked devices are not supported")
+			}
+			if err := pb.SendToThreadOnDevice(ctx, scope, device, args.ThreadID, args.Message); err != nil {
+				return toolError(err.Error())
+			}
+			return toolSuccess(map[string]bool{"ok": true})
+		}
+
 		target, found, err := backend.GetThread(ctx, args.ThreadID)
 		if err != nil {
 			return toolError(err.Error())
 		}
 		if !found {
+			if pb, ok := backend.(PeerBackend); ok && scope.OriginHostID == "" {
+				if err := pb.SendToThreadOnDevice(ctx, scope, "", args.ThreadID, args.Message); err == nil {
+					return toolSuccess(map[string]bool{"ok": true})
+				} else if !strings.Contains(strings.ToLower(err.Error()), "not found") {
+					return toolError(err.Error())
+				}
+			}
 			return toolError(fmt.Sprintf("thread %q not found", args.ThreadID))
 		}
 
@@ -687,11 +984,16 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 		var args struct {
 			ThreadID      string `json:"threadId"`
 			InterruptOnly bool   `json:"interruptOnly"`
+			Device        string `json:"device"`
 		}
 		if len(rawArgs) > 0 && string(rawArgs) != "null" {
 			if err := json.Unmarshal(rawArgs, &args); err != nil {
 				return toolError(fmt.Sprintf("invalid arguments: %v", err))
 			}
+		}
+		device := strings.TrimSpace(args.Device)
+		if device != "" && scope.OriginHostID != "" {
+			return toolError("remote peer calls cannot be chained across multiple hops")
 		}
 		if strings.TrimSpace(args.ThreadID) == "" {
 			return toolError("threadId is required")
@@ -700,11 +1002,29 @@ func executeTool(ctx context.Context, backend Backend, scope CallerScope, name s
 			return toolError("cannot stop caller's own thread")
 		}
 
+		if device != "" {
+			pb, ok := backend.(PeerBackend)
+			if !ok {
+				return toolError("linked devices are not supported")
+			}
+			if err := pb.StopThreadOnDevice(ctx, scope, device, args.ThreadID, args.InterruptOnly); err != nil {
+				return toolError(err.Error())
+			}
+			return toolSuccess(map[string]bool{"ok": true})
+		}
+
 		target, found, err := backend.GetThread(ctx, args.ThreadID)
 		if err != nil {
 			return toolError(err.Error())
 		}
 		if !found {
+			if pb, ok := backend.(PeerBackend); ok && scope.OriginHostID == "" {
+				if err := pb.StopThreadOnDevice(ctx, scope, "", args.ThreadID, args.InterruptOnly); err == nil {
+					return toolSuccess(map[string]bool{"ok": true})
+				} else if !strings.Contains(strings.ToLower(err.Error()), "not found") {
+					return toolError(err.Error())
+				}
+			}
 			return toolError(fmt.Sprintf("thread %q not found", args.ThreadID))
 		}
 

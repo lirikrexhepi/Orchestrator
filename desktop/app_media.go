@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -220,4 +221,63 @@ func (a *App) ResolveShownMedia(threadID, mediaID string) (string, error) {
 		}
 	}
 	return "", errors.New("media not found")
+}
+
+func (s *artifactMediaServer) RemoteMediaURL(hostID, threadID, mediaID string) string {
+	ep := s.Endpoint()
+	if ep.BaseURL == "" || hostID == "" || mediaID == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/remote-media?host=%s&thread=%s&id=%s&token=%s",
+		ep.BaseURL, url.QueryEscape(hostID), url.QueryEscape(threadID), url.QueryEscape(mediaID), url.QueryEscape(ep.Token))
+}
+
+func (s *artifactMediaServer) handleRemoteMedia(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tok := r.URL.Query().Get("token")
+	if tok == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(s.token)) != 1 {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	hostID := r.URL.Query().Get("host")
+	threadID := r.URL.Query().Get("thread")
+	mediaID := r.URL.Query().Get("id")
+	if hostID == "" || mediaID == "" || s.app == nil || s.app.peerManager == nil {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+	client, err := s.app.peerManager.Client(r.Context(), hostID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	rc, mimeType, disp, err := client.FetchMedia(r.Context(), threadID, mediaID)
+	if err != nil {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+	defer rc.Close()
+	if mimeType != "" {
+		w.Header().Set("Content-Type", mimeType)
+	}
+	if disp != "" {
+		w.Header().Set("Content-Disposition", disp)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, rc)
+}
+
+func (a *App) ResolveRemoteMedia(hostID, threadID, mediaID string) (string, error) {
+	if strings.TrimSpace(hostID) == "" {
+		return a.ResolveShownMedia(threadID, mediaID)
+	}
+	if a == nil || a.artifactSrv == nil {
+		return "", errors.New("media server unavailable")
+	}
+	return a.artifactSrv.RemoteMediaURL(hostID, threadID, mediaID), nil
 }

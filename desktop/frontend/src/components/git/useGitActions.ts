@@ -10,6 +10,7 @@ import {
   GitStage,
   GitUnstage,
 } from '../../../wailsjs/go/main/App';
+import { peerApp } from '../orchestrator/peerBindings';
 import { domain } from '../../../wailsjs/go/models';
 
 export type GitBusy = 'fetch' | 'pull' | 'push' | 'commit' | 'checkout' | 'stage' | null;
@@ -23,7 +24,7 @@ function message(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-export function useGitActions(lanePath: string | null, refresh: (silent?: boolean) => Promise<void>) {
+export function useGitActions(lanePath: string | null, refresh: (silent?: boolean) => Promise<void>, hostId?: string) {
   const [busy, setBusy] = useState<GitBusy>(null);
   const [notice, setNotice] = useState<GitNotice | null>(null);
   const [branches, setBranches] = useState<domain.BranchInfo[]>([]);
@@ -55,13 +56,15 @@ export function useGitActions(lanePath: string | null, refresh: (silent?: boolea
   );
 
   const stage = useCallback(
-    (files: string[]) => perform('stage', () => GitStage(lanePath ?? '', files)),
-    [lanePath, perform],
+    (files: string[]) =>
+      perform('stage', () => (hostId ? (peerApp().GitStageForHost?.(hostId, lanePath ?? '', files) ?? Promise.resolve()) : GitStage(lanePath ?? '', files))),
+    [lanePath, hostId, perform],
   );
 
   const unstage = useCallback(
-    (files: string[]) => perform('stage', () => GitUnstage(lanePath ?? '', files)),
-    [lanePath, perform],
+    (files: string[]) =>
+      perform('stage', () => (hostId ? (peerApp().GitUnstageForHost?.(hostId, lanePath ?? '', files) ?? Promise.resolve()) : GitUnstage(lanePath ?? '', files))),
+    [lanePath, hostId, perform],
   );
 
   const commit = useCallback(
@@ -69,12 +72,16 @@ export function useGitActions(lanePath: string | null, refresh: (silent?: boolea
       perform(
         'commit',
         async () => {
-          if (stageFirst.length > 0) await GitStage(lanePath ?? '', stageFirst);
-          await GitCommit(lanePath ?? '', summary, description);
+          if (stageFirst.length > 0) {
+            if (hostId) await peerApp().GitStageForHost?.(hostId, lanePath ?? '', stageFirst);
+            else await GitStage(lanePath ?? '', stageFirst);
+          }
+          if (hostId) await peerApp().GitCommitForHost?.(hostId, lanePath ?? '', summary, description);
+          else await GitCommit(lanePath ?? '', summary, description);
         },
         'Committed',
       ),
-    [lanePath, perform],
+    [lanePath, hostId, perform],
   );
 
   const fetchOrigin = useCallback(
@@ -86,8 +93,8 @@ export function useGitActions(lanePath: string | null, refresh: (silent?: boolea
     [lanePath, perform],
   );
   const push = useCallback(
-    () => perform('push', () => GitPush(lanePath ?? ''), 'Pushed to origin'),
-    [lanePath, perform],
+    () => perform('push', () => (hostId ? (peerApp().GitPushForHost?.(hostId, lanePath ?? '') ?? Promise.resolve()) : GitPush(lanePath ?? '')), 'Pushed to origin'),
+    [lanePath, hostId, perform],
   );
 
   const loadBranches = useCallback(async () => {

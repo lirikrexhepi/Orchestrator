@@ -12,6 +12,7 @@ type Workspace struct {
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
 	Archived  bool   `json:"archived,omitempty"`
+	HostID    string `json:"hostId,omitempty"`
 	// ImportedFrom marks a workspace brought in from outside chat history
 	// (e.g. "claude-code"). Imported transcripts are read-only context:
 	// new agents start fresh and receive the transcript as prompt context
@@ -67,6 +68,8 @@ type Task struct {
 	Subagent       bool   `json:"subagent,omitempty"`
 	ParentThreadID string `json:"parentThreadId,omitempty"`
 	Hidden         bool   `json:"hidden,omitempty"`
+	HostID         string `json:"hostId,omitempty"`
+	OriginHostID   string `json:"originHostId,omitempty"`
 }
 
 func (t Task) Dir(workspaceCwd string) string {

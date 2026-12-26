@@ -496,8 +496,8 @@ func v2Rules(in domain.SessionStartInput) []v2Rule {
 	return rules
 }
 
-func v2Instructions(policy *domain.SkillPolicy) string {
-	text := provider.RuntimeInstructions
+func v2Instructions(policy *domain.SkillPolicy, systemAppend string) string {
+	text := provider.MergeInstructions(provider.RuntimeInstructions, systemAppend)
 	if policy != nil && policy.Mode != domain.SkillsNone {
 		if instruction := policy.Instruction(); instruction != "" {
 			text = strings.TrimSpace(text + "\n\n" + instruction)
@@ -595,7 +595,7 @@ func (a *V2Adapter) StartSession(ctx context.Context, in domain.SessionStartInpu
 		}
 	}
 
-	if text := v2Instructions(in.Skills); text != "" {
+	if text := v2Instructions(in.Skills, in.SystemAppend); text != "" {
 		path := "/api/experimental/session/" + url.PathEscape(t.sessionID) + "/instructions/entries/" + instructionsKey
 		if err := api.do(ctx, http.MethodPut, path, map[string]string{"value": text}, nil); err != nil {
 			logger.Errorf("OpenCode", "instructions for %s failed: %v", t.sessionID, err)

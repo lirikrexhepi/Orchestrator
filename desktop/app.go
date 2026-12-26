@@ -26,6 +26,7 @@ import (
 	"composer/internal/mcp"
 	"composer/internal/memory"
 	"composer/internal/opencode"
+	"composer/internal/peers"
 	"composer/internal/presence"
 	"composer/internal/process"
 	"composer/internal/projects"
@@ -89,6 +90,10 @@ type App struct {
 	attachments   *attachments.Store
 	memory        *memory.Store
 	remoteServer   *remote.Server
+	deviceIdentity *peers.IdentityStore
+	peerStore      *peers.Store
+	peerManager    *peers.Manager
+	peerState      *peerState
 	mcpServer      *mcp.Server
 	terminals      *terminal.Manager
 	terminalServer *terminal.Server
@@ -252,6 +257,7 @@ func NewApp() *App {
 	}
 	app.artifactSrv = newArtifactMediaServer(app)
 	app.secrets = newSecretBroker(app)
+	app.initPeers()
 	app.initBots()
 	if activityRepo != nil {
 		app.activity = activity.NewTracker(activityRepo, app.activityThread)
@@ -311,6 +317,7 @@ func (a *App) startCore(ctx context.Context) {
 		logger.Infof("App", "Loopback MCP server bound to %s", endpoint)
 		a.manager.SetMCPProvider(&appMCPProvider{app: a, server: a.mcpServer})
 	}
+	a.manager.SetHostNoteProvider(a.buildHostRuntimeNote)
 	traceStartup("mcp server started")
 	a.terminalServer = terminal.NewServer(a.terminals)
 	if wsURL, _, err := a.terminalServer.Start(ctx); err != nil {
@@ -331,6 +338,11 @@ func (a *App) startCore(ctx context.Context) {
 			logger.Errorf("App", "Failed to start artifact media server: %v", err)
 		}
 	}
+	if a.terminalServer != nil {
+		a.terminalServer.SetRemoteDialer(a.dialRemoteTerminal)
+	}
+	a.startPeers(ctx)
+	traceStartup("peers started")
 	a.startBots()
 	a.startTray()
 	traceStartup("artifact server started")
@@ -610,6 +622,7 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.remoteServer != nil {
 		a.remoteServer.Stop()
 	}
+	a.stopPeers()
 	a.closeLocalServers()
 	if a.terminals != nil {
 		a.terminals.CloseAll()

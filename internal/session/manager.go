@@ -46,16 +46,25 @@ type Manager struct {
 	accountFor AccountResolver
 	expandRefs RefExpander
 	mcp        MCPProvider
+	hostNote   func() string
 }
 
 type MCPProvider interface {
-	Issue(threadID string, driver domain.DriverKind, cwd string, perm domain.PermissionMode, isSubagent bool) (*domain.MCPConfig, error)
+	Issue(threadID string, driver domain.DriverKind, cwd string, perm domain.PermissionMode, isSubagent bool, originHostID string) (*domain.MCPConfig, error)
 	RevokeThread(threadID string)
 }
 
 func (m *Manager) SetMCPProvider(p MCPProvider) {
 	m.mu.Lock()
 	m.mcp = p
+	m.mu.Unlock()
+}
+
+// SetHostNoteProvider sets a callback evaluated once at session start to append
+// deterministic host/provider runtime context into in.SystemAppend.
+func (m *Manager) SetHostNoteProvider(fn func() string) {
+	m.mu.Lock()
+	m.hostNote = fn
 	m.mu.Unlock()
 }
 
@@ -464,13 +473,19 @@ func (m *Manager) Start(ctx context.Context, kind domain.DriverKind, in domain.S
 
 	m.mu.RLock()
 	mcpProv := m.mcp
+	hostNoteFn := m.hostNote
 	m.mu.RUnlock()
+	if !in.PlanOnly && hostNoteFn != nil {
+		if note := strings.TrimSpace(hostNoteFn()); note != "" {
+			in.SystemAppend = provider.MergeInstructions(note, in.SystemAppend)
+		}
+	}
 	if mcpProv != nil && !in.PlanOnly && in.MCP == nil {
 		effectivePerm := in.Permission
 		if effectivePerm == "" {
 			effectivePerm = domain.PermissionDefault
 		}
-		mcpCfg, err := mcpProv.Issue(in.ThreadID, kind, in.Cwd, effectivePerm, in.IsSubagent)
+		mcpCfg, err := mcpProv.Issue(in.ThreadID, kind, in.Cwd, effectivePerm, in.IsSubagent, in.OriginHostID)
 		if err != nil {
 			return domain.Session{}, fmt.Errorf("issue mcp credential: %w", err)
 		}

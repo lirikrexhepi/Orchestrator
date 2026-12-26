@@ -37,6 +37,9 @@ func (a *App) StartSession(driver string, input domain.SessionStartInput) (domai
 }
 
 func (a *App) SendTurn(input domain.SendTurnInput) error {
+	if hostID := a.hostOfThread(input.ThreadID); hostID != "" {
+		return a.SendRemoteTurn(hostID, input.ThreadID, input.Text, input.Files, nil)
+	}
 	preview := input.Text
 	if len(preview) > 80 {
 		preview = preview[:80] + "..."
@@ -83,21 +86,51 @@ func (a *App) resumeAndSend(input domain.SendTurnInput, cause error) error {
 }
 
 func (a *App) InterruptTurn(threadID string) error {
+	if hostID := a.hostOfThread(threadID); hostID != "" {
+		client, err := a.peerClient(a.ctx, hostID)
+		if err != nil {
+			return err
+		}
+		return client.InterruptThread(a.ctx, threadID)
+	}
 	logger.Infof("App", "InterruptTurn: threadID=%s", threadID)
 	return a.manager.Interrupt(a.ctx, threadID)
 }
 
 func (a *App) RespondToApproval(threadID, requestID, decision string) error {
+	if hostID := a.hostOfThread(threadID); hostID != "" {
+		client, err := a.peerClient(a.ctx, hostID)
+		if err != nil {
+			return err
+		}
+		return client.Approve(a.ctx, threadID, requestID, decision)
+	}
 	logger.Infof("App", "RespondToApproval: threadID=%s requestID=%s decision=%s", threadID, requestID, decision)
 	return a.manager.Respond(a.ctx, threadID, requestID, domain.ApprovalDecision(decision))
 }
 
 func (a *App) RespondToQuestion(threadID, requestID string, answers []string) error {
+	if hostID := a.hostOfThread(threadID); hostID != "" {
+		client, err := a.peerClient(a.ctx, hostID)
+		if err != nil {
+			return err
+		}
+		return client.AnswerQuestion(a.ctx, threadID, requestID, answers)
+	}
 	logger.Infof("App", "RespondToQuestion: threadID=%s requestID=%s answers=%v", threadID, requestID, answers)
 	return a.manager.RespondQuestion(a.ctx, threadID, requestID, answers)
 }
 
 func (a *App) StopSession(threadID string) error {
+	if hostID := a.hostOfThread(threadID); hostID != "" {
+		client, err := a.peerClient(a.ctx, hostID)
+		if err != nil {
+			return err
+		}
+		err = client.StopAgent(a.ctx, threadID)
+		a.DetachRemoteThread(hostID, threadID)
+		return err
+	}
 	logger.Infof("App", "StopSession: threadID=%s", threadID)
 	err := a.manager.Stop(a.ctx, threadID)
 	if a.terminals != nil {
@@ -217,6 +250,9 @@ func (a *App) SwitchTaskProviderWithOptions(oldThreadID, driver, model string, o
 }
 
 func (a *App) SwitchTaskAccountWithOptions(oldThreadID, driver, account, model string, options domain.ModelOptions, notice, icon, text string, files []domain.FileRef) (domain.Task, error) {
+	if hostID := a.hostOfThread(oldThreadID); hostID != "" {
+		return domain.Task{}, fmt.Errorf("thread %s runs on remote host %s; use SendRemoteTurn", oldThreadID, hostID)
+	}
 	newDriver := domain.DriverKind(driver)
 	if newDriver == "" {
 		return domain.Task{}, fmt.Errorf("provider is required")
@@ -331,6 +367,9 @@ func (a *App) SwitchTaskAccountWithOptions(oldThreadID, driver, account, model s
 // history. A notice divider is recorded into the transcript so reopening
 // history shows the switch.
 func (a *App) UpdateTaskModel(threadID, driver, model string, options domain.ModelOptions, notice, icon string) (domain.Task, error) {
+	if hostID := a.hostOfThread(threadID); hostID != "" {
+		return domain.Task{}, fmt.Errorf("thread %s runs on remote host %s; use SendRemoteTurn", threadID, hostID)
+	}
 	task, ok := a.workspaces.TaskByThread(threadID)
 	if !ok {
 		if workspaceID, found := a.recorder.WorkspaceOf(threadID); found && a.historyStore != nil {

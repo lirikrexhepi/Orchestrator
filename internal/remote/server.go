@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"crypto/tls"
+
 	"composer/internal/domain"
 	"composer/internal/history"
 	"composer/internal/logger"
@@ -32,34 +34,47 @@ type Server struct {
 	port         int
 	auth         *AuthManager
 	tunnel       *TunnelManager
-	listener     net.Listener
-	httpServer   *http.Server
-	clients      map[*websocket.Conn]bool
-	upgrader     websocket.Upgrader
-	transcripts  transcriptCache
-	epoch        int64
-	localOnly    bool
-	botsDirty    atomic.Bool
-	botRuns      botLineCache
-	manager      *session.Manager
-	coordinator  *session.Coordinator
-	orchestrator *session.Constructor
-	spawner      *session.Spawner
-	projects     *projects.Store
-	recorder     *history.Recorder
-	history      *history.Store
-	cancelFeed   func()
-	running      bool
-	hooks        Hooks
-	previews     *PreviewManager
-	local        *LocalControl
-	notifier     *Notifier
-	presence     map[*websocket.Conn]clientPresence
-	cancelNotify func()
-	awake        awakeHold
-	awakeStop    chan struct{}
-	lastWorkAt   time.Time
-	phoneLogs    *phoneLogStore
+	listener      net.Listener
+	httpServer    *http.Server
+	tlsListener   net.Listener
+	tlsServer     *http.Server
+	tlsCert       *LocalTLSCert
+	tlsPort       int
+	clients       map[*websocket.Conn]*wsClient
+	upgrader      websocket.Upgrader
+	transcripts   transcriptCache
+	epoch         int64
+	localOnly     bool
+	botsDirty     atomic.Bool
+	botRuns       botLineCache
+	manager       *session.Manager
+	coordinator   *session.Coordinator
+	orchestrator  *session.Constructor
+	spawner       *session.Spawner
+	projects      *projects.Store
+	recorder      *history.Recorder
+	history       *history.Store
+	cancelFeed    func()
+	running       bool
+	hooks         Hooks
+	previews      *PreviewManager
+	local         *LocalControl
+	notifier      *Notifier
+	presence      map[*websocket.Conn]clientPresence
+	cancelNotify  func()
+	awake         awakeHold
+	awakeStop     chan struct{}
+	lastWorkAt    time.Time
+	phoneLogs     *phoneLogStore
+	disableFunnel bool
+	listenHost    string
+}
+
+type wsClient struct {
+	conn     *websocket.Conn
+	clientID string
+	deviceID string
+	kind     ClientKind
 }
 
 type clientPresence struct {
@@ -80,7 +95,7 @@ func NewServer(
 	recorder *history.Recorder,
 	historyStore *history.Store,
 ) *Server {
-	if port <= 0 {
+	if port < 0 {
 		port = 4545
 	}
 	s := &Server{
@@ -90,7 +105,7 @@ func NewServer(
 		previews:     NewPreviewManager(port),
 		notifier:     NewNotifier(),
 		presence:     make(map[*websocket.Conn]clientPresence),
-		clients:      make(map[*websocket.Conn]bool),
+		clients:      make(map[*websocket.Conn]*wsClient),
 		manager:      manager,
 		coordinator:  coordinator,
 		orchestrator: orchestrator,
@@ -127,12 +142,14 @@ func (s *Server) Start(ctx context.Context) error {
 		return nil
 	}
 
-	listener, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", s.port))
+	host := s.effectiveListenHostLocked()
+	listener, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, s.port))
 	if err != nil {
 		s.mu.Unlock()
 		return fmt.Errorf("remote server failed to bind port %d: %w", s.port, err)
 	}
 
+	s.port = listener.Addr().(*net.TCPAddr).Port
 	s.listener = listener
 	s.running = true
 	s.mu.Unlock()
@@ -146,7 +163,11 @@ func (s *Server) Start(ctx context.Context) error {
 		WriteTimeout: 30 * time.Second,
 	}
 
-	// Start background event pump from orchestrator manager bus to connected phones
+	// Optional secondary LAN TLS listener with pinned self-signed ECDSA cert
+	// so non-Tailscale LAN peers stay encrypted without external CAs.
+	s.startTLSListener(mux)
+
+	// Start background event pump from orchestrator manager bus to connected clients
 	events, cancel := s.manager.Bus().Subscribe()
 	s.cancelFeed = cancel
 	go s.broadcastEvents(events)
@@ -161,19 +182,149 @@ func (s *Server) Start(ctx context.Context) error {
 	s.awakeStop = make(chan struct{})
 	go s.watchAwake(s.awakeStop)
 
-	// Publish through Tailscale Funnel for stable worldwide access
-	if !s.localOnly {
+	// Publish through Tailscale Funnel (with Serve fallback) unless disabled (e.g. unit tests or local-only mode)
+	s.mu.RLock()
+	skipTunnel := s.localOnly || s.disableFunnel
+	s.mu.RUnlock()
+	if !skipTunnel {
 		go s.tunnel.KeepPublicTunnel(ctx)
 	}
 
 	go func() {
-		logger.Infof("RemoteServer", "Mobile remote gateway listening on 0.0.0.0:%d", s.port)
+		logger.Infof("RemoteServer", "Remote gateway listening on 0.0.0.0:%d (tls port %d)", s.port, s.tlsPort)
 		if err := s.httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 			logger.Errorf("RemoteServer", "HTTP server exited with error: %v", err)
 		}
 	}()
 
 	return nil
+}
+
+// SetDisableTunnel disables spawning the tailscale CLI subprocess (used by tests).
+func (s *Server) SetDisableTunnel(disable bool) {
+	s.mu.Lock()
+	s.disableFunnel = disable
+	s.mu.Unlock()
+}
+
+// Auth returns the server's AuthManager.
+func (s *Server) Auth() *AuthManager {
+	return s.auth
+}
+
+// Port returns the active HTTP listen port.
+func (s *Server) Port() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.port
+}
+
+// TLSPort returns the active pinned LAN TLS port (0 if unavailable).
+func (s *Server) TLSPort() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.tlsPort
+}
+
+// TLSFingerprint returns the SHA-256 hex fingerprint of the local LAN TLS cert.
+func (s *Server) TLSFingerprint() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.tlsCert == nil {
+		return ""
+	}
+	return s.tlsCert.Fingerprint
+}
+
+// AdvertisedRoutes returns ordered transport routes peers can use to reach this host.
+func (s *Server) AdvertisedRoutes() []PeerRoute {
+	s.mu.RLock()
+	port := s.port
+	tlsPort := s.tlsPort
+	tunnel := s.tunnel
+	s.mu.RUnlock()
+
+	var routes []PeerRoute
+	if tunnel != nil {
+		httpsURL, tsIP := tunnel.TailscaleEndpoints()
+		if httpsURL != "" {
+			routes = append(routes, PeerRoute{Kind: "tailscale_https", URL: strings.TrimRight(httpsURL, "/")})
+		}
+		if tsIP != "" && port > 0 {
+			routes = append(routes, PeerRoute{Kind: "tailscale_ip", URL: fmt.Sprintf("http://%s:%d", tsIP, port)})
+		}
+	}
+	if tlsPort > 0 {
+		for _, ip := range localLANIPs() {
+			routes = append(routes, PeerRoute{Kind: "lan_tls", URL: fmt.Sprintf("https://%s:%d", ip, tlsPort)})
+		}
+	}
+	return routes
+}
+
+// SetListenHost overrides the bind address (defaults to 0.0.0.0, or 127.0.0.1 when tunnel is disabled).
+func (s *Server) SetListenHost(host string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.listenHost = strings.TrimSpace(host)
+}
+
+func (s *Server) effectiveListenHostLocked() string {
+	if s.listenHost != "" {
+		return s.listenHost
+	}
+	if s.disableFunnel {
+		return "127.0.0.1"
+	}
+	return "0.0.0.0"
+}
+
+func (s *Server) effectiveListenHost() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.effectiveListenHostLocked()
+}
+
+func (s *Server) startTLSListener(mux *http.ServeMux) {
+	s.mu.RLock()
+	certDir := ""
+	if s.auth != nil && s.auth.storagePath != "" {
+		certDir = filepath.Dir(s.auth.storagePath)
+	}
+	s.mu.RUnlock()
+
+	lc, err := LoadOrCreateLocalTLSCert(certDir)
+	if err != nil {
+		logger.Errorf("RemoteServer", "LAN TLS cert unavailable: %v", err)
+		return
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("%s:0", s.effectiveListenHost()))
+	if err != nil {
+		logger.Errorf("RemoteServer", "LAN TLS listener unavailable: %v", err)
+		return
+	}
+	tlsCfg := &tls.Config{
+		Certificates: []tls.Certificate{lc.Certificate},
+		MinVersion:   tls.VersionTLS12,
+	}
+	tlsLn := tls.NewListener(ln, tlsCfg)
+	srv := &http.Server{
+		Handler:      corsMiddleware(mux),
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 30 * time.Second,
+	}
+	s.mu.Lock()
+	s.tlsCert = lc
+	s.tlsListener = tlsLn
+	s.tlsServer = srv
+	s.tlsPort = ln.Addr().(*net.TCPAddr).Port
+	s.mu.Unlock()
+
+	go func() {
+		if err := srv.Serve(tlsLn); err != nil && err != http.ErrServerClosed {
+			logger.Errorf("RemoteServer", "LAN TLS server exited with error: %v", err)
+		}
+	}()
 }
 
 func (s *Server) Stop() {
@@ -211,11 +362,18 @@ func (s *Server) Stop() {
 	if s.listener != nil {
 		_ = s.listener.Close()
 	}
+	if s.tlsServer != nil {
+		_ = s.tlsServer.Close()
+	}
+	if s.tlsListener != nil {
+		_ = s.tlsListener.Close()
+	}
+	s.tlsPort = 0
 
 	for client := range s.clients {
 		_ = client.Close()
 	}
-	s.clients = make(map[*websocket.Conn]bool)
+	s.clients = make(map[*websocket.Conn]*wsClient)
 	s.running = false
 	logger.Infof("RemoteServer", "Remote server stopped")
 }
@@ -266,50 +424,73 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 		})
 	}
 
+	// Public unauthenticated metadata / single-use pairing exchange
+	mux.HandleFunc("/api/identity", s.handleIdentity)
+	mux.HandleFunc("/api/pair/exchange", s.handlePairExchange)
+
 	// API routes
 	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/ws/ticket", s.requireAuth(s.handleWSTicket))
 	mux.HandleFunc("/api/history", s.requireAuth(s.handleHistory))
 	mux.HandleFunc("/api/agents", s.requireAuth(s.handleAgents))
 	mux.HandleFunc("/api/projects", s.requireAuth(s.handleProjects))
 	mux.HandleFunc("/api/agent/", s.requireAuth(s.handleAgentHistory))
-	mux.HandleFunc("/api/coordinator/send", s.requireAuth(s.handleSendCoordinator))
-	mux.HandleFunc("/api/coordinator/interrupt", s.requireAuth(s.handleInterruptCoordinator))
-	mux.HandleFunc("/api/coordinator/new", s.requireAuth(s.handleNewCoordinator))
-	mux.HandleFunc("/api/agent/send", s.requireAuth(s.handleSendAgent))
-	mux.HandleFunc("/api/agent/stop", s.requireAuth(s.handleStopAgent))
-	mux.HandleFunc("/api/approve", s.requireAuth(s.handleApprove))
-	mux.HandleFunc("/api/question/answer", s.requireAuth(s.handleAnswerQuestion))
-	mux.HandleFunc("/api/plan/execute", s.requireAuth(s.handleExecutePlan))
+	mux.HandleFunc("/api/coordinator/send", s.requireWrite(s.handleSendCoordinator))
+	mux.HandleFunc("/api/coordinator/interrupt", s.requireWrite(s.handleInterruptCoordinator))
+	mux.HandleFunc("/api/coordinator/new", s.requireWrite(s.handleNewCoordinator))
+	mux.HandleFunc("/api/agent/send", s.requireWrite(s.handleSendAgent))
+	mux.HandleFunc("/api/agent/stop", s.requireWrite(s.handleStopAgent))
+	mux.HandleFunc("/api/approve", s.requireWrite(s.handleApprove))
+	mux.HandleFunc("/api/question/answer", s.requireWrite(s.handleAnswerQuestion))
+	mux.HandleFunc("/api/plan/execute", s.requireWrite(s.handleExecutePlan))
 	mux.HandleFunc("/api/threads", s.requireAuth(s.handleThreads))
-	mux.HandleFunc("/api/thread/delete", s.requireAuth(s.handleThreadDelete))
+	mux.HandleFunc("/api/thread/delete", s.requireWrite(s.handleThreadDelete))
+	mux.HandleFunc("/api/thread/rename", s.requireWrite(s.handleThreadRename))
 	mux.HandleFunc("/api/thread/", s.requireAuth(s.handleThread))
 	mux.HandleFunc("/api/models", s.requireAuth(s.handleModels))
-	mux.HandleFunc("/api/send", s.requireAuth(s.handleThreadSend))
-	mux.HandleFunc("/api/interrupt", s.requireAuth(s.handleThreadInterrupt))
-	mux.HandleFunc("/api/agent/new", s.requireAuth(s.handleNewAgent))
-	mux.HandleFunc("/api/upload", s.requireAuth(s.handleUpload))
+	mux.HandleFunc("/api/slash-commands", s.requireAuth(s.handleSlashCommands))
+	mux.HandleFunc("/api/media", s.requireAuth(s.handleMedia))
+	mux.HandleFunc("/api/send", s.requireWrite(s.handleThreadSend))
+	mux.HandleFunc("/api/interrupt", s.requireWrite(s.handleThreadInterrupt))
+	mux.HandleFunc("/api/agent/new", s.requireWrite(s.handleNewAgent))
+	mux.HandleFunc("/api/upload", s.requireWrite(s.handleUpload))
 	mux.HandleFunc("/api/upload/preview", s.requireAuth(s.handleUploadPreview))
 	mux.HandleFunc("/api/servers", s.requireAuth(s.handleServers))
-	mux.HandleFunc("/api/preview/start", s.requireAuth(s.handlePreviewStart))
-	mux.HandleFunc("/api/preview/stop", s.requireAuth(s.handlePreviewStop))
-	mux.HandleFunc("/api/devserver/start", s.requireAuth(s.handleDevServerStart))
+	mux.HandleFunc("/api/preview/start", s.requireWrite(s.handlePreviewStart))
+	mux.HandleFunc("/api/preview/stop", s.requireWrite(s.handlePreviewStop))
+	mux.HandleFunc("/api/devserver/start", s.requireWrite(s.handleDevServerStart))
 	mux.HandleFunc("/api/devserver/status", s.requireAuth(s.handleDevServerStatus))
-	mux.HandleFunc("/api/devserver/stop", s.requireAuth(s.handleDevServerStop))
+	mux.HandleFunc("/api/devserver/stop", s.requireWrite(s.handleDevServerStop))
 	mux.HandleFunc("/api/pc/monitors", s.requireAuth(s.handleMonitors))
-	mux.HandleFunc("/api/pc/monitors/off", s.requireAuth(s.handleMonitorsOff))
-	mux.HandleFunc("/api/pc/monitors/auto", s.requireAuth(s.handleMonitorsAuto))
+	mux.HandleFunc("/api/pc/monitors/off", s.requireWrite(s.handleMonitorsOff))
+	mux.HandleFunc("/api/pc/monitors/auto", s.requireWrite(s.handleMonitorsAuto))
 	mux.HandleFunc("/api/pc/diagnostics", s.requireAuth(s.handleDiagnostics))
 	mux.HandleFunc("/api/pc/stats", s.requireAuth(s.handlePCStats))
 	mux.HandleFunc("/api/phone/logs", s.requireAuth(s.handlePhoneLogs))
 	mux.HandleFunc("/api/bots", s.requireAuth(s.handleBots))
 	mux.HandleFunc("/api/bots/chat", s.requireAuth(s.handleBotChat))
 	mux.HandleFunc("/api/bots/", s.requireAuth(s.handleBotAction))
+	mux.HandleFunc("/api/device/status", s.requireAuth(s.handleDeviceStatus))
+	mux.HandleFunc("/api/device/prefs", s.requireWrite(s.handleDevicePrefs))
+	mux.HandleFunc("/api/terminal/open", s.requireWrite(s.handleTerminalOpen))
+	mux.HandleFunc("/api/terminal/list", s.requireAuth(s.handleTerminalList))
+	mux.HandleFunc("/api/terminal/resize", s.requireWrite(s.handleTerminalResize))
+	mux.HandleFunc("/api/terminal/close", s.requireWrite(s.handleTerminalClose))
+	mux.HandleFunc("/api/terminal/ws", s.handleTerminalWS)
+	mux.HandleFunc("/api/peer/worktree-probe", s.requireWrite(s.handleWorktreeProbe))
+	mux.HandleFunc("/api/peer/sync-worktree", s.requireWrite(s.handleSyncWorktree))
+	mux.HandleFunc("/api/peer/mcp/delegate", s.requireWrite(s.handlePeerMCPDelegate))
+	mux.HandleFunc("/api/peer/mcp/threads", s.requireAuth(s.handlePeerMCPListThreads))
+	mux.HandleFunc("/api/peer/mcp/search", s.requireAuth(s.handlePeerMCPSearchThreads))
+	mux.HandleFunc("/api/peer/mcp/read", s.requireAuth(s.handlePeerMCPReadThread))
+	mux.HandleFunc("/api/peer/mcp/send", s.requireWrite(s.handlePeerMCPSendThread))
+	mux.HandleFunc("/api/peer/mcp/stop", s.requireWrite(s.handlePeerMCPStopThread))
 	mux.HandleFunc("/api/ws", s.handleWebSocket)
-	mux.HandleFunc("/api/system/shutdown", s.requireAuth(s.handleSystemShutdown))
+	mux.HandleFunc("/api/system/shutdown", s.requireWrite(s.handleSystemShutdown))
 	mux.HandleFunc("/api/push/key", s.requireAuth(s.handlePushKey))
-	mux.HandleFunc("/api/push/subscribe", s.requireAuth(s.handlePushSubscribe))
-	mux.HandleFunc("/api/push/unsubscribe", s.requireAuth(s.handlePushUnsubscribe))
-	mux.HandleFunc("/api/push/test", s.requireAuth(s.handlePushTest))
+	mux.HandleFunc("/api/push/subscribe", s.requireWrite(s.handlePushSubscribe))
+	mux.HandleFunc("/api/push/unsubscribe", s.requireWrite(s.handlePushUnsubscribe))
+	mux.HandleFunc("/api/push/test", s.requireWrite(s.handlePushTest))
 	s.registerWorkspaceRoutes(mux)
 	mux.HandleFunc("/api/local/instance", s.handleLocalInstance)
 	mux.HandleFunc("/api/local/shutdown", s.handleLocalShutdown)
@@ -317,11 +498,44 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.auth.AuthenticateRequest(r) {
+		client, ok := s.auth.AuthenticateClient(r)
+		if !ok {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
-		next(w, r)
+		next(w, r.WithContext(WithClient(r.Context(), client)))
+	}
+}
+
+func (s *Server) requireWrite(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		client, ok := s.auth.AuthenticateClient(r)
+		if !ok {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		if client.Scope == ScopeReadOnly {
+			http.Error(w, `{"error":"forbidden: read-only client"}`, http.StatusForbidden)
+			return
+		}
+		next(w, r.WithContext(WithClient(r.Context(), client)))
+	}
+}
+
+// DisconnectClient immediately closes active WebSockets belonging to a revoked client or device.
+func (s *Server) DisconnectClient(clientID, deviceID string) {
+	s.mu.Lock()
+	var toClose []*websocket.Conn
+	for conn, info := range s.clients {
+		if (clientID != "" && info.clientID == clientID) || (deviceID != "" && info.deviceID == deviceID) {
+			toClose = append(toClose, conn)
+			delete(s.clients, conn)
+			delete(s.presence, conn)
+		}
+	}
+	s.mu.Unlock()
+	for _, conn := range toClose {
+		_ = conn.Close()
 	}
 }
 
@@ -339,7 +553,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	agents := s.orchestrator.ListAgents()
+	var agents []session.AgentView
+	if s.orchestrator != nil {
+		agents = s.orchestrator.ListAgents()
+	}
 	running := 0
 	for _, a := range agents {
 		if a.State == domain.TaskRunning {
@@ -434,6 +651,9 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 // live are history, not chats. Without this the phone fills with phantom
 // projects whose stored state still says "running".
 func (s *Server) visibleAgents() []RemoteAgentView {
+	if s.orchestrator == nil {
+		return []RemoteAgentView{}
+	}
 	agents := s.orchestrator.ListAgents()
 	views := make([]RemoteAgentView, 0, len(agents))
 	for _, a := range agents {
@@ -464,6 +684,8 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		ID            string            `json:"id"`
 		Name          string            `json:"name"`
 		Path          string            `json:"path"`
+		IsGit         bool              `json:"isGit,omitempty"`
+		GitRemote     string            `json:"gitRemote,omitempty"`
 		Agents        []RemoteAgentView `json:"agents"`
 		TotalAgents   int               `json:"totalAgents"`
 		RunningAgents int               `json:"runningAgents"`
@@ -474,7 +696,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	out := make([]*projectEntry, 0)
 	if s.projects != nil {
 		for _, p := range s.projects.List() {
-			e := &projectEntry{ID: p.ID, Name: p.Name, Path: p.Path, Agents: []RemoteAgentView{}}
+			e := &projectEntry{ID: p.ID, Name: p.Name, Path: p.Path, IsGit: p.IsGit, GitRemote: p.GitRemote, Agents: []RemoteAgentView{}}
 			for _, a := range agents {
 				if !underPath(a.ProjectCwd, p.Path) && !underPath(a.Cwd, p.Path) {
 					continue
@@ -676,7 +898,14 @@ func corsMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	if !s.auth.AuthenticateRequest(r) {
+	var client *TrustedClient
+	var ok bool
+	if ticket := r.URL.Query().Get("ticket"); ticket != "" {
+		client, ok = s.auth.ConsumeWSTicket(ticket)
+	} else {
+		client, ok = s.auth.AuthenticateClient(r)
+	}
+	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -687,7 +916,12 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	s.clients[conn] = true
+	s.clients[conn] = &wsClient{
+		conn:     conn,
+		clientID: client.ID,
+		deviceID: client.DeviceID,
+		kind:     client.Kind,
+	}
 	s.mu.Unlock()
 
 	defer func() {
@@ -732,6 +966,9 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			s.mu.Unlock()
 			s.updateAwake()
+			continue
+		}
+		if client.Scope == ScopeReadOnly {
 			continue
 		}
 		s.handleClientAction(msg)

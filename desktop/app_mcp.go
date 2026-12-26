@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +14,9 @@ import (
 	"composer/internal/domain"
 	"composer/internal/history"
 	"composer/internal/mcp"
+	"composer/internal/peers"
+	"composer/internal/provider"
+	"composer/internal/remote"
 	"composer/internal/session"
 )
 
@@ -301,6 +306,10 @@ func (b *appMCPBackend) DelegateTask(ctx context.Context, req mcp.DelegateReques
 				account = b.resolveAccountForScope(req.CallerThreadID, driver, cwd)
 			}
 		}
+	}
+
+	if err := b.app.ensureDriverReadyLocally(driver); err != nil {
+		return mcp.DelegateResult{}, err
 	}
 
 	if model == "" && b.app.registry != nil {
@@ -1427,21 +1436,541 @@ func (b *appMCPBackend) resolveAccountID(bot bots.Bot, candidate string) string 
 	return cand
 }
 
+func (a *App) buildHostRuntimeNote() string {
+	devName := ""
+	osName := runtime.GOOS
+	if a.deviceIdentity != nil {
+		id := a.deviceIdentity.Get()
+		devName = id.Name
+		if id.OS != "" {
+			osName = id.OS
+		}
+	}
+	if devName == "" {
+		if h, err := os.Hostname(); err == nil {
+			devName = h
+		}
+	}
+	var ready []string
+	if a.registry != nil {
+		for _, s := range a.registry.Snapshots() {
+			if s.Availability == domain.AvailabilityReady {
+				ready = append(ready, string(s.Driver))
+			}
+		}
+	}
+	hasLinked := a.peerStore != nil && len(a.peerStore.List()) > 0
+	return provider.BuildHostRuntimeNote(devName, osName, ready, hasLinked)
+}
+
+func peerSnapshotsToMCPProviders(snaps []domain.ProviderSnapshot) []mcp.ProviderInfo {
+	out := make([]mcp.ProviderInfo, 0, len(snaps))
+	for _, s := range snaps {
+		if s.Availability != "" && s.Availability != domain.AvailabilityReady {
+			continue
+		}
+		var models []string
+		for _, m := range s.Models {
+			if id := strings.TrimSpace(m.ID); id != "" {
+				models = append(models, id)
+			}
+		}
+		out = append(out, mcp.ProviderInfo{
+			Driver: string(s.Driver),
+			Models: models,
+		})
+	}
+	return out
+}
+
+func (b *appMCPBackend) HostDeviceInfo(ctx context.Context) (mcp.DeviceInfo, error) {
+	info := mcp.DeviceInfo{
+		ID:                   "self",
+		Name:                 "This device",
+		OS:                   runtime.GOOS,
+		IsSelf:               true,
+		Online:               true,
+		Scope:                string(remote.ScopeFull),
+		AcceptingDelegations: true,
+	}
+	if b.app == nil {
+		return info, nil
+	}
+	if b.app.deviceIdentity != nil {
+		id := b.app.deviceIdentity.Get()
+		if id.ID != "" {
+			info.ID = id.ID
+		}
+		if id.Name != "" {
+			info.Name = id.Name
+		}
+		if id.OS != "" {
+			info.OS = id.OS
+		}
+	}
+	if b.app.peerStore != nil {
+		info.AcceptingDelegations = b.app.peerStore.Prefs().AcceptingDelegations
+	}
+	if b.app.orchestrator != nil {
+		active := 0
+		for _, ag := range b.app.orchestrator.ListAgents() {
+			if ag.Live && ag.State == domain.TaskRunning {
+				active++
+			}
+		}
+		info.ActiveAgents = active
+	}
+	if provs, err := b.ListProviders(ctx); err == nil {
+		info.Providers = provs
+	}
+	if b.app.projects != nil {
+		for _, p := range b.app.projects.List() {
+			if strings.TrimSpace(p.Name) != "" {
+				info.Projects = append(info.Projects, p.Name)
+			}
+		}
+	}
+	return info, nil
+}
+
+func (b *appMCPBackend) ListDevices(ctx context.Context) ([]mcp.DeviceInfo, error) {
+	self, err := b.HostDeviceInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []mcp.DeviceInfo{self}
+	if b.app == nil || b.app.peerManager == nil {
+		return out, nil
+	}
+	for _, dv := range b.app.peerManager.ListPeers() {
+		var projs []string
+		for _, p := range dv.Projects {
+			if strings.TrimSpace(p.Name) != "" {
+				projs = append(projs, p.Name)
+			}
+		}
+		out = append(out, mcp.DeviceInfo{
+			ID:                   dv.ID,
+			Name:                 dv.Name,
+			OS:                   dv.OS,
+			IsSelf:               false,
+			Online:               dv.Online,
+			Scope:                string(dv.Scope),
+			AcceptingDelegations: dv.AcceptingDelegations,
+			ActiveAgents:         dv.ActiveAgents,
+			ConnectedRoute:       dv.ConnectedRoute,
+			LatencyMs:            dv.LatencyMs,
+			Providers:            peerSnapshotsToMCPProviders(dv.Providers),
+			Projects:             projs,
+		})
+	}
+	return out, nil
+}
+
+func (b *appMCPBackend) resolvePeerDevice(query string) (peers.DeviceView, bool, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return peers.DeviceView{}, false, fmt.Errorf("device is required")
+	}
+	if b.app != nil && b.app.deviceIdentity != nil {
+		self := b.app.deviceIdentity.Get()
+		if strings.EqualFold(q, "self") || strings.EqualFold(q, "local") ||
+			strings.EqualFold(q, self.ID) || strings.EqualFold(q, self.Name) {
+			return peers.DeviceView{ID: self.ID, Name: self.Name, OS: self.OS, IsSelf: true, Online: true}, true, nil
+		}
+	}
+	if b.app == nil || b.app.peerManager == nil {
+		return peers.DeviceView{}, false, fmt.Errorf("no linked devices are configured")
+	}
+	list := b.app.peerManager.ListPeers()
+	names := make([]string, 0, len(list))
+	for _, dv := range list {
+		names = append(names, fmt.Sprintf("%s (%s)", dv.Name, dv.ID))
+		if strings.EqualFold(dv.ID, q) || strings.EqualFold(dv.Name, q) {
+			return dv, false, nil
+		}
+	}
+	if len(names) == 0 {
+		return peers.DeviceView{}, false, fmt.Errorf("device %q not found (no linked devices)", q)
+	}
+	return peers.DeviceView{}, false, fmt.Errorf("device %q not found. Linked devices: %s", q, strings.Join(names, ", "))
+}
+
+func (b *appMCPBackend) DeviceControl(ctx context.Context, update mcp.DeviceControlUpdate) (mcp.DeviceControlResult, error) {
+	if b.app == nil || b.app.peerStore == nil {
+		return mcp.DeviceControlResult{}, fmt.Errorf("device preferences unavailable")
+	}
+	var resolvedPreferred *string
+	if update.PreferredOffloadDevice != nil {
+		target := strings.TrimSpace(*update.PreferredOffloadDevice)
+		if target == "" {
+			empty := ""
+			resolvedPreferred = &empty
+		} else {
+			dv, isSelf, err := b.resolvePeerDevice(target)
+			if err != nil {
+				return mcp.DeviceControlResult{}, err
+			}
+			if isSelf {
+				return mcp.DeviceControlResult{}, fmt.Errorf("preferredOffloadDevice must be a linked remote device, not this device")
+			}
+			id := dv.ID
+			resolvedPreferred = &id
+		}
+	}
+	updated, err := b.app.peerStore.UpdatePrefs(func(p *peers.LocalPreferences) {
+		if update.AcceptingDelegations != nil {
+			p.AcceptingDelegations = *update.AcceptingDelegations
+		}
+		if resolvedPreferred != nil {
+			p.PreferredOffloadDevice = *resolvedPreferred
+		}
+		if update.KeepAwakeForPeers != nil {
+			p.KeepAwakeForPeers = *update.KeepAwakeForPeers
+		}
+	})
+	if err != nil {
+		return mcp.DeviceControlResult{}, err
+	}
+	b.app.emit(devicesChangedChannel)
+	return mcp.DeviceControlResult{
+		AcceptingDelegations:   updated.AcceptingDelegations,
+		PreferredOffloadDevice: updated.PreferredOffloadDevice,
+		KeepAwakeForPeers:      updated.KeepAwakeForPeers,
+	}, nil
+}
+
+func (b *appMCPBackend) DelegateTaskRemote(ctx context.Context, scope mcp.CallerScope, device string, syncWorkingTree bool, req mcp.DelegateRequest) (mcp.DelegateResult, error) {
+	dv, isSelf, err := b.resolvePeerDevice(device)
+	if err != nil {
+		return mcp.DelegateResult{}, err
+	}
+	if isSelf {
+		return mcp.DelegateResult{}, fmt.Errorf("%q is this device; omit device to run locally", device)
+	}
+	if !dv.Online {
+		return mcp.DelegateResult{}, fmt.Errorf("device %q is offline; pass no device or choose an online linked device", dv.Name)
+	}
+	if !dv.AcceptingDelegations {
+		return mcp.DelegateResult{}, fmt.Errorf("device %q is currently paused from accepting remote delegations", dv.Name)
+	}
+	client, err := b.app.peerClient(ctx, dv.ID)
+	if err != nil {
+		return mcp.DelegateResult{}, err
+	}
+
+	provs := dv.Providers
+	if len(provs) == 0 {
+		if live, mErr := client.Models(ctx, false); mErr == nil {
+			provs = live
+		}
+	}
+	if len(provs) > 0 {
+		ready := make([]string, 0, len(provs))
+		driverOK := false
+		for _, p := range provs {
+			if p.Availability != "" && p.Availability != domain.AvailabilityReady {
+				continue
+			}
+			ready = append(ready, string(p.Driver))
+			if p.Driver == req.Driver {
+				driverOK = true
+			}
+		}
+		if !driverOK {
+			readyList := "none"
+			if len(ready) > 0 {
+				readyList = strings.Join(ready, ", ")
+			}
+			return mcp.DelegateResult{}, fmt.Errorf("provider %q is not available on %s (ready on %s: %s)", req.Driver, dv.Name, dv.Name, readyList)
+		}
+	}
+
+	gitRemote := ""
+	if strings.TrimSpace(req.Cwd) != "" {
+		gitRemote = peers.ProjectGitRemote(ctx, req.Cwd)
+	}
+
+	worktreePath := ""
+	if syncWorkingTree {
+		if strings.TrimSpace(req.Cwd) == "" {
+			return mcp.DelegateResult{}, fmt.Errorf("syncWorkingTree requires a local git repository cwd")
+		}
+		probe, err := client.WorktreeProbe(ctx, remote.WorktreeProbeRequest{
+			GitRemote: gitRemote,
+			Path:      req.Cwd,
+		})
+		if err != nil {
+			return mcp.DelegateResult{}, fmt.Errorf("probe repository on %s: %w", dv.Name, err)
+		}
+		if !probe.Found {
+			msg := probe.Error
+			if msg == "" {
+				msg = fmt.Sprintf("matching git repository not found on %s (gitRemote=%q, path=%q)", dv.Name, gitRemote, req.Cwd)
+			}
+			return mcp.DelegateResult{}, fmt.Errorf("%s", msg)
+		}
+		syncReq, err := peers.BuildWorkingTreePayload(ctx, req.Cwd, probe.KnownSHAs, req.Title)
+		if err != nil {
+			return mcp.DelegateResult{}, err
+		}
+		syncReq.ProjectPath = probe.ProjectPath
+		syncReq.GitRemote = gitRemote
+		synced, err := client.SyncWorktree(ctx, syncReq)
+		if err != nil {
+			return mcp.DelegateResult{}, fmt.Errorf("sync working tree to %s: %w", dv.Name, err)
+		}
+		worktreePath = synced.WorktreePath
+	}
+
+	callerHostID := ""
+	if b.app.deviceIdentity != nil {
+		callerHostID = b.app.deviceIdentity.Get().ID
+	}
+	idemKey := hashIdempotencyKey(
+		scope.ThreadID,
+		dv.ID,
+		req.Title,
+		req.Prompt,
+		string(req.Driver),
+		req.Model,
+		req.Cwd,
+		fmt.Sprint(syncWorkingTree),
+	)
+	resp, err := client.MCPDelegate(ctx, remote.PeerDelegateRequest{
+		IdempotencyKey: idemKey,
+		CallerHostID:   callerHostID,
+		CallerThreadID: req.CallerThreadID,
+		Title:          req.Title,
+		Prompt:         req.Prompt,
+		Driver:         req.Driver,
+		Model:          req.Model,
+		Cwd:            req.Cwd,
+		GitRemote:      gitRemote,
+		UseWorktree:    req.UseWorktree,
+		Permission:     req.Permission,
+		WorktreePath:   worktreePath,
+	})
+	if err != nil {
+		return mcp.DelegateResult{}, err
+	}
+
+	b.app.registerRemoteThreadHost(resp.ThreadID, dv.ID)
+	if req.CallerThreadID != "" && b.app.manager != nil && b.app.peerManager != nil {
+		subCh, unsub := b.app.peerManager.SubscribeThread(dv.ID, resp.ThreadID)
+		go b.bridgeRemoteChildEvents(client, req.CallerThreadID, resp.ThreadID, subCh, unsub)
+	}
+
+	return mcp.DelegateResult{
+		ThreadID: resp.ThreadID,
+		Title:    resp.Title,
+		Driver:   resp.Driver,
+		Model:    resp.Model,
+		Cwd:      resp.Cwd,
+		Branch:   resp.Branch,
+		Status:   resp.Status,
+	}, nil
+}
+
+func (b *appMCPBackend) bridgeRemoteChildEvents(client *peers.Client, parentThreadID, childThreadID string, subCh <-chan domain.RuntimeEvent, unsub func()) {
+	merged := make(chan domain.RuntimeEvent, 256)
+	go func() {
+		defer close(merged)
+		var highestSeq uint64
+		if client != nil {
+			snapCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			events, lastSeq, err := client.ThreadSnapshot(snapCtx, childThreadID)
+			cancel()
+			if err == nil {
+				for _, ev := range events {
+					if ev.Seq > highestSeq {
+						highestSeq = ev.Seq
+					}
+					merged <- ev
+				}
+				if lastSeq > highestSeq {
+					highestSeq = lastSeq
+				}
+			}
+		}
+		for ev := range subCh {
+			if ev.Seq > 0 && ev.Seq <= highestSeq {
+				continue
+			}
+			if ev.Seq > highestSeq {
+				highestSeq = ev.Seq
+			}
+			merged <- ev
+			if ev.Kind == domain.EventSessionStopped {
+				return
+			}
+		}
+	}()
+	b.bridgeChildEvents(parentThreadID, childThreadID, merged, unsub, nil)
+}
+
+func (b *appMCPBackend) ListThreadsOnDevice(ctx context.Context, device string, limit int) ([]mcp.ThreadSummary, error) {
+	dv, isSelf, err := b.resolvePeerDevice(device)
+	if err != nil {
+		return nil, err
+	}
+	if isSelf {
+		return b.ListThreads(ctx, limit)
+	}
+	if !dv.Online {
+		return nil, fmt.Errorf("device %q is offline", dv.Name)
+	}
+	client, err := b.app.peerClient(ctx, dv.ID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := client.MCPListThreads(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	var out []mcp.ThreadSummary
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode threads from %s: %w", dv.Name, err)
+	}
+	if out == nil {
+		out = []mcp.ThreadSummary{}
+	}
+	return out, nil
+}
+
+func (b *appMCPBackend) SearchThreadsOnDevice(ctx context.Context, device, query, cwd string, limit int) ([]mcp.ThreadSearchMatch, error) {
+	dv, isSelf, err := b.resolvePeerDevice(device)
+	if err != nil {
+		return nil, err
+	}
+	if isSelf {
+		return b.SearchThreads(ctx, query, cwd, limit)
+	}
+	if !dv.Online {
+		return nil, fmt.Errorf("device %q is offline", dv.Name)
+	}
+	client, err := b.app.peerClient(ctx, dv.ID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := client.MCPSearchThreads(ctx, query, cwd, limit)
+	if err != nil {
+		return nil, err
+	}
+	var out []mcp.ThreadSearchMatch
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode search results from %s: %w", dv.Name, err)
+	}
+	if out == nil {
+		out = []mcp.ThreadSearchMatch{}
+	}
+	return out, nil
+}
+
+func (b *appMCPBackend) ReadThreadOnDevice(ctx context.Context, device, threadID, view string, limit, maxChars int) (mcp.ThreadReadResult, error) {
+	targetDevice := strings.TrimSpace(device)
+	if targetDevice == "" {
+		hostID := b.app.hostOfThread(threadID)
+		if hostID == "" {
+			return b.ReadThread(ctx, threadID, view, limit, maxChars)
+		}
+		targetDevice = hostID
+	}
+	dv, isSelf, err := b.resolvePeerDevice(targetDevice)
+	if err != nil {
+		return mcp.ThreadReadResult{}, err
+	}
+	if isSelf {
+		return b.ReadThread(ctx, threadID, view, limit, maxChars)
+	}
+	if !dv.Online {
+		return mcp.ThreadReadResult{}, fmt.Errorf("device %q is offline", dv.Name)
+	}
+	client, err := b.app.peerClient(ctx, dv.ID)
+	if err != nil {
+		return mcp.ThreadReadResult{}, err
+	}
+	raw, err := client.MCPReadThread(ctx, threadID, view, limit, maxChars)
+	if err != nil {
+		return mcp.ThreadReadResult{}, err
+	}
+	var out mcp.ThreadReadResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return mcp.ThreadReadResult{}, fmt.Errorf("decode thread read from %s: %w", dv.Name, err)
+	}
+	return out, nil
+}
+
+func (b *appMCPBackend) SendToThreadOnDevice(ctx context.Context, scope mcp.CallerScope, device, targetThreadID, message string) error {
+	targetDevice := strings.TrimSpace(device)
+	if targetDevice == "" {
+		hostID := b.app.hostOfThread(targetThreadID)
+		if hostID == "" {
+			return fmt.Errorf("thread %q not found", targetThreadID)
+		}
+		targetDevice = hostID
+	}
+	dv, isSelf, err := b.resolvePeerDevice(targetDevice)
+	if err != nil {
+		return err
+	}
+	if isSelf {
+		return b.SendToThread(ctx, scope.ThreadID, targetThreadID, message)
+	}
+	if !dv.Online {
+		return fmt.Errorf("device %q is offline", dv.Name)
+	}
+	client, err := b.app.peerClient(ctx, dv.ID)
+	if err != nil {
+		return err
+	}
+	return client.MCPSendToThread(ctx, scope.ThreadID, targetThreadID, message)
+}
+
+func (b *appMCPBackend) StopThreadOnDevice(ctx context.Context, scope mcp.CallerScope, device, targetThreadID string, interruptOnly bool) error {
+	targetDevice := strings.TrimSpace(device)
+	if targetDevice == "" {
+		hostID := b.app.hostOfThread(targetThreadID)
+		if hostID == "" {
+			return fmt.Errorf("thread %q not found", targetThreadID)
+		}
+		targetDevice = hostID
+	}
+	dv, isSelf, err := b.resolvePeerDevice(targetDevice)
+	if err != nil {
+		return err
+	}
+	if isSelf {
+		return b.StopThread(ctx, scope.ThreadID, targetThreadID, interruptOnly)
+	}
+	if !dv.Online {
+		return fmt.Errorf("device %q is offline", dv.Name)
+	}
+	client, err := b.app.peerClient(ctx, dv.ID)
+	if err != nil {
+		return err
+	}
+	return client.MCPStopThread(ctx, scope.ThreadID, targetThreadID, interruptOnly)
+}
+
 type appMCPProvider struct {
 	app    *App
 	server *mcp.Server
 }
 
-func (p *appMCPProvider) Issue(threadID string, driver domain.DriverKind, cwd string, perm domain.PermissionMode, isSubagent bool) (*domain.MCPConfig, error) {
+func (p *appMCPProvider) Issue(threadID string, driver domain.DriverKind, cwd string, perm domain.PermissionMode, isSubagent bool, originHostID string) (*domain.MCPConfig, error) {
 	if p.server == nil || p.server.Registry() == nil {
 		return nil, fmt.Errorf("mcp server is not running")
 	}
+	hasLinked := p.app != nil && p.app.peerStore != nil && len(p.app.peerStore.List()) > 0
 	scope := mcp.CallerScope{
-		ThreadID:   threadID,
-		Driver:     driver,
-		Cwd:        cwd,
-		Permission: perm,
-		IsSubagent: isSubagent,
+		ThreadID:         threadID,
+		Driver:           driver,
+		Cwd:              cwd,
+		Permission:       perm,
+		IsSubagent:       isSubagent,
+		HasLinkedDevices: hasLinked,
+		OriginHostID:     originHostID,
 	}
 	if p.app != nil && p.app.bots != nil {
 		if tc, ok := p.app.bots.ThreadContextFor(threadID); ok {
