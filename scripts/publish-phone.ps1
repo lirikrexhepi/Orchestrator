@@ -15,7 +15,7 @@ $index = Join-Path ([System.IO.Path]::GetTempPath()) ("phone-index-" + [guid]::N
 try {
     $env:GIT_INDEX_FILE = $index
     git read-tree $base
-    git rm -r -q --cached --ignore-unmatch $folder
+    git rm -r -f -q --cached --ignore-unmatch $folder
     git read-tree "--prefix=$folder/" "HEAD:$folder"
     if ($LASTEXITCODE -ne 0) { throw "Could not stage the phone app." }
     foreach ($file in $shared) {
