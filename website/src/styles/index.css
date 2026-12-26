@@ -3,14 +3,14 @@
 
 @font-face {
   font-family: "Geist Variable";
-  src: url("/fonts/geist-latin-wght-normal.woff2") format("woff2");
+  src: url("../assets/fonts/geist-latin-wght-normal.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
 }
 
 @font-face {
   font-family: "Geist Mono Variable";
-  src: url("/fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
+  src: url("../assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
 }
@@ -30,9 +30,6 @@
   --ink-muted: #8a8a93;
   --ink-inverse: #ffffff;
   --ink-inverse-muted: #8e8e93;
-
-  --line-subtle: rgba(17, 17, 19, 0.06);
-  --line-inverse: rgba(255, 255, 255, 0.09);
 
   --radius-stage: 28px;
   --radius-inner: 20px;
@@ -71,27 +68,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Gallery-mode frosted glass capsule (used when floating header condenses over white/light ground) */
-.nav-frost {
-  background: rgba(255, 255, 255, 0.84);
-  -webkit-backdrop-filter: blur(22px) saturate(1.5);
-  backdrop-filter: blur(22px) saturate(1.5);
-  box-shadow:
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.92),
-    inset 0 1px 0 rgba(255, 255, 255, 1),
-    0 12px 32px rgba(0, 0, 0, 0.08),
-    0 2px 8px rgba(0, 0, 0, 0.04);
-}
-
-/* Subtle dark glass pill rim inside the obsidian monolith */
-.dark-rim {
-  box-shadow:
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 20px 50px rgba(0, 0, 0, 0.45);
-}
-
-/* Concentric squircle fallbacks */
 .squircle-stage {
   border-radius: var(--radius-stage);
 }
@@ -100,14 +76,35 @@ body {
   border-radius: var(--radius-inner);
 }
 
-/* Live liquid-glass container inside a WebGL2 GlassProvider */
 .glass-host {
   position: relative;
   overflow: hidden;
   isolation: isolate;
 }
 
-/* Keep focus rings crisp without polluting resting chrome */
+.kbd-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.kbd-key-light {
+  color: #111113;
+  background: #f2f2f4;
+  box-shadow: inset 0 0 0 0.5px rgba(17, 17, 19, 0.1), 0 1px 0 rgba(17, 17, 19, 0.08);
+}
+
 :focus-visible {
   outline: 2px solid #111113;
   outline-offset: 2px;
@@ -123,7 +120,6 @@ body {
   }
 }
 
-/* Smooth GPU crossfade utility for stacked preloaded screenshots */
 .shot-layer {
   will-change: opacity, transform;
   backface-visibility: hidden;

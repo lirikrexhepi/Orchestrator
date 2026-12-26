@@ -2,70 +2,42 @@
 
 Run and supervise AI coding agents from your desktop and your phone. Orchestrator is a native Windows app built with Go and React ([Wails](https://wails.io/)), plus an installable iOS home-screen app that connects back to your PC.
 
-![Orchestrator deck](website/assets/shots/desktop-deck-hero-2000.webp)
+- **Website:** https://lirikrexhepi.github.io/Orchestrator/
+- **Phone app:** https://orchestrator-mobile.vercel.app
+
+![Orchestrator home](website/public/assets/shots/desktop-home-dune-2000.webp)
 
 ## Features
 
 - **Many agents, one place.** Run Claude Code, Codex, OpenCode and Antigravity side by side.
+- **Built for speed.** Start new chats quickly and flip between active threads with `Ctrl` + arrow keys or `Ctrl` + `Space` for grid view.
 - **Per-task models and worktrees.** Pick a model for each task and start every agent in its own git worktree so they never step on each other.
-- **Any model, any account.** Switch providers mid-chat and keep an eye on every quota.
 - **Review before it lands.** Stage, commit and publish from the agent's own worktree.
-- **Watch it run.** Dev servers open in a live preview right inside the agent's card.
-- **Your look.** Dark, light or glass themes, with wallpapers of your choice.
+- **Autonomous bots and rooms.** Schedule recurring checks and group bots into shared rooms.
+- **Remote control and linked machines.** Pair computers over Tailscale or LAN TLS, offload heavy runs mid-chat, and approve actions from your phone.
 
 ## Desktop
 
-### Deck and grid
-
-The deck is the home screen: every running agent is a card you can flip through with `Ctrl` + arrow keys. `Ctrl` + `Space` lays all agents out in a grid so you can see everything at once.
-
-| Deck | Grid |
+| Home | Chat |
 |---|---|
-| ![Deck](website/assets/shots/desktop-deck-hero-1000.webp) | ![Grid](website/assets/shots/desktop-grid-1000.webp) |
+| ![Home](website/public/assets/shots/desktop-home-dune-1000.webp) | ![Chat](website/public/assets/shots/desktop-chat-dune-1000.webp) |
 
-### Plans, questions and tasks
-
-Agents can lay out a plan before they start, ask you questions when they need a decision, and keep a task list you can follow as work progresses.
-
-| Plan | Question | Tasks |
-|---|---|---|
-| ![Plan](website/assets/shots/desktop-plan-1000.webp) | ![Question](website/assets/shots/desktop-question-1000.webp) | ![Tasks](website/assets/shots/desktop-tasks-1000.webp) |
-
-### Git and live preview
-
-Review an agent's changes, then stage, commit and publish straight from its worktree. Dev servers started by an agent open in a built-in preview so you can see the result without leaving the app.
-
-| Git | Preview |
+| Diffs | Models |
 |---|---|
-| ![Git](website/assets/shots/desktop-git-1000.webp) | ![Preview](website/assets/shots/desktop-preview-1000.webp) |
+| ![Diffs](website/public/assets/shots/desktop-git-dune-1000.webp) | ![Models](website/public/assets/shots/desktop-models-dune-1000.webp) |
 
-### Models and usage
-
-Choose a model per chat, switch providers mid-conversation, and track usage and quota across all your accounts.
-
-| Models | Usage |
+| Bots | Linked devices |
 |---|---|
-| ![Models](website/assets/shots/desktop-models-1000.webp) | ![Usage](website/assets/shots/desktop-usage-1000.webp) |
+| ![Bots](website/public/assets/shots/desktop-bots-dune-1000.webp) | ![Devices](website/public/assets/shots/desktop-devices-dune-1000.webp) |
 
 ## Phone
 
-The phone app is a home-screen web app served by the desktop app over your network. Open **Settings → Phone access** on the desktop and scan the code with your phone to sign in. From there you can follow chats live, approve or deny agent actions, read diffs, browse files, switch models and open the preview, all while away from your desk.
+The phone app is a home-screen web app served by the desktop app over your network. Open **Settings > Devices** on the desktop and turn on **Phone access** to sign in. From there you can follow chats live, approve or deny agent actions, read diffs, browse files, switch models and open previews while away from your desk.
 
 <p>
-  <img src="website/assets/shots/mobile-chat-live-780.webp" width="180" alt="Live chat">
-  <img src="website/assets/shots/mobile-approval-780.webp" width="180" alt="Approval request">
-  <img src="website/assets/shots/mobile-diff-780.webp" width="180" alt="Diff review">
-  <img src="website/assets/shots/mobile-files-780.webp" width="180" alt="File browser">
+  <img src="website/public/assets/shots/mobile-chat-live.webp" width="180" alt="Live chat">
+  <img src="website/public/assets/shots/mobile-approval.webp" width="180" alt="Approval request">
 </p>
-
-| Screen | What it does |
-|---|---|
-| Live chat | Follow an agent as it works and send it new instructions |
-| Approvals | Allow or deny tool calls and answer agent questions |
-| Diff | Review the changes an agent made |
-| Files | Browse the project's files |
-| Models | Change the model or provider for a chat |
-| Preview | Open a running dev server on your phone |
 
 ## Layout
 
@@ -73,9 +45,9 @@ The phone app is a home-screen web app served by the desktop app over your netwo
 - `internal/`: Go packages shared by the desktop app and the phone server
 - `internal/remote/mobile/`: the phone app (React + Vite), embedded into the desktop binary at build time
 - `cmd/`: developer tools
-- `scripts/`: Windows install and update scripts
+- `scripts/`: Windows install, update, and publish scripts
 - `tools/`: Vite plugins shared by both UIs
-- `website/`: landing page
+- `website/`: product page (Vite + React + Tailwind v4, deployed to GitHub Pages)
 
 ## Setup locally
 
@@ -92,8 +64,8 @@ Run `wails doctor` to confirm your toolchain is ready.
 ### Run in development
 
 ```powershell
-git clone https://github.com/lirikrexhepi/Catalyst.git
-cd Catalyst/desktop
+git clone https://github.com/lirikrexhepi/Orchestrator.git
+cd Orchestrator/desktop
 wails dev
 ```
 
@@ -117,11 +89,4 @@ To replace the installed exe with a fresh build, run `scripts/update-exe.ps1` fr
 cd internal/remote/mobile
 npm install
 npm run dev
-```
-
-### Checks
-
-```powershell
-go vet ./...
-go test ./...
 ```

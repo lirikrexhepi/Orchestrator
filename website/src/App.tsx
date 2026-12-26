@@ -4,9 +4,10 @@ import { useLatestRelease } from './lib/release'
 import { preloadShots } from './lib/preload'
 import { Header } from './components/Header'
 import { HeroSection } from './components/HeroSection'
-import { WorkflowSection } from './components/WorkflowSection'
+import { MultiAgentSection } from './components/MultiAgentSection'
+import { WorkspaceSection } from './components/WorkspaceSection'
+import { BotsSection } from './components/BotsSection'
 import { MeshSection } from './components/MeshSection'
-import { CraftSection } from './components/CraftSection'
 import { FooterSection } from './components/FooterSection'
 
 export default function App() {
@@ -22,9 +23,10 @@ export default function App() {
         <Header release={release} />
         <main>
           <HeroSection release={release} />
-          <WorkflowSection />
+          <MultiAgentSection />
+          <WorkspaceSection />
+          <BotsSection />
           <MeshSection />
-          <CraftSection />
         </main>
         <FooterSection release={release} />
       </div>

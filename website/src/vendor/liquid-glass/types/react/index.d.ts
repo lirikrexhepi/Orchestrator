@@ -24,6 +24,8 @@ export interface GlassProps extends HTMLAttributes<HTMLElement>, PaneOptions {
     type?: ButtonHTMLAttributes<HTMLButtonElement>['type'];
     disabled?: boolean;
     href?: string;
+    target?: string;
+    rel?: string;
 }
 export declare const Glass: import("react").ForwardRefExoticComponent<GlassProps & import("react").RefAttributes<HTMLElement>>;
 export interface GlassSwitchProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onChange' | 'value'> {

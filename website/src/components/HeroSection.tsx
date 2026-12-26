@@ -1,45 +1,60 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
-import { ArrowDown } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Bot,
+  Download,
+  GitCompare,
+  Home,
+  MessageSquare,
+  Monitor,
+  Smartphone,
+} from 'lucide-react'
 import { Glass, GlassProvider, GlassSegments } from '../vendor/liquid-glass/react.js'
+import { asset } from '../lib/asset'
+import { CLEAR_GLASS, DUNE_COLOR, TUNING } from '../lib/glass'
 import type { ReleaseInfo } from '../lib/release'
 
 const HERO_VIEWS = [
   {
     id: 'home',
     label: 'Home',
-    src: '/assets/shots/desktop-home-dune-2000.webp',
-    srcSet: '/assets/shots/desktop-home-dune-1000.webp 1000w, /assets/shots/desktop-home-dune-2000.webp 2000w',
+    icon: Home,
+    src: asset('assets/shots/desktop-home-dune-2000.webp'),
+    srcSet: `${asset('assets/shots/desktop-home-dune-1000.webp')} 1000w, ${asset('assets/shots/desktop-home-dune-2000.webp')} 2000w`,
     alt: 'Orchestrator Home screen over golden Mojave dunes with activity heatmap and inline device strip',
   },
   {
     id: 'chat',
     label: 'Chat',
-    src: '/assets/shots/desktop-chat-dune-2000.webp',
-    srcSet: '/assets/shots/desktop-chat-dune-1000.webp 1000w, /assets/shots/desktop-chat-dune-2000.webp 2000w',
-    alt: 'Active agent session with folded reasoning steps and floating Liquid Glass composer',
+    icon: MessageSquare,
+    src: asset('assets/shots/desktop-chat-dune-2000.webp'),
+    srcSet: `${asset('assets/shots/desktop-chat-dune-1000.webp')} 1000w, ${asset('assets/shots/desktop-chat-dune-2000.webp')} 2000w`,
+    alt: 'Active agent session with folded reasoning steps and floating composer',
   },
   {
     id: 'diffs',
     label: 'Diffs',
-    src: '/assets/shots/desktop-git-dune-2000.webp',
-    srcSet: '/assets/shots/desktop-git-dune-1000.webp 1000w, /assets/shots/desktop-git-dune-2000.webp 2000w',
+    icon: GitCompare,
+    src: asset('assets/shots/desktop-git-dune-2000.webp'),
+    srcSet: `${asset('assets/shots/desktop-git-dune-1000.webp')} 1000w, ${asset('assets/shots/desktop-git-dune-2000.webp')} 2000w`,
     alt: 'Inline git diff review inside the Orchestrator workspace',
   },
   {
     id: 'bots',
     label: 'Bots',
-    src: '/assets/shots/desktop-bots-dune-2000.webp',
-    srcSet: '/assets/shots/desktop-bots-dune-1000.webp 1000w, /assets/shots/desktop-bots-dune-2000.webp 2000w',
+    icon: Bot,
+    src: asset('assets/shots/desktop-bots-dune-2000.webp'),
+    srcSet: `${asset('assets/shots/desktop-bots-dune-1000.webp')} 1000w, ${asset('assets/shots/desktop-bots-dune-2000.webp')} 2000w`,
     alt: 'Autonomous bots and shared room conversation inside Orchestrator',
   },
 ] as const
 
 const PROVIDERS = [
-  { name: 'Claude', src: '/assets/providers/claude.png' },
-  { name: 'Codex', src: '/assets/providers/codex.svg' },
-  { name: 'OpenCode', src: '/assets/providers/opencode-light.png' },
-  { name: 'Antigravity', src: '/assets/providers/antigravity.png' },
+  { name: 'Claude', src: asset('assets/providers/claude.png') },
+  { name: 'Codex', src: asset('assets/providers/codex.svg') },
+  { name: 'OpenCode', src: asset('assets/providers/opencode-light.png') },
+  { name: 'Antigravity', src: asset('assets/providers/antigravity.png') },
 ] as const
 
 export function HeroSection({ release }: { release: ReleaseInfo }) {
@@ -63,10 +78,9 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
   }
 
   return (
-    <section id="top" className="relative pt-22 sm:pt-25 pb-14 sm:pb-20 px-5 sm:px-8">
+    <section id="top" className="relative pt-24 sm:pt-28 pb-16 sm:pb-24 px-5 sm:px-8">
       <div className="mx-auto max-w-[1200px]">
-        {/* Asymmetric Synaps-style split hero */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-end mb-8 sm:mb-9">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-end mb-8 sm:mb-10">
           <motion.div
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
@@ -84,31 +98,35 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.08, ease: [0.23, 1, 0.32, 1] }}
-            className="lg:col-span-5 flex flex-col gap-5 lg:pb-1.5"
+            className="lg:col-span-5 flex flex-col gap-5 lg:pb-1"
           >
-            <p className="text-[16px] sm:text-[17px] leading-[1.5] tracking-[-0.015em] text-[#52525b] max-w-[40ch]">
-              Claude, Codex, OpenCode, and Antigravity side by side — across your desk, linked computers, and phone.
+            <p className="text-[16px] sm:text-[17px] leading-[1.5] tracking-[-0.015em] text-[#52525b] max-w-[42ch]">
+              Run Claude, Codex, OpenCode, and Antigravity side by side across your desk, linked computers, and phone.
             </p>
 
             <div className="flex flex-wrap items-center gap-2.5">
               <a
                 href={release.downloadUrl}
                 data-gel
-                className="inline-flex items-center justify-center h-[42px] px-5.5 rounded-full bg-[#111113] text-white text-[13.5px] font-medium tracking-[-0.01em] transition-colors hover:bg-[#232327] active:scale-[0.97]"
+                className="inline-flex items-center justify-center gap-2 h-[42px] px-5.5 rounded-full bg-[#111113] text-white text-[13.5px] font-medium tracking-[-0.01em] transition-colors hover:bg-[#232327] active:scale-[0.97]"
               >
-                Download for Windows
+                <Download className="w-4 h-4" strokeWidth={2} />
+                <span>Download for Windows</span>
               </a>
               <a
-                href="#workspace"
+                href={release.phoneAppUrl}
+                target="_blank"
+                rel="noreferrer"
                 data-gel
                 className="inline-flex items-center justify-center gap-1.5 h-[42px] px-5 rounded-full bg-[#f2f2f4] text-[#111113] text-[13.5px] font-medium tracking-[-0.01em] transition-colors hover:bg-[#e8e8ec] active:scale-[0.97]"
               >
-                How it works
-                <ArrowDown className="w-3.5 h-3.5 opacity-60" />
+                <Smartphone className="w-3.5 h-3.5 opacity-70" strokeWidth={2} />
+                <span>Phone app</span>
+                <ArrowUpRight className="w-3.5 h-3.5 opacity-55" strokeWidth={2} />
               </a>
             </div>
 
-            <div className="flex items-center gap-3 pt-0.5">
+            <div className="flex flex-wrap items-center gap-3 pt-0.5">
               <div className="flex items-center gap-2">
                 {PROVIDERS.map((p) => (
                   <span
@@ -129,13 +147,15 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
               </div>
               <span className="text-[12px] font-mono-num text-[#8a8a93]">
                 {release.version}
-                {release.sizeLabel ? ` · ${release.sizeLabel}` : ''}
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[12px] text-[#8a8a93]">
+                <Monitor className="w-3.5 h-3.5" strokeWidth={1.8} />
+                <span>Windows 10/11</span>
               </span>
             </div>
           </motion.div>
         </div>
 
-        {/* Hero WebGL2 Liquid Glass + Golden Mojave Dune Stage */}
         <motion.div
           initial={{ opacity: 0, y: 24, scale: 0.99 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -145,14 +165,13 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
           <GlassProvider
             dark
             backdrop={{
-              image: '/assets/dune.webp',
-              color: [7 / 255, 7 / 255, 9 / 255, 1],
+              image: asset('assets/dune.webp'),
+              color: DUNE_COLOR,
               strength: [0.62, 0.9],
             }}
-            tuning={{ light: 1 }}
+            tuning={TUNING}
           >
             <div className="relative z-10 w-full p-3 sm:p-6 md:p-8">
-              {/* Inner concentric app frame */}
               <div className="relative w-full aspect-[16/10] squircle-inner overflow-hidden bg-[#070709] shadow-[0_24px_60px_rgba(0,0,0,0.45),0_0_0_1px_rgba(255,255,255,0.08)]">
                 {HERO_VIEWS.map((item) => {
                   const active = item.id === view
@@ -176,12 +195,11 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
                 })}
               </div>
 
-              {/* Real WebGL2 Liquid Glass switcher floating over the golden Mojave dune */}
               <div className="relative z-10 flex justify-center mt-4 sm:mt-5">
                 <Glass
                   radius={999}
                   kind="clear"
-                  size="small"
+                  tone={CLEAR_GLASS}
                   className="inline-flex items-center p-1"
                 >
                   <GlassSegments
@@ -192,6 +210,7 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
                     className="flex items-center gap-0.5"
                   >
                     {HERO_VIEWS.map((item) => {
+                      const Icon = item.icon
                       const active = item.id === view
                       return (
                         <button
@@ -202,11 +221,12 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
                           data-segment={item.id}
                           data-gel
                           onClick={() => pickView(item.id)}
-                          className={`relative px-4 sm:px-5 h-[32px] rounded-full text-[12.5px] tracking-[-0.01em] cursor-pointer transition-colors select-none ${
+                          className={`inline-flex items-center gap-1.5 px-3.5 sm:px-4.5 h-[34px] rounded-full text-[12.5px] tracking-[-0.01em] cursor-pointer transition-colors select-none whitespace-nowrap ${
                             active ? 'text-white font-medium' : 'text-white/65 hover:text-white'
                           }`}
                         >
-                          {item.label}
+                          <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} />
+                          <span>{item.label}</span>
                         </button>
                       )
                     })}
