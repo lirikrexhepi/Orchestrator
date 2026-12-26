@@ -285,12 +285,27 @@ func (s *Server) effectiveListenHost() string {
 	return s.effectiveListenHostLocked()
 }
 
+// RefreshEndpoints quickly queries Tailscale for an active HTTPS URL and IPv4
+// so newly generated pairing bundles immediately contain reachable tailnet routes.
+func (s *Server) RefreshEndpoints(ctx context.Context) {
+	s.mu.RLock()
+	tunnel := s.tunnel
+	skip := s.disableFunnel || s.localOnly
+	s.mu.RUnlock()
+	if tunnel == nil || skip {
+		return
+	}
+	tunnel.RefreshEndpoints(ctx)
+}
+
 func (s *Server) startTLSListener(mux *http.ServeMux) {
 	s.mu.RLock()
 	certDir := ""
 	if s.auth != nil && s.auth.storagePath != "" {
 		certDir = filepath.Dir(s.auth.storagePath)
 	}
+	basePort := s.port
+	disableFunnel := s.disableFunnel
 	s.mu.RUnlock()
 
 	lc, err := LoadOrCreateLocalTLSCert(certDir)
@@ -298,7 +313,16 @@ func (s *Server) startTLSListener(mux *http.ServeMux) {
 		logger.Errorf("RemoteServer", "LAN TLS cert unavailable: %v", err)
 		return
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("%s:0", s.effectiveListenHost()))
+	host := s.effectiveListenHost()
+	var ln net.Listener
+	if !disableFunnel && basePort > 0 {
+		// Use deterministic port+2 (4547 when HTTP is 4545, skipping 4546 used by
+		// --local-only mode) so Windows Firewall rules and paired routes stay stable.
+		ln, err = net.Listen("tcp", fmt.Sprintf("%s:%d", host, basePort+2))
+	}
+	if ln == nil {
+		ln, err = net.Listen("tcp", fmt.Sprintf("%s:0", host))
+	}
 	if err != nil {
 		logger.Errorf("RemoteServer", "LAN TLS listener unavailable: %v", err)
 		return

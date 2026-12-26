@@ -107,12 +107,31 @@ func NewPinnedTLSConfig(fingerprint string) *tls.Config {
 	}
 }
 
-func newHTTPClient(fingerprint string, timeout time.Duration) *http.Client {
+// TLSConfigForRoute returns standard CA verification for Tailscale HTTPS/WSS
+// endpoints (which carry Let's Encrypt certs), pinned self-signed verification
+// for LAN HTTPS/WSS endpoints, and nil for non-TLS schemes.
+func TLSConfigForRoute(rawURL, fingerprint string) *tls.Config {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return NewPinnedTLSConfig(fingerprint)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https", "wss":
+		if IsTailnetHost(u.Hostname()) {
+			return &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		return NewPinnedTLSConfig(fingerprint)
+	default:
+		return nil
+	}
+}
+
+func newHTTPClient(baseURL, fingerprint string, timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			TLSClientConfig:     NewPinnedTLSConfig(fingerprint),
-			DialContext:         (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSClientConfig:     TLSConfigForRoute(baseURL, fingerprint),
+			DialContext:         (&net.Dialer{Timeout: 3500 * time.Millisecond, KeepAlive: 30 * time.Second}).DialContext,
 			MaxIdleConnsPerHost: 8,
 			IdleConnTimeout:     60 * time.Second,
 		},
@@ -154,7 +173,7 @@ func ProbeIdentity(ctx context.Context, baseURL, tlsFingerprint string, timeout 
 	if err := ValidateRouteTransport(clean); err != nil {
 		return remote.IdentityInfo{}, err
 	}
-	client := newHTTPClient(tlsFingerprint, timeout)
+	client := newHTTPClient(clean, tlsFingerprint, timeout)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, clean+"/api/identity", nil)
 	if err != nil {
 		return remote.IdentityInfo{}, err
@@ -174,34 +193,113 @@ func ProbeIdentity(ctx context.Context, baseURL, tlsFingerprint string, timeout 
 	return info, nil
 }
 
-// VerifyAndSelectRoute tries last-working then priority-ordered routes and
-// returns the first URL that proves its identity matches peer.ID.
+// VerifyAndSelectRoute races all candidate routes in parallel, prefers the
+// highest-priority route that responds cleanly within a brief grace window, and
+// returns the first verified URL matching peer.ID.
 func VerifyAndSelectRoute(ctx context.Context, peer PeerRecord) (string, remote.IdentityInfo, error) {
 	candidates := orderedCandidates(peer)
 	if len(candidates) == 0 {
 		return "", remote.IdentityInfo{}, errors.New("no routes configured for device")
 	}
+
+	type probeResult struct {
+		index int
+		url   string
+		info  remote.IdentityInfo
+		err   error
+	}
+
+	raceCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	ch := make(chan probeResult, len(candidates))
+	for i, candidate := range candidates {
+		go func(idx int, target string) {
+			timeout := 5 * time.Second
+			if u, err := url.Parse(target); err == nil && IsLoopbackHost(u.Hostname()) {
+				timeout = 2500 * time.Millisecond
+			}
+			pCtx, pCancel := context.WithTimeout(raceCtx, timeout)
+			info, err := ProbeIdentity(pCtx, target, peer.TLSFingerprint, timeout)
+			pCancel()
+			if err == nil && peer.ID != "" && info.DeviceID != peer.ID {
+				err = fmt.Errorf("%w: expected %s, got %s at %s", ErrIdentityMismatch, peer.ID, info.DeviceID, target)
+			}
+			ch <- probeResult{index: idx, url: target, info: info, err: err}
+		}(i, candidate)
+	}
+
+	var bestOK *probeResult
+	var priorityErr error
 	var lastErr error
-	for _, candidate := range candidates {
-		timeout := 6 * time.Second
-		if u, err := url.Parse(candidate); err == nil && IsLoopbackHost(u.Hostname()) {
-			timeout = 3 * time.Second
+	var graceTimer *time.Timer
+	var graceCh <-chan time.Time
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
 		}
-		pCtx, cancel := context.WithTimeout(ctx, timeout)
-		info, err := ProbeIdentity(pCtx, candidate, peer.TLSFingerprint, timeout)
-		cancel()
-		if err != nil {
-			lastErr = err
-			continue
+	}()
+
+	stopGrace := func() {
+		if graceTimer != nil {
+			if !graceTimer.Stop() {
+				select {
+				case <-graceTimer.C:
+				default:
+				}
+			}
+			graceTimer = nil
+			graceCh = nil
 		}
-		if peer.ID != "" && info.DeviceID != peer.ID {
-			lastErr = fmt.Errorf("%w: expected %s, got %s at %s", ErrIdentityMismatch, peer.ID, info.DeviceID, candidate)
-			continue
+	}
+
+	remaining := len(candidates)
+	for remaining > 0 {
+		select {
+		case res := <-ch:
+			remaining--
+			if res.err == nil {
+				if bestOK == nil || res.index < bestOK.index {
+					copyRes := res
+					bestOK = &copyRes
+				}
+				if bestOK.index == 0 {
+					stopGrace()
+					cancel()
+					return bestOK.url, bestOK.info, nil
+				}
+				if graceTimer == nil && remaining > 0 {
+					graceTimer = time.NewTimer(200 * time.Millisecond)
+					graceCh = graceTimer.C
+				}
+				continue
+			}
+			lastErr = res.err
+			if errors.Is(res.err, ErrIdentityMismatch) || errors.Is(res.err, ErrCertFingerprintMismatch) {
+				priorityErr = res.err
+			}
+		case <-graceCh:
+			if bestOK != nil {
+				cancel()
+				return bestOK.url, bestOK.info, nil
+			}
+			graceTimer = nil
+			graceCh = nil
 		}
-		return candidate, info, nil
+	}
+
+	if bestOK != nil {
+		return bestOK.url, bestOK.info, nil
+	}
+	if priorityErr != nil {
+		return "", remote.IdentityInfo{}, priorityErr
 	}
 	if lastErr == nil {
 		lastErr = errors.New("device unreachable")
 	}
-	return "", remote.IdentityInfo{}, lastErr
+	name := strings.TrimSpace(peer.Name)
+	if name == "" {
+		name = "the other computer"
+	}
+	return "", remote.IdentityInfo{}, fmt.Errorf("could not reach %s on LAN or Tailscale (check Wi-Fi/Tailscale and allow Orchestrator in Windows Firewall): %w", name, lastErr)
 }

@@ -19,9 +19,7 @@ export const RemoteAccessSection: React.FC = () => {
   const [pairBundle, setPairBundle] = useState<PairingBundle | null>(null);
   const [pairBusy, setPairBusy] = useState(false);
   const [pairInput, setPairInput] = useState('');
-  const [mutual, setMutual] = useState(true);
   const [pairError, setPairError] = useState<string | null>(null);
-  const [pairSuccess, setPairSuccess] = useState<string | null>(null);
   const [copiedBundle, setCopiedBundle] = useState(false);
   const [tailnetPeers, setTailnetPeers] = useState<DiscoveredTailnetPeer[]>([]);
   const [showPhoneQR, setShowPhoneQR] = useState(false);
@@ -51,8 +49,14 @@ export const RemoteAccessSection: React.FC = () => {
     const off = EventsOn('devices:changed', () => {
       void loadDevices();
     });
+    const offPaired = EventsOn('device:paired', () => {
+      setPairBundle(null);
+      setPairError(null);
+      void loadDevices();
+    });
     return () => {
       if (typeof off === 'function') off();
+      if (typeof offPaired === 'function') offPaired();
     };
   }, [loadDevices]);
 
@@ -77,7 +81,6 @@ export const RemoteAccessSection: React.FC = () => {
     if (!fn) return;
     setPairBusy(true);
     setPairError(null);
-    setPairSuccess(null);
     try {
       const bundle = await fn('full');
       setPairBundle(bundle);
@@ -100,11 +103,9 @@ export const RemoteAccessSection: React.FC = () => {
     if (!fn || !pairInput.trim()) return;
     setPairBusy(true);
     setPairError(null);
-    setPairSuccess(null);
     try {
-      const added = await fn(pairInput.trim(), mutual);
+      await fn(pairInput.trim(), true);
       setPairInput('');
-      setPairSuccess(`Linked ${added.name}`);
       await loadDevices();
     } catch (err) {
       setPairError(err instanceof Error ? err.message : String(err));
@@ -221,7 +222,7 @@ export const RemoteAccessSection: React.FC = () => {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void connectWithLink();
               }}
-              placeholder="Paste pairing link…"
+              placeholder="Paste link from another computer"
               className="flex-1 min-w-0 h-[30px] px-3 rounded-full text-[12px]"
             />
             <Button
@@ -234,12 +235,7 @@ export const RemoteAccessSection: React.FC = () => {
               {pairBusy ? <Loader2 size={13} className="animate-spin" /> : 'Connect'}
             </Button>
           </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className={`text-[11.5px] ${muted}`}>Two-way link</span>
-            <Switch size="small" checked={mutual} onChange={setMutual} label="Two-way link" />
-          </div>
           {pairError && <span className="text-[11px] text-rose-400">{pairError}</span>}
-          {pairSuccess && <span className={`text-[11px] ${strong}`}>{pairSuccess}</span>}
         </div>
       </SettingsGroup>
 

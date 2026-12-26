@@ -84,7 +84,7 @@ func (a *App) wireRemote() {
 			if a.peerManager == nil {
 				return nil
 			}
-			return a.peerManager.UpsertPeer(peers.PeerRecord{
+			err := a.peerManager.UpsertPeer(peers.PeerRecord{
 				ID:                   info.DeviceID,
 				Name:                 info.Name,
 				OS:                   info.OS,
@@ -97,6 +97,19 @@ func (a *App) wireRemote() {
 				ProtocolVersion:      info.ProtocolVersion,
 				Capabilities:         info.Capabilities,
 				AddedAt:              time.Now().UnixMilli(),
+			})
+			if err == nil {
+				a.peerManager.ProbeAll()
+				a.emit(devicesChangedChannel)
+			}
+			return err
+		},
+		OnClientPaired: func(deviceID, name, osName string, _ remote.ClientKind) {
+			a.emit(devicesChangedChannel)
+			a.emit(devicePairedChannel, map[string]string{
+				"deviceId": deviceID,
+				"name":     name,
+				"os":       osName,
 			})
 		},
 		DeviceStatus:      a.remoteDeviceStatus,

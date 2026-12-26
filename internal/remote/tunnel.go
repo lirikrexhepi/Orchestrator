@@ -410,6 +410,54 @@ func (tm *TunnelManager) Status(token string) (public, best string, connecting, 
 	return public, best, tm.connecting, false, tm.lastError
 }
 
+// RefreshEndpoints checks Tailscale IP and existing Funnel/Serve URL quickly
+// in parallel if either is not yet cached.
+func (tm *TunnelManager) RefreshEndpoints(ctx context.Context) {
+	tm.mu.RLock()
+	needURL := tm.publicURL == "" && tm.serveURL == ""
+	needIP := tm.tailscaleIP == ""
+	port := tm.port
+	tm.mu.RUnlock()
+	if (!needURL && !needIP) || port <= 0 {
+		return
+	}
+	if _, err := exec.LookPath("tailscale"); err != nil {
+		return
+	}
+	qCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	var gotIP, gotURL string
+	if needIP {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			gotIP = detectTailscaleIP(qCtx)
+		}()
+	}
+	if needURL {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			gotURL = funnelStatusURL(qCtx, fmt.Sprintf("http://127.0.0.1:%d", port))
+		}()
+	}
+	wg.Wait()
+
+	if gotIP == "" && gotURL == "" {
+		return
+	}
+	tm.mu.Lock()
+	if gotIP != "" && tm.tailscaleIP == "" {
+		tm.tailscaleIP = gotIP
+	}
+	if gotURL != "" && tm.publicURL == "" && tm.serveURL == "" {
+		tm.publicURL = gotURL
+	}
+	tm.mu.Unlock()
+}
+
 // TailscaleEndpoints returns the current Tailscale HTTPS URL (Funnel or Serve) and Tailscale IPv4.
 func (tm *TunnelManager) TailscaleEndpoints() (httpsURL, ip string) {
 	tm.mu.RLock()

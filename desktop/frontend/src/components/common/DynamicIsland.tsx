@@ -1,5 +1,5 @@
 import { Button, IconButton, useMorphingPane } from '../../kit';
-import { MaterialIcon } from './icons';
+import { Check, MaterialIcon, Monitor } from './icons';
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ProjectsState, Project } from '../orchestrator/useProjects';
@@ -28,6 +28,7 @@ export interface DynamicIslandNotification {
   title: string;
   subtitle?: string;
   type?: 'success' | 'alert' | 'info';
+  variant?: 'default' | 'device';
   threadId?: string;
   timestamp: number;
   /** Optional one-click action rendered beside the dismiss button. */
@@ -796,6 +797,8 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
       ? 350
       : mode === 'usage'
       ? 315
+      : notification?.variant === 'device'
+      ? 252
       : notification
       ? 320
       : 196;
@@ -830,7 +833,35 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
         {/* ===================================================================
             1. COMPACT IDLE STATE (Notification or Two clickable zones)
             =================================================================== */}
-        {mode === 'idle' && notification && (
+        {mode === 'idle' && notification && notification.variant === 'device' && (
+          <motion.div
+            key="compact-device-paired"
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            onClick={() => onDismissNotification?.()}
+            className="flex items-center justify-between gap-2.5 w-full h-full px-3 cursor-pointer"
+            title="Dismiss"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Monitor size={14} strokeWidth={1.75} className={`shrink-0 ${tone.fg}`} />
+              <div className="flex items-center gap-1.5 min-w-0 font-(family-name:--app-font)">
+                <span className={`text-[12px] font-medium tracking-tight shrink-0 ${tone.fg}`}>
+                  {notification.title}
+                </span>
+                {notification.subtitle && (
+                  <span className={`text-[11.5px] truncate ${tone.sub}`}>
+                    {notification.subtitle}
+                  </span>
+                )}
+              </div>
+            </div>
+            <Check size={13} strokeWidth={2.2} className={`shrink-0 ${tone.fg}`} />
+          </motion.div>
+        )}
+
+        {mode === 'idle' && notification && notification.variant !== 'device' && (
           <motion.div
             key="compact-notification"
             initial={{ opacity: 0, y: -4 }}

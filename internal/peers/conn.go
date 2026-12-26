@@ -446,7 +446,7 @@ func (pc *peerConn) connectAndServe() error {
 		return err
 	}
 	dialer := websocket.Dialer{
-		TLSClientConfig:  NewPinnedTLSConfig(rec.TLSFingerprint),
+		TLSClientConfig:  TLSConfigForRoute(wsEndpoint, rec.TLSFingerprint),
 		HandshakeTimeout: 10 * time.Second,
 	}
 	hdr := http.Header{}

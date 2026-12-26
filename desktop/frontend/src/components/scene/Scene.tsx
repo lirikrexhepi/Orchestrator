@@ -616,8 +616,31 @@ export const Scene: React.FC<SceneProps> = () => {
         }, 5000);
       },
     );
+    const offPaired = EventsOn(
+      'device:paired',
+      (ev: { deviceId?: string; name?: string; os?: string }) => {
+        if (notificationTimerRef.current) {
+          window.clearTimeout(notificationTimerRef.current);
+        }
+        if (useOrchestratorStore.getState().interfaceSounds) {
+          playTaskComplete();
+        }
+        setIslandNotification({
+          id: `pair-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+          variant: 'device',
+          type: 'success',
+          title: 'Linked',
+          subtitle: ev?.name || 'Computer',
+        });
+        notificationTimerRef.current = window.setTimeout(() => {
+          setIslandNotification(null);
+        }, 4000);
+      },
+    );
     return () => {
       off();
+      if (typeof offPaired === 'function') offPaired();
     };
   }, []);
 

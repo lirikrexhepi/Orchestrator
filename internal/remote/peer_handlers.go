@@ -68,6 +68,12 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 	}
 	client, rawToken := s.auth.RegisterClient(req.ClientDeviceID, req.ClientName, req.ClientOS, kind, scope)
 
+	if req.ClientName != "" || req.ClientDeviceID != "" {
+		if hook := s.currentHooks().OnClientPaired; hook != nil {
+			hook(req.ClientDeviceID, req.ClientName, req.ClientOS, kind)
+		}
+	}
+
 	if req.Mutual && req.ReverseToken != "" && req.ClientDeviceID != "" {
 		if hook := s.currentHooks().OnMutualPaired; hook != nil {
 			_ = hook(MutualPairInfo{

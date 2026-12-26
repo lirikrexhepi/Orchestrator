@@ -81,6 +81,8 @@ type Hooks struct {
 	Identity func() IdentityInfo
 	// OnMutualPaired persists the reverse peer entry during a 1-step mutual pairing handshake.
 	OnMutualPaired func(info MutualPairInfo) error
+	// OnClientPaired notifies the host UI when a new client exchanges a pairing code.
+	OnClientPaired func(deviceID, name, os string, kind ClientKind)
 	// DeviceStatus / UpdateDevicePrefs back agent-controllable operational prefs.
 	DeviceStatus      func() DeviceStatusPayload
 	UpdateDevicePrefs func(update DevicePrefsUpdate) (DeviceStatusPayload, error)

@@ -126,7 +126,7 @@ func pairMutual(t *testing.T, a, b *testNode) {
 		ClientCapabilities:   a.identity.Get().Capabilities,
 	}
 	raw, _ := json.Marshal(reqBody)
-	client := newHTTPClient(b.server.TLSFingerprint(), 5*time.Second)
+	client := newHTTPClient(bURL, b.server.TLSFingerprint(), 5*time.Second)
 	resp, err := client.Post(bURL+"/api/pair/exchange", "application/json", bytes.NewReader(raw))
 	if err != nil {
 		t.Fatalf("pair exchange failed: %v", err)

@@ -41,7 +41,7 @@ func NewClient(peer PeerRecord, verifiedBaseURL string, timeout time.Duration) (
 	return &Client{
 		peer:       peer,
 		baseURL:    clean,
-		httpClient: newHTTPClient(peer.TLSFingerprint, timeout),
+		httpClient: newHTTPClient(clean, peer.TLSFingerprint, timeout),
 	}, nil
 }
 
@@ -428,7 +428,7 @@ func (c *Client) DialTerminalWS(ctx context.Context, termID string) (*websocket.
 		return nil, err
 	}
 	dialer := websocket.Dialer{
-		TLSClientConfig:  NewPinnedTLSConfig(c.peer.TLSFingerprint),
+		TLSClientConfig:  TLSConfigForRoute(wsEndpoint, c.peer.TLSFingerprint),
 		HandshakeTimeout: 10 * time.Second,
 	}
 	hdr := http.Header{}

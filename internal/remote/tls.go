@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -139,12 +140,111 @@ func generateLocalTLSCertPEM() (*LocalTLSCert, []byte, []byte, error) {
 	}, certPEM, keyPEM, nil
 }
 
+type ifaceCandidate struct {
+	name string
+	ip   net.IP
+}
+
+var virtualIfaceSubstrings = []string{
+	"vethernet",
+	"wsl",
+	"hyper-v",
+	"docker",
+	"br-",
+	"veth",
+	"vmware",
+	"vmnet",
+	"virtualbox",
+	"vbox",
+	"tailscale",
+	"zerotier",
+	"utun",
+	"wg",
+	"tap",
+	"tun",
+	"teredo",
+	"isatap",
+}
+
+var (
+	tailnetRange = mustCIDR("100.64.0.0/10")
+	priv192      = mustCIDR("192.168.0.0/16")
+	priv10       = mustCIDR("10.0.0.0/8")
+	priv172      = mustCIDR("172.16.0.0/12")
+)
+
+func mustCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+func isVirtualInterfaceName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, sub := range virtualIfaceSubstrings {
+		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func lanIPPriority(ip net.IP) int {
+	if priv192.Contains(ip) {
+		return 0
+	}
+	if priv10.Contains(ip) {
+		return 1
+	}
+	if priv172.Contains(ip) {
+		return 2
+	}
+	return 3
+}
+
+func filterAndSortLANIPs(candidates []ifaceCandidate) []string {
+	type ranked struct {
+		ip   string
+		rank int
+	}
+	seen := make(map[string]bool)
+	var list []ranked
+	for _, c := range candidates {
+		if isVirtualInterfaceName(c.name) {
+			continue
+		}
+		if c.ip == nil || c.ip.IsLoopback() || c.ip.IsLinkLocalUnicast() {
+			continue
+		}
+		v4 := c.ip.To4()
+		if v4 == nil || tailnetRange.Contains(v4) {
+			continue
+		}
+		text := v4.String()
+		if seen[text] {
+			continue
+		}
+		seen[text] = true
+		list = append(list, ranked{ip: text, rank: lanIPPriority(v4)})
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		return list[i].rank < list[j].rank
+	})
+	out := make([]string, len(list))
+	for i, r := range list {
+		out[i] = r.ip
+	}
+	return out
+}
+
 func localLANIPs() []string {
-	var out []string
 	ifaces, err := net.Interfaces()
 	if err != nil {
-		return out
+		return nil
 	}
+	var candidates []ifaceCandidate
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -161,15 +261,10 @@ func localLANIPs() []string {
 			case *net.IPAddr:
 				ip = v.IP
 			}
-			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-				continue
-			}
-			if v4 := ip.To4(); v4 != nil {
-				out = append(out, v4.String())
-			}
+			candidates = append(candidates, ifaceCandidate{name: iface.Name, ip: ip})
 		}
 	}
-	return out
+	return filterAndSortLANIPs(candidates)
 }
 
 func writeAtomicFile(path string, data []byte, perm os.FileMode) error {

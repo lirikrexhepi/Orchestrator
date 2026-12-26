@@ -33,6 +33,7 @@ import (
 )
 
 const devicesChangedChannel = "devices:changed"
+const devicePairedChannel = "device:paired"
 
 // PairingBundle is returned to the UI when initiating a new desktop pairing.
 type PairingBundle struct {
@@ -322,6 +323,11 @@ func (a *App) StartDevicePairing(scope string) (PairingBundle, error) {
 			return PairingBundle{}, err
 		}
 	}
+	if a.remoteServer != nil {
+		refreshCtx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+		a.remoteServer.RefreshEndpoints(refreshCtx)
+		cancel()
+	}
 	sc := remote.NormalizeScope(remote.ClientScope(scope))
 	offer := a.remoteServer.Auth().StartPairing(sc)
 	id := a.remoteIdentityInfo()
@@ -387,6 +393,17 @@ func (a *App) PairWithDevice(bundleInput string, mutual bool) (peers.DeviceView,
 		return peers.DeviceView{}, errors.New("pairing link is missing code or reachable routes")
 	}
 
+	if mutual {
+		if a.remoteServer == nil || !a.remoteServer.Info().Enabled {
+			_, _ = a.StartRemoteServer(4545)
+		}
+		if a.remoteServer != nil {
+			refreshCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			a.remoteServer.RefreshEndpoints(refreshCtx)
+			cancel()
+		}
+	}
+
 	self := a.remoteIdentityInfo()
 	if payload.ID != "" && payload.ID == self.DeviceID {
 		return peers.DeviceView{}, errors.New("cannot pair a computer with itself")
@@ -428,7 +445,7 @@ func (a *App) PairWithDevice(bundleInput string, mutual bool) (peers.DeviceView,
 	httpClient := &http.Client{
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
-			TLSClientConfig: peers.NewPinnedTLSConfig(payload.FP),
+			TLSClientConfig: peers.TLSConfigForRoute(routeURL, payload.FP),
 		},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(routeURL, "/")+"/api/pair/exchange", bytes.NewReader(raw))
@@ -500,6 +517,11 @@ func (a *App) PairWithDevice(bundleInput string, mutual bool) (peers.DeviceView,
 	}
 	a.peerManager.ProbeAll()
 	a.emit(devicesChangedChannel)
+	a.emit(devicePairedChannel, map[string]string{
+		"deviceId": rec.ID,
+		"name":     rec.Name,
+		"os":       rec.OS,
+	})
 	return peers.DeviceView{
 		ID:                   rec.ID,
 		Name:                 rec.Name,
