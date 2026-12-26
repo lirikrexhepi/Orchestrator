@@ -179,6 +179,7 @@ func TestEngine_KindRepoQuotaPauseAndResumePreservesWorktreePromptAndSession(t *
 	}
 
 	// Advance clock past reset time and run Tick to resume.
+	eng.runWG.Wait()
 	mu.Lock()
 	curNow = resetAt.Add(time.Minute)
 	mu.Unlock()
