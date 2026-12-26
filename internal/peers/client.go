@@ -22,11 +22,13 @@ import (
 )
 
 // Client performs authenticated REST and WebSocket calls against one paired peer.
-// It always verifies route transport + device identity before sending tokens.
+// It always verifies route transport + device identity before sending tokens,
+// or tunnels calls through an active reverse WebSocket relay when no direct route exists.
 type Client struct {
 	peer       PeerRecord
 	baseURL    string
 	httpClient *http.Client
+	rpcDoer    func(ctx context.Context, req remote.PeerRPCRequest) (remote.PeerRPCResponse, error)
 }
 
 // NewClient builds a client bound to a verified base URL for peer.
@@ -45,43 +47,82 @@ func NewClient(peer PeerRecord, verifiedBaseURL string, timeout time.Duration) (
 	}, nil
 }
 
+// NewRelayClient builds a client that sends every API call down the peer's
+// open inbound WebSocket instead of dialing a direct LAN/Tailscale port.
+func NewRelayClient(peer PeerRecord, doer func(ctx context.Context, req remote.PeerRPCRequest) (remote.PeerRPCResponse, error)) *Client {
+	return &Client{
+		peer:    peer,
+		baseURL: "relay://" + peer.ID,
+		rpcDoer: doer,
+	}
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, body any, out any) error {
-	var reader io.Reader
+	var raw []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
+		var err error
+		raw, err = json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
-	if err != nil {
-		return err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.peer.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.peer.Token)
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
+	var statusCode int
+	var respBytes []byte
+
+	if c.rpcDoer != nil {
+		resp, err := c.rpcDoer(ctx, remote.PeerRPCRequest{
+			Method: method,
+			Path:   path,
+			Body:   raw,
+		})
+		if err != nil {
+			return err
+		}
+		if resp.Error != "" && resp.Status == 0 {
+			return fmt.Errorf("%s", resp.Error)
+		}
+		statusCode = resp.Status
+		respBytes = resp.Body
+		if resp.Error != "" && len(respBytes) == 0 && statusCode >= 400 {
+			return fmt.Errorf("%s", resp.Error)
+		}
+	} else {
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(raw)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+		if err != nil {
+			return err
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if c.peer.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.peer.Token)
+		}
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+
+		respBytes, err = io.ReadAll(resp.Body)
+		if err != nil {
+			return err
+		}
+		statusCode = resp.StatusCode
 	}
-	if resp.StatusCode >= 400 {
+
+	if statusCode >= 400 {
 		var errBody struct {
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(respBytes, &errBody) == nil && errBody.Error != "" {
 			return fmt.Errorf("%s", errBody.Error)
 		}
-		return fmt.Errorf("remote HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return fmt.Errorf("remote HTTP %d: %s", statusCode, strings.TrimSpace(string(respBytes)))
 	}
 	if out != nil && len(respBytes) > 0 {
 		if err := json.Unmarshal(respBytes, out); err != nil {
@@ -423,6 +464,9 @@ func (c *Client) wsURL(path string) (string, error) {
 
 // DialTerminalWS attaches to the peer's /api/terminal/ws using Bearer auth.
 func (c *Client) DialTerminalWS(ctx context.Context, termID string) (*websocket.Conn, error) {
+	if c.rpcDoer != nil {
+		return nil, fmt.Errorf("terminal streaming requires a direct LAN or Tailscale route")
+	}
 	wsEndpoint, err := c.wsURL("/api/terminal/ws?id=" + url.QueryEscape(termID))
 	if err != nil {
 		return nil, err
@@ -442,6 +486,19 @@ func (c *Client) DialTerminalWS(ctx context.Context, termID string) (*websocket.
 // FetchMedia streams a media item from the peer using Go's bearer token.
 func (c *Client) FetchMedia(ctx context.Context, threadID, mediaID string) (io.ReadCloser, string, string, error) {
 	q := url.Values{"threadId": {threadID}, "id": {mediaID}}
+	if c.rpcDoer != nil {
+		resp, err := c.rpcDoer(ctx, remote.PeerRPCRequest{
+			Method: http.MethodGet,
+			Path:   "/api/media?" + q.Encode(),
+		})
+		if err != nil {
+			return nil, "", "", err
+		}
+		if resp.Status >= 400 {
+			return nil, "", "", fmt.Errorf("remote media HTTP %d", resp.Status)
+		}
+		return io.NopCloser(bytes.NewReader(resp.Body)), resp.ContentType, "", nil
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/media?"+q.Encode(), nil)
 	if err != nil {
 		return nil, "", "", err

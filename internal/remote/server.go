@@ -40,7 +40,10 @@ type Server struct {
 	tlsServer     *http.Server
 	tlsCert       *LocalTLSCert
 	tlsPort       int
+	apiMux        *http.ServeMux
 	clients       map[*websocket.Conn]*wsClient
+	peerSockets   map[string]*wsClient
+	pendingRPC    map[string]pendingRPCCall
 	upgrader      websocket.Upgrader
 	transcripts   transcriptCache
 	epoch         int64
@@ -75,6 +78,15 @@ type wsClient struct {
 	clientID string
 	deviceID string
 	kind     ClientKind
+	writeMu  sync.Mutex
+	closedCh chan struct{}
+	once     sync.Once
+}
+
+func (c *wsClient) markClosed() {
+	c.once.Do(func() {
+		close(c.closedCh)
+	})
 }
 
 type clientPresence struct {
@@ -106,6 +118,8 @@ func NewServer(
 		notifier:     NewNotifier(),
 		presence:     make(map[*websocket.Conn]clientPresence),
 		clients:      make(map[*websocket.Conn]*wsClient),
+		peerSockets:  make(map[string]*wsClient),
+		pendingRPC:   make(map[string]pendingRPCCall),
 		manager:      manager,
 		coordinator:  coordinator,
 		orchestrator: orchestrator,
@@ -154,8 +168,7 @@ func (s *Server) Start(ctx context.Context) error {
 	s.running = true
 	s.mu.Unlock()
 
-	mux := http.NewServeMux()
-	s.registerRoutes(mux)
+	mux := s.ensureAPIMux()
 
 	s.httpServer = &http.Server{
 		Handler:      corsMiddleware(compressMiddleware(mux)),
@@ -397,9 +410,32 @@ func (s *Server) Stop() {
 	for client := range s.clients {
 		_ = client.Close()
 	}
+	for _, wc := range s.peerSockets {
+		wc.markClosed()
+	}
+	for id, call := range s.pendingRPC {
+		close(call.ch)
+		delete(s.pendingRPC, id)
+	}
 	s.clients = make(map[*websocket.Conn]*wsClient)
+	s.peerSockets = make(map[string]*wsClient)
+	s.pendingRPC = make(map[string]pendingRPCCall)
 	s.running = false
 	logger.Infof("RemoteServer", "Remote server stopped")
+}
+
+func (s *Server) ensureAPIMux() *http.ServeMux {
+	s.mu.Lock()
+	if s.apiMux != nil {
+		mux := s.apiMux
+		s.mu.Unlock()
+		return mux
+	}
+	mux := http.NewServeMux()
+	s.registerRoutes(mux)
+	s.apiMux = mux
+	s.mu.Unlock()
+	return mux
 }
 
 func (s *Server) SetStoragePath(path string) {
@@ -522,6 +558,10 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if client, ok := ClientFromContext(r.Context()); ok {
+			next(w, r.WithContext(WithClient(r.Context(), client)))
+			return
+		}
 		client, ok := s.auth.AuthenticateClient(r)
 		if !ok {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
@@ -533,10 +573,13 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) requireWrite(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		client, ok := s.auth.AuthenticateClient(r)
+		client, ok := ClientFromContext(r.Context())
 		if !ok {
-			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
-			return
+			client, ok = s.auth.AuthenticateClient(r)
+			if !ok {
+				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				return
+			}
 		}
 		if client.Scope == ScopeReadOnly {
 			http.Error(w, `{"error":"forbidden: read-only client"}`, http.StatusForbidden)
@@ -939,20 +982,47 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.Lock()
-	s.clients[conn] = &wsClient{
+	wc := &wsClient{
 		conn:     conn,
 		clientID: client.ID,
 		deviceID: client.DeviceID,
 		kind:     client.Kind,
+		closedCh: make(chan struct{}),
+	}
+	isDesktopPeer := client.Kind == ClientDesktop && client.DeviceID != ""
+	s.mu.Lock()
+	s.clients[conn] = wc
+	if isDesktopPeer {
+		if s.peerSockets == nil {
+			s.peerSockets = make(map[string]*wsClient)
+		}
+		s.peerSockets[client.DeviceID] = wc
 	}
 	s.mu.Unlock()
 
+	if isDesktopPeer {
+		if hook := s.currentHooks().OnPeerConnected; hook != nil {
+			go hook(client.DeviceID)
+		}
+	}
+
 	defer func() {
+		wc.markClosed()
+		s.failPendingRPCsForSocket(wc)
+		lostPeer := false
 		s.mu.Lock()
 		delete(s.clients, conn)
 		delete(s.presence, conn)
+		if isDesktopPeer && s.peerSockets[client.DeviceID] == wc {
+			delete(s.peerSockets, client.DeviceID)
+			lostPeer = true
+		}
 		s.mu.Unlock()
+		if lostPeer {
+			if hook := s.currentHooks().OnPeerDisconnected; hook != nil {
+				go hook(client.DeviceID)
+			}
+		}
 		s.updateAwake()
 		_ = conn.Close()
 	}()
@@ -964,6 +1034,20 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		var msg ClientMessage
 		if err := json.Unmarshal(payload, &msg); err != nil {
+			continue
+		}
+		if msg.Action == "peer_rpc_resp" {
+			if isDesktopPeer {
+				s.deliverPeerRPCResponse(msg.RPCResp)
+			}
+			continue
+		}
+		if msg.Action == "peer_events" {
+			if isDesktopPeer && len(msg.Events) > 0 {
+				if hook := s.currentHooks().OnPeerEvents; hook != nil {
+					hook(client.DeviceID, msg.Events)
+				}
+			}
 			continue
 		}
 		if msg.Action == "phone_logs" || len(msg.Logs) > 0 {
@@ -1174,19 +1258,18 @@ func (s *Server) broadcastEvents(events <-chan domain.RuntimeEvent) {
 			return
 		}
 		s.mu.RLock()
-		clients := make([]*websocket.Conn, 0, len(s.clients))
-		for client := range s.clients {
-			clients = append(clients, client)
+		clients := make([]*wsClient, 0, len(s.clients))
+		for _, wc := range s.clients {
+			clients = append(clients, wc)
 		}
 		s.mu.RUnlock()
 
-		for _, client := range clients {
-			_ = client.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if err := client.WriteMessage(websocket.TextMessage, payload); err != nil {
+		for _, wc := range clients {
+			if err := wc.writeMessage(websocket.TextMessage, payload, 5*time.Second); err != nil {
 				s.mu.Lock()
-				delete(s.clients, client)
+				delete(s.clients, wc.conn)
 				s.mu.Unlock()
-				_ = client.Close()
+				_ = wc.conn.Close()
 			}
 		}
 	}

@@ -112,6 +112,20 @@ func (a *App) wireRemote() {
 				"os":       osName,
 			})
 		},
+		OnPeerConnected: func(deviceID string) {
+			if a.peerManager != nil {
+				a.peerManager.NotifyInboundPeer(deviceID)
+			}
+			a.emit(devicesChangedChannel)
+		},
+		OnPeerDisconnected: func(_ string) {
+			a.emit(devicesChangedChannel)
+		},
+		OnPeerEvents: func(deviceID string, events []domain.RuntimeEvent) {
+			if a.peerManager != nil {
+				a.peerManager.HandleInboundPeerEvents(deviceID, events)
+			}
+		},
 		DeviceStatus:      a.remoteDeviceStatus,
 		UpdateDevicePrefs: a.remoteUpdateDevicePrefs,
 		RenameThread:      a.RenameChat,

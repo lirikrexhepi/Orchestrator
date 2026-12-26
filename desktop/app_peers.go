@@ -93,11 +93,64 @@ func (a *App) initPeers() {
 	a.peerManager.SetCallbacks(a.onRemotePeerEvents, func() {
 		a.emit(devicesChangedChannel)
 	})
+	a.peerManager.SetRelayBridge(a)
+	if a.manager != nil {
+		a.peerManager.SetLocalEventSource(a.manager.Bus().Subscribe)
+	}
+}
+
+func (a *App) HasPeerSocket(deviceID string) bool {
+	if a.remoteServer == nil {
+		return false
+	}
+	return a.remoteServer.HasPeerSocket(deviceID)
+}
+
+func (a *App) PeerSocketDisconnectCh(deviceID string) <-chan struct{} {
+	if a.remoteServer == nil {
+		return nil
+	}
+	return a.remoteServer.PeerSocketDisconnectCh(deviceID)
+}
+
+func (a *App) SendPeerRPC(ctx context.Context, deviceID string, req remote.PeerRPCRequest) (remote.PeerRPCResponse, error) {
+	if a.remoteServer == nil {
+		return remote.PeerRPCResponse{}, errors.New("remote server unavailable")
+	}
+	return a.remoteServer.SendPeerRPC(ctx, deviceID, req)
+}
+
+func (a *App) SetPeerRelayEvents(deviceID string, enabled bool) error {
+	if a.remoteServer == nil {
+		return errors.New("remote server unavailable")
+	}
+	return a.remoteServer.SetPeerRelayEvents(deviceID, enabled)
+}
+
+func (a *App) HandleLocalPeerRPC(ctx context.Context, callerID, callerName, callerOS string, scope remote.ClientScope, req remote.PeerRPCRequest) remote.PeerRPCResponse {
+	if a.remoteServer == nil {
+		return remote.PeerRPCResponse{ID: req.ID, Status: http.StatusServiceUnavailable, Error: "remote server unavailable"}
+	}
+	client := &remote.TrustedClient{
+		ID:       "relay_" + callerID,
+		DeviceID: callerID,
+		Name:     callerName,
+		OS:       callerOS,
+		Kind:     remote.ClientDesktop,
+		Scope:    remote.NormalizeScope(scope),
+	}
+	return a.remoteServer.HandlePeerRPC(ctx, client, req)
 }
 
 func (a *App) startPeers(ctx context.Context) {
 	if a.peerManager == nil {
 		a.initPeers()
+	}
+	if a.peerManager != nil {
+		a.peerManager.SetRelayBridge(a)
+		if a.manager != nil {
+			a.peerManager.SetLocalEventSource(a.manager.Bus().Subscribe)
+		}
 	}
 	a.peerManager.Start(ctx)
 	if a.terminalServer != nil {

@@ -83,6 +83,11 @@ type Hooks struct {
 	OnMutualPaired func(info MutualPairInfo) error
 	// OnClientPaired notifies the host UI when a new client exchanges a pairing code.
 	OnClientPaired func(deviceID, name, os string, kind ClientKind)
+	// OnPeerConnected / OnPeerDisconnected / OnPeerEvents notify the host when
+	// a linked desktop peer maintains an outbound WebSocket (used for zero-LAN reverse relay).
+	OnPeerConnected    func(deviceID string)
+	OnPeerDisconnected func(deviceID string)
+	OnPeerEvents       func(deviceID string, events []domain.RuntimeEvent)
 	// DeviceStatus / UpdateDevicePrefs back agent-controllable operational prefs.
 	DeviceStatus      func() DeviceStatusPayload
 	UpdateDevicePrefs func(update DevicePrefsUpdate) (DeviceStatusPayload, error)

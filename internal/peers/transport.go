@@ -143,7 +143,10 @@ func orderedCandidates(peer PeerRecord) []string {
 	var out []string
 	add := func(u string) {
 		clean := strings.TrimRight(strings.TrimSpace(u), "/")
-		if clean == "" || seen[clean] {
+		if clean == "" || clean == "relay" || seen[clean] {
+			return
+		}
+		if !strings.HasPrefix(clean, "http://") && !strings.HasPrefix(clean, "https://") {
 			return
 		}
 		seen[clean] = true
@@ -301,5 +304,5 @@ func VerifyAndSelectRoute(ctx context.Context, peer PeerRecord) (string, remote.
 	if name == "" {
 		name = "the other computer"
 	}
-	return "", remote.IdentityInfo{}, fmt.Errorf("could not reach %s on LAN or Tailscale (check Wi-Fi/Tailscale and allow Orchestrator in Windows Firewall): %w", name, lastErr)
+	return "", remote.IdentityInfo{}, fmt.Errorf("could not reach %s directly. Create the link on the computer with Tailscale and paste it on %s instead: %w", name, name, lastErr)
 }

@@ -21,20 +21,41 @@ type RemoteInfo struct {
 	Error         string   `json:"error,omitempty"`
 }
 
-// ClientMessage is sent from the phone to the orchestrator over WebSocket.
+// PeerRPCRequest carries a tunneled HTTP API call from a host down a peer's
+// already-open outbound WebSocket (so the peer needs zero open ports or LAN).
+type PeerRPCRequest struct {
+	ID      string            `json:"id"`
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    []byte            `json:"body,omitempty"`
+}
+
+// PeerRPCResponse carries the tunneled HTTP API response back up the WebSocket.
+type PeerRPCResponse struct {
+	ID          string `json:"id"`
+	Status      int    `json:"status"`
+	ContentType string `json:"contentType,omitempty"`
+	Body        []byte `json:"body,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// ClientMessage is sent from the phone or desktop peer to the orchestrator over WebSocket.
 type ClientMessage struct {
-	Action    string         `json:"action"` // "send_coordinator", "interrupt_coordinator", "execute_plan", "send_agent", "stop_agent", "new_chat", "approve", "answer_question"
-	Text      string         `json:"text,omitempty"`
-	ThreadID  string         `json:"threadId,omitempty"`
-	Model     string         `json:"model,omitempty"`
-	Driver    string         `json:"driver,omitempty"`
-	Tasks     []PlanTaskItem `json:"tasks,omitempty"`
-	Decision  string         `json:"decision,omitempty"`
-	RequestID string         `json:"requestId,omitempty"`
-	Answers   []string       `json:"answers,omitempty"`
-	Visible   bool           `json:"visible,omitempty"`
-	KeepAwake bool           `json:"keepAwake,omitempty"`
-	Logs      []PhoneLogItem `json:"logs,omitempty"`
+	Action    string                `json:"action"` // "send_coordinator", "interrupt_coordinator", "execute_plan", "send_agent", "stop_agent", "new_chat", "approve", "answer_question", "peer_rpc_resp", "peer_events"
+	Text      string                `json:"text,omitempty"`
+	ThreadID  string                `json:"threadId,omitempty"`
+	Model     string                `json:"model,omitempty"`
+	Driver    string                `json:"driver,omitempty"`
+	Tasks     []PlanTaskItem        `json:"tasks,omitempty"`
+	Decision  string                `json:"decision,omitempty"`
+	RequestID string                `json:"requestId,omitempty"`
+	Answers   []string              `json:"answers,omitempty"`
+	Visible   bool                  `json:"visible,omitempty"`
+	KeepAwake bool                  `json:"keepAwake,omitempty"`
+	Logs      []PhoneLogItem        `json:"logs,omitempty"`
+	RPCResp   *PeerRPCResponse      `json:"rpcResp,omitempty"`
+	Events    []domain.RuntimeEvent `json:"events,omitempty"`
 }
 
 // PlanTaskItem represents a task dispatched from the phone.
@@ -45,15 +66,17 @@ type PlanTaskItem struct {
 	Model  string `json:"model,omitempty"`
 }
 
-// ServerMessage is sent from the orchestrator to the phone over WebSocket.
+// ServerMessage is sent from the orchestrator to the phone or desktop peer over WebSocket.
 type ServerMessage struct {
-	Type   string               `json:"type"` // "event", "agents", "status", "pong", "error"
+	Type   string               `json:"type"` // "event", "events", "agents", "status", "pong", "error", "peer_rpc_req", "peer_relay_events"
 	Event  *domain.RuntimeEvent `json:"event,omitempty"`
 	// Events is a batch of runtime events, oldest first.
-	Events []domain.RuntimeEvent `json:"events,omitempty"`
-	Agents []RemoteAgentView    `json:"agents,omitempty"`
-	Status *RemoteStatus        `json:"status,omitempty"`
-	Error  string               `json:"error,omitempty"`
+	Events      []domain.RuntimeEvent `json:"events,omitempty"`
+	Agents      []RemoteAgentView     `json:"agents,omitempty"`
+	Status      *RemoteStatus         `json:"status,omitempty"`
+	Error       string                `json:"error,omitempty"`
+	RPC         *PeerRPCRequest       `json:"rpc,omitempty"`
+	RelayEvents *bool                 `json:"relayEvents,omitempty"`
 }
 
 type RemoteStatus struct {

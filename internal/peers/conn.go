@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"composer/internal/domain"
@@ -37,6 +38,17 @@ type DeviceView struct {
 	Projects             []PeerProject             `json:"projects,omitempty"`
 }
 
+// RelayBridge connects PeerManager to remote.Server so peers without any
+// reachable LAN or Tailscale port can communicate bidirectionally over the
+// single outbound WebSocket they open to this host.
+type RelayBridge interface {
+	HasPeerSocket(deviceID string) bool
+	PeerSocketDisconnectCh(deviceID string) <-chan struct{}
+	SendPeerRPC(ctx context.Context, deviceID string, req remote.PeerRPCRequest) (remote.PeerRPCResponse, error)
+	SetPeerRelayEvents(deviceID string, enabled bool) error
+	HandleLocalPeerRPC(ctx context.Context, callerID, callerName, callerOS string, scope remote.ClientScope, req remote.PeerRPCRequest) remote.PeerRPCResponse
+}
+
 // Manager owns one reconnecting WebSocket supervisor goroutine per enabled peer.
 // Received events are stamped with HostID and forwarded strictly to UI / child
 // callbacks — NEVER back into the local session Bus (guaranteeing zero echo loops).
@@ -48,6 +60,8 @@ type Manager struct {
 	conns          map[string]*peerConn
 	onRemoteEvents func(peerID string, events []domain.RuntimeEvent)
 	onChange       func()
+	relay          RelayBridge
+	localEventSub  func() (<-chan domain.RuntimeEvent, func())
 	childSubs      map[string][]chan domain.RuntimeEvent // key: peerID + "\x00" + threadID
 	ctx            context.Context
 	cancel         context.CancelFunc
@@ -91,6 +105,67 @@ func (m *Manager) SetCallbacks(onEvents func(peerID string, events []domain.Runt
 	m.onRemoteEvents = onEvents
 	m.onChange = onChange
 	m.mu.Unlock()
+}
+
+// SetRelayBridge attaches the local remote.Server so peers can tunnel RPCs and
+// events bidirectionally over a single outbound WebSocket.
+func (m *Manager) SetRelayBridge(bridge RelayBridge) {
+	m.mu.Lock()
+	m.relay = bridge
+	m.mu.Unlock()
+}
+
+// SetLocalEventSource configures how outbound peer connections subscribe to
+// local bus events when the remote host requests reverse event relaying.
+func (m *Manager) SetLocalEventSource(sub func() (<-chan domain.RuntimeEvent, func())) {
+	m.mu.Lock()
+	m.localEventSub = sub
+	m.mu.Unlock()
+}
+
+func (m *Manager) relayBridge() RelayBridge {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.relay
+}
+
+func (m *Manager) eventSource() func() (<-chan domain.RuntimeEvent, func()) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.localEventSub
+}
+
+// NotifyInboundPeer wakes the supervisor for deviceID immediately when that
+// peer opens an outbound WebSocket to this host.
+func (m *Manager) NotifyInboundPeer(deviceID string) {
+	m.mu.RLock()
+	pc, ok := m.conns[deviceID]
+	m.mu.RUnlock()
+	if !ok {
+		return
+	}
+	select {
+	case pc.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+// HandleInboundPeerEvents applies events pushed up a peer's reverse WebSocket,
+// keeping seq cursors updated without ever echoing back into the local bus.
+func (m *Manager) HandleInboundPeerEvents(peerID string, events []domain.RuntimeEvent) {
+	if len(events) == 0 {
+		return
+	}
+	m.mu.RLock()
+	pc, ok := m.conns[peerID]
+	m.mu.RUnlock()
+	if ok {
+		pc.mu.Lock()
+		pc.lastSeenAt = time.Now().UnixMilli()
+		pc.mu.Unlock()
+		pc.recordSeqs(events)
+	}
+	m.dispatchEvents(peerID, events)
 }
 
 // Start launches supervisor loops for all saved enabled peers.
@@ -321,6 +396,11 @@ func (m *Manager) Client(ctx context.Context, peerID string) (*Client, error) {
 			return client, nil
 		}
 	}
+	if relay := m.relayBridge(); relay != nil && relay.HasPeerSocket(rec.ID) {
+		return NewRelayClient(rec, func(c context.Context, req remote.PeerRPCRequest) (remote.PeerRPCResponse, error) {
+			return relay.SendPeerRPC(c, rec.ID, req)
+		}), nil
+	}
 	routeURL, _, err := VerifyAndSelectRoute(ctx, rec)
 	if err != nil {
 		return nil, fmt.Errorf("%s is offline (%v)", rec.Name, err)
@@ -429,9 +509,32 @@ func (pc *peerConn) connectAndServe() error {
 		return fmt.Errorf("peer removed or disabled")
 	}
 
+	relay := pc.manager.relayBridge()
+	var routeURL string
+	var identity remote.IdentityInfo
+	var err error
 	start := time.Now()
-	routeURL, identity, err := VerifyAndSelectRoute(pc.ctx, rec)
+
+	if len(rec.Routes) > 0 {
+		probeCtx := pc.ctx
+		var cancelProbe context.CancelFunc
+		if relay != nil && relay.HasPeerSocket(rec.ID) {
+			// When the peer already holds an open inbound WebSocket, keep the
+			// direct probe snappy so we fall back to the live relay immediately.
+			probeCtx, cancelProbe = context.WithTimeout(pc.ctx, 1500*time.Millisecond)
+		}
+		routeURL, identity, err = VerifyAndSelectRoute(probeCtx, rec)
+		if cancelProbe != nil {
+			cancelProbe()
+		}
+	} else {
+		err = fmt.Errorf("no direct routes configured")
+	}
+
 	if err != nil {
+		if relay != nil && relay.HasPeerSocket(rec.ID) {
+			return pc.serveViaRelay(rec, relay)
+		}
 		return err
 	}
 	latency := time.Since(start).Milliseconds()
@@ -455,9 +558,22 @@ func (pc *peerConn) connectAndServe() error {
 	}
 	conn, _, err := dialer.DialContext(pc.ctx, wsEndpoint, hdr)
 	if err != nil {
+		if relay != nil && relay.HasPeerSocket(rec.ID) {
+			return pc.serveViaRelay(rec, relay)
+		}
 		return err
 	}
 	defer conn.Close()
+
+	var writeMu sync.Mutex
+	writeJSON := func(v any, timeout time.Duration) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if timeout > 0 {
+			_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+		}
+		return conn.WriteJSON(v)
+	}
 
 	now := time.Now().UnixMilli()
 	pc.mu.Lock()
@@ -507,9 +623,38 @@ func (pc *peerConn) connectAndServe() error {
 	go pc.syncAfterConnect(client)
 
 	// Close socket cleanly when context cancels.
+	wsCtx, wsCancel := context.WithCancel(pc.ctx)
+	defer wsCancel()
 	go func() {
-		<-pc.ctx.Done()
+		<-wsCtx.Done()
 		_ = conn.Close()
+	}()
+
+	// Optional reverse event pump (enabled only when the remote host asks for it
+	// because it cannot dial back directly over LAN/Tailscale).
+	var pushEvents atomic.Bool
+	if sub := pc.manager.eventSource(); sub != nil {
+		go pc.pumpLocalEvents(wsCtx, sub, &pushEvents, writeJSON)
+	}
+
+	// Keep NATs, routers, and Tailscale Funnel WebSockets alive across idle gaps.
+	go func() {
+		ticker := time.NewTicker(25 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-wsCtx.Done():
+				return
+			case <-ticker.C:
+				writeMu.Lock()
+				err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+				writeMu.Unlock()
+				if err != nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}
 	}()
 
 	for {
@@ -530,10 +675,155 @@ func (pc *peerConn) connectAndServe() error {
 				pc.recordSeqs([]domain.RuntimeEvent{*msg.Event})
 				pc.manager.dispatchEvents(pc.peerID, []domain.RuntimeEvent{*msg.Event})
 			}
+		case "peer_relay_events":
+			if msg.RelayEvents != nil {
+				pushEvents.Store(*msg.RelayEvents)
+			}
+		case "peer_rpc_req":
+			if msg.RPC != nil && relay != nil {
+				req := *msg.RPC
+				go func() {
+					current, ok := pc.manager.store.Get(pc.peerID)
+					var resp remote.PeerRPCResponse
+					if !ok || !current.Enabled {
+						resp = remote.PeerRPCResponse{
+							ID:     req.ID,
+							Status: http.StatusForbidden,
+							Error:  "device is not linked",
+						}
+					} else {
+						resp = relay.HandleLocalPeerRPC(wsCtx, current.ID, current.Name, current.OS, current.Scope, req)
+					}
+					timeout := 30 * time.Second
+					if len(resp.Body) > 1<<20 {
+						timeout = 2 * time.Minute
+					}
+					_ = writeJSON(remote.ClientMessage{
+						Action:  "peer_rpc_resp",
+						RPCResp: &resp,
+					}, timeout)
+				}()
+			}
 		case "error":
 			if msg.Error != "" {
 				logger.Warnf("Peers", "Peer %s sent error: %s", pc.peerID, msg.Error)
 			}
+		}
+	}
+}
+
+func (pc *peerConn) serveViaRelay(rec PeerRecord, relay RelayBridge) error {
+	disconnectCh := relay.PeerSocketDisconnectCh(rec.ID)
+	if disconnectCh == nil {
+		return fmt.Errorf("peer relay socket closed")
+	}
+
+	client := NewRelayClient(rec, func(ctx context.Context, req remote.PeerRPCRequest) (remote.PeerRPCResponse, error) {
+		return relay.SendPeerRPC(ctx, rec.ID, req)
+	})
+
+	start := time.Now()
+	idCtx, idCancel := context.WithTimeout(pc.ctx, 8*time.Second)
+	identity, err := client.Identity(idCtx)
+	idCancel()
+	if err != nil {
+		return fmt.Errorf("relay identity check failed: %w", err)
+	}
+	if rec.ID != "" && identity.DeviceID != "" && identity.DeviceID != rec.ID {
+		return fmt.Errorf("%w: expected %s, got %s over relay", ErrIdentityMismatch, rec.ID, identity.DeviceID)
+	}
+	latency := time.Since(start).Milliseconds()
+
+	now := time.Now().UnixMilli()
+	pc.mu.Lock()
+	pc.online = true
+	pc.connectedRoute = "relay"
+	pc.latencyMs = latency
+	pc.protocolVersion = identity.ProtocolVersion
+	pc.capabilities = append([]string(nil), identity.Capabilities...)
+	pc.accepting = identity.AcceptingDelegations
+	pc.lastSeenAt = now
+	pc.lastError = ""
+	pc.activeClient = client
+	pc.mu.Unlock()
+
+	if identity.Name != "" || identity.OS != "" {
+		pc.manager.store.UpdateCache(rec.ID, func(p *PeerRecord) {
+			if identity.Name != "" {
+				p.Name = identity.Name
+			}
+			if identity.OS != "" {
+				p.OS = identity.OS
+			}
+			p.AcceptingDelegations = identity.AcceptingDelegations
+			p.ProtocolVersion = identity.ProtocolVersion
+			p.Capabilities = identity.Capabilities
+		})
+	}
+	pc.manager.store.UpdateLastRoute(rec.ID, "relay", now)
+	pc.manager.notifyChange()
+
+	_ = relay.SetPeerRelayEvents(rec.ID, true)
+	defer func() {
+		_ = relay.SetPeerRelayEvents(rec.ID, false)
+	}()
+
+	go pc.syncAfterConnect(client)
+
+	select {
+	case <-disconnectCh:
+		return fmt.Errorf("peer relay disconnected")
+	case <-pc.ctx.Done():
+		return pc.ctx.Err()
+	}
+}
+
+func (pc *peerConn) pumpLocalEvents(
+	ctx context.Context,
+	subscribe func() (<-chan domain.RuntimeEvent, func()),
+	enabled *atomic.Bool,
+	writeJSON func(v any, timeout time.Duration) error,
+) {
+	ch, cancel := subscribe()
+	defer cancel()
+
+	ticker := time.NewTicker(40 * time.Millisecond)
+	defer ticker.Stop()
+	batch := make([]domain.RuntimeEvent, 0, 64)
+
+	flush := func() {
+		if len(batch) == 0 {
+			return
+		}
+		if !enabled.Load() {
+			batch = batch[:0]
+			return
+		}
+		toSend := append([]domain.RuntimeEvent(nil), batch...)
+		batch = batch[:0]
+		_ = writeJSON(remote.ClientMessage{
+			Action: "peer_events",
+			Events: toSend,
+		}, 10*time.Second)
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			if !enabled.Load() {
+				continue
+			}
+			batch = append(batch, remote.SlimEvent(ev))
+			if len(batch) >= 128 {
+				flush()
+			}
+		case <-ticker.C:
+			flush()
 		}
 	}
 }
