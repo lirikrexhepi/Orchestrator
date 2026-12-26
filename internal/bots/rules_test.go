@@ -106,11 +106,13 @@ func openTestBotsEngine(t *testing.T, runner bots.Runner) *bots.Engine {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return bots.NewEngine(bots.EngineOptions{
+	engine := bots.NewEngine(bots.EngineOptions{
 		Store:    bots.NewStore(db.Raw()),
 		BotsRoot: filepath.Join(tmp, "bots"),
 		Runner:   runner,
 	})
+	t.Cleanup(engine.Stop)
+	return engine
 }
 
 func TestApprovalRulesPersistenceAndServerVerification(t *testing.T) {

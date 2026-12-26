@@ -241,7 +241,7 @@ func TestEngine_TurnBeatPreservesFinalSummary(t *testing.T) {
 		return RunResult{ThreadID: "t1", Summary: "All 3 board items are fixed."}
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,

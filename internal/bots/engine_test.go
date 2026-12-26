@@ -347,7 +347,7 @@ func TestEngine_RepoAutoMergeAndEmptyCleanup(t *testing.T) {
 		}
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -449,7 +449,7 @@ func TestEngine_QuotaReserveFallbackAndParkedInput(t *testing.T) {
 		return RunResult{ThreadID: "bot-" + req.RunID, Summary: "Fixed 2 Falacy items"}
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -524,7 +524,7 @@ func TestEngine_QuotaResumeInteractiveThread(t *testing.T) {
 
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	runner := &fakeRunner{}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:  NewStore(db.Raw()),
 		Runner: runner,
 		Now:    func() time.Time { return now },
@@ -581,7 +581,7 @@ func TestEngine_ConcurrentTriggerRaceGuard(t *testing.T) {
 			return RunResult{Summary: "ok"}
 		},
 	}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -626,7 +626,7 @@ func TestStore_EmptyListsNeverNil(t *testing.T) {
 	}
 	defer db.Close()
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 	})
@@ -663,7 +663,7 @@ func TestEngine_PersistentSessionAndReset(t *testing.T) {
 			}
 		},
 	}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -735,7 +735,7 @@ func TestEngine_FIFOQueueDrain(t *testing.T) {
 			return RunResult{Summary: "ok " + req.Prompt}
 		},
 	}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -797,7 +797,7 @@ func TestEngine_RepoWorktreeHardFailure(t *testing.T) {
 			return RunResult{Summary: "should not run"}
 		},
 	}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -854,7 +854,7 @@ func TestEngine_RepoWorktreeHumanChatFallsBackSafelyAndPreservesConfigEdits(t *t
 			return RunResult{Summary: "Switched to general mode"}
 		},
 	}
-	eng = NewEngine(EngineOptions{
+	eng = newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: botsRoot,
 		Runner:   runner,
@@ -929,7 +929,7 @@ func TestEngine_ParkedApprovalPausesDeadline(t *testing.T) {
 		},
 		doneCh: doneCh,
 	}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:          NewStore(db.Raw()),
 		BotsRoot:       filepath.Join(t.TempDir(), "bots"),
 		Runner:         runner,
@@ -974,7 +974,7 @@ func TestEngine_TranscriptSecretRedaction(t *testing.T) {
 		},
 		doneCh: doneCh,
 	}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Vault:    vault,
@@ -1023,7 +1023,7 @@ func TestEngine_AutoCompactionRotatesSession(t *testing.T) {
 			}
 		},
 	}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -1072,7 +1072,7 @@ func TestEngine_SecretInjectionAndBrowserGate(t *testing.T) {
 	_ = vault.Set("ALLOWED_KEY", "val-allowed-1234")
 	_ = vault.Set("FORBIDDEN_KEY", "val-forbidden-9999")
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Vault:    vault,
@@ -1141,7 +1141,7 @@ func TestEngine_MultiBotRoomAndHandoff(t *testing.T) {
 			return RunResult{Summary: "Fix implemented and verified."}
 		},
 	}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -1244,7 +1244,7 @@ func TestEngine_SameProviderAccountFallbackAndReviewGuard(t *testing.T) {
 		},
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -1341,7 +1341,7 @@ func TestEngine_InterruptedCrashRunsRerunOnStart(t *testing.T) {
 	store := NewStore(db.Raw())
 	ctx := context.Background()
 
-	seedEng := NewEngine(EngineOptions{Store: store, BotsRoot: botsRoot})
+	seedEng := newTestEngine(t, EngineOptions{Store: store, BotsRoot: botsRoot})
 	bot, err := seedEng.CreateOrUpdateBot(ctx, Bot{
 		Name:         "Crash Recovery Bot",
 		Kind:         KindRepo,
@@ -1436,7 +1436,7 @@ func TestEngine_InterruptedCrashRunsRerunOnStart(t *testing.T) {
 		doneCh: doneCh,
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: botsRoot,
 		Runner:   runner,
@@ -1510,7 +1510,7 @@ func TestEngine_GracefulStopRequeuesAndRerunsOnRestart(t *testing.T) {
 		},
 	}
 
-	eng1 := NewEngine(EngineOptions{
+	eng1 := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: botsRoot,
 		Runner:   runner1,
@@ -1570,7 +1570,7 @@ func TestEngine_GracefulStopRequeuesAndRerunsOnRestart(t *testing.T) {
 		},
 	}
 
-	eng2 := NewEngine(EngineOptions{
+	eng2 := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: botsRoot,
 		Runner:   runner2,
@@ -1611,7 +1611,7 @@ func TestEngine_MaxRunsPerDayAndHashPreserved(t *testing.T) {
 
 	store := NewStore(db.Raw())
 	runner := &fakeRunner{}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Vault:    NewSecretVault(filepath.Join(t.TempDir(), "vault.json")),
@@ -1749,7 +1749,7 @@ func TestEngine_SendChatMessageQuickReplyAndFollowup(t *testing.T) {
 		},
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -1832,7 +1832,7 @@ func TestEngine_SelectOrderedAccountForDriver(t *testing.T) {
 	defer db.Close()
 
 	exhaustWork := false
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Quota: func(driver, account string) QuotaSnapshot {
@@ -1884,7 +1884,7 @@ func TestEngine_GlobalPauseMarksOverviewPausedAndDelegationTypedErrorAndProgress
 		},
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -1998,7 +1998,7 @@ func TestEngine_WeeklyQuotaAndDeduplication(t *testing.T) {
 	store := NewStore(db.Raw())
 	ctx := context.Background()
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   &fakeRunner{},
@@ -2084,7 +2084,7 @@ func TestParkBotQuestionAndRespond(t *testing.T) {
 		},
 	}
 
-	eng = NewEngine(EngineOptions{
+	eng = newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -2202,7 +2202,7 @@ func TestEngineUpdateDraining(t *testing.T) {
 	}
 
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -2309,7 +2309,7 @@ func TestQuotaAllowsStart_No5hUseItOrLoseItBypassWhenWeeklyActive(t *testing.T) 
 	}
 
 	var snap QuotaSnapshot
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Now:   func() time.Time { return now },
 		Quota: func(driver, account string) QuotaSnapshot { return snap },
 	})
@@ -2401,7 +2401,7 @@ func TestEngine_DrainQueuedPersonRunWhileGlobalPaused(t *testing.T) {
 		},
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -2531,7 +2531,7 @@ func TestEngine_SteerQueuedRunPrioritizesSpecificRun(t *testing.T) {
 		},
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -2620,7 +2620,7 @@ func TestEngine_MaxRunsPerHourBypassesPersonAndIgnoresCancelled(t *testing.T) {
 
 	store := NewStore(db.Raw())
 	runner := &fakeRunner{}
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Vault:    NewSecretVault(filepath.Join(t.TempDir(), "vault.json")),
@@ -2714,7 +2714,7 @@ func TestEngine_WindowBotUsageScopesDriverAccountAndWindow(t *testing.T) {
 	defer db.Close()
 
 	store := NewStore(db.Raw())
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Vault:    NewSecretVault(filepath.Join(t.TempDir(), "vault.json")),
@@ -2790,7 +2790,7 @@ func TestEngine_WindowBotUsageScopesDriverAccountAndWindow(t *testing.T) {
 }
 
 func TestResolveFallbackTarget_DoesNotCopyPrimaryModelAcrossAccounts(t *testing.T) {
-	eng := NewEngine(EngineOptions{})
+	eng := newTestEngine(t, EngineOptions{})
 	bot := Bot{
 		Driver:          "antigravity",
 		Account:         "lirikrexhepiii-neon",
@@ -2818,7 +2818,7 @@ func TestResolveFallbackTarget_DoesNotCopyPrimaryModelAcrossAccounts(t *testing.
 }
 
 func TestSelectAccountForDriver_SkipsAccountsMissingModel(t *testing.T) {
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		ModelSupported: func(driver, account, model string) bool {
 			if driver == "antigravity" && model == "gemini-pro-orchestrator-neon" {
 				return account == "neon-acc"
@@ -2863,7 +2863,7 @@ func TestSpawnWorkerTasks_DoesNotLeakUnsupportedPrimaryModelToSubagentAccount(t 
 		},
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -2948,7 +2948,7 @@ func TestEngine_GlobalPauseStopsRoutinesNotDirectMessages(t *testing.T) {
 		},
 	}
 
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    store,
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,

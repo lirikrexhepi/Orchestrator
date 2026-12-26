@@ -117,7 +117,7 @@ func TestEngine_KindRepoQuotaPauseAndResumePreservesWorktreePromptAndSession(t *
 
 	sched := DefaultSchedulePolicy()
 	sched.OnQuotaReset = true
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
@@ -271,7 +271,7 @@ func TestEngine_KindRepoQuotaResumeRecreatesMissingWorktreeAndSkipsSessionOnAcco
 	}
 
 	now := time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC)
-	eng := NewEngine(EngineOptions{
+	eng := newTestEngine(t, EngineOptions{
 		Store:    NewStore(db.Raw()),
 		BotsRoot: filepath.Join(t.TempDir(), "bots"),
 		Runner:   runner,
