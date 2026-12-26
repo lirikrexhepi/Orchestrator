@@ -73,6 +73,9 @@ git tag -a $tag -m $formattedNotes
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()
 git push origin $branch
 git push origin $tag
+if ($clean -notmatch '-') {
+    & (Join-Path $PSScriptRoot "publish-phone.ps1")
+}
 
 Write-Host ""
 Write-Host "Pushed $tag to origin ($branch). GitHub Actions is now building the Windows installer and publishing latest.json."

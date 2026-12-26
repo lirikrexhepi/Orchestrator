@@ -1,4 +1,4 @@
-:root, .pair-screen {
+:root {
   --font: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-display: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 
@@ -38,7 +38,7 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
   -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
 }
 
-:root, .pair-screen {
+:root {
   --ink: 255, 255, 255;
   --veil: 17, 17, 17;
   --fg: #ffffff;
@@ -117,4 +117,4 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
 }
 
 .on-accent, .on-accent svg { color: #fff; }
-.pair-screen { color: var(--text); }
+

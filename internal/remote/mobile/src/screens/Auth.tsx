@@ -1,11 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import jsQR from 'jsqr'
-import { QrCode } from '../icons'
 import { api, applyScannedLink, getBase, getToken } from '../api'
-import { appIconSrc } from '../appIcons'
-import { useAppIcon } from '../appIcon'
+import { buildStamp } from '../buildInfo'
 import { runDiagnostics, maskToken, DiagResult } from '../debug'
-import wallpaperImg from '../assets/wallpaper.png'
+import { GlassPill, GlassSquircle } from '../ui'
 
 export default function AuthScreen({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false)
@@ -18,7 +16,6 @@ export default function AuthScreen({ onDone }: { onDone: () => void }) {
   const [diagRunning, setDiagRunning] = useState(false)
   const [diagResults, setDiagResults] = useState<DiagResult[] | null>(null)
   const [copied, setCopied] = useState(false)
-  const appIcon = useAppIcon()
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -154,147 +151,116 @@ export default function AuthScreen({ onDone }: { onDone: () => void }) {
     }
   }
 
+  const title = busy ? 'Connecting' : scanning ? 'Looking for the code' : 'Connect your PC'
+  const hint = busy ? 'One moment.' : scanning ? 'Keep it in frame.' : 'Just scan its code.'
+
   return (
     <div className="screen pair-screen">
-      {/* Upper backdrop wallpaper */}
-      <div className="pair-hero" aria-hidden="true">
-        <img src={wallpaperImg} alt="" className="pair-wallpaper" />
-        <div className="pair-hero-vignette" />
-      </div>
-
-      {/* Foreground scroll & bottom card */}
       <div className="scroll pair-scroll">
-        <div className="pair-spacer" />
-
-        <div className="pair-card">
-          <div className="pair-brand">
-            <img src={appIconSrc(appIcon)} alt="" className="pair-brand-icon" />
-            <span>the orchestrator.</span>
+        <GlassSquircle radius={48} fill="var(--pair-stage)" className="pair-stage" data-live={scanning}>
+          <div className="pair-view">
+            <div className="pair-dots" aria-hidden />
+            {scanning ? <video ref={videoRef} playsInline muted autoPlay aria-label="Camera preview for scanning" /> : null}
+            <svg className="pair-frame" viewBox="0 0 100 100" fill="none" aria-hidden>
+              <path d="M2 24V16A14 14 0 0 1 16 2H24M76 2H84A14 14 0 0 1 98 16V24M98 76V84A14 14 0 0 1 84 98H76M24 98H16A14 14 0 0 1 2 84V76" />
+            </svg>
           </div>
-          <h1 className="pair-title">
-            Your agents, from<br />your pocket
+        </GlassSquircle>
+
+        <div className="pair-copy" aria-live="polite">
+          <h1>
+            {title}
+            <span>{hint}</span>
           </h1>
-          <p className="pair-desc">
-            On your PC open Settings, then Remote access, and scan the code shown there.
-          </p>
+          <p>Find it in Settings, under Remote access.</p>
+        </div>
 
-          {scanning ? (
-            <div className="pair-scanner">
-              <div className="pair-video-wrap">
-                <video ref={videoRef} playsInline muted autoPlay aria-label="Camera preview for scanning" />
-                <div className="pair-scan-reticle">
-                  <div className="reticle-corner top-left" />
-                  <div className="reticle-corner top-right" />
-                  <div className="reticle-corner bottom-left" />
-                  <div className="reticle-corner bottom-right" />
-                  <div className="reticle-laser" />
-                </div>
-              </div>
-              <button className="btn pair-cancel-btn" onClick={stopScan}>
-                Cancel scan
-              </button>
-            </div>
-          ) : (
-            <div className="pair-actions">
-              {scanSupported && (
-                <button
-                  className="btn primary pair-scan-btn"
-                  onClick={() => void startScan()}
-                  disabled={busy}
-                >
-                  <QrCode size={20} strokeWidth={2.2} />
-                  <span>Scan the code</span>
+        {error ? (
+          <div className="pair-err" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="pair-actions">
+          {scanSupported ? (
+            scanning ? (
+              <GlassPill as="button" height={54} fill="var(--glass-control)" className="pair-btn" onClick={stopScan}>
+                Cancel
+              </GlassPill>
+            ) : (
+              <GlassPill as="button" height={54} fill="var(--fg)" border={false} className="pair-btn pair-btn-main" onClick={() => void startScan()} disabled={busy}>
+                Scan code
+              </GlassPill>
+            )
+          ) : null}
+
+          {showManual && !scanning ? (
+            <GlassPill height={54} fill="var(--composer-fill)" className="pair-link">
+              <input
+                value={paste}
+                onChange={(e) => setPaste(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleLink(paste)
+                }}
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                aria-label="Link from your PC"
+                placeholder="Paste the link from your PC"
+              />
+              {paste.trim() ? (
+                <button type="button" onClick={() => void handleLink(paste)} disabled={busy}>
+                  Connect
                 </button>
-              )}
+              ) : null}
+            </GlassPill>
+          ) : null}
+        </div>
 
-              {/* Link input is hidden by default; revealed only if QR/camera fails or manually requested */}
-              {showManual ? (
-                <div className="pair-manual-box">
-                  <label className="pair-manual-label" htmlFor="pair-link">
-                    Or paste the link from your PC
-                  </label>
-                  <div className="pair-input-group">
-                    <input
-                      id="pair-link"
-                      className="input pair-input"
-                      value={paste}
-                      onChange={(e) => setPaste(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void handleLink(paste)
-                      }}
-                      inputMode="url"
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      placeholder="https://…"
-                    />
-                    <button
-                      className="btn pair-connect-btn"
-                      onClick={() => void handleLink(paste)}
-                      disabled={busy || !paste.trim()}
-                    >
-                      {busy ? 'Connecting…' : 'Connect'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="pair-link-trigger"
-                  onClick={() => setShowManual(true)}
-                >
-                  Trouble scanning? Enter link manually
-                </button>
-              )}
-            </div>
+        <div className="pair-more" style={scanning ? { visibility: 'hidden' } : undefined}>
+          {showManual ? null : (
+            <button type="button" onClick={() => setShowManual(true)}>
+              Use a link
+            </button>
           )}
-
-          <canvas ref={canvasRef} style={{ display: 'none' }} />
-
-          {error && (
-            <div className="pair-err" role="alert">
-              {error}
-            </div>
-          )}
-
           <button
             type="button"
-            className="pair-diag-trigger"
             aria-expanded={showDiag}
             onClick={() => {
               setShowDiag((v) => !v)
               if (!showDiag && !diagResults) void runDiag()
             }}
           >
-            {showDiag ? 'Hide connection check' : 'Check the connection'}
+            {showDiag ? 'Hide check' : 'Check connection'}
           </button>
-
-          {showDiag && (
-            <div className="diag">
-              <div>Server: {getBase() || 'none saved'}</div>
-              <div>Token: {maskToken(getToken())}</div>
-              {diagRunning && <div className="when">Running checks…</div>}
-              {diagResults?.map((r, i) => (
-                <div key={i}>
-                  <span style={{ color: r.ok ? 'var(--ok)' : 'var(--fault)', fontWeight: 700 }}>
-                    {r.ok ? 'Passed' : 'Failed'}
-                  </span>{' '}
-                  {r.name}
-                  <div className="when">{r.detail}</div>
-                </div>
-              ))}
-              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                <button className="btn" onClick={() => void runDiag()} disabled={diagRunning}>
-                  Run again
-                </button>
-                {diagResults && (
-                  <button className="btn" onClick={() => void copyDiag()}>
-                    {copied ? 'Copied' : 'Copy results'}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
         </div>
+
+        {showDiag && !scanning ? (
+          <div className="pair-diag">
+            <div>Server: {getBase() || 'none saved'}</div>
+            <div>Token: {maskToken(getToken())}</div>
+            {diagRunning ? <div className="when">Running checks…</div> : null}
+            {diagResults?.map((r, i) => (
+              <div key={i}>
+                <span style={{ color: r.ok ? 'var(--ok)' : 'var(--fault)', fontWeight: 600 }}>{r.ok ? 'Passed' : 'Failed'}</span> {r.name}
+                <div className="when">{r.detail}</div>
+              </div>
+            ))}
+            <div className="pair-more">
+              <button type="button" onClick={() => void runDiag()} disabled={diagRunning}>
+                Run again
+              </button>
+              {diagResults ? (
+                <button type="button" onClick={() => void copyDiag()}>
+                  {copied ? 'Copied' : 'Copy results'}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        <p className="pair-build">{buildStamp()}</p>
+        <canvas ref={canvasRef} style={{ display: 'none' }} />
       </div>
     </div>
   )
