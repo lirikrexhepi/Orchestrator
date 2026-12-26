@@ -9,6 +9,7 @@ import {
   normalizeGitRemote,
   projectCorrelationKey,
   resolveInitialHostId,
+  sortDevicesForMenu,
   splitDevicesForStrip,
   type DeviceView,
 } from '../src/components/orchestrator/deviceRouting.ts';
@@ -74,6 +75,14 @@ const boxOnline: DeviceView = {
   activeAgents: 1,
   lastSeenAt: 1000,
 };
+
+test('sortDevicesForMenu puts self first, then online peers, then offline peers', () => {
+  const ordered = sortDevicesForMenu([serverOffline, boxOnline, pcOnline, self, macOnline]);
+  assert.deepEqual(
+    ordered.map((d) => d.id),
+    ['self', 'pc-1', 'mac-1', 'box-1', 'srv-1'],
+  );
+});
 
 test('hasLinkedPeers stays false with zero remote peers', () => {
   assert.equal(hasLinkedPeers([]), false);

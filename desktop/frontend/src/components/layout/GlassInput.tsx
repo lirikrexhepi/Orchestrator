@@ -1,6 +1,6 @@
 import { Button, IconButton, Pane, Popover, TextArea } from '../../kit';
 import React, { useState, useRef, useEffect } from 'react';
-import { Paperclip, Square, ChevronDown, Plus, MaterialIcon } from '../common/icons';
+import { Paperclip, Square, ChevronDown, Plus, MaterialIcon, Monitor, Check } from '../common/icons';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import { providerIcon } from '../orchestrator/providerIcons';
 import { ScrollArea } from '../common/ScrollArea';
@@ -14,7 +14,7 @@ import {
   formatLastSeen,
   getSendBlockReason,
   isDeviceSelectable,
-  splitDevicesForStrip,
+  sortDevicesForMenu,
 } from '../orchestrator/deviceRouting';
 import { peerApp } from '../orchestrator/peerBindings';
 import { readChatDrag, isChatDrag } from '../common/chatDrag';
@@ -196,7 +196,8 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   }, [setText, draftKey]);
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
   const [isProjectPickerOpen, setIsProjectPickerOpen] = useState(false);
-  const [isDeviceOverflowOpen, setIsDeviceOverflowOpen] = useState(false);
+  const [isDevicePickerOpen, setIsDevicePickerOpen] = useState(false);
+  const [devicePopoverLeft, setDevicePopoverLeft] = useState(0);
   const [remoteBrowseOpen, setRemoteBrowseOpen] = useState(false);
   const [remoteBrowsePath, setRemoteBrowsePath] = useState('');
   const [remoteBrowseParent, setRemoteBrowseParent] = useState<string | undefined>(undefined);
@@ -208,12 +209,15 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   const { dock, lift } = useModeDock();
   const projectPickerRef = useRef<HTMLDivElement>(null);
   const projectButtonRef = useRef<HTMLButtonElement>(null);
-  const deviceOverflowRef = useRef<HTMLDivElement>(null);
+  const devicePickerRef = useRef<HTMLDivElement>(null);
+  const deviceButtonRef = useRef<HTMLButtonElement>(null);
 
   const isRemoteSelected = Boolean(devices?.selectedHostId);
   const homeBlock = devices && devices.selectedHostId ? getSendBlockReason(devices.devices, devices.selectedHostId) : { blocked: false };
   const blockedMessage = remoteBlockedReason || (homeBlock.blocked ? homeBlock.reason : undefined);
-  const deviceStrip = devices ? splitDevicesForStrip(devices.devices, devices.selectedHostId, 2) : { inline: [], overflow: [], visible: false };
+  const sortedDevices = devices ? sortDevicesForMenu(devices.devices) : [];
+  const showDevicePicker = Boolean(devices && devices.hasPeers && sortedDevices.length > 0);
+  const currentDeviceLabel = devices?.selectedDevice?.name || devices?.self?.name || 'This device';
 
   const loadRemoteDir = React.useCallback(async (dir: string) => {
     if (!devices?.selectedHostId) return;
@@ -248,7 +252,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isModelPickerOpen && !isProjectPickerOpen && !isDeviceOverflowOpen) return;
+    if (!isModelPickerOpen && !isProjectPickerOpen && !isDevicePickerOpen) return;
     const handleDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (modelPickerRef.current && !modelPickerRef.current.contains(target) && !modelButtonRef.current?.contains(target)) {
@@ -262,8 +266,12 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         setIsProjectPickerOpen(false);
         setRemoteBrowseOpen(false);
       }
-      if (deviceOverflowRef.current && !deviceOverflowRef.current.contains(target)) {
-        setIsDeviceOverflowOpen(false);
+      if (
+        devicePickerRef.current &&
+        !devicePickerRef.current.contains(target) &&
+        !deviceButtonRef.current?.contains(target)
+      ) {
+        setIsDevicePickerOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
@@ -273,7 +281,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         setIsModelPickerOpen(false);
         setIsProjectPickerOpen(false);
         setRemoteBrowseOpen(false);
-        setIsDeviceOverflowOpen(false);
+        setIsDevicePickerOpen(false);
       }
     };
     document.addEventListener('mousedown', handleDown);
@@ -282,7 +290,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       document.removeEventListener('mousedown', handleDown);
       document.removeEventListener('keydown', handleKey, true);
     };
-  }, [isModelPickerOpen, isProjectPickerOpen, isDeviceOverflowOpen]);
+  }, [isModelPickerOpen, isProjectPickerOpen, isDevicePickerOpen]);
 
   const store = useOrchestratorStore();
   const selectedModel = store.getSelectedModel();
@@ -797,6 +805,60 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         </Popover>
       )}
 
+      {showDevicePicker && devices && (
+        <Popover
+          ref={devicePickerRef}
+          open={isDevicePickerOpen}
+          trigger={deviceButtonRef}
+          radius={24}
+          role="menu"
+          aria-label="Devices"
+          className="absolute bottom-[calc(100%+10px)] z-50 w-[236px]"
+          style={{ left: devicePopoverLeft }}
+          bodyClassName="flex flex-col p-[6px] gap-[2px]"
+        >
+          <ScrollArea maxHeight={204} className="flex flex-col gap-[2px]">
+            {sortedDevices.map((dev) => {
+              const selected = dev.isSelf
+                ? devices.selectedHostId === ''
+                : devices.selectedHostId === dev.id;
+              const selectable = isDeviceSelectable(dev);
+              return (
+                <Button
+                  key={dev.id}
+                  disabled={!selectable}
+                  onClick={() => {
+                    devices.selectHost(dev.isSelf ? '' : dev.id);
+                    setIsDevicePickerOpen(false);
+                  }}
+                  role="menuitem"
+                  variant="ghost"
+                  tone={selected ? 'strong' : 'normal'}
+                  selected={selected}
+                  title={
+                    dev.isSelf
+                      ? `${dev.name} (this device)`
+                      : selectable
+                        ? dev.name
+                        : `${dev.name} · ${formatLastSeen(dev.lastSeenAt)}`
+                  }
+                  className={`h-[36px] w-full shrink-0 rounded-full px-3 flex items-center gap-2.5 text-left text-[13px] font-medium tracking-tight ${
+                    !selectable ? 'opacity-35 cursor-not-allowed' : ''
+                  }`}
+                >
+                  <Monitor size={15} className="shrink-0 opacity-70" />
+                  <span className="min-w-0 flex-1 truncate">{dev.name}</span>
+                  {!dev.isSelf && !dev.online && (
+                    <span className="shrink-0 text-[11px] opacity-60">Offline</span>
+                  )}
+                  {selected && <Check size={14} className="shrink-0" />}
+                </Button>
+              );
+            })}
+          </ScrollArea>
+        </Popover>
+      )}
+
       {dock}
 
       <Pane
@@ -808,19 +870,20 @@ export const GlassInput: React.FC<GlassInputProps> = ({
           gap: compact ? 6 : 10,
         }}
       >
-        {/* Top: Project Selector + inline monochrome device strip (only visible when peers are linked) */}
-        {(projects || (devices && deviceStrip.visible)) && (
+        {/* Top: Project Selector + Device Dropdown (only visible when peers are linked) */}
+        {(projects || showDevicePicker) && (
           <div className="relative flex items-center justify-between gap-3 -mt-1 -mb-0.5">
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-1 min-w-0">
               {projects && (
                 <Button
                   ref={projectButtonRef}
-                  onClick={() =>
+                  onClick={() => {
+                    setIsDevicePickerOpen(false);
                     setIsProjectPickerOpen((prev) => {
                       if (prev) setRemoteBrowseOpen(false);
                       return !prev;
-                    })
-                  }
+                    });
+                  }}
                   title="Select Project (Ctrl+;)"
                   variant="ghost"
                   tone="muted"
@@ -836,89 +899,30 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                 </Button>
               )}
 
-              {/* Monochrome typography-driven device strip matching Home's Today/Week/Month style */}
-              {devices && deviceStrip.visible && (
-                <div className="flex items-center gap-2.5 text-[11.5px] min-w-0" role="tablist" aria-label="Target device">
-                  {deviceStrip.inline.map((dev) => {
-                    const selected = dev.isSelf ? devices.selectedHostId === '' : devices.selectedHostId === dev.id;
-                    const selectable = isDeviceSelectable(dev);
-                    const cls = selected
-                      ? isLight ? 'text-black font-medium cursor-pointer' : 'text-white font-medium cursor-pointer'
-                      : selectable
-                        ? isLight ? 'text-black/40 hover:text-black/75 cursor-pointer' : 'text-white/40 hover:text-white/75 cursor-pointer'
-                        : isLight ? 'text-black/20 cursor-not-allowed' : 'text-white/20 cursor-not-allowed';
-                    return (
-                      <button
-                        key={dev.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        disabled={!selectable}
-                        title={
-                          dev.isSelf
-                            ? `${dev.name} (this device)`
-                            : selectable
-                              ? `${dev.name} · Online`
-                              : `${dev.name} · ${formatLastSeen(dev.lastSeenAt)}`
-                        }
-                        onClick={() => devices.selectHost(dev.isSelf ? '' : dev.id)}
-                        className={`truncate max-w-[110px] transition-colors ${cls}`}
-                      >
-                        {dev.name}
-                      </button>
-                    );
-                  })}
-                  {deviceStrip.overflow.length > 0 && (
-                    <div ref={deviceOverflowRef} className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setIsDeviceOverflowOpen((v) => !v)}
-                        className={`inline-flex items-center gap-0.5 cursor-pointer transition-colors ${
-                          isLight ? 'text-black/40 hover:text-black/75' : 'text-white/40 hover:text-white/75'
-                        }`}
-                      >
-                        +{deviceStrip.overflow.length}
-                        <ChevronDown size={11} className="opacity-60" />
-                      </button>
-                      {isDeviceOverflowOpen && (
-                        <div className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[180px]">
-                          <Popover
-                            open={isDeviceOverflowOpen}
-                            origin={[0, 1]}
-                            radius={12}
-                            bodyClassName="flex flex-col p-1.5 text-[11.5px] gap-0.5"
-                          >
-                            {deviceStrip.overflow.map((dev) => {
-                              const selectable = isDeviceSelectable(dev);
-                              const selected = devices.selectedHostId === dev.id;
-                              return (
-                                <button
-                                  key={dev.id}
-                                  type="button"
-                                  disabled={!selectable}
-                                  onClick={() => {
-                                    devices.selectHost(dev.id);
-                                    setIsDeviceOverflowOpen(false);
-                                  }}
-                                  className={`flex items-center justify-between px-2 py-1 rounded-[7px] text-left transition-colors ${
-                                    selected
-                                      ? isLight ? 'text-black font-medium' : 'text-white font-medium'
-                                      : selectable
-                                        ? isLight ? 'text-black/65 hover:text-black cursor-pointer' : 'text-white/65 hover:text-white cursor-pointer'
-                                        : isLight ? 'text-black/25 cursor-not-allowed' : 'text-white/25 cursor-not-allowed'
-                                  }`}
-                                >
-                                  <span className="truncate">{dev.name}</span>
-                                  {!dev.online && <span className="text-[10px] opacity-70">offline</span>}
-                                </button>
-                              );
-                            })}
-                          </Popover>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+              {/* Device dropdown matching the project selector */}
+              {showDevicePicker && devices && (
+                <Button
+                  ref={deviceButtonRef}
+                  onClick={() => {
+                    setIsProjectPickerOpen(false);
+                    setRemoteBrowseOpen(false);
+                    const btn = deviceButtonRef.current;
+                    const pane = paneRef.current;
+                    if (btn && pane) {
+                      const left = Math.max(0, btn.getBoundingClientRect().left - pane.getBoundingClientRect().left);
+                      setDevicePopoverLeft(left);
+                    }
+                    setIsDevicePickerOpen((prev) => !prev);
+                  }}
+                  title="Select Device"
+                  variant="ghost"
+                  tone="muted"
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[12px] font-medium shrink-0"
+                >
+                  <Monitor size={13} className="opacity-70 shrink-0" />
+                  <span className="truncate max-w-[140px]">{currentDeviceLabel}</span>
+                  <ChevronDown size={12} className="opacity-60 shrink-0" />
+                </Button>
               )}
 
               {!isRemoteSelected && projects?.active?.missing && (

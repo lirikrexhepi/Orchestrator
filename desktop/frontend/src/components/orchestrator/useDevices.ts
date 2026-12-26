@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
 import {
   hasLinkedPeers,
-  resolveInitialHostId,
   type DeviceProject,
   type DeviceView,
   type RemoteThreadSummary,
@@ -35,10 +34,6 @@ export function useDevices(): DevicesState {
   const [selectedRemoteProject, setSelectedRemoteProject] = useState<DeviceProject | null>(null);
   const [remoteThreads, setRemoteThreads] = useState<RemoteThreadSummary[]>([]);
   const setStoreActiveHost = useOrchestratorStore((s) => s.setActiveHost);
-  const localProviderCount = useOrchestratorStore((s) => {
-    const localCache = s.hostCaches[''];
-    return localCache ? localCache.providers.length : s.activeHostId === '' ? s.providers.length : 0;
-  });
 
   const refresh = useCallback(async () => {
     const fn = peerApp().ListDevices;
@@ -72,21 +67,14 @@ export function useDevices(): DevicesState {
     };
   }, [refresh]);
 
-  // Auto-select an online peer only on thin laptops with 0 ready local providers.
+  // Always default to this device (""). Only reset if a selected peer is unlinked.
   useEffect(() => {
-    if (!hasLinkedPeers(devices)) {
-      if (selectedHostId) {
-        setSelectedHostId('');
-        void setStoreActiveHost('');
-      }
-      return;
+    if (!selectedHostId || devices.length === 0) return;
+    if (!devices.some((d) => !d.isSelf && d.id === selectedHostId)) {
+      setSelectedHostId('');
+      void setStoreActiveHost('');
     }
-    const next = resolveInitialHostId(devices, localProviderCount, selectedHostId);
-    if (next !== selectedHostId) {
-      setSelectedHostId(next);
-      void setStoreActiveHost(next);
-    }
-  }, [devices, localProviderCount, selectedHostId, setStoreActiveHost]);
+  }, [devices, selectedHostId, setStoreActiveHost]);
 
   // Keep remote project list & remote threads fresh when a peer is selected or comes online.
   useEffect(() => {

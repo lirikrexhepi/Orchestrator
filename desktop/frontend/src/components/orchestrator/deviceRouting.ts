@@ -127,6 +127,19 @@ export function splitDevicesForStrip(
   return { inline, overflow, visible: true };
 }
 
+/** Orders devices for the composer dropdown: this device first, then online peers,
+ *  then offline peers. */
+export function sortDevicesForMenu(devices: DeviceView[]): DeviceView[] {
+  const self = devices.filter((d) => d.isSelf);
+  const peers = devices
+    .filter((d) => !d.isSelf)
+    .sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
+    });
+  return [...self, ...peers];
+}
+
 /** Only online devices (or self) may be selected as a target host. */
 export function isDeviceSelectable(device: DeviceView): boolean {
   return device.isSelf || device.online;
