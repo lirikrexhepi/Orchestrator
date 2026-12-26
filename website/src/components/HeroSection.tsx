@@ -4,15 +4,15 @@ import {
   ArrowUpRight,
   Bot,
   Download,
-  GitCompare,
   Home,
   MessageSquare,
   Monitor,
+  SlidersHorizontal,
   Smartphone,
 } from 'lucide-react'
 import { Glass, GlassProvider, GlassSegments } from '../vendor/liquid-glass/react.js'
 import { asset } from '../lib/asset'
-import { CLEAR_GLASS, DUNE_COLOR, TUNING } from '../lib/glass'
+import { BACKDROPS, CLEAR_GLASS, TUNING } from '../lib/glass'
 import type { ReleaseInfo } from '../lib/release'
 
 const HERO_VIEWS = [
@@ -22,7 +22,7 @@ const HERO_VIEWS = [
     icon: Home,
     src: asset('assets/shots/desktop-home-dune-2000.webp'),
     srcSet: `${asset('assets/shots/desktop-home-dune-1000.webp')} 1000w, ${asset('assets/shots/desktop-home-dune-2000.webp')} 2000w`,
-    alt: 'Orchestrator Home screen over golden Mojave dunes with activity heatmap and inline device strip',
+    alt: 'Orchestrator Home screen with activity heatmap and inline device strip',
   },
   {
     id: 'chat',
@@ -33,12 +33,12 @@ const HERO_VIEWS = [
     alt: 'Active agent session with folded reasoning steps and floating composer',
   },
   {
-    id: 'diffs',
-    label: 'Diffs',
-    icon: GitCompare,
-    src: asset('assets/shots/desktop-git-dune-2000.webp'),
-    srcSet: `${asset('assets/shots/desktop-git-dune-1000.webp')} 1000w, ${asset('assets/shots/desktop-git-dune-2000.webp')} 2000w`,
-    alt: 'Inline git diff review inside the Orchestrator workspace',
+    id: 'models',
+    label: 'Models',
+    icon: SlidersHorizontal,
+    src: asset('assets/shots/desktop-models-dune-2000.webp'),
+    srcSet: `${asset('assets/shots/desktop-models-dune-1000.webp')} 1000w, ${asset('assets/shots/desktop-models-dune-2000.webp')} 2000w`,
+    alt: 'Single-panel model and account switcher inside Orchestrator',
   },
   {
     id: 'bots',
@@ -52,7 +52,6 @@ const HERO_VIEWS = [
 
 const PROVIDERS = [
   { name: 'Claude', src: asset('assets/providers/claude.png') },
-  { name: 'Codex', src: asset('assets/providers/codex.svg') },
   { name: 'OpenCode', src: asset('assets/providers/opencode-light.png') },
   { name: 'Antigravity', src: asset('assets/providers/antigravity.png') },
 ] as const
@@ -80,7 +79,7 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
   return (
     <section id="top" className="relative pt-24 sm:pt-28 pb-16 sm:pb-24 px-5 sm:px-8">
       <div className="mx-auto max-w-[1200px]">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-end mb-8 sm:mb-10">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-start mb-9 sm:mb-11">
           <motion.div
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
@@ -98,17 +97,17 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.08, ease: [0.23, 1, 0.32, 1] }}
-            className="lg:col-span-5 flex flex-col gap-5 lg:pb-1"
+            className="lg:col-span-5 flex flex-col gap-5 lg:pt-2"
           >
             <p className="text-[16px] sm:text-[17px] leading-[1.5] tracking-[-0.015em] text-[#52525b] max-w-[42ch]">
-              Run Claude, Codex, OpenCode, and Antigravity side by side across your desk, linked computers, and phone.
+              Run Claude, OpenCode, and Antigravity side by side across your desk, linked computers, and phone.
             </p>
 
             <div className="flex flex-wrap items-center gap-2.5">
               <a
                 href={release.downloadUrl}
                 data-gel
-                className="inline-flex items-center justify-center gap-2 h-[42px] px-5.5 rounded-full bg-[#111113] text-white text-[13.5px] font-medium tracking-[-0.01em] transition-colors hover:bg-[#232327] active:scale-[0.97]"
+                className="inline-flex items-center justify-center gap-2 h-[42px] px-5.5 rounded-full bg-[#111113] text-white text-[13.5px] font-medium tracking-[-0.01em] transition-colors hover:bg-[#232327]"
               >
                 <Download className="w-4 h-4" strokeWidth={2} />
                 <span>Download for Windows</span>
@@ -118,7 +117,7 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
                 target="_blank"
                 rel="noreferrer"
                 data-gel
-                className="inline-flex items-center justify-center gap-1.5 h-[42px] px-5 rounded-full bg-[#f2f2f4] text-[#111113] text-[13.5px] font-medium tracking-[-0.01em] transition-colors hover:bg-[#e8e8ec] active:scale-[0.97]"
+                className="inline-flex items-center justify-center gap-1.5 h-[42px] px-5 rounded-full bg-[#f2f2f4] text-[#111113] text-[13.5px] font-medium tracking-[-0.01em] transition-colors hover:bg-[#e8e8ec]"
               >
                 <Smartphone className="w-3.5 h-3.5 opacity-70" strokeWidth={2} />
                 <span>Phone app</span>
@@ -160,17 +159,9 @@ export function HeroSection({ release }: { release: ReleaseInfo }) {
           initial={{ opacity: 0, y: 24, scale: 0.99 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.7, delay: 0.14, ease: [0.23, 1, 0.32, 1] }}
-          className="glass-host squircle-stage shadow-[0_30px_80px_-24px_rgba(17,17,19,0.28)] bg-[#070709]"
+          className="glass-host squircle-stage shadow-[0_30px_80px_-24px_rgba(12,16,28,0.3)] bg-[#0b0e14]"
         >
-          <GlassProvider
-            dark
-            backdrop={{
-              image: asset('assets/dune.webp'),
-              color: DUNE_COLOR,
-              strength: [0.62, 0.9],
-            }}
-            tuning={TUNING}
-          >
+          <GlassProvider dark backdrop={BACKDROPS.duoWave} tuning={TUNING}>
             <div className="relative z-10 w-full p-3 sm:p-6 md:p-8">
               <div className="relative w-full aspect-[16/10] squircle-inner overflow-hidden bg-[#070709] shadow-[0_24px_60px_rgba(0,0,0,0.45),0_0_0_1px_rgba(255,255,255,0.08)]">
                 {HERO_VIEWS.map((item) => {

@@ -50,10 +50,6 @@ export const providers = [
       ],
     },
   ),
-  snapshot('codex', 'Codex', [
-    model('gpt-5-codex', 'GPT-5 Codex', [effortOpt(['low', 'medium', 'high'], 'medium')], true),
-    model('gpt-5-mini', 'GPT-5 Mini', [effortOpt(['low', 'medium', 'high'], 'low')]),
-  ]),
   snapshot('opencode', 'OpenCode', [model('big-pickle', 'Big Pickle', [levels], true), model('mimo-2.6', 'Mimo V2.6 Flash', [])]),
   snapshot('antigravity', 'Antigravity', [model('gemini', 'Gemini 3 Pro', [effortOpt(['low', 'high'], 'high')], true)]),
 ]
@@ -106,7 +102,7 @@ const task = (key, title, prompt, driver, modelId, branch, state, minutesAgo) =>
 
 export const tasks = [
   task('dark', 'Add a dark mode toggle', 'Add a dark mode toggle to the settings page. It should remember the choice across sessions.', 'claude', 'opus-5', 'agent/dark-mode', 'completed', 6),
-  task('uuid', 'Migrate invoices to UUID keys', 'Migrate the invoices table from serial ids to UUIDs. Keep a rollback.', 'codex', 'gpt-5-codex', 'agent/uuid-keys', 'running', 5),
+  task('uuid', 'Migrate invoices to UUID keys', 'Migrate the invoices table from serial ids to UUIDs. Keep a rollback.', 'opencode', 'big-pickle', 'agent/uuid-keys', 'running', 5),
   task('csv', 'CSV export for reports', 'Add a CSV export to the reports page.', 'claude', 'opus-5', 'agent/csv-export', 'running', 5),
   task('skeleton', 'Skeleton loaders for charts', 'Show skeleton loaders while the dashboard charts load.', 'antigravity', 'gemini', 'agent/skeletons', 'running', 4),
   task('flaky', 'Fix the flaky date range test', 'The date range test fails about one run in ten. Find out why and fix it.', 'opencode', 'big-pickle', 'agent/flaky-test', 'completed', 8),
@@ -181,7 +177,7 @@ export function darkEvents() {
 }
 
 export function uuidEvents() {
-  const e = mk(THREADS.uuid, 'codex', 'gpt-5-codex')
+  const e = mk(THREADS.uuid, 'opencode', 'big-pickle')
   const s = now - 5 * MIN
   return [
     e('user.message', s, { turnId: 'u1', text: tasks[1].prompt }),
@@ -328,7 +324,7 @@ export const usage = {
       limits: [limit('five_hour', 38, 3.2), limit('seven_day', 21, 96), limit('seven_day_opus', 14, 96)],
     },
     {
-      driver: 'codex',
+      driver: 'opencode',
       inputTokens: 210_000,
       outputTokens: 44_000,
       cacheReadTokens: 900_000,

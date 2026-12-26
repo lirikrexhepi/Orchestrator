@@ -5,17 +5,16 @@ import {
   CheckCircle2,
   Cpu,
   GitBranch,
-  GitCompare,
   Globe,
   Home,
   MessageSquare,
   SlidersHorizontal,
   Sparkles,
-  Terminal,
+  Zap,
 } from 'lucide-react'
 import { Glass, GlassProvider, GlassSegments } from '../vendor/liquid-glass/react.js'
 import { asset } from '../lib/asset'
-import { CLEAR_GLASS, DUNE_COLOR, TUNING } from '../lib/glass'
+import { BACKDROPS, CLEAR_GLASS, TUNING } from '../lib/glass'
 
 const WORKSPACE_VIEWS = [
   {
@@ -25,7 +24,7 @@ const WORKSPACE_VIEWS = [
     title: 'Any model, any account.',
     line: 'Switch providers mid-chat and keep every quota visible from one compact panel.',
     statusIcon: Sparkles,
-    statusLeft: 'Claude Opus 4.6',
+    statusLeft: 'Claude Opus 5',
     statusRight: 'Personal & Studio',
     src: asset('assets/shots/desktop-models-dune-2000.webp'),
     srcSet: `${asset('assets/shots/desktop-models-dune-1000.webp')} 1000w, ${asset('assets/shots/desktop-models-dune-2000.webp')} 2000w`,
@@ -45,19 +44,6 @@ const WORKSPACE_VIEWS = [
     alt: 'Fullscreen Orchestrator chat view with folded reasoning and right-side context panel',
   },
   {
-    id: 'diffs',
-    label: 'Diffs',
-    icon: GitCompare,
-    title: 'Review before it lands.',
-    line: 'Inspect staged changes, commit, and publish pull requests inside each worktree.',
-    statusIcon: GitBranch,
-    statusLeft: 'agent/dark-mode',
-    statusRight: '+148 -34',
-    src: asset('assets/shots/desktop-git-dune-2000.webp'),
-    srcSet: `${asset('assets/shots/desktop-git-dune-1000.webp')} 1000w, ${asset('assets/shots/desktop-git-dune-2000.webp')} 2000w`,
-    alt: 'Git changes and unified diff review inside Orchestrator',
-  },
-  {
     id: 'home',
     label: 'Home',
     icon: Home,
@@ -73,10 +59,10 @@ const WORKSPACE_VIEWS = [
 ] as const
 
 const CAPABILITIES = [
-  { icon: Cpu, title: 'All major providers', line: 'Claude, Codex, OpenCode, and Antigravity under one roof.' },
-  { icon: GitBranch, title: 'Isolated worktrees', line: 'Every task runs in its own branch so agents never collide.' },
-  { icon: Terminal, title: 'Inline diffs & commits', line: 'Review changes, stage hunks, and ship without leaving.' },
+  { icon: Cpu, title: 'All your providers', line: 'Claude, OpenCode, and Antigravity inside one native app.' },
+  { icon: GitBranch, title: 'Parallel worktrees', line: 'Every task runs isolated so agents never overwrite each other.' },
   { icon: Globe, title: 'Embedded live browser', line: 'Preview running dev servers right beside the conversation.' },
+  { icon: Zap, title: 'Fast native shell', line: 'Built with Go and React so switching sessions stays instant.' },
 ] as const
 
 const CYCLE_MS = 6500
@@ -106,29 +92,21 @@ export function WorkspaceSection() {
       onMouseLeave={() => setPaused(false)}
     >
       <div className="mx-auto max-w-[1200px]">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-end mb-8 sm:mb-10">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start mb-8 sm:mb-10">
           <div className="lg:col-span-7">
             <h2 className="text-[clamp(2.1rem,3.9vw,3.35rem)] font-medium leading-[1.04] tracking-[-0.044em] text-[#111113]">
               Everything in one place.
             </h2>
           </div>
-          <div className="lg:col-span-5 lg:pb-1">
+          <div className="lg:col-span-5 lg:pt-2">
             <p className="text-[15.5px] sm:text-[16.5px] leading-[1.5] text-[#52525b] max-w-[44ch]">
-              Models, accounts, git diffs, live previews, and terminal runs inside a single native window.
+              Models, accounts, active sessions, live previews, and terminal runs inside a single quiet window.
             </p>
           </div>
         </div>
 
-        <div className="glass-host squircle-stage bg-[#070709] shadow-[0_36px_90px_-28px_rgba(7,7,9,0.52)]">
-          <GlassProvider
-            dark
-            backdrop={{
-              image: asset('assets/dune.webp'),
-              color: DUNE_COLOR,
-              strength: [0.42, 0.72],
-            }}
-            tuning={TUNING}
-          >
+        <div className="glass-host squircle-stage bg-[#0b0e14] shadow-[0_36px_90px_-28px_rgba(12,16,28,0.48)]">
+          <GlassProvider dark backdrop={BACKDROPS.duoWave} tuning={TUNING}>
             <div className="relative z-10 p-4 sm:p-7 md:p-9">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 sm:mb-7">
                 <div className="min-h-[58px] flex items-center">
@@ -143,7 +121,7 @@ export function WorkspaceSection() {
                       <h3 className="text-[20px] sm:text-[24px] font-medium tracking-[-0.03em] text-white">
                         {activeView.title}
                       </h3>
-                      <p className="text-[13.5px] sm:text-[14.5px] text-white/62 mt-0.5 max-w-[56ch]">
+                      <p className="text-[13.5px] sm:text-[14.5px] text-white/65 mt-0.5 max-w-[56ch]">
                         {activeView.line}
                       </p>
                     </motion.div>
@@ -181,7 +159,7 @@ export function WorkspaceSection() {
                             setActiveId(step.id)
                             setPaused(true)
                           }}
-                          className={`inline-flex items-center gap-1.5 h-[32px] px-3 sm:px-3.5 rounded-full text-[12.5px] tracking-[-0.01em] cursor-pointer transition-colors select-none whitespace-nowrap ${
+                          className={`inline-flex items-center gap-1.5 h-[32px] px-3.5 rounded-full text-[12.5px] tracking-[-0.01em] cursor-pointer transition-colors select-none whitespace-nowrap ${
                             active ? 'text-white font-medium' : 'text-white/65 hover:text-white'
                           }`}
                         >

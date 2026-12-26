@@ -9,10 +9,9 @@ Run and supervise AI coding agents from your desktop and your phone. Orchestrato
 
 ## Features
 
-- **Many agents, one place.** Run Claude Code, Codex, OpenCode and Antigravity side by side.
-- **Built for speed.** Start new chats quickly and flip between active threads with `Ctrl` + arrow keys or `Ctrl` + `Space` for grid view.
+- **Many agents, one place.** Run Claude Code, OpenCode and Antigravity side by side.
+- **Built for speed.** Start new chats quickly and flip between active threads with `Ctrl` + arrow keys.
 - **Per-task models and worktrees.** Pick a model for each task and start every agent in its own git worktree so they never step on each other.
-- **Review before it lands.** Stage, commit and publish from the agent's own worktree.
 - **Autonomous bots and rooms.** Schedule recurring checks and group bots into shared rooms.
 - **Remote control and linked machines.** Pair computers over Tailscale or LAN TLS, offload heavy runs mid-chat, and approve actions from your phone.
 
@@ -22,17 +21,17 @@ Run and supervise AI coding agents from your desktop and your phone. Orchestrato
 |---|---|
 | ![Home](website/public/assets/shots/desktop-home-dune-1000.webp) | ![Chat](website/public/assets/shots/desktop-chat-dune-1000.webp) |
 
-| Diffs | Models |
+| Models | Bots |
 |---|---|
-| ![Diffs](website/public/assets/shots/desktop-git-dune-1000.webp) | ![Models](website/public/assets/shots/desktop-models-dune-1000.webp) |
+| ![Models](website/public/assets/shots/desktop-models-dune-1000.webp) | ![Bots](website/public/assets/shots/desktop-bots-dune-1000.webp) |
 
-| Bots | Linked devices |
+| Linked devices | |
 |---|---|
-| ![Bots](website/public/assets/shots/desktop-bots-dune-1000.webp) | ![Devices](website/public/assets/shots/desktop-devices-dune-1000.webp) |
+| ![Devices](website/public/assets/shots/desktop-devices-dune-1000.webp) | |
 
 ## Phone
 
-The phone app is a home-screen web app served by the desktop app over your network. Open **Settings > Devices** on the desktop and turn on **Phone access** to sign in. From there you can follow chats live, approve or deny agent actions, read diffs, browse files, switch models and open previews while away from your desk.
+The phone app is a home-screen web app served by the desktop app over your network. Open **Settings > Devices** on the desktop and turn on **Phone access** to sign in. From there you can follow chats live, approve or deny agent actions, browse files, switch models and open previews while away from your desk.
 
 <p>
   <img src="website/public/assets/shots/mobile-chat-live.webp" width="180" alt="Live chat">
@@ -57,7 +56,7 @@ The phone app is a home-screen web app served by the desktop app over your netwo
 - [Go](https://go.dev/dl/) 1.25 or newer
 - [Node.js](https://nodejs.org/) 22 or newer (includes npm)
 - [Wails CLI v2](https://wails.io/docs/gettingstarted/installation): `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
-- At least one agent CLI installed and signed in (for example Claude Code or Codex)
+- At least one agent CLI installed and signed in (for example Claude Code)
 
 Run `wails doctor` to confirm your toolchain is ready.
 

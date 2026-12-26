@@ -1,23 +1,15 @@
 import { ArrowUpRight, Download, Monitor, Smartphone } from 'lucide-react'
 import { Glass, GlassProvider } from '../vendor/liquid-glass/react.js'
 import { asset } from '../lib/asset'
-import { CLEAR_GLASS, DUNE_COLOR, TUNING } from '../lib/glass'
+import { BACKDROPS, CLEAR_GLASS, TUNING } from '../lib/glass'
 import type { ReleaseInfo } from '../lib/release'
 
 export function FooterSection({ release }: { release: ReleaseInfo }) {
   return (
     <footer className="on-dark pt-12 sm:pt-16 pb-12 px-5 sm:px-8">
       <div className="mx-auto max-w-[1200px]">
-        <div className="glass-host squircle-stage bg-[#070709] shadow-[0_32px_80px_-28px_rgba(7,7,9,0.5)] mb-12 sm:mb-14">
-          <GlassProvider
-            dark
-            backdrop={{
-              image: asset('assets/dune.webp'),
-              color: DUNE_COLOR,
-              strength: [0.36, 0.72],
-            }}
-            tuning={TUNING}
-          >
+        <div className="glass-host squircle-stage bg-[#07090f] shadow-[0_32px_80px_-28px_rgba(7,9,15,0.52)] mb-12 sm:mb-14">
+          <GlassProvider dark backdrop={BACKDROPS.midnight} tuning={TUNING}>
             <div className="relative z-10 flex flex-col items-center text-center gap-7 py-16 sm:py-24 px-6">
               <h2 className="text-[clamp(2.2rem,5vw,4.1rem)] font-medium leading-[1.03] tracking-[-0.045em] text-white text-balance">
                 Start with one agent.
