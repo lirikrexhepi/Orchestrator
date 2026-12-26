@@ -379,14 +379,23 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
   },
 
   loadAccountModels: async (providerId: string, accountId: string) => {
+    const startHost = get().activeHostId;
     const key = `${providerId}:${accountId}`;
+    const cached = get().accountModels[key];
+    // Remote hosts supply their full model catalog via ListProvidersForHost;
+    // never overwrite a remote host's models with the local machine's CLIs.
+    if (startHost !== '') {
+      return cached ?? [];
+    }
     const inflight = inFlightAccountLoads.get(key);
     if (inflight) return inflight;
 
-    const cached = get().accountModels[key];
     const req = (async () => {
       try {
         const raw = await GetAccountModels(providerId, accountId);
+        if (get().activeHostId !== startHost) {
+          return cached ?? [];
+        }
         if (raw && raw.length > 0) {
           const dummySnapshot = { driver: providerId } as domain.ProviderSnapshot;
           const parsed = raw.map((m) => toModel(dummySnapshot, m));
@@ -422,10 +431,12 @@ export const useOrchestratorStore = create<OrchestratorStore>((set, get) => ({
         }));
         return [];
       } catch (err) {
-        console.warn(`Failed to load models for ${providerId}:${accountId}`, err);
-        set((state) => ({
-          fetchedAccountModels: { ...state.fetchedAccountModels, [key]: true },
-        }));
+        if (get().activeHostId === startHost) {
+          console.warn(`Failed to load models for ${providerId}:${accountId}`, err);
+          set((state) => ({
+            fetchedAccountModels: { ...state.fetchedAccountModels, [key]: true },
+          }));
+        }
       }
       return cached ?? [];
     })().finally(() => {

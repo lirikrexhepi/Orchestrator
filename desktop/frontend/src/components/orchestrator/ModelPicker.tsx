@@ -35,12 +35,31 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: given
   const [nextAccount, setNextAccount] = useState<string | null>(null);
 
   useEffect(() => {
-    if (store.providers.length === 0) void store.loadProviders();
-  }, [store.providers.length]);
+    if (store.activeHostId === '' && store.providers.length === 0) void store.loadProviders();
+  }, [store.activeHostId, store.providers.length]);
+
+  const visibleProviders = store.providers.filter((entry) => {
+    const activeAcc = store.shownAccount(entry.id);
+    if (store.getModelsForProvider(entry.id, activeAcc).length > 0) return true;
+    if (
+      entry.accounts?.some(
+        (acc) =>
+          (acc.models?.length ?? 0) > 0 ||
+          (store.accountModels[`${entry.id}:${acc.id}`]?.length ?? 0) > 0,
+      )
+    ) {
+      return true;
+    }
+    return store.models.some((m) => m.providerId === entry.id);
+  });
 
   const selectedModelId = givenModelId ?? store.selectedModelId;
+  const rawProviderId =
+    store.selectedProviderId || store.findModel(selectedModelId)?.providerId || visibleProviders[0]?.id || store.providers[0]?.id || 'antigravity';
   const providerId =
-    store.selectedProviderId || store.findModel(selectedModelId)?.providerId || store.providers[0]?.id || 'antigravity';
+    visibleProviders.length > 0 && !visibleProviders.some((entry) => entry.id === rawProviderId)
+      ? visibleProviders[0].id
+      : rawProviderId;
   const provider = store.providers.find((entry) => entry.id === providerId);
   const account = store.shownAccount(providerId);
   const models = store.getModelsForProvider(providerId, account);
@@ -60,9 +79,10 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: given
         : Math.min(MAX_HEIGHT, Math.max(1, models.length) * (ROW + ROW_GAP) - ROW_GAP);
 
   useEffect(() => {
+    if (store.activeHostId !== '') return;
     const cached = (store.accountModels[`${providerId}:${account}`]?.length ?? 0) > 0;
     if (providerId && account && !cached) void store.loadAccountModels(providerId, account);
-  }, [providerId, account]);
+  }, [store.activeHostId, providerId, account]);
 
   const defaultModelId =
     store.preferredAccountModels[`${providerId}:${account}`] ??
@@ -195,12 +215,12 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: given
       />
       )}
 
-      {store.providers.length > 0 ? (
+      {visibleProviders.length > 0 ? (
         <Segmented
           label="CLI"
           value={providerId}
           onChange={pickProvider}
-          options={store.providers.map((entry) => {
+          options={visibleProviders.map((entry) => {
             const icon = providerIcon(entry.id, isLight) || entry.icon;
             return {
               value: entry.id,
@@ -215,7 +235,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ selectedModelId: given
         />
       ) : (
         <div className="h-[36px] flex items-center justify-center text-[12px]" style={{ color: 'rgba(var(--ink), 0.45)' }}>
-          {store.isLoadingProviders ? 'Loading providers…' : 'No providers detected'}
+          {store.isLoadingProviders ? 'Loading providers…' : 'No models available'}
         </div>
       )}
     </div>
