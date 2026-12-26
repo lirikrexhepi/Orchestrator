@@ -1,4 +1,5 @@
 import type { GlassProps } from '../vendor/liquid-glass/react.js'
+import { asset } from './asset'
 
 type Tone = NonNullable<GlassProps['tone']>
 
@@ -35,6 +36,29 @@ export const DARK_GLASS: Tone = {
   shadow: 0.46,
 }
 
-export const DUNE_COLOR: [number, number, number, number] = [7 / 255, 7 / 255, 9 / 255, 1]
+export const SLATE_COLOR: [number, number, number, number] = [9 / 255, 11 / 255, 16 / 255, 1]
 
 export const TUNING = { light: 1 } as const
+
+export const BACKDROPS = {
+  duoWave: {
+    image: asset('assets/wallpapers/duo-wave.webp'),
+    color: SLATE_COLOR,
+    strength: [0.68, 0.88] as [number, number],
+  },
+  blueDune: {
+    image: asset('assets/wallpapers/blue-dune.webp'),
+    color: SLATE_COLOR,
+    strength: [0.68, 0.86] as [number, number],
+  },
+  blueDuneDark: {
+    image: asset('assets/wallpapers/blue-dune.webp'),
+    color: SLATE_COLOR,
+    strength: [0.44, 0.64] as [number, number],
+  },
+  midnight: {
+    image: asset('assets/wallpapers/midnight-horizon.webp'),
+    color: SLATE_COLOR,
+    strength: [0.76, 0.94] as [number, number],
+  },
+} as const

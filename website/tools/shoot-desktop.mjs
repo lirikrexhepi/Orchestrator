@@ -78,20 +78,9 @@ try {
       }
     })
 
-    await capture('git-dune', { populate: true }, async (page) => {
-      await settle(page, 700)
-      const navGit = page.locator('[aria-label*="Changes"], [title*="Changes"], [aria-label*="Diff"], [title*="Diff"], button:has-text("Changes")').first()
-      if ((await navGit.count()) > 0) {
-        await navGit.click().catch(() => {})
-      } else {
-        await page.locator('[aria-label*="Git"], [title*="Git"]').first().click().catch(() => {})
-      }
-      await settle(page, 1300)
-    })
-
     await capture('models-dune', { populate: false }, async (page) => {
       await settle(page, 800)
-      const modelBtn = page.locator('button').filter({ hasText: /Claude|Opus|Codex|OpenCode|Antigravity/ }).last()
+      const modelBtn = page.locator('button').filter({ hasText: /Claude|Opus|OpenCode|Antigravity/ }).last()
       if ((await modelBtn.count()) > 0) {
         await modelBtn.click().catch(() => {})
       }

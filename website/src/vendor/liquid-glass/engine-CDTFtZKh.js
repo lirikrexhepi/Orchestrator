@@ -154,7 +154,13 @@ var Gel = class {
 };
 var clampStrength = (long) => long <= 64 ? 1 : Math.max(.25, 64 / long);
 var CONTROL = "button, a, input, textarea, select, [role=\"button\"], [contenteditable=\"true\"], [data-gel]";
+var gelRegistry = /* @__PURE__ */ new WeakMap();
 function installGels(root = document) {
+	const existing = gelRegistry.get(root);
+	if (existing) {
+		existing.count += 1;
+		return existing.release;
+	}
 	const off = new AbortController();
 	const o = {
 		capture: true,
@@ -191,10 +197,18 @@ function installGels(root = document) {
 		if (el && el === e.target) (alive.get(el) ?? new Gel(el)).kick();
 	}, o);
 	root.defaultView?.addEventListener("blur", release, o);
-	return () => {
-		release();
-		off.abort();
+	const entry = {
+		count: 1,
+		release: () => {
+			entry.count -= 1;
+			if (entry.count > 0) return;
+			gelRegistry.delete(root);
+			release();
+			off.abort();
+		}
 	};
+	gelRegistry.set(root, entry);
+	return entry.release;
 }
 // src/dom/layer.ts
 var FOLLOW = 900;
