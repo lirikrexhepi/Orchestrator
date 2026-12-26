@@ -65,11 +65,16 @@ export function useGeneralToggles() {
   };
 }
 
-export function SettingsGroup({ title, isLight, children }: { title?: string; isLight: boolean; children: React.ReactNode }) {
+export function SettingsGroup({ title, action, isLight, children }: { title?: string; action?: React.ReactNode; isLight: boolean; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      {title && (
-        <span className={`px-1 text-[11px] font-medium tracking-tight ${isLight ? 'text-black/45' : 'text-white/40'}`}>{title}</span>
+      {(title || action) && (
+        <div className="flex items-baseline justify-between gap-2 px-1">
+          {title ? (
+            <span className={`text-[11px] font-medium tracking-tight ${isLight ? 'text-black/45' : 'text-white/40'}`}>{title}</span>
+          ) : <span />}
+          {action}
+        </div>
       )}
       <div
         className={`flex flex-col rounded-[14px] overflow-hidden divide-y ${

@@ -675,39 +675,125 @@ export const GlassInput: React.FC<GlassInputProps> = ({
           className="absolute bottom-[calc(100%+10px)] left-0 z-50 w-[264px]"
           bodyClassName="flex flex-col p-[6px] gap-[2px]"
         >
-          <ScrollArea maxHeight={204} className="flex flex-col gap-[2px]">
-            <ProjectRow
-              icon="chat"
-              label="No project"
-              selected={!projects.active}
-              onPick={() => {
-                void projects.clear();
-                setIsProjectPickerOpen(false);
-              }}
-            />
-            {projects.projects.map((project) => (
+          {isRemoteSelected && remoteBrowseOpen ? (
+            <>
+              <div className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] opacity-60">
+                <Button
+                  variant="ghost"
+                  tone="muted"
+                  onClick={() => (remoteBrowseParent ? void loadRemoteDir(remoteBrowseParent) : setRemoteBrowseOpen(false))}
+                  className="px-1.5 py-0.5 rounded-full text-[11px]"
+                >
+                  ← Back
+                </Button>
+                <span className="truncate max-w-[160px]" title={remoteBrowsePath}>
+                  {remoteBrowsePath || devices?.selectedDevice?.name}
+                </span>
+              </div>
+              <ScrollArea maxHeight={204} className="flex flex-col gap-[2px]">
+                {remoteBrowseEntries.map((entry) => (
+                  <ProjectRow
+                    key={entry.path}
+                    icon="folder"
+                    label={entry.name}
+                    onPick={() => void loadRemoteDir(entry.path)}
+                  />
+                ))}
+              </ScrollArea>
+              {remoteBrowsePath && (
+                <>
+                  <div className="mx-3 my-1 h-px shrink-0" style={{ background: 'rgba(var(--ink), 0.08)' }} />
+                  <ProjectRow
+                    icon="check"
+                    label="Select this folder"
+                    onPick={async () => {
+                      if (devices?.selectedHostId) {
+                        await devices.addRemoteProject(devices.selectedHostId, remoteBrowsePath);
+                      }
+                      setRemoteBrowseOpen(false);
+                      setIsProjectPickerOpen(false);
+                    }}
+                  />
+                </>
+              )}
+            </>
+          ) : isRemoteSelected && devices ? (
+            <>
+              {devices.selectedDevice?.name && (
+                <div className="px-3 py-1 text-[11px] font-medium opacity-45 truncate">
+                  {devices.selectedDevice.name}
+                </div>
+              )}
+              <ScrollArea maxHeight={204} className="flex flex-col gap-[2px]">
+                <ProjectRow
+                  icon="chat"
+                  label="No project"
+                  selected={!devices.selectedRemoteProject}
+                  onPick={() => {
+                    devices.selectRemoteProject(null);
+                    setIsProjectPickerOpen(false);
+                  }}
+                />
+                {devices.remoteProjects.map((project) => (
+                  <ProjectRow
+                    key={project.id || project.path}
+                    icon="folder"
+                    label={project.name}
+                    selected={devices.selectedRemoteProject?.path === project.path}
+                    onPick={() => {
+                      devices.selectRemoteProject(project);
+                      setIsProjectPickerOpen(false);
+                    }}
+                  />
+                ))}
+              </ScrollArea>
+              <div className="mx-3 my-1 h-px shrink-0" style={{ background: 'rgba(var(--ink), 0.08)' }} />
               <ProjectRow
-                key={project.id}
-                icon={project.missing ? 'folder_off' : 'folder'}
-                label={project.name}
-                note={project.missing ? 'Moved' : undefined}
-                selected={projects.active?.id === project.id}
+                icon="add"
+                label="Browse folder…"
                 onPick={() => {
-                  void projects.select(project.id);
-                  setIsProjectPickerOpen(false);
+                  setRemoteBrowseOpen(true);
+                  void loadRemoteDir('');
                 }}
               />
-            ))}
-          </ScrollArea>
-          <div className="mx-3 my-1 h-px shrink-0" style={{ background: 'rgba(var(--ink), 0.08)' }} />
-          <ProjectRow
-            icon="add"
-            label="Open Folder…"
-            onPick={async () => {
-              setIsProjectPickerOpen(false);
-              await projects.choose();
-            }}
-          />
+            </>
+          ) : (
+            <>
+              <ScrollArea maxHeight={204} className="flex flex-col gap-[2px]">
+                <ProjectRow
+                  icon="chat"
+                  label="No project"
+                  selected={!projects.active}
+                  onPick={() => {
+                    void projects.clear();
+                    setIsProjectPickerOpen(false);
+                  }}
+                />
+                {projects.projects.map((project) => (
+                  <ProjectRow
+                    key={project.id}
+                    icon={project.missing ? 'folder_off' : 'folder'}
+                    label={project.name}
+                    note={project.missing ? 'Moved' : undefined}
+                    selected={projects.active?.id === project.id}
+                    onPick={() => {
+                      void projects.select(project.id);
+                      setIsProjectPickerOpen(false);
+                    }}
+                  />
+                ))}
+              </ScrollArea>
+              <div className="mx-3 my-1 h-px shrink-0" style={{ background: 'rgba(var(--ink), 0.08)' }} />
+              <ProjectRow
+                icon="add"
+                label="Open Folder…"
+                onPick={async () => {
+                  setIsProjectPickerOpen(false);
+                  await projects.choose();
+                }}
+              />
+            </>
+          )}
         </Popover>
       )}
 
@@ -729,7 +815,12 @@ export const GlassInput: React.FC<GlassInputProps> = ({
               {projects && (
                 <Button
                   ref={projectButtonRef}
-                  onClick={() => setIsProjectPickerOpen((prev) => !prev)}
+                  onClick={() =>
+                    setIsProjectPickerOpen((prev) => {
+                      if (prev) setRemoteBrowseOpen(false);
+                      return !prev;
+                    })
+                  }
                   title="Select Project (Ctrl+;)"
                   variant="ghost"
                   tone="muted"
@@ -841,208 +932,6 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                 </Button>
               )}
             </div>
-
-            {/* Floating Glass Project Picker Menu (local OR remote host-scoped) */}
-            {projects && isProjectPickerOpen && (
-              <div
-                ref={projectPickerRef}
-                className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[230px]"
-              >
-                <Popover
-                  open={isProjectPickerOpen}
-                  origin={[0, 1]}
-                  radius={14}
-                  bodyClassName="flex flex-col p-1.5 text-[12px]"
-                >
-                  {isRemoteSelected && remoteBrowseOpen ? (
-                    <>
-                      <div className="flex items-center justify-between px-2 py-1 text-[10.5px] opacity-60">
-                        <button
-                          type="button"
-                          onClick={() => (remoteBrowseParent ? void loadRemoteDir(remoteBrowseParent) : setRemoteBrowseOpen(false))}
-                          className="cursor-pointer hover:opacity-100"
-                        >
-                          ← Back
-                        </button>
-                        <span className="truncate max-w-[130px]" title={remoteBrowsePath}>{remoteBrowsePath || devices?.selectedDevice?.name}</span>
-                      </div>
-                      <div className="max-h-[200px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
-                        {remoteBrowseEntries.map((entry) => (
-                          <button
-                            key={entry.path}
-                            type="button"
-                            onClick={() => void loadRemoteDir(entry.path)}
-                            className={`flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left cursor-pointer ${
-                              isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
-                            }`}
-                          >
-                            <MaterialIcon name="folder" size={14} className="opacity-60 shrink-0" />
-                            <span className="truncate">{entry.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                      {remoteBrowsePath && (
-                        <>
-                          <div className="my-1 border-t border-white/10" />
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (devices?.selectedHostId) {
-                                await devices.addRemoteProject(devices.selectedHostId, remoteBrowsePath);
-                              }
-                              setRemoteBrowseOpen(false);
-                              setIsProjectPickerOpen(false);
-                            }}
-                            className={`px-2 py-1.5 rounded-[8px] text-left font-medium cursor-pointer ${
-                              isLight ? 'hover:bg-black/[0.05] text-black' : 'hover:bg-white/[0.08] text-white'
-                            }`}
-                          >
-                            Select this folder
-                          </button>
-                        </>
-                      )}
-                    </>
-                  ) : isRemoteSelected && devices ? (
-                    <>
-                      <div className="px-2 py-1 text-[10.5px] uppercase tracking-wider font-semibold opacity-40 truncate">
-                        {devices.selectedDevice?.name}
-                      </div>
-                      <div className="max-h-[220px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            devices.selectRemoteProject(null);
-                            setIsProjectPickerOpen(false);
-                          }}
-                          className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left cursor-pointer ${
-                            !devices.selectedRemoteProject
-                              ? isLight ? 'bg-black/[0.08] font-semibold text-black' : 'bg-white/15 font-semibold text-white'
-                              : isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
-                          }`}
-                        >
-                          <span className="truncate">No project</span>
-                          {!devices.selectedRemoteProject && <MaterialIcon name="check" size={14} className="opacity-80 shrink-0" />}
-                        </button>
-                        {devices.remoteProjects.map((p) => {
-                          const isCurrent = devices.selectedRemoteProject?.path === p.path;
-                          return (
-                            <button
-                              key={p.id || p.path}
-                              type="button"
-                              onClick={() => {
-                                devices.selectRemoteProject(p);
-                                setIsProjectPickerOpen(false);
-                              }}
-                              className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left cursor-pointer ${
-                                isCurrent
-                                  ? isLight ? 'bg-black/[0.08] font-semibold text-black' : 'bg-white/15 font-semibold text-white'
-                                  : isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
-                              }`}
-                            >
-                              <span className="flex items-center gap-2 truncate">
-                                <MaterialIcon name="folder" size={14} className="opacity-70 shrink-0" />
-                                <span className="truncate">{p.name}</span>
-                              </span>
-                              {isCurrent && <MaterialIcon name="check" size={14} className="opacity-80 shrink-0" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="my-1 border-t border-white/10" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRemoteBrowseOpen(true);
-                          void loadRemoteDir('');
-                        }}
-                        className={`flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left cursor-pointer ${
-                          isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
-                        }`}
-                      >
-                        <Plus size={14} className="opacity-70 shrink-0" />
-                        <span>Browse folder…</span>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <div className="px-2 py-1 text-[10.5px] uppercase tracking-wider font-semibold opacity-40">
-                        Projects
-                      </div>
-                      <div className="max-h-[220px] overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void projects.clear();
-                            setIsProjectPickerOpen(false);
-                          }}
-                          className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
-                            !projects.active
-                              ? isLight ? 'bg-black/[0.08] font-semibold text-black' : 'bg-white/15 font-semibold text-white'
-                              : isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 truncate">
-                            <MaterialIcon name="chat" size={14} className="opacity-70 shrink-0" />
-                            <span className="truncate">No project</span>
-                          </span>
-                          {!projects.active && (
-                            <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
-                          )}
-                        </button>
-                        {projects.projects.length === 0 ? (
-                          <div className="px-2 py-1.5 text-[11.5px] opacity-50">
-                            No projects yet
-                          </div>
-                        ) : (
-                          projects.projects.map((p) => {
-                            const isCurrent = projects.active?.id === p.id;
-                            return (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  void projects.select(p.id);
-                                  setIsProjectPickerOpen(false);
-                                }}
-                                className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
-                                  isCurrent
-                                    ? isLight ? 'bg-black/[0.08] font-semibold text-black' : 'bg-white/15 font-semibold text-white'
-                                    : isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
-                                }`}
-                              >
-                                <span className="flex items-center gap-2 truncate">
-                                  <MaterialIcon name={p.missing ? 'folder_off' : 'folder'} size={14} className="opacity-70 shrink-0" />
-                                  <span className={`truncate ${p.missing ? 'opacity-60' : ''}`}>{p.name}</span>
-                                </span>
-                                {p.missing ? (
-                                  <span className="text-[10px] opacity-45 shrink-0">moved</span>
-                                ) : isCurrent ? (
-                                  <MaterialIcon name="check" size={14} className={isLight ? 'text-black/75 shrink-0' : 'text-white/80 shrink-0'} />
-                                ) : null}
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                      <div className="my-1 border-t border-white/10" />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setIsProjectPickerOpen(false);
-                          await projects.choose();
-                        }}
-                        className={`flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-left transition-colors cursor-pointer ${
-                          isLight ? 'hover:bg-black/[0.05] text-black/80' : 'hover:bg-white/[0.07] text-white/80'
-                        }`}
-                      >
-                        <Plus size={14} className="opacity-70 shrink-0" />
-                        <span>Open Folder…</span>
-                      </button>
-                    </>
-                  )}
-                </Popover>
-              </div>
-            )}
           </div>
         )}
 

@@ -105,6 +105,60 @@ func TestFunnelFailureExplainsTailscaleState(t *testing.T) {
 	}
 }
 
+func TestParseTailnetPeersFiltersIngressNodes(t *testing.T) {
+	payload := `{
+		"Peer": {
+			"nodekey:ingress1": {
+				"HostName": "funnel-ingress-node",
+				"DNSName": "",
+				"TailscaleIPs": ["fd7a:115c:a1e0::9d01:a6ac"],
+				"OS": "",
+				"Online": true,
+				"ShareeNode": true,
+				"Tags": ["tag:ingress"]
+			},
+			"nodekey:ingress2": {
+				"HostName": "custom-edge",
+				"DNSName": "edge.tail123.ts.net.",
+				"TailscaleIPs": ["fd7a:115c:a1e0::1fd:693d"],
+				"OS": "linux",
+				"Online": true,
+				"ShareeNode": false,
+				"Tags": ["tag:ingress"]
+			},
+			"nodekey:linux": {
+				"HostName": "workstation",
+				"DNSName": "workstation.tail123.ts.net.",
+				"TailscaleIPs": ["fd7a:115c:a1e0::100", "100.64.0.10"],
+				"OS": "linux",
+				"Online": false,
+				"ShareeNode": false,
+				"Tags": []
+			},
+			"nodekey:mac": {
+				"HostName": "macbook",
+				"DNSName": "macbook.tail123.ts.net.",
+				"TailscaleIPs": ["fd7a:115c:a1e0::200", "100.64.0.20"],
+				"OS": "macOS",
+				"Online": true,
+				"ShareeNode": false,
+				"Tags": []
+			}
+		}
+	}`
+
+	peers := parseTailnetPeers([]byte(payload))
+	if len(peers) != 2 {
+		t.Fatalf("expected 2 real peers, got %d: %+v", len(peers), peers)
+	}
+	if peers[0].HostName != "macbook" || !peers[0].Online || peers[0].IP != "100.64.0.20" || peers[0].DNSName != "macbook.tail123.ts.net" {
+		t.Errorf("unexpected first peer: %+v", peers[0])
+	}
+	if peers[1].HostName != "workstation" || peers[1].Online || peers[1].IP != "100.64.0.10" || peers[1].DNSName != "workstation.tail123.ts.net" {
+		t.Errorf("unexpected second peer: %+v", peers[1])
+	}
+}
+
 func TestRemoteHTTPHandlers(t *testing.T) {
 	auth := NewAuthManager()
 	token := auth.Token()

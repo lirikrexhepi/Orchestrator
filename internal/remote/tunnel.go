@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -185,6 +186,10 @@ func DiscoverTailnetPeers(ctx context.Context) []DiscoveredTailnetPeer {
 	if err != nil {
 		return []DiscoveredTailnetPeer{}
 	}
+	return parseTailnetPeers(out)
+}
+
+func parseTailnetPeers(data []byte) []DiscoveredTailnetPeer {
 	var st struct {
 		Peer map[string]struct {
 			HostName     string   `json:"HostName"`
@@ -192,13 +197,34 @@ func DiscoverTailnetPeers(ctx context.Context) []DiscoveredTailnetPeer {
 			TailscaleIPs []string `json:"TailscaleIPs"`
 			OS           string   `json:"OS"`
 			Online       bool     `json:"Online"`
+			ShareeNode   bool     `json:"ShareeNode"`
+			Tags         []string `json:"Tags"`
 		} `json:"Peer"`
 	}
-	if json.Unmarshal(out, &st) != nil {
+	if json.Unmarshal(data, &st) != nil {
 		return []DiscoveredTailnetPeer{}
 	}
 	peers := make([]DiscoveredTailnetPeer, 0, len(st.Peer))
 	for _, p := range st.Peer {
+		if p.ShareeNode {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(p.HostName)), "funnel-ingress") {
+			continue
+		}
+		isIngress := false
+		for _, tag := range p.Tags {
+			if tag == "tag:ingress" {
+				isIngress = true
+				break
+			}
+		}
+		if isIngress {
+			continue
+		}
+		if strings.TrimSpace(p.DNSName) == "" && strings.TrimSpace(p.OS) == "" {
+			continue
+		}
 		ip := ""
 		for _, candidate := range p.TailscaleIPs {
 			if !strings.Contains(candidate, ":") {
@@ -221,6 +247,21 @@ func DiscoverTailnetPeers(ctx context.Context) []DiscoveredTailnetPeer {
 			Online:   p.Online,
 		})
 	}
+	sort.Slice(peers, func(i, j int) bool {
+		if peers[i].Online != peers[j].Online {
+			return peers[i].Online
+		}
+		nameOf := func(p DiscoveredTailnetPeer) string {
+			if p.HostName != "" {
+				return strings.ToLower(p.HostName)
+			}
+			if p.DNSName != "" {
+				return strings.ToLower(p.DNSName)
+			}
+			return strings.ToLower(p.IP)
+		}
+		return nameOf(peers[i]) < nameOf(peers[j])
+	})
 	return peers
 }
 

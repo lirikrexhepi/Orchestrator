@@ -1,4 +1,4 @@
-import { Button, Switch } from '../../kit';
+import { Button, Switch, TextField } from '../../kit';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, Loader2, Smartphone, Monitor } from '../common/icons';
 import { useRemoteAccess } from './useRemoteAccess';
@@ -6,6 +6,7 @@ import { useTheme } from '../../themes';
 import { peerApp, type DiscoveredTailnetPeer, type PairingBundle } from '../orchestrator/peerBindings';
 import { formatLastSeen, type DeviceView } from '../orchestrator/deviceRouting';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
+import { SettingsGroup } from './SettingsParts';
 
 export const RemoteAccessSection: React.FC = () => {
   const { currentTheme } = useTheme();
@@ -27,7 +28,6 @@ export const RemoteAccessSection: React.FC = () => {
 
   const muted = isLight ? 'text-black/45' : 'text-white/40';
   const strong = isLight ? 'text-[#030303]' : 'text-white';
-  const divider = isLight ? 'border-black/[0.06]' : 'border-white/[0.06]';
 
   const loadDevices = useCallback(async () => {
     const fn = peerApp().ListDevices;
@@ -36,11 +36,11 @@ export const RemoteAccessSection: React.FC = () => {
       const list = (await fn()) ?? [];
       setDevices(list);
       const self = list.find((d) => d.isSelf);
-      if (self && !deviceName) setDeviceName(self.name);
+      if (self) setDeviceName((prev) => prev || self.name);
     } catch {
       // ignore transient error
     }
-  }, [deviceName]);
+  }, []);
 
   useEffect(() => {
     void loadDevices();
@@ -125,51 +125,54 @@ export const RemoteAccessSection: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-5 font-(family-name:--app-font)">
-      {/* This device */}
-      <div className="flex flex-col gap-2">
-        <div className={`text-[11px] font-medium ${muted}`}>This device</div>
-        <div className="flex items-center gap-2.5">
-          <Monitor size={15} strokeWidth={1.75} className={muted} />
-          <input
-            type="text"
+      <SettingsGroup title="This device" isLight={isLight}>
+        <div className="px-3.5 py-2.5 flex items-center gap-2.5">
+          <Monitor size={15} strokeWidth={1.75} className={`shrink-0 ${muted}`} />
+          <TextField
+            variant="plain"
             value={deviceName}
             onChange={(e) => setDeviceName(e.target.value)}
             onBlur={() => void saveName()}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void saveName();
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
             }}
             placeholder={selfDevice?.name || 'This computer'}
-            className={`flex-1 bg-transparent border-0 border-b pb-1 text-[13px] outline-none ${divider} ${strong}`}
+            className={`flex-1 min-w-0 bg-transparent px-1.5 py-0.5 -mx-1.5 rounded-[7px] text-[13px] font-medium tracking-tight ${
+              isLight ? 'hover:bg-black/[0.04] focus:bg-black/[0.06]' : 'hover:bg-white/[0.05] focus:bg-white/[0.07]'
+            }`}
           />
-          {savingName && <Loader2 size={13} className={`animate-spin ${muted}`} />}
-          <span className={`text-[11px] ${muted}`}>{selfDevice?.os || ''}</span>
+          {savingName && <Loader2 size={13} className={`animate-spin shrink-0 ${muted}`} />}
+          {selfDevice?.os && <span className={`text-[11px] shrink-0 ${muted}`}>{selfDevice.os}</span>}
         </div>
-      </div>
+      </SettingsGroup>
 
-      {/* Linked computers */}
-      <div className={`flex flex-col gap-3 pt-4 border-t ${divider}`}>
-        <div className="flex items-center justify-between">
-          <span className={`text-[12px] font-medium ${strong}`}>Linked computers</span>
+      <SettingsGroup
+        title="Linked computers"
+        isLight={isLight}
+        action={
           <Button
             disabled={pairBusy}
             onClick={() => void generatePairLink()}
-            tone="strong"
-            className="text-[11.5px] font-medium"
+            tone="muted"
+            className="text-[11.5px] font-medium tracking-tight"
           >
-            {pairBundle ? 'New link' : 'Pair this computer'}
+            {pairBundle ? 'New link' : 'Create link'}
           </Button>
-        </div>
-
+        }
+      >
         {pairBundle && (
-          <div className={`flex items-center justify-between gap-3 py-2 border-b ${divider}`}>
+          <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
             <div className="flex flex-col min-w-0">
               <span className={`text-[12px] font-mono ${strong}`}>{pairBundle.code}</span>
-              <span className={`text-[10.5px] truncate ${muted}`}>Expires in 10 min · Copy link to other computer</span>
+              <span className={`text-[10.5px] truncate ${muted}`}>Expires in 10 min</span>
             </div>
             <Button
+              variant="soft"
+              tone="normal"
               onClick={() => void copyPairLink()}
-              tone="strong"
-              className="shrink-0 flex items-center gap-1.5 text-[11.5px] font-medium"
+              className="h-[26px] px-3 rounded-full shrink-0 flex items-center gap-1.5 text-[11.5px] font-medium"
             >
               {copiedBundle ? <Check size={13} /> : <Copy size={13} />}
               {copiedBundle ? 'Copied' : 'Copy link'}
@@ -177,44 +180,10 @@ export const RemoteAccessSection: React.FC = () => {
           </div>
         )}
 
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={pairInput}
-              onChange={(e) => setPairInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void connectWithLink();
-              }}
-              placeholder="Paste pairing link (orch://pair?…)"
-              className={`flex-1 bg-transparent border-0 border-b pb-1 text-[12px] outline-none ${divider} ${strong} placeholder:${muted}`}
-            />
-            <button
-              type="button"
-              disabled={pairBusy || !pairInput.trim()}
-              onClick={() => void connectWithLink()}
-              className={`text-[11.5px] font-medium cursor-pointer disabled:opacity-30 ${strong}`}
-            >
-              {pairBusy ? <Loader2 size={13} className="animate-spin" /> : 'Connect'}
-            </button>
-          </div>
-          <label className={`flex items-center gap-2 text-[11px] cursor-pointer w-fit ${muted}`}>
-            <input
-              type="checkbox"
-              checked={mutual}
-              onChange={(e) => setMutual(e.target.checked)}
-              className="accent-white/80 cursor-pointer"
-            />
-            Two-way link
-          </label>
-          {pairError && <span className="text-[11px] text-rose-400">{pairError}</span>}
-          {pairSuccess && <span className={`text-[11px] ${strong}`}>{pairSuccess}</span>}
-        </div>
-
         {linkedPeers.length > 0 && (
-          <div className="flex flex-col gap-1.5 pt-1">
+          <div className="px-3.5 py-2.5 flex flex-col gap-2.5">
             {linkedPeers.map((peer) => (
-              <div key={peer.id} className={`flex items-center justify-between py-1.5 border-b ${divider}`}>
+              <div key={peer.id} className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -243,77 +212,130 @@ export const RemoteAccessSection: React.FC = () => {
           </div>
         )}
 
-        {tailnetPeers.length > 0 && (
-          <div className="flex flex-col gap-1 pt-1">
-            <span className={`text-[10.5px] ${muted}`}>On your Tailscale network</span>
+        <div className="px-3.5 py-3 flex flex-col gap-2.5">
+          <div className="flex items-center gap-2">
+            <TextField
+              variant="soft"
+              value={pairInput}
+              onChange={(e) => setPairInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void connectWithLink();
+              }}
+              placeholder="Paste pairing link…"
+              className="flex-1 min-w-0 h-[30px] px-3 rounded-full text-[12px]"
+            />
+            <Button
+              disabled={pairBusy || !pairInput.trim()}
+              onClick={() => void connectWithLink()}
+              variant={pairInput.trim() ? 'solid' : 'soft'}
+              tone={pairInput.trim() ? 'inherit' : 'normal'}
+              className="h-[30px] px-3.5 rounded-full text-[11.5px] font-medium shrink-0"
+            >
+              {pairBusy ? <Loader2 size={13} className="animate-spin" /> : 'Connect'}
+            </Button>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className={`text-[11.5px] ${muted}`}>Two-way link</span>
+            <Switch size="small" checked={mutual} onChange={setMutual} label="Two-way link" />
+          </div>
+          {pairError && <span className="text-[11px] text-rose-400">{pairError}</span>}
+          {pairSuccess && <span className={`text-[11px] ${strong}`}>{pairSuccess}</span>}
+        </div>
+      </SettingsGroup>
+
+      {tailnetPeers.length > 0 && (
+        <SettingsGroup title="On your Tailscale network" isLight={isLight}>
+          <div className="px-3.5 py-2.5 flex flex-col gap-1.5">
             {tailnetPeers.slice(0, 5).map((tp) => (
-              <div key={tp.ip || tp.dnsName} className="flex items-center justify-between text-[11px]">
-                <span className={tp.online ? strong : muted}>
-                  {tp.hostName || tp.dnsName} · <span className={muted}>{tp.ip}</span>
+              <div key={tp.ip || tp.dnsName} className="flex items-center justify-between gap-3 text-[11.5px]">
+                <span className={`truncate ${tp.online ? strong : muted}`}>
+                  {tp.hostName || tp.dnsName} <span className={muted}>{tp.ip}</span>
                 </span>
-                <span className={muted}>{tp.online ? tp.os : 'offline'}</span>
+                <span className={`shrink-0 ${muted}`}>{tp.online ? tp.os : 'offline'}</span>
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </SettingsGroup>
+      )}
 
-      {/* Phone access (existing mobile QR flow preserved cleanly) */}
-      <div className={`flex flex-col gap-2.5 pt-4 border-t ${divider}`}>
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => setShowPhoneQR((v) => !v)}
-            className="flex items-center gap-2 cursor-pointer"
-          >
-            <Smartphone size={15} strokeWidth={1.75} className={isLive ? strong : muted} />
-            <span className={`text-[12px] font-medium tracking-tight ${strong}`}>Phone access</span>
-            <span className={`text-[11px] ${muted}`}>{showPhoneQR ? 'Hide' : 'Show'}</span>
-          </button>
-          <Switch checked={isLive} onChange={(next) => void toggle(next)} label="Phone access" disabled={loading} />
-        </div>
-
-        {(showPhoneQR || (isLive && info?.error)) && isLive && info && (
-          info.error ? (
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[11px] text-rose-400 truncate" title={info.error}>Couldn't connect</span>
-              <Button onClick={() => void toggle(true)} tone="strong" className="text-[11px] font-medium">
-                Retry
-              </Button>
-            </div>
-          ) : isConnecting ? (
-            <div className={`flex items-center gap-2 text-[11px] ${muted}`}>
-              <Loader2 size={14} strokeWidth={1.75} className="animate-spin" />
-              Connecting…
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 pt-1">
-              {info.qrCodeSvg ? (
-                <img src={info.qrCodeSvg} alt="Scan to pair your phone" className="w-[88px] h-[88px] p-1.5 bg-white rounded-[10px] shrink-0 object-contain" />
-              ) : (
-                <div className={`w-[88px] h-[88px] rounded-[10px] shrink-0 ${isLight ? 'bg-black/[0.05]' : 'bg-white/[0.06]'}`} />
-              )}
-              <div className="flex flex-col gap-2 min-w-0">
-                <span className={`text-[11px] ${muted}`}>
-                  {info.activeClients > 0 ? `${info.activeClients} connected` : 'Scan with your phone'}
-                </span>
-                <button
-                  type="button"
-                  onClick={copyUrl}
-                  title={info.bestUrl}
-                  className={`self-start flex items-center gap-1.5 text-[11.5px] font-medium cursor-pointer ${strong}`}
+      <SettingsGroup isLight={isLight}>
+        <div className="px-3.5 py-3 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Smartphone size={15} strokeWidth={1.75} className={isLive ? strong : muted} />
+              <span className={`text-[12.5px] font-medium tracking-tight ${strong}`}>Phone access</span>
+              {isLive && (
+                <Button
+                  onClick={() => setShowPhoneQR((v) => !v)}
+                  tone="muted"
+                  className="text-[11px] font-medium"
                 >
-                  {copied ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.75} />}
-                  {copied ? 'Copied' : 'Copy link'}
-                </button>
-                <button type="button" onClick={() => void regenerate()} className={`self-start text-[10.5px] cursor-pointer hover:text-rose-400 ${muted}`}>
-                  New code
-                </button>
-              </div>
+                  {showPhoneQR ? 'Hide' : 'Show'}
+                </Button>
+              )}
             </div>
-          )
-        )}
-      </div>
+            <Switch
+              checked={isLive}
+              onChange={(next) => {
+                if (next) setShowPhoneQR(true);
+                void toggle(next);
+              }}
+              label="Phone access"
+              disabled={loading}
+            />
+          </div>
+
+          {isLive && info && (showPhoneQR || info.error) && (
+            info.error ? (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[11px] text-rose-400 truncate" title={info.error}>Couldn't connect</span>
+                <Button onClick={() => void toggle(true)} tone="strong" className="text-[11px] font-medium">
+                  Retry
+                </Button>
+              </div>
+            ) : isConnecting ? (
+              <div className={`flex items-center gap-2 text-[11px] ${muted}`}>
+                <Loader2 size={14} strokeWidth={1.75} className="animate-spin" />
+                Connecting…
+              </div>
+            ) : (
+              <div className="flex items-center gap-3">
+                {info.qrCodeSvg ? (
+                  <img
+                    src={info.qrCodeSvg}
+                    alt="Scan to pair your phone"
+                    className="w-[88px] h-[88px] p-1.5 bg-white rounded-[10px] shrink-0 object-contain"
+                  />
+                ) : (
+                  <div className={`w-[88px] h-[88px] rounded-[10px] shrink-0 ${isLight ? 'bg-black/[0.05]' : 'bg-white/[0.06]'}`} />
+                )}
+                <div className="flex flex-col gap-2 min-w-0">
+                  <span className={`text-[11px] ${muted}`}>
+                    {info.activeClients > 0 ? `${info.activeClients} connected` : 'Scan with your phone'}
+                  </span>
+                  <Button
+                    onClick={copyUrl}
+                    title={info.bestUrl}
+                    variant="soft"
+                    tone="normal"
+                    className="self-start h-[26px] px-3 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium"
+                  >
+                    {copied ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.75} />}
+                    {copied ? 'Copied' : 'Copy link'}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => void regenerate()}
+                    className={`self-start text-[10.5px] cursor-pointer hover:text-rose-400 ${muted}`}
+                  >
+                    New code
+                  </button>
+                </div>
+              </div>
+            )
+          )}
+        </div>
+      </SettingsGroup>
     </div>
   );
 };
