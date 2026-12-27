@@ -144,8 +144,10 @@ type Engine struct {
 	steeredNext     map[string]string             // botID -> prioritized queued runID
 	lastBeats       map[string][]string           // botID -> recent harness beat lines for next turn context
 	recentAcks      map[string][]string           // botID -> recent general acks to avoid repetition
-	liveRunUsage    map[string]liveRunTokens      // runID -> live in-flight token totals
-	schedCancel     context.CancelFunc
+	liveRunUsage       map[string]liveRunTokens // runID -> live in-flight token totals
+	lastInteractiveAt  time.Time
+	interactiveYielded map[string]bool // runID -> cancelled to yield to interactive work
+	schedCancel        context.CancelFunc
 }
 
 type liveRunTokens struct {
@@ -203,7 +205,8 @@ func NewEngine(opts EngineOptions) *Engine {
 		steeredNext:       make(map[string]string),
 		lastBeats:         make(map[string][]string),
 		recentAcks:        make(map[string][]string),
-		liveRunUsage:      make(map[string]liveRunTokens),
+		liveRunUsage:       make(map[string]liveRunTokens),
+		interactiveYielded: make(map[string]bool),
 	}
 }
 
@@ -1803,7 +1806,7 @@ func (e *Engine) drainQueuedRun(botID string) {
 	if err != nil || !ok {
 		return
 	}
-	personOnly := e.GlobalPaused() || e.UpdateDraining() || !bot.Enabled
+	personOnly := e.GlobalPaused() || e.UpdateDraining() || !bot.Enabled || e.interactiveYieldBlocking(bot, e.now())
 
 	e.mu.Lock()
 	if _, busy := e.botActive[botID]; busy {
@@ -2016,6 +2019,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			delete(e.runBot, run.ID)
 			delete(e.childParents, run.ID)
 			delete(e.liveRunUsage, run.ID)
+			delete(e.interactiveYielded, run.ID)
 			if p, hasParked := e.parked[run.ID]; !hasParked || !strings.HasPrefix(p.RequestID, "ask-") || run.Status != StatusNeedsInput {
 				delete(e.parked, run.ID)
 			}
@@ -2040,6 +2044,7 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		started := e.now()
 		runMu.Lock()
 		wasInterrupted := run.Outcome == "interrupted"
+		wasYielded := run.Outcome == "yielded_interactive"
 		prevSessionDriver := run.SessionDriver
 		prevSessionAccount := run.SessionAccount
 		run.Status = StatusRunning
@@ -2147,6 +2152,13 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 			} else {
 				runtimeNotice = restartNotice
 			}
+		} else if wasYielded {
+			yieldNotice := "Previous attempt of this run paused automatically while the user worked interactively and is now resuming after the idle cooldown. Check the workspace/worktree for any partial changes before continuing."
+			if runtimeNotice != "" {
+				runtimeNotice += "\n\n" + yieldNotice
+			} else {
+				runtimeNotice = yieldNotice
+			}
 		}
 
 		runMu.Lock()
@@ -2155,6 +2167,8 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 		startText := "Started on " + driver
 		if wasInterrupted {
 			startText = "Resuming interrupted run after restart on " + driver
+		} else if wasYielded {
+			startText = "Resuming paused run after idle cooldown on " + driver
 		}
 		e.appendRunEvent(RunEvent{RunID: run.ID, BotID: bot.ID, Kind: "status", Text: startText})
 		e.notify()
@@ -2497,6 +2511,26 @@ func (e *Engine) launchRunWithChain(bot Bot, run BotRun, driver, account string,
 						run.ErrorText = "interrupted by app restart"
 						run.FinishedAt = &finished
 					}
+				} else if e.consumeInteractiveYield(run.ID) {
+					if run.RoomID == "" && run.ParentRunID == "" && !isWorker {
+						run.Status = StatusQueued
+						run.Outcome = "yielded_interactive"
+						run.Summary = "Paused while you work; will resume when idle"
+						run.ErrorText = ""
+						run.StartedAt = nil
+						run.FinishedAt = nil
+						if sessID := strings.TrimSpace(res.SessionID); sessID != "" {
+							run.SessionID = sessID
+							run.SessionDriver = usedDriver
+							run.SessionAccount = usedAccount
+						}
+					} else {
+						run.Status = StatusCancelled
+						run.Outcome = "yielded_interactive"
+						run.Summary = "Paused while you work"
+						run.ErrorText = ""
+						run.FinishedAt = &finished
+					}
 				} else {
 					run.Status = StatusCancelled
 					run.Outcome = "cancelled"
@@ -2713,6 +2747,110 @@ func (e *Engine) ObserveToolError(runID, toolName, errText string) bool {
 	return false
 }
 
+func isAutonomousRun(run BotRun) bool {
+	return run.Origin != OriginPerson && !run.HumanRooted && run.RoomID == "" && run.Mode != ModeQuickReply
+}
+
+func (e *Engine) interactiveYieldBlocking(bot Bot, now time.Time) bool {
+	if !bot.Schedule.YieldToInteractive {
+		return false
+	}
+	if e.interactiveActive != nil && e.interactiveActive() {
+		e.mu.Lock()
+		if now.After(e.lastInteractiveAt) {
+			e.lastInteractiveAt = now
+		}
+		e.mu.Unlock()
+		return true
+	}
+	e.mu.Lock()
+	last := e.lastInteractiveAt
+	e.mu.Unlock()
+	if last.IsZero() {
+		return false
+	}
+	cd := EffectiveInteractiveCooldown(bot.Schedule)
+	return cd > 0 && now.Sub(last) < cd
+}
+
+func (e *Engine) NotifyInteractiveActivity() {
+	if e == nil {
+		return
+	}
+	now := e.now()
+	e.mu.Lock()
+	if now.After(e.lastInteractiveAt) {
+		e.lastInteractiveAt = now
+	}
+	e.mu.Unlock()
+}
+
+func (e *Engine) NotifyInteractiveTurnStarted() {
+	if e == nil {
+		return
+	}
+	e.NotifyInteractiveActivity()
+	e.pauseAutonomousRunsForInteractive()
+}
+
+func (e *Engine) pauseAutonomousRunsForInteractive() {
+	if e == nil || e.store == nil {
+		return
+	}
+	type activeEntry struct {
+		runID  string
+		botID  string
+		cancel context.CancelFunc
+	}
+	e.mu.Lock()
+	entries := make([]activeEntry, 0, len(e.activeRuns))
+	for runID, cancel := range e.activeRuns {
+		entries = append(entries, activeEntry{
+			runID:  runID,
+			botID:  e.runBot[runID],
+			cancel: cancel,
+		})
+	}
+	e.mu.Unlock()
+
+	ctx := context.Background()
+	for _, entry := range entries {
+		run, ok, err := e.store.GetRun(ctx, entry.runID)
+		if err != nil || !ok || !isAutonomousRun(run) {
+			continue
+		}
+		bot, bok, err := e.GetBot(ctx, entry.botID)
+		if err != nil || !bok || !bot.Schedule.YieldToInteractive {
+			continue
+		}
+		e.mu.Lock()
+		if e.interactiveYielded == nil {
+			e.interactiveYielded = make(map[string]bool)
+		}
+		e.interactiveYielded[entry.runID] = true
+		e.mu.Unlock()
+		if run.ParentRunID == "" && run.Mode != ModeWorker {
+			e.appendRunEvent(RunEvent{
+				RunID: entry.runID,
+				BotID: entry.botID,
+				Kind:  "status",
+				Text:  "Paused while you work; will resume when idle",
+			})
+		}
+		entry.cancel()
+	}
+}
+
+func (e *Engine) consumeInteractiveYield(runID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.interactiveYielded[runID] {
+		return false
+	}
+	delete(e.interactiveYielded, runID)
+	return true
+}
+
 // Tick evaluates due quota-reset resumes, all configured zero-token triggers (bot_triggers),
 // and bot-level schedule policies.
 func (e *Engine) Tick(ctx context.Context, isBoot bool) {
@@ -2723,6 +2861,9 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 		return
 	}
 	now := e.now()
+	if e.interactiveActive != nil && e.interactiveActive() {
+		e.NotifyInteractiveTurnStarted()
+	}
 
 	// 1. Process due quota-reset resumes (both interactive threads and bot runs).
 	resumedBotIDs := make(map[string]bool)
@@ -2765,6 +2906,9 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 						continue
 					}
 					if bot, bok, _ := e.GetBot(ctx, run.BotID); bok && bot.Enabled {
+						if isAutonomousRun(run) && e.interactiveYieldBlocking(bot, now) {
+							continue
+						}
 						drv := item.Driver
 						if drv == "" {
 							drv = bot.Driver
@@ -2815,7 +2959,6 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 	if err != nil {
 		return
 	}
-	interactiveBusy := e.interactiveActive != nil && e.interactiveActive()
 	idleScore := 0.5
 	if e.idle != nil {
 		idleScore = e.idle.CurrentIdleScore(ctx)
@@ -2825,7 +2968,7 @@ func (e *Engine) Tick(ctx context.Context, isBoot bool) {
 		if !bot.Enabled {
 			continue
 		}
-		if interactiveBusy && bot.Schedule.YieldToInteractive {
+		if e.interactiveYieldBlocking(bot, now) {
 			continue
 		}
 

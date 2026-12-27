@@ -3055,3 +3055,314 @@ func TestEngine_GlobalPauseStopsRoutinesNotDirectMessages(t *testing.T) {
 		t.Fatal("timed out waiting for scheduled run after resume")
 	}
 }
+
+func TestInteractiveYieldPausesAutonomousRunAndResumesAfterCooldown(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	started := make(chan int, 4)
+	resumedSess := make(chan string, 4)
+	completed := make(chan struct{}, 4)
+	attempt := 0
+	var attemptMu sync.Mutex
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			attemptMu.Lock()
+			attempt++
+			n := attempt
+			attemptMu.Unlock()
+			started <- n
+			if n == 1 {
+				<-ctx.Done()
+				return RunResult{ThreadID: "th-auto-1", SessionID: "sess-keep-1", Err: ctx.Err()}
+			}
+			resumedSess <- req.ResumeSessionID
+			close(completed)
+			return RunResult{ThreadID: "th-auto-2", SessionID: req.ResumeSessionID, Summary: "finished"}
+		},
+	}
+
+	store := NewStore(db.Raw())
+	eng := newTestEngine(t, EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+		Now:      getNow,
+	})
+	defer eng.runWG.Wait()
+
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:     "Auto Bot",
+		Kind:     KindGeneral,
+		Driver:   "claude",
+		Enabled:  true,
+		Schedule: DefaultSchedulePolicy(),
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateBot: %v", err)
+	}
+
+	run, err := eng.TriggerRun(ctx, bot.ID, OriginTrigger, "check board")
+	if err != nil {
+		t.Fatalf("TriggerRun: %v", err)
+	}
+	select {
+	case n := <-started:
+		if n != 1 {
+			t.Fatalf("expected attempt 1, got %d", n)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for autonomous run start")
+	}
+
+	eng.NotifyInteractiveTurnStarted()
+
+	deadline := time.Now().Add(3 * time.Second)
+	var pausedRun BotRun
+	for time.Now().Before(deadline) {
+		r, ok, _ := store.GetRun(ctx, run.ID)
+		if ok && r.Status == StatusQueued {
+			pausedRun = r
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if pausedRun.Status != StatusQueued {
+		t.Fatalf("expected yielded run to be queued, got %q", pausedRun.Status)
+	}
+	if pausedRun.Outcome != "yielded_interactive" {
+		t.Fatalf("expected outcome yielded_interactive, got %q", pausedRun.Outcome)
+	}
+	if pausedRun.SessionID != "sess-keep-1" {
+		t.Fatalf("expected preserved sessionId sess-keep-1, got %q", pausedRun.SessionID)
+	}
+	if gotBot, ok, _ := eng.GetBot(ctx, bot.ID); !ok || gotBot.ConsecutiveFails != 0 {
+		t.Fatalf("expected ConsecutiveFails=0 after interactive yield, got %d", gotBot.ConsecutiveFails)
+	}
+
+	advance(15 * time.Minute)
+	eng.Tick(ctx, false)
+	select {
+	case n := <-started:
+		t.Fatalf("expected run to remain paused at +15m cooldown, but attempt %d started", n)
+	case <-time.After(120 * time.Millisecond):
+	}
+
+	eng.NotifyInteractiveActivity()
+	advance(31 * time.Minute)
+	eng.Tick(ctx, false)
+	select {
+	case <-completed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for yielded run to resume after 30m cooldown")
+	}
+	if gotSess := <-resumedSess; gotSess != "sess-keep-1" {
+		t.Fatalf("expected resumed session sess-keep-1, got %q", gotSess)
+	}
+}
+
+func TestInteractiveYieldDoesNotPausePersonRun(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	done := make(chan RunResult, 2)
+	var ctxErr error
+	var mu sync.Mutex
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-ctx.Done():
+				mu.Lock()
+				ctxErr = ctx.Err()
+				mu.Unlock()
+				return RunResult{ThreadID: "th-p", Err: ctx.Err()}
+			case <-release:
+				res := RunResult{ThreadID: "th-p", Summary: "person done"}
+				done <- res
+				return res
+			}
+		},
+	}
+
+	store := NewStore(db.Raw())
+	eng := newTestEngine(t, EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+	})
+	defer eng.runWG.Wait()
+
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:     "Direct Bot",
+		Kind:     KindGeneral,
+		Driver:   "claude",
+		Enabled:  true,
+		Schedule: DefaultSchedulePolicy(),
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateBot: %v", err)
+	}
+
+	run, err := eng.TriggerRun(ctx, bot.ID, OriginPerson, "hello")
+	if err != nil {
+		t.Fatalf("TriggerRun person: %v", err)
+	}
+	<-started
+	eng.NotifyInteractiveTurnStarted()
+	time.Sleep(120 * time.Millisecond)
+
+	mu.Lock()
+	gotErr := ctxErr
+	mu.Unlock()
+	if gotErr != nil {
+		t.Fatalf("expected person run NOT to be cancelled on interactive turn, got %v", gotErr)
+	}
+	close(release)
+	<-done
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		r, ok, _ := store.GetRun(ctx, run.ID)
+		if ok && r.Status == StatusCompleted {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// A queued person run should still drain during interactive cooldown.
+	queuedRun := BotRun{
+		ID:             newID("run"),
+		BotID:          bot.ID,
+		Mode:           ModeDirect,
+		HumanRooted:    true,
+		Origin:         OriginPerson,
+		Status:         StatusQueued,
+		PromptSnapshot: "queued person msg",
+		CreatedAt:      time.Now(),
+	}
+	if err := store.SaveRun(ctx, queuedRun); err != nil {
+		t.Fatalf("SaveRun queued person: %v", err)
+	}
+	eng.drainQueuedRun(bot.ID)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected queued person run to drain during interactive cooldown")
+	}
+}
+
+func TestInteractiveYieldDefersQuotaResetResumeUntilCooldown(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "bots.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	resumed := make(chan string, 2)
+	runner := &fakeRunner{
+		handler: func(ctx context.Context, req RunRequest) RunResult {
+			resumed <- req.Prompt
+			return RunResult{ThreadID: "th-q", Summary: "resumed"}
+		},
+	}
+
+	store := NewStore(db.Raw())
+	eng := newTestEngine(t, EngineOptions{
+		Store:    store,
+		BotsRoot: filepath.Join(t.TempDir(), "bots"),
+		Runner:   runner,
+		Now:      getNow,
+	})
+	defer eng.runWG.Wait()
+
+	ctx := context.Background()
+	bot, err := eng.CreateOrUpdateBot(ctx, Bot{
+		Name:     "Quota Bot",
+		Kind:     KindGeneral,
+		Driver:   "claude",
+		Enabled:  true,
+		Schedule: DefaultSchedulePolicy(),
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateBot: %v", err)
+	}
+
+	waiting := BotRun{
+		ID:             newID("run"),
+		BotID:          bot.ID,
+		Mode:           ModeDirect,
+		Origin:         OriginTrigger,
+		Status:         StatusWaitingQuota,
+		PromptSnapshot: "original task",
+		CreatedAt:      getNow(),
+	}
+	if err := store.SaveRun(ctx, waiting); err != nil {
+		t.Fatalf("SaveRun waiting: %v", err)
+	}
+	if _, err := eng.QueueQuotaResume(ctx, QuotaResumeItem{
+		TargetKind: "bot_run",
+		TargetID:   waiting.ID,
+		Driver:     "claude",
+		ResumeAt:   getNow().Add(-time.Minute),
+		Prompt:     "continue task",
+	}); err != nil {
+		t.Fatalf("QueueQuotaResume: %v", err)
+	}
+
+	eng.NotifyInteractiveActivity()
+	advance(10 * time.Minute)
+	eng.Tick(ctx, false)
+	select {
+	case got := <-resumed:
+		t.Fatalf("expected quota resume deferred during cooldown, got %q", got)
+	case <-time.After(120 * time.Millisecond):
+	}
+
+	advance(21 * time.Minute)
+	eng.Tick(ctx, false)
+	select {
+	case <-resumed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for quota resume after cooldown")
+	}
+}

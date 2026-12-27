@@ -837,9 +837,12 @@ export const Scene: React.FC<SceneProps> = () => {
     modelId?: string,
     providerId?: string,
     accountId?: string,
+    readyAttachments?: Array<{ path: string; mime?: string }>,
   ) => {
     const trimmed = promptText.trim();
-    const refs = attachments.toRefs();
+    const refs = readyAttachments
+      ? readyAttachments.map((item) => domain.FileRef.createFrom({ path: item.path, mime: item.mime }))
+      : attachments.toRefs();
     if (!trimmed && refs.length === 0) return;
 
     if (activeView === 'chat' && activeTask) {

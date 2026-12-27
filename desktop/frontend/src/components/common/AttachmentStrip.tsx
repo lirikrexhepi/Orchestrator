@@ -49,10 +49,14 @@ function readableSize(bytes: number): string {
  * instead of rendering a broken image.
  */
 function usePreview(item: Attachment): string | null {
-  const [source, setSource] = useState<string | null>(null);
+  const [source, setSource] = useState<string | null>(item.previewUrl ?? null);
 
   useEffect(() => {
-    if (!item.mime?.startsWith('image/')) {
+    if (item.previewUrl) {
+      setSource(item.previewUrl);
+      return;
+    }
+    if (!item.mime?.startsWith('image/') || item.pending || !item.path) {
       setSource(null);
       return;
     }
@@ -69,7 +73,7 @@ function usePreview(item: Attachment): string | null {
     return () => {
       active = false;
     };
-  }, [item.path, item.mime]);
+  }, [item.path, item.mime, item.pending, item.previewUrl]);
 
   return source;
 }
@@ -89,15 +93,16 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
 
   if (asSquares && !isImage) {
     const isChat = item.mime === 'application/x-orchestrator-chat' || item.id?.startsWith('chat:');
+    const label = item.pending ? `Saving ${item.name}…` : `${item.name}${item.size ? ` · ${readableSize(item.size)}` : ''}`;
     return (
       <span className="relative group shrink-0 inline-block">
         <div
-          title={`${item.name}${item.size ? ` · ${readableSize(item.size)}` : ''}`}
+          title={label}
           className={`flex flex-col items-center justify-center p-1 rounded-[10px] overflow-hidden border shadow-sm select-none ${
             isChat
               ? 'bg-sky-500/15 border-sky-400/30 text-sky-200'
               : 'bg-white/[0.08] border-white/20 text-white/80'
-          }`}
+          } ${item.pending ? 'opacity-65 animate-pulse' : ''}`}
           style={{ width: size, height: size }}
         >
           <MaterialIcon
@@ -140,15 +145,16 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
   // An image shows itself; anything else keeps the icon-and-name chip, since a
   // thumbnail of a PDF or a log would say nothing useful.
   if (isImage) {
+    const label = item.pending ? `Saving ${item.name}…` : `${item.name}${item.size ? ` · ${readableSize(item.size)}` : ''}`;
     return (
       <span className="relative group shrink-0 inline-block">
         <Button
-          title={`${item.name}${item.size ? ` · ${readableSize(item.size)}` : ''}`}
+          title={label}
           onClick={(event) => {
             event.stopPropagation();
-            if (preview) onOpen(item, preview);
+            if (preview && !item.pending) onOpen(item, preview);
           }}
-          disabled={!preview}
+          disabled={!preview || item.pending}
           variant="float"
           className="block rounded-[10px] overflow-hidden relative"
           style={{ width: size, height: size }}
@@ -157,13 +163,18 @@ const Tile: React.FC<TileProps> = ({ item, compact, asSquares = false, onRemove,
             <img
               src={preview}
               alt={item.name}
-              className="w-full h-full object-cover"
+              className={`w-full h-full object-cover ${item.pending ? 'opacity-60' : ''}`}
               draggable={false}
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center animate-pulse bg-white/10">
               <MaterialIcon name="image" className="text-[18px] text-white/40"/>
             </div>
+          )}
+          {item.pending && (
+            <span className="absolute inset-0 flex items-center justify-center bg-black/35">
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+            </span>
           )}
         </Button>
 

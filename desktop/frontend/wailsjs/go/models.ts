@@ -233,6 +233,7 @@ export namespace bots {
 	    quotaReservePct: number;
 	    useItOrLoseItMins: number;
 	    yieldToInteractive: boolean;
+	    interactiveCooldownMins?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new SchedulePolicy(source);
@@ -247,6 +248,7 @@ export namespace bots {
 	        this.quotaReservePct = source["quotaReservePct"];
 	        this.useItOrLoseItMins = source["useItOrLoseItMins"];
 	        this.yieldToInteractive = source["yieldToInteractive"];
+	        this.interactiveCooldownMins = source["interactiveCooldownMins"];
 	    }
 	}
 	export class Bot {

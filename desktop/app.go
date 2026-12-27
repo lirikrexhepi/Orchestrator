@@ -536,6 +536,14 @@ func (a *App) observe(event domain.RuntimeEvent) {
 	a.trackTaskState(event)
 	a.observeArtifactEvent(event)
 	a.observeQuotaEvent(event)
+	if !strings.HasPrefix(event.ThreadID, "bot-") && a.bots != nil {
+		switch event.Kind {
+		case domain.EventTurnStarted:
+			a.bots.NotifyInteractiveTurnStarted()
+		case domain.EventTurnCompleted, domain.EventTurnFailed, domain.EventUserMessage:
+			a.bots.NotifyInteractiveActivity()
+		}
+	}
 	if event.Kind == domain.EventUserMessage {
 		a.noteChatMessage(event)
 	}

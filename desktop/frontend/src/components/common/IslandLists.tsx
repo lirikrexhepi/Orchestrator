@@ -501,6 +501,9 @@ export function ProjectsView({
   onOpenClaude,
   onMoveChat,
   onOpenChat,
+  headerTabs,
+  customBody,
+  linkedSection,
 }: {
   tone: IslandTone;
   projects?: ProjectsState;
@@ -525,6 +528,9 @@ export function ProjectsView({
   onOpenClaude: () => void;
   onMoveChat?: (payload: ChatDragPayload, project: Project) => void;
   onOpenChat?: (chat: ChatHistoryItem) => void;
+  headerTabs?: React.ReactNode;
+  customBody?: React.ReactNode;
+  linkedSection?: React.ReactNode;
 }) {
   const list = projects?.projects ?? [];
   const [order, setOrder] = useState<string[]>(() => list.map((p) => p.id));
@@ -570,188 +576,219 @@ export function ProjectsView({
           </>
         }
       />
+      {headerTabs && (
+        <>
+          <div className="px-1.5 pb-2">{headerTabs}</div>
+          <div className={`h-px mx-1.5 mb-2 ${tone.divider}`} />
+        </>
+      )}
       {projects?.error && (
         <div className={`px-2 pb-1.5 text-[11px] leading-[14px] ${tone.sub}`}>
           {projects.error}
         </div>
       )}
       <ScrollArea maxHeight={360} className="-mr-1 pr-1">
-        {openTasks.length > 0 && (
-          <div className="flex flex-col mb-1">
-            <div className="flex items-center justify-between px-2 pt-0.5 pb-1">
-              <span className={`text-[10.5px] font-medium tracking-tight ${tone.faint}`}>
-                Open sessions
-              </span>
-              {openTasks.length >= 2 && (
-                <span className={`text-[10px] tracking-tight ${tone.faint}`}>
-                  Drag or Ctrl+Shift+←/→
-                </span>
+        {customBody ? (
+          customBody
+        ) : (
+          <div className="flex flex-col gap-2.5">
+            {openTasks.length > 0 && (
+              <>
+                <div className="flex flex-col">
+                  <div className="flex items-center justify-between px-2 pb-1">
+                    <span className={`text-[10.5px] font-medium tracking-tight ${tone.faint}`}>
+                      Open sessions
+                    </span>
+                    {openTasks.length >= 2 && (
+                      <span className={`text-[10px] tracking-tight ${tone.faint}`}>
+                        Drag or Ctrl+Shift+←/→
+                      </span>
+                    )}
+                  </div>
+                  <Reorder.Group
+                    axis="y"
+                    values={openOrder}
+                    onReorder={(next) => onReorderOpenTasks?.(next)}
+                    className="flex flex-col gap-0.5"
+                    layoutScroll
+                  >
+                    {openOrder.map((threadId) => {
+                      const sess = openById.get(threadId);
+                      if (!sess) return null;
+                      return (
+                        <OpenSessionRow
+                          key={threadId}
+                          session={sess}
+                          tone={tone}
+                          isActive={threadId === activeThreadId}
+                          canReorder={openTasks.length >= 2}
+                          icon={
+                            renderOpenTaskIcon ? (
+                              renderOpenTaskIcon(sess)
+                            ) : (
+                              <MaterialIcon name="chat" className={`text-[14px] ${tone.sub}`} />
+                            )
+                          }
+                          onSelect={() => {
+                            onSelectOpenTask?.(threadId);
+                            onClose();
+                          }}
+                          onClose={onCloseOpenTask ? () => onCloseOpenTask(threadId) : undefined}
+                        />
+                      );
+                    })}
+                  </Reorder.Group>
+                </div>
+                <div className={`h-px mx-2 ${tone.divider}`} />
+              </>
+            )}
+
+            <div className="flex flex-col">
+              {list.length === 0 ? (
+                <div className={`px-2 py-2.5 text-[12px] ${tone.sub}`}>No projects yet</div>
+              ) : (
+                <Reorder.Group axis="y" values={order} onReorder={setOrder} className="flex flex-col gap-0.5" layoutScroll>
+                  {order.map((id) => {
+                    const project = byId.get(id);
+                    if (!project) return null;
+                    return (
+                      <ProjectRow
+                        key={id}
+                        project={project}
+                        tone={tone}
+                        isActive={project.id === projects?.active?.id}
+                        chatCount={chatCounts[project.id] ?? 0}
+                        canRemove={list.length > 1}
+                        onSelect={() => {
+                          void (async () => {
+                            await projects?.select(project.id);
+                            onPicked();
+                          })();
+                        }}
+                        onOpenChats={() => onOpenProjectChats(project)}
+                        onRelocate={projects ? () => void projects.relocate(project.id) : undefined}
+                        onRemove={() => void projects?.remove(project.id)}
+                        onDragEnd={() => commit(project.id)}
+                        onChatDrop={onMoveChat ? (payload) => onMoveChat(payload, project) : undefined}
+                      />
+                    );
+                  })}
+                </Reorder.Group>
               )}
             </div>
-            <Reorder.Group
-              axis="y"
-              values={openOrder}
-              onReorder={(next) => onReorderOpenTasks?.(next)}
-              className="flex flex-col gap-0.5"
-              layoutScroll
-            >
-              {openOrder.map((threadId) => {
-                const sess = openById.get(threadId);
-                if (!sess) return null;
-                return (
-                  <OpenSessionRow
-                    key={threadId}
-                    session={sess}
-                    tone={tone}
-                    isActive={threadId === activeThreadId}
-                    canReorder={openTasks.length >= 2}
-                    icon={
-                      renderOpenTaskIcon ? (
-                        renderOpenTaskIcon(sess)
-                      ) : (
-                        <MaterialIcon name="chat" className={`text-[14px] ${tone.sub}`} />
-                      )
-                    }
-                    onSelect={() => {
-                      onSelectOpenTask?.(threadId);
-                      onClose();
-                    }}
-                    onClose={onCloseOpenTask ? () => onCloseOpenTask(threadId) : undefined}
-                  />
-                );
-              })}
-            </Reorder.Group>
-            <div className={`h-px mx-2 my-1.5 ${tone.divider}`} />
-          </div>
-        )}
-        {list.length === 0 ? (
-          <EmptyState tone={tone}>No projects yet</EmptyState>
-        ) : (
-          <Reorder.Group axis="y" values={order} onReorder={setOrder} className="flex flex-col gap-0.5" layoutScroll>
-            {order.map((id) => {
-              const project = byId.get(id);
-              if (!project) return null;
-              return (
-                <ProjectRow
-                  key={id}
-                  project={project}
-                  tone={tone}
-                  isActive={project.id === projects?.active?.id}
-                  chatCount={chatCounts[project.id] ?? 0}
-                  canRemove={list.length > 1}
-                  onSelect={() => {
-                    void (async () => {
-                      await projects?.select(project.id);
-                      onPicked();
-                    })();
-                  }}
-                  onOpenChats={() => onOpenProjectChats(project)}
-                  onRelocate={projects ? () => void projects.relocate(project.id) : undefined}
-                  onRemove={() => void projects?.remove(project.id)}
-                  onDragEnd={() => commit(project.id)}
-                  onChatDrop={onMoveChat ? (payload) => onMoveChat(payload, project) : undefined}
-                />
-              );
-            })}
-          </Reorder.Group>
-        )}
-        <div className={`h-px mx-2 my-1.5 ${tone.divider}`} />
-        <Button
-          onClick={onOpenClaude}
-          variant="ghost"
-          className="w-full flex items-center gap-2.5 h-[44px] pl-[22px] pr-1.5 rounded-[13px] text-left"
-        >
-          <span className="w-[18px] flex items-center justify-center shrink-0">
-            <img src={providerIcon('claude', tone.isLight)} alt="" draggable={false} className="w-[16px] h-[16px] object-contain" />
-          </span>
-          <span className="flex flex-col min-w-0 flex-1 gap-[1px]">
-            <span className={`text-[12.5px] font-medium tracking-tight leading-[15px] ${tone.fg}`}>CLI chats</span>
-            <span className={`text-[10.5px] leading-[13px] truncate ${tone.sub}`}>Claude Code, Antigravity, OpenCode</span>
-          </span>
-          <span className={`h-[30px] pl-2.5 pr-0 flex items-center gap-1 ${tone.sub} shrink-0`}>
-            {claudeCount > 0 && <span className="text-[11.5px] tabular-nums font-medium">{claudeCount}</span>}
-            <ChevronRight size={14} strokeWidth={2} />
-          </span>
-        </Button>
-        {recentClaude.length > 0 && (
-          <div className="flex flex-col pl-[22px] pr-1.5 pb-1">
-            {recentClaude.map((chat) => (
+
+            <div className={`h-px mx-2 ${tone.divider}`} />
+
+            <div className="flex flex-col">
               <Button
-                key={chat.filePath}
-                onClick={() => onOpenClaudeSession?.(chat)}
+                onClick={onOpenClaude}
                 variant="ghost"
-                className="w-full flex items-center gap-2.5 h-[32px] pl-[28px] pr-2 rounded-full text-left"
+                className="w-full flex items-center gap-2.5 h-[44px] pl-[22px] pr-1.5 rounded-[13px] text-left"
               >
-                <span className={`flex-1 min-w-0 truncate text-[12px] tracking-tight ${tone.fg}`}>{chat.title || 'Untitled chat'}</span>
-                {relativeTime && (
-                  <span className={`text-[10.5px] tabular-nums shrink-0 ${tone.sub}`}>{relativeTime(chat.updatedAt)}</span>
-                )}
+                <span className="w-[18px] flex items-center justify-center shrink-0">
+                  <img src={providerIcon('claude', tone.isLight)} alt="" draggable={false} className="w-[16px] h-[16px] object-contain" />
+                </span>
+                <span className="flex flex-col min-w-0 flex-1 gap-[1px]">
+                  <span className={`text-[12.5px] font-medium tracking-tight leading-[15px] ${tone.fg}`}>CLI chats</span>
+                  <span className={`text-[10.5px] leading-[13px] truncate ${tone.sub}`}>Claude Code, Antigravity, OpenCode</span>
+                </span>
+                <span className={`h-[30px] pl-2.5 pr-0 flex items-center gap-1 ${tone.sub} shrink-0`}>
+                  {claudeCount > 0 && <span className="text-[11.5px] tabular-nums font-medium">{claudeCount}</span>}
+                  <ChevronRight size={14} strokeWidth={2} />
+                </span>
               </Button>
-            ))}
-          </div>
-        )}
-        {recentChats && recentChats.length > 0 && (
-          <div className="flex flex-col mt-1">
-            <div className={`h-px mx-2 my-1.5 ${tone.divider}`} />
-            <span className={`px-2 pt-0.5 pb-1 text-[10.5px] font-medium tracking-tight ${tone.faint}`}>
-              Recent chats
-            </span>
-            <div className="flex flex-col gap-0.5">
-              {recentChats.slice(0, 3).map((chat) => {
-                const running = runningThreadIds?.has(chat.threadId);
-                const sub = subtitle
-                  ? subtitle(chat)
-                  : `${chat.projectName ? `${chat.projectName} · ` : ''}${relativeTime ? relativeTime(chat.updatedAt) : ''}`;
-                return (
-                  <div
-                    key={chat.id}
-                    role="button"
-                    tabIndex={0}
-                    draggable
-                    onDragStartCapture={(event: React.DragEvent) => {
-                      beginChatDrag(event, {
-                        workspaceId: chat.workspaceId,
-                        threadId: chat.threadId,
-                        title: chat.title,
-                        subtitle: sub,
-                        driver: chat.driver,
-                        model: chat.model,
-                        projectPath: chat.projectPath,
-                      });
-                    }}
-                    title="Drag into a message to give an agent this chat, or onto a project to move it"
-                    onClick={() => onOpenChat?.(chat)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        onOpenChat?.(chat);
-                      }
-                    }}
-                    className={`w-full group flex items-center gap-2.5 h-[40px] px-2 rounded-full text-left transition-colors duration-150 cursor-pointer ${tone.hover}`}
-                  >
-                    <span className="shrink-0">
-                      {renderIcon ? renderIcon(chat) : (
-                        <MaterialIcon name="chat" className="text-[14px] text-white/60 shrink-0" />
+              {recentClaude.length > 0 && (
+                <div className="flex flex-col pl-[22px] pr-1.5 pt-0.5">
+                  {recentClaude.map((chat) => (
+                    <Button
+                      key={chat.filePath}
+                      onClick={() => onOpenClaudeSession?.(chat)}
+                      variant="ghost"
+                      className="w-full flex items-center gap-2.5 h-[32px] pl-[28px] pr-2 rounded-full text-left"
+                    >
+                      <span className={`flex-1 min-w-0 truncate text-[12px] tracking-tight ${tone.fg}`}>{chat.title || 'Untitled chat'}</span>
+                      {relativeTime && (
+                        <span className={`text-[10.5px] tabular-nums shrink-0 ${tone.sub}`}>{relativeTime(chat.updatedAt)}</span>
                       )}
-                    </span>
-                    <span className="flex flex-col min-w-0 flex-1 gap-[1px]">
-                      <span className={`text-[12px] font-medium tracking-tight truncate leading-[14px] ${tone.fg}`}>
-                        {chat.title}
-                      </span>
-                      <span className={`flex items-center gap-1.5 text-[10.5px] leading-[13px] min-w-0 ${tone.sub}`}>
-                        {running && (
-                          <span className="flex items-center gap-1 text-emerald-400 font-medium shrink-0">
-                            <span className="w-[5px] h-[5px] rounded-full bg-emerald-400 animate-pulse" />
-                            Running
-                          </span>
-                        )}
-                        <span className="truncate">{sub}</span>
-                      </span>
-                    </span>
-                  </div>
-                );
-              })}
+                    </Button>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {recentChats && recentChats.length > 0 && (
+              <>
+                <div className={`h-px mx-2 ${tone.divider}`} />
+                <div className="flex flex-col">
+                  <span className={`px-2 pb-1 text-[10.5px] font-medium tracking-tight ${tone.faint}`}>
+                    Recent chats
+                  </span>
+                  <div className="flex flex-col gap-0.5">
+                    {recentChats.slice(0, 3).map((chat) => {
+                      const running = runningThreadIds?.has(chat.threadId);
+                      const sub = subtitle
+                        ? subtitle(chat)
+                        : `${chat.projectName ? `${chat.projectName} · ` : ''}${relativeTime ? relativeTime(chat.updatedAt) : ''}`;
+                      return (
+                        <div
+                          key={chat.id}
+                          role="button"
+                          tabIndex={0}
+                          draggable
+                          onDragStartCapture={(event: React.DragEvent) => {
+                            beginChatDrag(event, {
+                              workspaceId: chat.workspaceId,
+                              threadId: chat.threadId,
+                              title: chat.title,
+                              subtitle: sub,
+                              driver: chat.driver,
+                              model: chat.model,
+                              projectPath: chat.projectPath,
+                            });
+                          }}
+                          title="Drag into a message to give an agent this chat, or onto a project to move it"
+                          onClick={() => onOpenChat?.(chat)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              onOpenChat?.(chat);
+                            }
+                          }}
+                          className={`w-full group flex items-center gap-2.5 h-[38px] px-2 rounded-full text-left transition-colors duration-150 cursor-pointer ${tone.hover}`}
+                        >
+                          <span className="shrink-0">
+                            {renderIcon ? renderIcon(chat) : (
+                              <MaterialIcon name="chat" className="text-[14px] text-white/60 shrink-0" />
+                            )}
+                          </span>
+                          <span className="flex flex-col min-w-0 flex-1 gap-[1px]">
+                            <span className={`text-[12px] font-medium tracking-tight truncate leading-[14px] ${tone.fg}`}>
+                              {chat.title}
+                            </span>
+                            <span className={`flex items-center gap-1.5 text-[10.5px] leading-[13px] min-w-0 ${tone.sub}`}>
+                              {running && (
+                                <span className="flex items-center gap-1 text-emerald-400 font-medium shrink-0">
+                                  <span className="w-[5px] h-[5px] rounded-full bg-emerald-400 animate-pulse" />
+                                  Running
+                                </span>
+                              )}
+                              <span className="truncate">{sub}</span>
+                            </span>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {linkedSection && (
+              <>
+                <div className={`h-px mx-2 ${tone.divider}`} />
+                <div className="flex flex-col">{linkedSection}</div>
+              </>
+            )}
           </div>
         )}
       </ScrollArea>
