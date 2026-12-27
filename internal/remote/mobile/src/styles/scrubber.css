@@ -1,5 +1,5 @@
 .scrub-zone {
-  position: absolute; right: 0; top: min(68%, calc(100% - var(--dock-h, 0px) - 72px)); z-index: 4; width: 28px; padding: 26px 0;
+  position: absolute; right: 0; top: min(68%, calc(100% - var(--dock-h, 0px) - 72px)); z-index: 4; width: 34px; padding: 26px 2px 26px 0;
   display: flex; flex-direction: column; align-items: flex-end; gap: 4px; transform: translateY(-50%);
   touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
@@ -11,9 +11,14 @@
 }
 .scrub-list { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .scrub-item {
-  position: absolute; left: 20px; top: 0; height: 44px; max-width: calc(100% - 80px);
+  position: absolute; left: 20px; top: 0; height: 48px; max-width: calc(100% - 68px);
   display: flex; align-items: center; gap: 10px;
   visibility: hidden; transform-origin: 0% 50%; will-change: transform, opacity;
+  border-radius: 14px; transition: background-color 140ms var(--ease-out);
+}
+.scrub-item.armed {
+  padding: 0 12px; margin-left: -12px;
+  background: rgba(var(--ink), 0.10);
 }
 .scrub-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; transform-origin: 0% 50%; }
 .scrub-label {
@@ -22,8 +27,7 @@
 }
 .scrub-meta { display: block; font: 400 12px/16px var(--font); color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .scrub-meta[data-working] { color: var(--fg-2); }
+.scrub-cue { flex-shrink: 0; color: var(--fg); opacity: 0; transform: translateX(4px); transition: opacity 140ms var(--ease-out), transform 160ms var(--ease-out); }
+.scrub-item.armed .scrub-cue { opacity: 0.9; transform: none; }
 .scrub-working { display: block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #0a84ff); margin-bottom: 6px; margin-right: 2px; animation: pulse 1.4s ease-in-out infinite; }
 .scrub-zone.has-working .scrub-tick { background: rgba(var(--ink), 0.35); }
-.scrub-item.armed .scrub-label { animation: scrub-pulse 900ms ease-in-out infinite; }
-@keyframes scrub-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
-@media (prefers-reduced-motion: reduce) { .scrub-item.armed .scrub-label { animation: none; } }

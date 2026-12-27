@@ -1,4 +1,4 @@
-import type { ModelChoice, OptionDescriptor, ProviderInfo } from './types'
+import type { ModelChoice, ModelInfo, OptionDescriptor, ProviderInfo } from './types'
 
 /** 9s, 3:04, 1:02:07 — compact running time. */
 export function elapsed(ms: number): string {
@@ -47,14 +47,27 @@ export function providerName(driver?: string, providers: ProviderInfo[] = []): s
   return providers.find((p) => p.driver === driver)?.name || PROVIDER_NAMES[driver] || driver
 }
 
+export function findProviderModel(providers: ProviderInfo[], driver: string, modelId: string, account?: string): ModelInfo | undefined {
+  const provider = providers.find((p) => p.driver === driver)
+  if (!provider) return undefined
+  const accId = account || 'default'
+  const active = provider.accounts?.find((a) => a.id === accId)?.models?.find((m) => m.id === modelId)
+  if (active) return active
+  for (const acc of provider.accounts ?? []) {
+    const match = acc.models?.find((m) => m.id === modelId)
+    if (match) return match
+  }
+  return provider.models.find((m) => m.id === modelId)
+}
+
 function modelOptions(choice: ModelChoice, providers: ProviderInfo[]): OptionDescriptor[] {
-  return providers.find((p) => p.driver === choice.driver)?.models.find((m) => m.id === choice.model)?.options ?? []
+  return findProviderModel(providers, choice.driver, choice.model, choice.account)?.options ?? []
 }
 
 /** "Sonnet 4.5, high" — model name plus the non-default effort. */
 export function choiceLabel(choice: ModelChoice | undefined, providers: ProviderInfo[]): string {
   if (!choice?.driver) return 'Choose a model'
-  const model = providers.find((p) => p.driver === choice.driver)?.models.find((m) => m.id === choice.model)
+  const model = findProviderModel(providers, choice.driver, choice.model, choice.account)
   const name = model?.name || prettyModel(choice.model) || providerName(choice.driver, providers)
   const effort = choice.options?.effort
   if (typeof effort === 'string' && effort) {
@@ -68,7 +81,7 @@ export function choiceLabel(choice: ModelChoice | undefined, providers: Provider
 
 export function choiceModelName(choice: ModelChoice | undefined, providers: ProviderInfo[]): string {
   if (!choice?.driver) return 'Choose a model'
-  const model = providers.find((p) => p.driver === choice.driver)?.models.find((m) => m.id === choice.model)
+  const model = findProviderModel(providers, choice.driver, choice.model, choice.account)
   return model?.name || prettyModel(choice.model) || providerName(choice.driver, providers)
 }
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Bot, Check, ChevronLeft, GitBranch, Loader2, Minimize, Minus, Monitor, MoreHorizontal, Play, Plus, Smartphone, SquareTerminal } from '../icons'
-import { ICON_STROKE } from '../components/chrome/BarButton'
-import { GlassCircle, GlassPill } from '../ui'
+import { Bot, Check, ChevronLeft, GitBranch, Loader2, Minimize, Minus, Monitor, MoreHorizontal, Play, Plus, RefreshCw, Smartphone, SquareTerminal } from '../icons'
+import { BAR_FROST, BarButton, ICON_STROKE } from '../components/chrome/BarButton'
+import { GlassPill } from '../ui'
 import { MorphButtons } from '../ui/glass/MorphButtons'
 import { Sheet, SheetEmpty, SheetList, SheetNote, SheetPrimary, SheetRow } from '../components/sheet'
 import SiteCard from '../components/SiteCard'
@@ -312,6 +312,23 @@ export function PreviewScreen({
   const level = levels[mode]
   const shift = (by: number) => setLevels((l) => ({ ...l, [mode]: Math.max(0, Math.min(steps - 1, l[mode] + by)) }))
   const [reloadKey, setReloadKey] = useState(0)
+  const [reloading, setReloading] = useState(false)
+  const reloadTimer = useRef(0)
+
+  useEffect(() => () => window.clearTimeout(reloadTimer.current), [])
+
+  const reload = () => {
+    if (!live) return
+    setReloadKey((k) => k + 1)
+    setReloading(true)
+    window.clearTimeout(reloadTimer.current)
+    reloadTimer.current = window.setTimeout(() => setReloading(false), 600)
+  }
+
+  const copyUrl = () => {
+    if (!preview?.url) return
+    void navigator.clipboard?.writeText(preview.url).catch(() => undefined)
+  }
 
   const poll = useCallback(async () => {
     try {
@@ -374,7 +391,15 @@ export function PreviewScreen({
     <div className="screen viewer preview">
       {barCollapsed ? (
         <div className="preview-float-bar">
-          <GlassPill as="button" height={30} fill="var(--glass-control)" className="preview-float-pill" onClick={() => setBarCollapsed(false)} aria-label="Show browser bar">
+          <GlassPill
+            as="button"
+            height={34}
+            fill="var(--glass-bar)"
+            frost={BAR_FROST}
+            className="preview-float-pill"
+            onClick={() => setBarCollapsed(false)}
+            aria-label="Show browser bar"
+          >
             <Minimize size={14} strokeWidth={ICON_STROKE} aria-hidden />
             <span>localhost:{port}</span>
           </GlassPill>
@@ -382,12 +407,10 @@ export function PreviewScreen({
       ) : (
         <header className="topbar preview-bar">
           <div className="topbar-row">
-            <GlassCircle size={36} fill="var(--glass-control)" onClick={onBack} aria-label="Back">
-              <ChevronLeft size={20} strokeWidth={ICON_STROKE} aria-hidden />
-            </GlassCircle>
+            <BarButton icon={ChevronLeft} label="Back" onClick={onBack} />
 
             {adjusting ? (
-              <GlassPill height={36} fill="var(--glass-control)" className="preview-scale preview-bar-center">
+              <GlassPill height={40} fill="var(--glass-bar)" frost={BAR_FROST} className="preview-scale preview-bar-center">
                 <button type="button" className="preview-scale-step" aria-label="Lower resolution" disabled={level === 0} onClick={() => shift(-1)}>
                   <Minus size={16} strokeWidth={ICON_STROKE} />
                 </button>
@@ -404,43 +427,51 @@ export function PreviewScreen({
             ) : (
               <GlassPill
                 as="button"
-                height={36}
-                fill="var(--glass-control)"
+                height={40}
+                fill="var(--glass-bar)"
+                frost={BAR_FROST}
                 className="preview-site-pill preview-bar-center"
                 onClick={() => setMode((m) => (m === 'phone' ? 'desktop' : 'phone'))}
                 aria-label={`${name} on localhost:${port}. Tap to switch phone or desktop layout`}
                 {...hold}
               >
                 <ModeIcon size={15} strokeWidth={ICON_STROKE} aria-hidden />
-                <span className="preview-site-label">
-                  localhost:{port}
-                  {resolution ? ` · ${resolution.w}×${resolution.h}` : ''}
-                </span>
+                <span className="preview-site-label">localhost:{port}</span>
               </GlassPill>
             )}
 
-            <MorphButtons
-              className="preview-actions"
-              size={36}
-              anchor="end"
-              items={[
-                {
-                  id: 'more',
-                  label: 'Browser options',
-                  icon: <MoreHorizontal size={20} strokeWidth={ICON_STROKE} />,
-                  actions: [
-                    { id: 'phone', label: 'Phone layout', selected: mode === 'phone', onSelect: () => setMode('phone') },
-                    { id: 'desktop', label: 'Desktop layout', selected: mode === 'desktop', onSelect: () => setMode('desktop') },
-                    { id: 'scale', label: adjusting ? 'Done scaling' : 'Scale resolution', onSelect: () => setAdjusting((a) => !a) },
-                    { id: 'hide', label: 'Fullscreen', onSelect: () => setBarCollapsed(true) },
-                    { id: 'reload', label: 'Reload', onSelect: () => live && setReloadKey((k) => k + 1) },
-                    ...(live ? [{ id: 'open', label: 'Open in browser', onSelect: () => preview?.url && window.open(preview.url, '_blank', 'noopener,noreferrer') }] : []),
-                    ...(pid && !stopping ? [{ id: 'stop', label: 'Stop server', tone: 'danger' as const, onSelect: stop }] : []),
-                    { id: 'cancel', label: 'Cancel', dismiss: true },
-                  ],
-                },
-              ]}
-            />
+            <div className="preview-actions-row">
+              <BarButton
+                icon={RefreshCw}
+                label="Reload"
+                onClick={reload}
+                disabled={!live}
+                iconSize={18}
+                iconClassName={reloading ? 'spin' : undefined}
+              />
+              <MorphButtons
+                className="preview-actions"
+                size={40}
+                anchor="end"
+                items={[
+                  {
+                    id: 'more',
+                    label: 'Browser options',
+                    icon: <MoreHorizontal size={20} strokeWidth={ICON_STROKE} />,
+                    actions: [
+                      { id: 'phone', label: 'Phone layout', selected: mode === 'phone', onSelect: () => setMode('phone') },
+                      { id: 'desktop', label: 'Desktop layout', selected: mode === 'desktop', onSelect: () => setMode('desktop') },
+                      { id: 'scale', label: adjusting ? 'Done scaling' : 'Scale resolution', onSelect: () => setAdjusting((a) => !a) },
+                      { id: 'hide', label: 'Fullscreen', onSelect: () => setBarCollapsed(true) },
+                      ...(live ? [{ id: 'copy', label: 'Copy link', onSelect: copyUrl }] : []),
+                      ...(live ? [{ id: 'open', label: 'Open in browser', onSelect: () => preview?.url && window.open(preview.url, '_blank', 'noopener,noreferrer') }] : []),
+                      ...(pid && !stopping ? [{ id: 'stop', label: 'Stop server', tone: 'danger' as const, onSelect: stop }] : []),
+                      { id: 'cancel', label: 'Cancel', dismiss: true },
+                    ],
+                  },
+                ]}
+              />
+            </div>
           </div>
         </header>
       )}
@@ -451,13 +482,18 @@ export function PreviewScreen({
         ) : (
           <div className="preview-wait">
             {error ? (
-              <StatusCard title="Preview unavailable" action={{ label: 'Retry', onClick: retry }}>
-                {error}
-              </StatusCard>
+              <>
+                <StatusCard title="Preview unavailable" action={{ label: 'Retry', onClick: retry }}>
+                  {error}
+                </StatusCard>
+                <button type="button" className="preview-back-link" onClick={onBack}>
+                  Back
+                </button>
+              </>
             ) : (
               <>
                 <Loader2 size={22} className="spin" aria-hidden />
-                <span>Opening preview</span>
+                <span>Connecting to localhost:{port}…</span>
               </>
             )}
           </div>
@@ -485,6 +521,11 @@ function Frame({
 }) {
   const stage = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
+  const [frameLoaded, setFrameLoaded] = useState(false)
+
+  useEffect(() => {
+    setFrameLoaded(false)
+  }, [url])
 
   useLayoutEffect(() => {
     const el = stage.current
@@ -537,10 +578,13 @@ function Frame({
 
   return (
     <div className="preview-frame" ref={stage}>
+      {!frameLoaded ? <div className="preview-progress" aria-hidden /> : null}
       <iframe
+        className="preview-frame-el"
         src={url}
         title="Site preview"
-        style={style}
+        style={{ ...style, opacity: frameLoaded ? 1 : 0 }}
+        onLoad={() => setFrameLoaded(true)}
         // Same rights the site would have in its own tab, minus top navigation.
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
         allow="clipboard-write; fullscreen"

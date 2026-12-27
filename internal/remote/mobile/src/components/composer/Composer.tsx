@@ -52,6 +52,7 @@ export function Composer({ threadId, placeholder, model, above, onCreate, onStop
   const [text, setText] = useState('')
   const [creating, setCreating] = useState(false)
   const field = useRef<HTMLTextAreaElement | null>(null)
+  const wasListening = useRef(false)
   const touch = useRef({ at: 0, x: 0, y: 0 })
   const attachments = useAttachments(field)
   const dictation = useDictation((spoken) => {
@@ -74,9 +75,24 @@ export function Composer({ threadId, placeholder, model, above, onCreate, onStop
     const target = Math.max(MIN_INPUT_HEIGHT, Math.min(natural, MAX_INPUT_HEIGHT))
     el.style.overflowY = natural > MAX_INPUT_HEIGHT ? 'auto' : 'hidden'
     if (Math.abs(el.getBoundingClientRect().height - target) > 0.5 || !el.style.height) el.style.height = `${target}px`
+    if (dictation.listening && natural > MAX_INPUT_HEIGHT) {
+      el.scrollTop = el.scrollHeight
+      requestAnimationFrame(() => {
+        if (field.current) field.current.scrollTop = field.current.scrollHeight
+      })
+    }
   }
 
-  useEffect(grow, [text, dictation.draft])
+  useEffect(() => {
+    grow()
+    if (wasListening.current && !dictation.listening) {
+      requestAnimationFrame(() => {
+        const el = field.current
+        if (el && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight
+      })
+    }
+    wasListening.current = dictation.listening
+  }, [text, dictation.draft, dictation.listening])
 
   const submit = () => {
     if (!canSend) return

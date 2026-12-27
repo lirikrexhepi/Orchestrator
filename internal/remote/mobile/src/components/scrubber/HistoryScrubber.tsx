@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { ChevronLeft } from '../../icons'
 import type { ThreadSummary } from '../../types'
 import { VelocityTracker, capture, prefersReducedMotion, springAt } from '../../ui'
 import { hapticTick } from '../../platform/haptics'
 import { useHiddenChats } from '../../hiddenChats'
 import { ModelStack } from '../../screens/drawer/ModelStack'
 import { relative } from '../../format'
-import { SCRUB, driftStarts, edgeDrift, gain, magnet, slotPose, tickLength } from './scrubMath'
+import { SCRUB, driftStarts, edgeDrift, slotPose, softBounds, tickLength } from './scrubMath'
 
 interface HistoryScrubberProps {
   chats: ThreadSummary[]
@@ -17,8 +18,10 @@ interface Gesture {
   pointer: number
   x0: number
   y0: number
+  anchorX: number
   x: number
   y: number
+  lastX: number
   lastY: number
   frameTop: number
   driftUp: number
@@ -27,18 +30,19 @@ interface Gesture {
   active: boolean
   done: boolean
   raw: number
+  lockedIndex: number | null
   focus: number
   velocity: number
   max: number
   center: number
   armed: boolean
   armness: number
+  pull: number
   armDistance: number
   last: number
   lastMove: number
   raf: number
   rounded: number
-  hapticDue: boolean
   tracker: VelocityTracker
 }
 
@@ -72,6 +76,10 @@ function clampRaw(raw: number, max: number): number {
   return Math.min(max + SCRUB.overscroll, Math.max(-SCRUB.overscroll, raw))
 }
 
+function clampIndex(raw: number, max: number): number {
+  return Math.min(max, Math.max(0, Math.round(raw)))
+}
+
 function cssPx(el: Element, name: string): number {
   return parseFloat(getComputedStyle(el).getPropertyValue(name)) || 0
 }
@@ -103,9 +111,9 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
         el.style.visibility = visible ? 'visible' : 'hidden'
       }
       if (!visible) return
-      const pose = slotPose(d, g.armness)
-      const pull = Math.abs(d) < 0.5 ? Math.min(Math.max(0, g.x0 - g.x), g.armDistance) * 0.22 : 0
-      el.style.transform = `translate3d(${pose.x - pull}px, ${g.center + pose.y - SCRUB.itemHeight / 2}px, 0) scale(${pose.scale})`
+      const pose = slotPose(d, g.armness, g.pull)
+      const pullShift = Math.abs(d) < 0.5 ? Math.min(Math.max(0, g.anchorX - g.x), g.armDistance) * 0.24 : 0
+      el.style.transform = `translate3d(${pose.x - pullShift}px, ${g.center + pose.y - SCRUB.itemHeight / 2}px, 0) scale(${pose.scale})`
       el.style.opacity = String(pose.opacity)
       el.classList.toggle('armed', g.armed && Math.abs(d) < 0.5)
     })
@@ -114,29 +122,30 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
   const advance = useCallback((g: Gesture, now: number) => {
     const dt = Math.min(0.05, Math.max(0, (now - g.last) / 1000))
     g.last = now
-    const drift = g.armed ? 0 : edgeDrift(g.y, g.driftUp, g.driftDown)
+    const drift = g.lockedIndex !== null || g.armed ? 0 : edgeDrift(g.y, g.driftUp, g.driftDown)
     if (drift !== 0) {
       g.raw = clampRaw(g.raw + drift * dt, g.max)
       g.lastMove = now
     }
     const idle = now - g.lastMove > SCRUB.idleMs
-    if (idle) g.raw = Math.min(g.max, Math.max(0, Math.round(g.raw)))
-    const speed = Math.abs(g.tracker.velocity().y) + Math.abs(drift) * SCRUB.pxPerChat
-    const target = idle ? g.raw : magnet(g.raw, speed, g.max)
+    const locked = g.lockedIndex !== null
+    const target = locked ? g.lockedIndex! : idle ? clampIndex(g.raw, g.max) : softBounds(g.raw, g.max)
+    const pullTarget = Math.min(1, Math.max(0, (g.anchorX - g.x) / Math.max(1, g.armDistance)))
     if (dt > 0) {
-      const s = springAt(g.focus, target, g.velocity, idle ? SCRUB.settle : SCRUB.follow, dt)
+      const s = springAt(g.focus, target, g.velocity, locked || idle ? SCRUB.settle : SCRUB.follow, dt)
       g.focus = s.value
       g.velocity = s.velocity
       if (Math.abs(target - g.focus) < 0.0005 && Math.abs(g.velocity) < 0.005) {
         g.focus = target
         g.velocity = 0
       }
-      g.armness += ((g.armed ? 1 : 0) - g.armness) * (1 - Math.exp(-dt * 16))
+      g.armness += ((g.armed ? 1 : 0) - g.armness) * (1 - Math.exp(-dt * 18))
+      g.pull += (pullTarget - g.pull) * (1 - Math.exp(-dt * 24))
     }
-    const rounded = Math.round(target)
+    const rounded = locked ? g.lockedIndex! : clampIndex(g.raw, g.max)
     if (rounded !== g.rounded) {
       g.rounded = rounded
-      g.hapticDue = true
+      hapticTick()
     }
   }, [])
 
@@ -169,19 +178,19 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
 
   const commit = (g: Gesture) => {
     const s = sessionRef.current
-    const index = Math.round(g.focus)
+    const index = g.lockedIndex ?? clampIndex(g.raw, g.max)
     const picked = s?.chats[index]
     const el = items.current[index]
     if (el) {
       el.animate(
         [
           { transform: el.style.transform, opacity: el.style.opacity || '1' },
-          { transform: `${el.style.transform} translateX(-28px)`, opacity: 0 },
+          { transform: `${el.style.transform} translateX(-24px)`, opacity: 0 },
         ],
-        { duration: 220, easing: EASE, fill: 'forwards' },
+        { duration: 200, easing: EASE, fill: 'forwards' },
       )
     }
-    fadeAndClose(220, () => {
+    fadeAndClose(200, () => {
       if (picked && picked.threadId !== latest.current.currentId) latest.current.onPick(picked.threadId)
     })
   }
@@ -204,17 +213,23 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
     const found = Math.max(0, pool.findIndex((c) => c.threadId === latest.current.currentId))
     g.max = pool.length - 1
     g.raw = found
+    g.lockedIndex = null
     g.focus = found
     g.velocity = 0
     g.rounded = found
-    const drift = driftStarts(g.y0, head, dock)
+    g.anchorX = g.x
+    g.lastX = g.x
+    g.lastY = g.y
+    g.pull = 0
+    const drift = driftStarts(g.y, head, dock)
     g.driftUp = drift.up
     g.driftDown = drift.down
-    g.center = Math.min(Math.max(g.y0, top), Math.max(top, bottom))
+    g.center = Math.min(Math.max(g.y, top), Math.max(top, bottom))
     g.armDistance = Math.max(SCRUB.armMin, window.innerWidth * SCRUB.armFraction)
     g.last = performance.now()
     g.lastMove = g.last
     g.active = true
+    g.tracker.reset(g.x, g.y)
     setSession({ chats: pool, focus0: g.focus })
   }
 
@@ -224,13 +239,13 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
     shown.current = []
     render()
     const calm = prefersReducedMotion()
-    veil.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: EASE })
+    veil.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: EASE })
     list.current?.animate(
       [
         { opacity: 0, transform: calm ? 'none' : 'translateX(-10px)' },
         { opacity: 1, transform: 'none' },
       ],
-      { duration: 260, easing: EASE },
+      { duration: 240, easing: EASE },
     )
     if (!g.raf) g.raf = requestAnimationFrame(tick)
   }, [session, render, tick])
@@ -264,13 +279,15 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
     capture(e.currentTarget, e.pointerId)
     zone.current?.classList.add('active')
     const tracker = new VelocityTracker()
-    tracker.reset(0, y)
+    tracker.reset(e.clientX, y)
     gesture.current = {
       pointer: e.pointerId,
       x0: e.clientX,
       y0: y,
+      anchorX: e.clientX,
       x: e.clientX,
       y,
+      lastX: e.clientX,
       lastY: y,
       frameTop: top,
       driftUp: 0,
@@ -279,18 +296,19 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
       active: false,
       done: false,
       raw: 0,
+      lockedIndex: null,
       focus: 0,
       velocity: 0,
       max: 0,
       center: 0,
       armed: false,
       armness: 0,
+      pull: 0,
       armDistance: SCRUB.armMin,
       last: 0,
       lastMove: 0,
       raf: 0,
       rounded: 0,
-      hapticDue: false,
       tracker,
     }
   }
@@ -299,30 +317,52 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
     const g = gesture.current
     if (!g || e.pointerId !== g.pointer || g.done) return
     const y = e.clientY - g.frameTop
+    g.x = e.clientX
+    g.y = y
     if (!g.active) {
       if (Math.hypot(e.clientX - g.x0, y - g.y0) < SCRUB.slop) return
       window.clearTimeout(g.timer)
       activate()
-      if (gesture.current !== g || !g.active) return
+      return
     }
     const now = performance.now()
-    g.x = e.clientX
-    g.y = y
-    g.tracker.push(0, y)
+    const dxStep = e.clientX - g.lastX
     const dy = y - g.lastY
+    g.lastX = e.clientX
     g.lastY = y
-    if (!g.armed && dy !== 0) {
-      g.raw = clampRaw(g.raw + (dy / SCRUB.pxPerChat) * gain(Math.abs(g.tracker.velocity().y)), g.max)
-      g.lastMove = now
+    g.tracker.push(e.clientX, y)
+    const vel = g.tracker.velocity()
+    if (g.lockedIndex === null) {
+      const pullBefore = g.anchorX - g.x
+      if (pullBefore >= SCRUB.lockPull || (pullBefore >= 12 && Math.abs(vel.x) > Math.abs(vel.y) * 1.25 && vel.x < -120)) {
+        g.lockedIndex = clampIndex(g.raw, g.max)
+        g.raw = g.lockedIndex
+      } else {
+        if (dy !== 0) {
+          g.raw = clampRaw(g.raw + dy / SCRUB.pxPerChat, g.max)
+          g.lastMove = now
+        }
+        if (Math.abs(dy) > Math.abs(dxStep) * 1.4) {
+          g.anchorX += (g.x - g.anchorX) * 0.25
+        }
+      }
     }
-    const dx = g.x0 - g.x
-    const wasArmed = g.armed
-    if (!g.armed && dx >= g.armDistance) g.armed = true
-    else if (g.armed && dx < g.armDistance * SCRUB.disarmRatio) g.armed = false
-    advance(g, now)
-    render()
-    if (g.armed !== wasArmed || g.hapticDue) {
-      g.hapticDue = false
+    const pull = Math.max(0, g.anchorX - g.x)
+    if (g.lockedIndex !== null && !g.armed && pull < SCRUB.unlockPull) {
+      g.raw = g.lockedIndex
+      g.lockedIndex = null
+    }
+    if (!g.armed && pull >= g.armDistance) {
+      g.armed = true
+      if (g.lockedIndex === null) g.lockedIndex = clampIndex(g.raw, g.max)
+      hapticTick()
+    } else if (g.armed && pull < g.armDistance * SCRUB.disarmRatio) {
+      g.armed = false
+      hapticTick()
+    }
+    const rounded = g.lockedIndex ?? clampIndex(g.raw, g.max)
+    if (rounded !== g.rounded) {
+      g.rounded = rounded
       hapticTick()
     }
   }
@@ -335,7 +375,9 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
     zone.current?.classList.remove('active')
     if (!g.active || g.done) return
     g.done = true
-    if (g.armed && e.type === 'pointerup') {
+    const pull = Math.max(0, g.anchorX - g.x)
+    const flick = pull >= SCRUB.flickPull && g.tracker.velocity().x <= -SCRUB.flickVelocity
+    if ((g.armed || flick) && e.type === 'pointerup') {
       hapticTick()
       commit(g)
     } else {
@@ -367,6 +409,7 @@ export function HistoryScrubber({ chats, currentId, onPick }: HistoryScrubberPro
                   <span className="scrub-label">{c.title || c.preview || 'Untitled chat'}</span>
                   <span className="scrub-meta" data-working={agentCount(c) > 0 || undefined}>{metaOf(c)}</span>
                 </span>
+                <ChevronLeft size={16} strokeWidth={2} className="scrub-cue" aria-hidden />
               </div>
             ))}
           </div>

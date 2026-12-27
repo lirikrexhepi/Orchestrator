@@ -1,29 +1,47 @@
 import { Check, RefreshCw } from '../../icons'
 import { GlassSquircle } from '../../ui'
-import type { ModelChoice, ProviderInfo } from '../../types'
+import type { ModelChoice, ModelInfo, ProviderInfo } from '../../types'
 import { effortLabel, effortOption, selectedEffort } from './effort'
 import { ProviderIcon } from './ProviderIcon'
 
 interface ModelListProps {
   provider?: ProviderInfo
+  models: ModelInfo[]
+  account: string
   value?: ModelChoice
   status: 'ready' | 'checking' | 'none'
+  loading: boolean
+  error: string | null
+  providersError: string | null
   onPick: (modelId: string) => void
+  onRetryAccount: () => void
   onRetry: () => void
 }
 
-export function ModelList({ provider, value, status, onPick, onRetry }: ModelListProps) {
+export function ModelList({
+  provider,
+  models,
+  account,
+  value,
+  status,
+  loading,
+  error,
+  providersError,
+  onPick,
+  onRetryAccount,
+  onRetry,
+}: ModelListProps) {
   if (status !== 'ready' || !provider) {
     return (
       <div className="picker-list picker-empty">
         {status === 'checking' ? (
           <>
             <RefreshCw size={20} className="spin" aria-hidden />
-            <span>Checking for agent CLIs…</span>
+            <span>Loading models…</span>
           </>
         ) : (
           <>
-            <span>No agent CLIs found on your PC</span>
+            <span>{providersError || 'No agent CLIs found on your PC'}</span>
             <GlassSquircle as="button" radius={12} fill="var(--surface-2)" border={false} className="picker-retry" onClick={onRetry}>
               Retry
             </GlassSquircle>
@@ -33,8 +51,39 @@ export function ModelList({ provider, value, status, onPick, onRetry }: ModelLis
     )
   }
 
-  const current = value?.driver === provider.driver ? value : undefined
-  const models = provider.models.length > 0 ? provider.models : [{ id: '', name: 'CLI default' }]
+  if (loading && models.length === 0) {
+    return (
+      <div className="picker-list picker-empty">
+        <RefreshCw size={20} className="spin" aria-hidden />
+        <span>Loading models…</span>
+      </div>
+    )
+  }
+
+  if (error && models.length === 0) {
+    return (
+      <div className="picker-list picker-empty">
+        <span>{error}</span>
+        <GlassSquircle as="button" radius={12} fill="var(--surface-2)" border={false} className="picker-retry" onClick={onRetryAccount}>
+          Retry
+        </GlassSquircle>
+      </div>
+    )
+  }
+
+  if (models.length === 0) {
+    return (
+      <div className="picker-list picker-empty">
+        <span>No models available for this account</span>
+        <GlassSquircle as="button" radius={12} fill="var(--surface-2)" border={false} className="picker-retry" onClick={onRetryAccount}>
+          Refresh
+        </GlassSquircle>
+      </div>
+    )
+  }
+
+  const activeAccount = account || 'default'
+  const current = value?.driver === provider.driver && (value.account || 'default') === activeAccount ? value : undefined
 
   return (
     <div className="picker-list" role="listbox" aria-label={`${provider.name} models`}>

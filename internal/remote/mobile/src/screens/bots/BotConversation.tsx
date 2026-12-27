@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, Play, Square } from '../../icons'
+import { GlassPill } from '../../ui'
 import { api, type BotTarget } from '../../api'
 import { ChatFrame } from '../../components/chrome/ChatFrame'
+import { BAR_FROST } from '../../components/chrome/BarButton'
 import { TopBar } from '../../components/chrome/TopBar'
 import { Composer } from '../../components/composer/Composer'
 import Markdown from '../../components/Markdown'
@@ -109,10 +111,19 @@ export function BotConversation({ target }: { target: BotTarget }) {
 
   const header = (
     <TopBar onMenu={() => replaceRoute('#/b')} menuIcon={ChevronLeft} menuLabel="All bots">
-      <button className="bot-title" onClick={() => setMenu(true)} disabled={room && working.length === 0} aria-label={`${name}. Options`}>
-        {bot ? <BotAvatar icon={bot.icon} seed={bot.id} size={26} status={bot.enabled ? bot.status : 'paused'} /> : null}
+      <GlassPill
+        as="button"
+        height={40}
+        fill="var(--glass-bar)"
+        frost={BAR_FROST}
+        className="bot-title-pill"
+        onClick={() => setMenu(true)}
+        disabled={room && working.length === 0}
+        aria-label={`${name}. Options`}
+      >
+        {bot ? <BotAvatar icon={bot.icon} seed={bot.id} size={24} status={bot.enabled ? bot.status : 'paused'} /> : null}
         <span>{name}</span>
-      </button>
+      </GlassPill>
     </TopBar>
   )
 
