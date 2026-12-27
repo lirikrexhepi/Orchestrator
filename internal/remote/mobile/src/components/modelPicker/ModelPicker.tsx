@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MorphSurface, prefersReducedMotion } from '../../ui'
 import { useElementSize } from '../../ui/geometry/useElementSize'
-import { loadProviders, useStore } from '../../store'
+import { loadAccountModels, loadProviders, modelsForAccount, useStore } from '../../store'
 import { defaultOptions } from '../../format'
 import type { ModelChoice } from '../../types'
 import { AccountRow, accountName } from './AccountRow'
@@ -26,6 +26,10 @@ export function ModelPicker({ value, usage = 0, onChange, onClose }: ModelPicker
   const providers = useStore((s) => s.providers)
   const providersLoaded = useStore((s) => s.providersLoaded)
   const providersLoading = useStore((s) => s.providersLoading)
+  const providersError = useStore((s) => s.providersError)
+  const accountModels = useStore((s) => s.accountModels)
+  const accountModelsLoading = useStore((s) => s.accountModelsLoading)
+  const accountModelsError = useStore((s) => s.accountModelsError)
   const [driver, setDriver] = useState(value?.driver || providers[0]?.driver || '')
   const [view, setView] = useState<'list' | 'effort'>('list')
   const [pendingAccounts, setPendingAccounts] = useState<Record<string, string>>({})
@@ -33,6 +37,7 @@ export function ModelPicker({ value, usage = 0, onChange, onClose }: ModelPicker
   const root = useRef<HTMLDivElement | null>(null)
   const listPane = useRef<HTMLDivElement | null>(null)
   const effortPane = useRef<HTMLDivElement | null>(null)
+  const pendingAutoSelect = useRef<{ driver: string; account: string } | null>(null)
   const closing = useRef(false)
   const size = useElementSize(root)
   const fadeOut = useFade(root)
@@ -52,18 +57,55 @@ export function ModelPicker({ value, usage = 0, onChange, onClose }: ModelPicker
     if (!driver && providers[0]) setDriver(providers[0].driver)
   }, [driver, providers])
 
-  const shownDriver = useRef(driver)
+  const provider = providers.find((p) => p.driver === driver)
+  const status = providers.length > 0 ? 'ready' : !providersLoaded || providersLoading ? 'checking' : 'none'
+  const accounts = provider?.accounts ?? []
+  const showAccounts = status === 'ready' && accounts.length > 1
+  const shownAccount =
+    value?.driver === driver
+      ? value.account || 'default'
+      : pendingAccounts[driver] || accounts[0]?.id || 'default'
+  const accountKey = `${driver}:${shownAccount}`
+  const scopedModels = status === 'ready' && provider ? modelsForAccount(driver, shownAccount) : []
+  const accountLoading = Boolean(accountModelsLoading[accountKey])
+  const accountError = accountModelsError[accountKey] ?? null
+
   useEffect(() => {
-    if (shownDriver.current === driver) return
-    shownDriver.current = driver
+    if (status !== 'ready' || !provider) return
+    if (accounts.length === 0 && driver !== 'antigravity') return
+    if (accountModels[accountKey] !== undefined || accountLoading || accountError) return
+    void loadAccountModels(driver, shownAccount)
+  }, [status, provider, accounts.length, driver, shownAccount, accountKey, accountModels, accountLoading, accountError])
+
+  useEffect(() => {
+    const pending = pendingAutoSelect.current
+    if (!pending || pending.driver !== driver || pending.account !== shownAccount) return
+    if (accountLoading || accountModels[accountKey] === undefined) return
+    pendingAutoSelect.current = null
+    if (scopedModels.length === 0) return
+    const keep = value?.driver === driver ? scopedModels.find((m) => m.id === value.model) : undefined
+    const nextModel = keep ?? scopedModels.find((m) => m.default) ?? scopedModels[0]
+    onChange({
+      driver,
+      account: shownAccount,
+      model: nextModel.id,
+      options: keep ? value?.options : defaultOptions(nextModel.options),
+    })
+  }, [driver, shownAccount, accountKey, accountLoading, accountModels, scopedModels, value, onChange])
+
+  const listKey = `${driver}:${shownAccount}`
+  const shownListKey = useRef(listKey)
+  useEffect(() => {
+    if (shownListKey.current === listKey) return
+    shownListKey.current = listKey
     listPane.current?.querySelector('.picker-list')?.animate(
       [
         { opacity: 0, transform: 'translateY(8px)' },
         { opacity: 1, transform: 'none' },
       ],
-      { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     )
-  }, [driver])
+  }, [listKey])
 
   const close = useCallback(() => {
     if (closing.current) return
@@ -83,42 +125,61 @@ export function ModelPicker({ value, usage = 0, onChange, onClose }: ModelPicker
     return () => window.removeEventListener('keydown', onKey)
   }, [close, view])
 
-  const provider = providers.find((p) => p.driver === driver)
-  const status = providers.length > 0 ? 'ready' : !providersLoaded || providersLoading ? 'checking' : 'none'
   const chosenProvider = providers.find((p) => p.driver === value?.driver)
-  const chosenModel = chosenProvider?.models.find((m) => m.id === value?.model)
+  const chosenModels = value ? modelsForAccount(value.driver, value.account) : []
+  const chosenModel =
+    chosenModels.find((m) => m.id === value?.model) ?? chosenProvider?.models.find((m) => m.id === value?.model)
   const effort = effortOption(chosenModel)
   const choices = effort?.choices ?? []
   const toggles = toggleOptions(chosenModel, value)
   const tunable = choices.length > 0 || toggles.length > 0
 
-  const accounts = provider?.accounts ?? []
-  const showAccounts = status === 'ready' && accounts.length > 1
-  const shownAccount = value?.driver === driver ? (value.account ?? '') : (pendingAccounts[driver] ?? '')
-
-  const listRows = status === 'ready' ? Math.max(provider?.models.length ?? 1, 1) : 3
+  const listRows = status === 'ready' ? Math.max(scopedModels.length, 3) : 3
   const hList = Math.min(PICKER.frame, listHeight(listRows) + (showAccounts ? PICKER.accounts : 0))
   const hEffort = tunable ? effortHeight(choices.length, toggles.length) : effortHeight(4)
   const hMax = PICKER.frame
 
   const pickModel = (id: string) => {
     if (!provider) return
-    const model = provider.models.find((m) => m.id === id)
-    const already = value?.driver === provider.driver && value?.model === id
+    const model = scopedModels.find((m) => m.id === id)
+    const activeAccount = shownAccount || 'default'
+    const already = value?.driver === provider.driver && (value.account || 'default') === activeAccount && value?.model === id
     if (already) {
       if (effortOption(model) || toggleOptions(model).length > 0) setView('effort')
       return
     }
-    const account = value?.driver === provider.driver ? value.account : pendingAccounts[provider.driver]
-    onChange({ driver: provider.driver, account: account || undefined, model: id, options: defaultOptions(model?.options) })
+    pendingAutoSelect.current = null
+    onChange({ driver: provider.driver, account: activeAccount, model: id, options: defaultOptions(model?.options) })
   }
 
-  const pickAccount = (account: string) => {
-    if (value && value.driver === driver) {
-      onChange({ ...value, account: account || undefined })
-      return
+  const pickAccount = (nextAccount: string) => {
+    const accId = nextAccount || 'default'
+    setPendingAccounts((previous) => ({ ...previous, [driver]: accId }))
+    if (accountModels[`${driver}:${accId}`] === undefined) {
+      void loadAccountModels(driver, accId)
     }
-    setPendingAccounts((previous) => ({ ...previous, [driver]: account }))
+    if (value && value.driver === driver) {
+      const nextModels = modelsForAccount(driver, accId)
+      if (nextModels.length > 0) {
+        pendingAutoSelect.current = null
+        const keep = nextModels.find((m) => m.id === value.model)
+        const nextModel = keep ?? nextModels.find((m) => m.default) ?? nextModels[0]
+        onChange({
+          driver,
+          account: accId,
+          model: nextModel.id,
+          options: keep ? value.options : defaultOptions(nextModel.options),
+        })
+      } else {
+        pendingAutoSelect.current = { driver, account: accId }
+      }
+    }
+  }
+
+  const pickDriver = (nextDriver: string) => {
+    pendingAutoSelect.current = null
+    setView('list')
+    setDriver(nextDriver)
   }
 
   const pickEffort = (id: string) => {
@@ -146,9 +207,21 @@ export function ModelPicker({ value, usage = 0, onChange, onClose }: ModelPicker
           spring={phase === 'exit' ? MORPH_CLOSE : MORPH_OPEN}
         >
         <div ref={listPane} className="picker-pane" data-active={view === 'list'} aria-hidden={view !== 'list'} style={{ height: hList }}>
-          <ModelList provider={provider} value={value} status={status} onPick={pickModel} onRetry={() => void loadProviders(true)} />
+          <ModelList
+            provider={provider}
+            models={scopedModels}
+            account={shownAccount}
+            value={value}
+            status={status}
+            loading={accountLoading}
+            error={accountError}
+            providersError={providersError}
+            onPick={pickModel}
+            onRetryAccount={() => void loadAccountModels(driver, shownAccount, true)}
+            onRetry={() => void loadProviders(true)}
+          />
           {showAccounts ? <AccountRow accounts={accounts} selected={shownAccount} onPick={pickAccount} /> : null}
-          {status === 'ready' ? <ProviderBar providers={providers} active={driver} onPick={setDriver} /> : null}
+          {status === 'ready' ? <ProviderBar providers={providers} active={driver} onPick={pickDriver} /> : null}
         </div>
         <div ref={effortPane} className="picker-pane" data-active={view === 'effort'} aria-hidden={view !== 'effort'} style={{ height: hEffort }}>
           {value && chosenModel && tunable ? (

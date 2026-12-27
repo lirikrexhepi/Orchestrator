@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { ChevronDown, ChevronLeft, GitBranch, Menu, Play, RefreshCw } from '../icons'
+import { GlassPill } from '../ui'
+import { BAR_FROST, BarButton } from '../components/chrome/BarButton'
 import { Sheet, SheetList, SheetRow } from '../components/sheet'
 import { Code, Diffs, FileIcon, StatusMark, Tree, useTree } from '../components/Explorer'
 import { api } from '../api'
@@ -98,20 +100,22 @@ export default function ProjectScreen({ path, openDrawer }: { path: string; open
   return (
     <div className="screen">
       <header className="bar">
-        <button className="circle" onClick={openDrawer} aria-label="Open menu">
-          <Menu size={21} aria-hidden="true" />
-        </button>
-        <button className="title-pill" onClick={() => checkouts.length > 1 && setPicking(true)} aria-label="Switch checkout">
+        <BarButton icon={Menu} label="Open menu" onClick={openDrawer} />
+        <GlassPill
+          as="button"
+          height={40}
+          fill="var(--glass-bar)"
+          frost={BAR_FROST}
+          className="chat-title-pill"
+          onClick={() => checkouts.length > 1 && setPicking(true)}
+          aria-label="Switch checkout"
+        >
           <span>{checkout && !checkout.isMain ? checkout.title : baseName(path)}</span>
-          {checkouts.length > 1 && <ChevronDown size={16} aria-hidden="true" />}
-        </button>
+          {checkouts.length > 1 && <ChevronDown size={14} strokeWidth={2.25} aria-hidden="true" />}
+        </GlassPill>
         <span className="spacer" />
-        <button className="circle" onClick={() => setPreviewing('pick')} aria-label="Preview the site">
-          <Play size={18} aria-hidden="true" />
-        </button>
-        <button className="circle" onClick={refresh} aria-label="Refresh">
-          <RefreshCw size={18} aria-hidden="true" />
-        </button>
+        <BarButton icon={Play} label="Preview the site" onClick={() => setPreviewing('pick')} />
+        <BarButton icon={RefreshCw} label="Refresh" onClick={refresh} />
       </header>
       {checkout && (
         <div className="chat-title">

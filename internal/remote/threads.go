@@ -61,6 +61,7 @@ type PeerMCPHooks struct {
 // context, provider discovery, attachment storage, and peer-to-peer links). All are optional.
 type Hooks struct {
 	Providers     func(force bool) []domain.ProviderSnapshot
+	AccountModels func(ctx context.Context, driver, account string, refresh bool) ([]domain.Model, error)
 	SendAgent     func(ctx context.Context, threadID, text string, files []domain.FileRef, choice *ModelChoice) error
 	NewAgent      func(ctx context.Context, req NewAgentRequest) (string, error)
 	SaveUpload    func(name, mime, payload string) (domain.FileRef, error)
@@ -389,48 +390,78 @@ func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.threadSummaries())
 }
 
+type remoteModelInfo struct {
+	ID      string                    `json:"id"`
+	Name    string                    `json:"name"`
+	Default bool                      `json:"default,omitempty"`
+	Options []domain.OptionDescriptor `json:"options,omitempty"`
+}
+
+func toRemoteModels(models []domain.Model) []remoteModelInfo {
+	out := make([]remoteModelInfo, 0, len(models))
+	for _, m := range models {
+		out = append(out, remoteModelInfo{ID: m.ID, Name: firstNonEmpty(m.DisplayName, m.ID), Default: m.Default, Options: m.Options})
+	}
+	return out
+}
+
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	hooks := s.currentHooks()
 	if hooks.Providers == nil {
 		writeJSON(w, http.StatusOK, []any{})
 		return
 	}
-	type model struct {
-		ID      string                    `json:"id"`
-		Name    string                    `json:"name"`
-		Default bool                      `json:"default,omitempty"`
-		Options []domain.OptionDescriptor `json:"options,omitempty"`
-	}
 	type account struct {
-		ID     string  `json:"id"`
-		Name   string  `json:"name"`
-		Models []model `json:"models,omitempty"`
+		ID       string            `json:"id"`
+		Name     string            `json:"name"`
+		AuthMode string            `json:"authMode,omitempty"`
+		Models   []remoteModelInfo `json:"models,omitempty"`
 	}
 	type provider struct {
-		Driver   string    `json:"driver"`
-		Name     string    `json:"name"`
-		Models   []model   `json:"models"`
-		Accounts []account `json:"accounts,omitempty"`
+		Driver   string            `json:"driver"`
+		Name     string            `json:"name"`
+		Models   []remoteModelInfo `json:"models"`
+		Accounts []account         `json:"accounts,omitempty"`
 	}
 	out := make([]provider, 0)
 	for _, snap := range hooks.Providers(r.URL.Query().Get("refresh") == "1") {
 		if snap.Availability != domain.AvailabilityReady {
 			continue
 		}
-		p := provider{Driver: string(snap.Driver), Name: snap.DisplayName, Models: []model{}}
-		for _, m := range snap.Models {
-			p.Models = append(p.Models, model{ID: m.ID, Name: firstNonEmpty(m.DisplayName, m.ID), Default: m.Default, Options: m.Options})
-		}
+		p := provider{Driver: string(snap.Driver), Name: snap.DisplayName, Models: toRemoteModels(snap.Models)}
 		for _, a := range snap.Accounts {
-			acc := account{ID: a.ID, Name: a.Name}
-			for _, m := range a.Models {
-				acc.Models = append(acc.Models, model{ID: m.ID, Name: firstNonEmpty(m.DisplayName, m.ID), Default: m.Default, Options: m.Options})
+			acc := account{ID: a.ID, Name: a.Name, AuthMode: a.AuthMode}
+			if len(a.Models) > 0 {
+				acc.Models = toRemoteModels(a.Models)
 			}
 			p.Accounts = append(p.Accounts, acc)
 		}
 		out = append(out, p)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleAccountModels(w http.ResponseWriter, r *http.Request) {
+	driver := strings.TrimSpace(r.URL.Query().Get("driver"))
+	if driver == "" {
+		writeError(w, http.StatusBadRequest, errors.New("driver is required"))
+		return
+	}
+	hooks := s.currentHooks()
+	if hooks.AccountModels == nil {
+		writeError(w, http.StatusNotImplemented, errors.New("account model lookup unavailable"))
+		return
+	}
+	account := r.URL.Query().Get("account")
+	refresh := r.URL.Query().Get("refresh") == "1"
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	models, err := hooks.AccountModels(ctx, driver, account, refresh)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toRemoteModels(models))
 }
 
 func firstNonEmpty(values ...string) string {

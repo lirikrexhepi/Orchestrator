@@ -1,4 +1,4 @@
-import type { FileRef, ManagedDevServer, ModelChoice, MonitorStatus, PcDiagnostics, PreviewInfo, Project, ProviderInfo, RuntimeEvent, ServerGroup, ThreadSummary,
+import type { FileRef, ManagedDevServer, ModelChoice, ModelInfo, MonitorStatus, PcDiagnostics, PreviewInfo, Project, ProviderInfo, RuntimeEvent, ServerGroup, ThreadSummary,
   BotChat,
   BotList,
 } from './types'
@@ -153,6 +153,14 @@ export const api = {
   },
   projects: () => request<Project[]>('/api/projects'),
   models: (refresh = false) => request<ProviderInfo[]>(`/api/models${refresh ? '?refresh=1' : ''}`),
+  accountModels: (driver: string, account: string, refresh = false) =>
+    request<ModelInfo[]>(
+      `/api/models/account?${q({
+        driver,
+        account: account || 'default',
+        ...(refresh ? { refresh: '1' } : {}),
+      })}`,
+    ),
   send: (threadId: string, text: string, files: FileRef[], choice?: ModelChoice) =>
     request<{ ok?: boolean; turnId?: string }>('/api/send', {
       method: 'POST',

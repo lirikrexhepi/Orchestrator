@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ChevronDown, MessageCirclePlus } from '../../icons'
+import { ArrowDown, ChevronDown, MessageCirclePlus, Play } from '../../icons'
+import { GlassPill } from '../../ui'
 import { VirtualFeed, type VirtualFeedHandle } from '../../feed/VirtualFeed'
 import { ModelPicker } from '../../components/modelPicker/ModelPicker'
 import Elapsed from '../../components/Elapsed'
 import { ChatFrame } from '../../components/chrome/ChatFrame'
-import { PlainButton, TopBar } from '../../components/chrome/TopBar'
+import { BAR_FROST } from '../../components/chrome/BarButton'
+import { TopBar, TopBarAction, TopBarGroup } from '../../components/chrome/TopBar'
 import { ModelSwitch } from '../../components/chrome/ModelSwitch'
 import { usageRatio } from '../../components/chrome/usageTone'
 import { Composer } from '../../components/composer/Composer'
@@ -50,6 +52,15 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
     void loadProviders()
   }, [threadId])
 
+  useEffect(() => {
+    const onOpenPreview = (e: Event) => {
+      const port = (e as CustomEvent<{ port?: number }>).detail?.port
+      if (typeof port === 'number' && port > 0) preview.openPort(port)
+    }
+    window.addEventListener('orchestrator:open-preview', onOpenPreview)
+    return () => window.removeEventListener('orchestrator:open-preview', onOpenPreview)
+  }, [preview.openPort])
+
   const busy = Boolean(thread?.busy)
   const title = coordinator ? 'Orchestrator' : summary?.title || 'Chat'
   const subtitle = summary?.projectName ? `${title} · ${summary.projectName}` : title
@@ -66,11 +77,28 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
   }
 
   const header = (
-    <TopBar onMenu={openDrawer} end={<PlainButton icon={MessageCirclePlus} label="New chat" onClick={() => go(null)} />}>
-      <button className="chat-title" onClick={() => setMenu(true)} aria-label={`${subtitle}. Chat actions`}>
+    <TopBar
+      onMenu={openDrawer}
+      end={
+        <TopBarGroup>
+          <TopBarAction icon={Play} label="Run or preview dev server" onClick={preview.open} />
+          <span className="topbar-group-divider" aria-hidden />
+          <TopBarAction icon={MessageCirclePlus} label="New chat" onClick={() => go(null)} />
+        </TopBarGroup>
+      }
+    >
+      <GlassPill
+        as="button"
+        height={40}
+        fill="var(--glass-bar)"
+        frost={BAR_FROST}
+        className="chat-title-pill"
+        onClick={() => setMenu(true)}
+        aria-label={`${subtitle}. Chat actions`}
+      >
         <span>{title}</span>
         <ChevronDown size={14} strokeWidth={2.25} aria-hidden />
-      </button>
+      </GlassPill>
     </TopBar>
   )
 

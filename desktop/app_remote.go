@@ -253,7 +253,19 @@ func (a *App) wireRemote() {
 			if force {
 				antigravity.InvalidateAccountModels("")
 			}
-			return a.enrichProviderSnapshots(a.registry.Probe(ctx, force))
+			snaps := a.registry.Probe(ctx, force)
+			if force {
+				a.warmAntigravityAccountModels(ctx)
+			}
+			return a.enrichProviderSnapshots(snaps)
+		},
+		AccountModels: func(ctx context.Context, driver, account string, refresh bool) ([]domain.Model, error) {
+			kind := domain.DriverKind(driver)
+			accID := domain.NormalizeAccount(account)
+			if refresh && kind == domain.DriverAntigravity {
+				antigravity.InvalidateAccountModels(accID)
+			}
+			return a.GetAccountModels(driver, accID)
 		},
 		SendAgent:     a.remoteSendAgent,
 		NewAgent:      a.remoteNewAgent,

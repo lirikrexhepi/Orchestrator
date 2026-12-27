@@ -11,14 +11,18 @@ const PROJECTION_S = 0.16
 const MAX_HANDOFF = 30
 const CLOSE_SPRING = { damping: 1, response: SPRINGS.drawer.response }
 const CAUGHT = 0.04
-const EXCLUDED = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .scrub-zone, .viewer, [data-no-drawer-swipe]'
+const EXCLUDED =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .scrub-zone, .viewer, .sheet, .scrim, .model-picker, .picker-catcher, [data-no-drawer-swipe]'
 
 interface Drag {
   id: number
   x0: number
   y0: number
+  xStart: number
   t0: number
   p0: number
+  fromEdge: boolean
+  target: EventTarget | null
   stirred: boolean
   started: boolean
   opening: boolean | null
@@ -28,6 +32,19 @@ interface Drag {
 function hasSelection(): boolean {
   const selection = document.getSelection()
   return Boolean(selection && !selection.isCollapsed && selection.toString().trim())
+}
+
+function canScrollHorizontally(target: EventTarget | null, dir: 1 | -1, root: HTMLElement): boolean {
+  let el = target instanceof Element ? target : null
+  while (el && el !== root && el !== document.body) {
+    const style = getComputedStyle(el)
+    if (/(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1) {
+      if (dir === 1 && el.scrollLeft > 1) return true
+      if (dir === -1 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return true
+    }
+    el = el.parentElement
+  }
+  return false
 }
 
 export function useDrawer() {
@@ -116,7 +133,11 @@ export function useDrawer() {
       }
       const dx = touch.clientX - d.x0
       const dy = touch.clientY - d.y0
-      if (Math.abs(dx) >= STIR && Math.abs(dx) > Math.abs(dy) * HORIZONTAL_BIAS) e.preventDefault()
+      const horizontal = Math.abs(dx) >= STIR && Math.abs(dx) > Math.abs(dy) * HORIZONTAL_BIAS
+      const toward = d.opening === null || (d.opening ? dx > 0 : dx < 0)
+      if (horizontal && toward && (d.fromEdge || !canScrollHorizontally(d.target, dx > 0 ? 1 : -1, el))) {
+        e.preventDefault()
+      }
     }
     el.addEventListener('touchmove', onTouchMove, { passive: false })
     return () => el.removeEventListener('touchmove', onTouchMove)
@@ -146,14 +167,18 @@ export function useDrawer() {
     const isOpen = openRef.current
     const visual = visualProgress()
     const caught = Math.abs(visual - (isOpen ? 1 : 0)) > CAUGHT
-    if (!isOpen && !caught && (e.clientX - el.getBoundingClientRect().left > EDGE || hasSelection())) return
+    if (!isOpen && !caught && hasSelection()) return
     if (caught) paint(visual, false)
+    const fromEdge = e.clientX - el.getBoundingClientRect().left <= EDGE
     drag.current = {
       id: e.pointerId,
       x0: e.clientX,
       y0: e.clientY,
+      xStart: e.clientX,
       t0: performance.now(),
       p0: visual,
+      fromEdge,
+      target,
       stirred: false,
       started: false,
       opening: caught ? null : !isOpen,
@@ -164,7 +189,8 @@ export function useDrawer() {
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current
-    if (!d || e.pointerId !== d.id) return
+    const el = shell.current
+    if (!d || !el || e.pointerId !== d.id) return
     const dx = e.clientX - d.x0
     const dy = e.clientY - d.y0
     tracker.current.push(e.clientX, 0)
@@ -184,11 +210,16 @@ export function useDrawer() {
         abandon(d)
         return
       }
+      if (!d.fromEdge && d.opening !== null && canScrollHorizontally(d.target, dx > 0 ? 1 : -1, el)) {
+        abandon(d)
+        return
+      }
       d.started = true
+      d.xStart = e.clientX
       if (!d.caught) d.p0 = visualProgress()
       capture(e.currentTarget, e.pointerId)
     }
-    const raw = d.p0 + dx / drawerWidth()
+    const raw = d.p0 + (e.clientX - d.xStart) / drawerWidth()
     const p = raw < 0 ? -rubberband(-raw, 1) * 0.25 : raw > 1 ? 1 + rubberband(raw - 1, 1) * 0.25 : raw
     paint(p, false)
   }
@@ -202,8 +233,14 @@ export function useDrawer() {
       return
     }
     swallowClick()
-    const velocity = tracker.current.velocity().x / drawerWidth()
-    setOpen(progress.current + velocity * PROJECTION_S > 0.5, velocity)
+    const velocityPx = tracker.current.velocity().x
+    const velocity = velocityPx / drawerWidth()
+    const projected = progress.current + velocity * PROJECTION_S
+    const wasOpen = openRef.current
+    const nextOpen = wasOpen
+      ? !((velocityPx < -280 && progress.current < 0.96) || (velocityPx < 200 && (progress.current < 0.72 || projected < 0.64)))
+      : (velocityPx > 280 && progress.current > 0.04) || (velocityPx > -200 && (progress.current > 0.30 || projected > 0.36))
+    setOpen(nextOpen, velocity)
   }
 
   return {

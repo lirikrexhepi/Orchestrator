@@ -508,6 +508,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/thread/rename", s.requireWrite(s.handleThreadRename))
 	mux.HandleFunc("/api/thread/", s.requireAuth(s.handleThread))
 	mux.HandleFunc("/api/models", s.requireAuth(s.handleModels))
+	mux.HandleFunc("/api/models/account", s.requireAuth(s.handleAccountModels))
 	mux.HandleFunc("/api/slash-commands", s.requireAuth(s.handleSlashCommands))
 	mux.HandleFunc("/api/media", s.requireAuth(s.handleMedia))
 	mux.HandleFunc("/api/send", s.requireWrite(s.handleThreadSend))

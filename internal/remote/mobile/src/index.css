@@ -65,6 +65,19 @@ svg { flex-shrink: 0; }
 
 /* ---------- shell: drawer pushes the chat aside, like ChatGPT ---------- */
 .shell { position: fixed; left: 0; right: 0; top: var(--app-y, 0px); bottom: 0; height: var(--app-h, auto); overflow: hidden; background: var(--bg); }
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html, body, #root { height: 100%; height: 100vh; height: 100lvh; }
+  .shell { bottom: auto; height: var(--app-h, 100vh); height: var(--app-h, 100lvh); }
+}
+html[data-standalone='true'],
+html[data-standalone='true'] body,
+html[data-standalone='true'] #root {
+  height: 100%; height: 100vh; height: 100lvh;
+}
+html[data-standalone='true'] .shell {
+  bottom: auto; height: var(--app-h, 100vh); height: var(--app-h, 100lvh);
+}
+html.kb-open .shell { bottom: auto; height: var(--app-h); }
 .drawer {
   position: absolute; top: 0; bottom: 0; left: 0; width: var(--drawer-w); display: flex; flex-direction: column;
   padding-top: calc(var(--safe-top) + 8px); background: var(--bg); touch-action: pan-y;
@@ -497,7 +510,7 @@ svg { flex-shrink: 0; }
 .preview .bar { gap: 8px; }
 .preview-stage { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .preview-stage > .empty { margin: auto 0; }
-.preview-frame { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #fff; }
+.preview-frame { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--chat-bg); }
 .preview-frame iframe { display: block; border: 0; background: #fff; }
 
 /* ---------- model picker sheet (liquid-glass desktop match) ---------- */
