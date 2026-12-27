@@ -31,6 +31,13 @@ Do not write `--app-h` unconditionally again.
 `--app-y` (from `vv.offsetTop`) is still always written; the keyboard glide
 animations keyed on `data-kb-follow` are unchanged.
 
+In installed standalone/fullscreen PWAs (`display-mode: standalone` /
+`navigator.standalone`), iOS WebKit can subtract the status bar height from
+`100dvh` on cold reopen and leave a ~34–40 px bottom gap. Keep `100lvh` (with
+`100vh` fallback) via both `@media (display-mode: standalone), (display-mode:
+fullscreen)` and `html[data-standalone='true']` (set by `viewport.ts`), while
+still letting `html.kb-open .shell` use `--app-h` while the keyboard is open.
+
 ## 3. Textarea growth must never collapse to measure
 
 `grow()` in `Composer.tsx` takes the grow path (set the larger height directly,

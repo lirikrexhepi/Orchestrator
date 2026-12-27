@@ -189,6 +189,8 @@ export interface ModelInfo {
 export interface AccountInfo {
   id: string
   name: string
+  authMode?: string
+  models?: ModelInfo[]
 }
 
 export interface ProviderInfo {

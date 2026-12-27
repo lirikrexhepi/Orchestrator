@@ -86,17 +86,34 @@ function healViewport() {
   })
 }
 
+function isStandalone(): boolean {
+  const nav = navigator as Navigator & { standalone?: boolean }
+  if (nav.standalone === true) return true
+  if (typeof matchMedia === 'function') {
+    return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches
+  }
+  return false
+}
+
 export function trackVisualViewport(): () => void {
   const vv = window.visualViewport
-  if (!vv) return () => undefined
   const root = document.documentElement
+  const standalone = isStandalone()
+  root.dataset.standalone = standalone ? 'true' : 'false'
+  if (!vv) return () => undefined
   const lock = panLock()
-  let resting = vv.height
+  let resting = Math.max(vv.height, window.innerHeight)
   let width = vv.width
   let open = false
   let top = vv.offsetTop
   let height = vv.height
   let healTimer = 0
+  let healedThisCycle = false
+  const settleTimers: number[] = []
+
+  const clearSettleTimers = () => {
+    while (settleTimers.length > 0) window.clearTimeout(settleTimers.pop())
+  }
 
   const write = () => {
     if (open) {
@@ -108,14 +125,39 @@ export function trackVisualViewport(): () => void {
     }
   }
 
+  const reconcileShell = (resetResting = false) => {
+    if (open || vv.scale > 1.01) return
+    window.scrollTo(0, 0)
+    const measured = Math.max(vv.height, window.innerHeight)
+    resting = resetResting ? measured : Math.max(resting, measured)
+    write()
+    if (!standalone || healedThisCycle) return
+    const shell = document.querySelector<HTMLElement>('.shell')
+    if (!shell) return
+    const shellHeight = shell.getBoundingClientRect().height
+    if (measured - shellHeight > 4) {
+      healedThisCycle = true
+      healViewport()
+    }
+  }
+
+  const scheduleReconcile = () => {
+    clearSettleTimers()
+    healedThisCycle = false
+    requestAnimationFrame(() => reconcileShell())
+    settleTimers.push(window.setTimeout(() => reconcileShell(), 150))
+    settleTimers.push(window.setTimeout(() => reconcileShell(), 450))
+  }
+
   const apply = () => {
     if (vv.scale > 1.01) return
     const rotated = Math.abs(vv.width - width) > 1
     if (rotated) {
       width = vv.width
-      resting = vv.height
+      resting = Math.max(vv.height, window.innerHeight)
+      healedThisCycle = false
     }
-    resting = Math.max(resting, vv.height)
+    resting = Math.max(resting, vv.height, window.innerHeight)
     const nextTop = vv.offsetTop
     const nextHeight = vv.height
     const bottomShift = top + height - nextTop - nextHeight
@@ -132,6 +174,7 @@ export function trackVisualViewport(): () => void {
       root.classList.toggle('kb-open', open)
       if (open) {
         window.clearTimeout(healTimer)
+        healedThisCycle = false
         lock.on()
       } else {
         lock.off()
@@ -145,20 +188,46 @@ export function trackVisualViewport(): () => void {
   }
 
   const onVisible = () => {
-    if (document.visibilityState === 'visible') apply()
+    if (document.visibilityState !== 'visible') return
+    apply()
+    scheduleReconcile()
+  }
+
+  const onPageShow = () => {
+    apply()
+    scheduleReconcile()
+  }
+
+  const onFocus = () => {
+    if (!open) reconcileShell()
+  }
+
+  const onOrientation = () => {
+    requestAnimationFrame(() => {
+      apply()
+      reconcileShell(true)
+    })
   }
 
   vv.addEventListener('resize', apply)
   vv.addEventListener('scroll', apply)
   window.addEventListener('resize', apply)
+  window.addEventListener('pageshow', onPageShow)
+  window.addEventListener('focus', onFocus)
+  window.addEventListener('orientationchange', onOrientation)
   document.addEventListener('visibilitychange', onVisible)
   write()
+  scheduleReconcile()
   return () => {
     vv.removeEventListener('resize', apply)
     vv.removeEventListener('scroll', apply)
     window.removeEventListener('resize', apply)
+    window.removeEventListener('pageshow', onPageShow)
+    window.removeEventListener('focus', onFocus)
+    window.removeEventListener('orientationchange', onOrientation)
     document.removeEventListener('visibilitychange', onVisible)
     lock.off()
     window.clearTimeout(healTimer)
+    clearSettleTimers()
   }
 }

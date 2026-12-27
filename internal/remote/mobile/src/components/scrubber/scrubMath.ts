@@ -1,27 +1,25 @@
 export const SCRUB = {
-  hold: 160,
+  hold: 150,
   slop: 5,
   maxChats: 40,
   step: 60,
   itemHeight: 44,
-  pxPerChat: 34,
+  pxPerChat: 42,
   overscroll: 0.35,
-  boostFrom: 450,
-  boostSpan: 1100,
-  maxBoost: 1.6,
-  magnetSpeed: 650,
-  magnetMin: 1,
-  magnetMax: 3.6,
-  idleMs: 90,
-  follow: { damping: 1, response: 0.1 },
-  settle: { damping: 1, response: 0.26 },
+  idleMs: 110,
+  follow: { damping: 1, response: 0.085 },
+  settle: { damping: 1, response: 0.18 },
   edgeBand: 56,
-  edgeGive: 0.4,
+  edgeGive: 0.32,
   driftGap: 32,
-  maxDrift: 9,
-  armFraction: 0.16,
-  armMin: 56,
-  disarmRatio: 0.7,
+  maxDrift: 5.5,
+  armFraction: 0.12,
+  armMin: 44,
+  disarmRatio: 0.65,
+  lockPull: 18,
+  unlockPull: 10,
+  flickPull: 26,
+  flickVelocity: 240,
   ticks: 9,
   tickMin: 4,
   tickMax: 12,
@@ -31,19 +29,10 @@ export const bell = (d: number, sigma: number) => Math.exp(-(d * d) / (2 * sigma
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 
-export function gain(speed: number): number {
-  return 1 + SCRUB.maxBoost * clamp01((speed - SCRUB.boostFrom) / SCRUB.boostSpan)
-}
-
-export function magnet(raw: number, speed: number, max: number): number {
-  const n = Math.round(raw)
-  const f = raw - n
-  const still = 1 - clamp01(speed / SCRUB.magnetSpeed)
-  const k = SCRUB.magnetMin + (SCRUB.magnetMax - SCRUB.magnetMin) * still
-  const pulled = n + Math.sign(f) * 0.5 * Math.pow(Math.abs(f) * 2, k)
-  if (pulled < 0) return pulled * SCRUB.edgeGive
-  if (pulled > max) return max + (pulled - max) * SCRUB.edgeGive
-  return pulled
+export function softBounds(raw: number, max: number): number {
+  if (raw < 0) return raw * SCRUB.edgeGive
+  if (raw > max) return max + (raw - max) * SCRUB.edgeGive
+  return raw
 }
 
 export function driftStarts(y0: number, top: number, bottom: number) {
@@ -60,10 +49,14 @@ export function edgeDrift(y: number, up: number, down: number): number {
   return Math.sign(into) * SCRUB.maxDrift * t * t
 }
 
-export function slotPose(d: number, armness: number) {
+export function slotPose(d: number, armness: number, pullProgress = 0) {
   const dist = Math.abs(d)
-  const scale = Math.max(0.74, 1 - 0.12 * dist) * (1 + 0.12 * armness * bell(d, 0.35))
-  const opacity = dist <= 2 ? 1 - 0.3 * dist : Math.max(0, 0.4 * (1 - (dist - 2) / 0.7))
+  const focused = bell(d, 0.35)
+  const pull = clamp01(pullProgress)
+  const scale = Math.max(0.74, 1 - 0.12 * dist) * (1 + (0.04 * pull + 0.04 * armness) * focused)
+  const baseOpacity = dist <= 2 ? 1 - 0.3 * dist : Math.max(0, 0.4 * (1 - (dist - 2) / 0.7))
+  const dimOthers = dist > 0.5 ? 1 - 0.38 * clamp01(pull + armness * 0.5) : 1
+  const opacity = baseOpacity * dimOthers
   const x = 12 * bell(d, 1.1)
   return { scale, opacity, x, y: d * SCRUB.step }
 }

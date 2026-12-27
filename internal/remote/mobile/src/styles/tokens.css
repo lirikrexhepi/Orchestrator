@@ -4,6 +4,7 @@
 
   --chat-bg: #111111;
   --glass-control: #414141;
+  --glass-bar: rgba(34, 34, 38, 0.74);
   --composer-fill: #222224;
   --bubble: #2a2a2c;
   --placeholder: #989595;
@@ -57,6 +58,7 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
   --effort-active: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 60%), #2c2c2c;
   --drawer-bg: #000000;
   --head-fill: linear-gradient(#000000 0, #000000 var(--safe-top), var(--chat-bg) calc(var(--safe-top) + 52px));
+  --head-fade: linear-gradient(to bottom, rgba(17, 17, 17, 0.94) 0%, rgba(17, 17, 17, 0.76) 58%, rgba(17, 17, 17, 0) 100%);
   --main-shadow: 0.55;
   --well: rgba(0, 0, 0, 0.35);
   --well-soft: rgba(0, 0, 0, 0.22);
@@ -91,6 +93,7 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
   --effort-active: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 60%), #e3e3e8;
   --chat-bg: #f2f2f4;
   --glass-control: #e6e6ea;
+  --glass-bar: rgba(255, 255, 255, 0.78);
   --composer-fill: #ffffff;
   --bubble: #e4e4e9;
   --placeholder: #8a8a8e;
@@ -106,6 +109,7 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
   --text-3: #6e6e73;
   --drawer-bg: #e5e5ea;
   --head-fill: var(--chat-bg);
+  --head-fade: linear-gradient(to bottom, rgba(242, 242, 244, 0.94) 0%, rgba(242, 242, 244, 0.76) 58%, rgba(242, 242, 244, 0) 100%);
   --main-shadow: 0.16;
   --well: rgba(0, 0, 0, 0.05);
   --well-soft: rgba(0, 0, 0, 0.07);

@@ -164,7 +164,7 @@ export default function Drawer({ current, project, bots, go, openProject, openBo
           <MessageCirclePlus size={24} strokeWidth={ICON_STROKE} aria-hidden />
           <span>Chat</span>
         </GlassPill>
-        <BarButton icon={Settings} label="Settings" onClick={() => setSettings(true)} />
+        <BarButton icon={Settings} label="Settings" size={44} iconSize={22} fill="var(--glass-control)" onClick={() => setSettings(true)} />
       </div>
       {settings ? <SettingsSheet onClose={() => setSettings(false)} onOpenAll={() => setAllSettings(true)} /> : null}
       {allSettings ? <SettingsPage onClose={() => setAllSettings(false)} /> : null}

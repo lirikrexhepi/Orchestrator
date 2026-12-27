@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ModelPicker } from '../../components/modelPicker/ModelPicker'
 import { ChatFrame } from '../../components/chrome/ChatFrame'
-import { PlainButton, TopBar } from '../../components/chrome/TopBar'
+import { BarButton } from '../../components/chrome/BarButton'
+import { TopBar } from '../../components/chrome/TopBar'
 import { ModelSwitch } from '../../components/chrome/ModelSwitch'
 import { Composer } from '../../components/composer/Composer'
 import { providerIcon } from '../../components/providerIcons'
 import { api } from '../../api'
 import { choiceModelName, defaultOptions } from '../../format'
-import { failure, isUnreachable, loadProviders, refreshSummaries, useStore } from '../../store'
+import { failure, isUnreachable, loadProviders, modelsForAccount, refreshSummaries, useStore } from '../../store'
 import type { ModelChoice, Project } from '../../types'
 import { HistoryScrubber } from '../../components/scrubber/HistoryScrubber'
 import { StartOptions } from './StartOptions'
@@ -44,6 +45,7 @@ function remember(value: { cwd: string; choice: ModelChoice; autoApprove: boolea
 
 export function NewChat({ openDrawer, go }: NewChatProps) {
   const providers = useStore((s) => s.providers)
+  const accountModels = useStore((s) => s.accountModels)
   const summaries = useStore((s) => s.summaries)
   const providersLoaded = useStore((s) => s.providersLoaded)
   const providersLoading = useStore((s) => s.providersLoading)
@@ -74,14 +76,37 @@ export function NewChat({ openDrawer, go }: NewChatProps) {
   }, [loadProjects])
 
   useEffect(() => {
+    const onOpenPreview = (e: Event) => {
+      const port = (e as CustomEvent<{ port?: number }>).detail?.port
+      if (typeof port === 'number' && port > 0) preview.openPort(port)
+    }
+    window.addEventListener('orchestrator:open-preview', onOpenPreview)
+    return () => window.removeEventListener('orchestrator:open-preview', onOpenPreview)
+  }, [preview.openPort])
+
+  useEffect(() => {
     if (providers.length === 0) return
     const p = providers.find((x) => x.driver === choice?.driver)
-    if (p && (choice?.model === '' ? p.models.length === 0 : p.models.some((m) => m.id === choice?.model))) return
+    if (p) {
+      const scoped = modelsForAccount(p.driver, choice?.account)
+      const validInScoped =
+        choice?.model === ''
+          ? scoped.length === 0 && p.models.length === 0
+          : scoped.some((m) => m.id === choice?.model)
+      const validInAnyAccount = Boolean(
+        choice?.model && p.accounts?.some((a) => a.models?.some((m) => m.id === choice?.model)),
+      )
+      if (validInScoped || validInAnyAccount || (choice?.driver === 'antigravity' && (choice?.account || 'default') !== 'default')) {
+        return
+      }
+    }
     const first = providers[0]
-    const m = first.models.find((x) => x.default) ?? first.models[0]
-    if (m) setLocalChoice({ driver: first.driver, model: m.id, options: defaultOptions(m.options) })
-    else setLocalChoice({ driver: first.driver, model: '', options: {} })
-  }, [choice, providers])
+    const account = first.accounts?.[0]?.id || 'default'
+    const firstModels = modelsForAccount(first.driver, account)
+    const m = (firstModels.length > 0 ? firstModels : first.models).find((x) => x.default) ?? firstModels[0] ?? first.models[0]
+    if (m) setLocalChoice({ driver: first.driver, account, model: m.id, options: defaultOptions(m.options) })
+    else setLocalChoice({ driver: first.driver, account, model: '', options: {} })
+  }, [choice, providers, accountModels])
 
   const project = projects.find((p) => p.path === cwd)
   const checking = !providersLoaded || providersLoading
@@ -105,7 +130,7 @@ export function NewChat({ openDrawer, go }: NewChatProps) {
     }
   }
 
-  const header = <TopBar onMenu={openDrawer} end={cwd ? <PlainButton icon={Play} label="Preview the site" onClick={preview.open} /> : undefined} />
+  const header = <TopBar onMenu={openDrawer} end={<BarButton icon={Play} label="Run or preview dev server" onClick={preview.open} />} />
   const dock = (
     <Composer
       placeholder="Ask for anything"

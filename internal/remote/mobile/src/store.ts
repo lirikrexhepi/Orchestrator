@@ -19,6 +19,7 @@ import type {
   BotList,
   FileRef,
   ModelChoice,
+  ModelInfo,
   ProviderInfo,
   RuntimeEvent,
   ServerMessage,
@@ -72,7 +73,12 @@ interface State {
   threads: Record<string, ThreadState>
   providers: ProviderInfo[]
   providersLoaded: boolean
+  providersFresh: boolean
   providersLoading: boolean
+  providersError: string | null
+  accountModels: Record<string, ModelInfo[]>
+  accountModelsLoading: Record<string, boolean>
+  accountModelsError: Record<string, string | null>
   connection: Connection
   pcDown: boolean
   /** Model picked on the phone for a thread's next sends; overrides its summary. */
@@ -96,7 +102,48 @@ function loadCachedProviders(): ProviderInfo[] {
   return []
 }
 
+function dedupeModels(list: ModelInfo[]): ModelInfo[] {
+  const seen = new Set<string>()
+  const out: ModelInfo[] = []
+  for (const m of list) {
+    if (!m?.id) continue
+    const key = m.id.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(m)
+  }
+  return out
+}
+
+function extractAccountModels(providers: ProviderInfo[]): Record<string, ModelInfo[]> {
+  const out: Record<string, ModelInfo[]> = {}
+  for (const p of providers) {
+    for (const acc of p.accounts ?? []) {
+      if (Array.isArray(acc.models) && acc.models.length > 0) {
+        out[`${p.driver}:${acc.id || 'default'}`] = dedupeModels(acc.models)
+      }
+    }
+  }
+  return out
+}
+
+function mergeProvidersWithAccountModels(providers: ProviderInfo[], accountModels: Record<string, ModelInfo[]>): ProviderInfo[] {
+  return providers.map((p) => {
+    if (!p.accounts || p.accounts.length === 0) return p
+    return {
+      ...p,
+      accounts: p.accounts.map((acc) => {
+        const key = `${p.driver}:${acc.id || 'default'}`
+        const cached = accountModels[key]
+        if (cached !== undefined && cached.length > 0) return { ...acc, models: cached }
+        return acc
+      }),
+    }
+  })
+}
+
 const initialProviders = loadCachedProviders()
+const initialAccountModels = extractAccountModels(initialProviders)
 
 function withDriver(list: string[], driver: string): string[] {
   if (list[list.length - 1] === driver) return list
@@ -113,7 +160,12 @@ let state: State = {
   threads: {},
   providers: initialProviders,
   providersLoaded: initialProviders.length > 0,
+  providersFresh: false,
   providersLoading: false,
+  providersError: null,
+  accountModels: initialAccountModels,
+  accountModelsLoading: {},
+  accountModelsError: {},
   connection: 'connecting',
   pcDown: false,
   choices: loadChoices(),
@@ -468,27 +520,82 @@ function botsChanged() {
   if (document.visibilityState === 'visible') void refreshBots()
 }
 
+function persistProviders(providers: ProviderInfo[]) {
+  if (providers.length === 0) return
+  try {
+    localStorage.setItem(PROVIDERS_CACHE_KEY, JSON.stringify(providers))
+  } catch {
+    /* private mode */
+  }
+}
+
 export async function loadProviders(refresh = false) {
   if (state.providersLoading) return
-  if (!refresh && state.providersLoaded && state.providers.length > 0) return
-  set({ providersLoading: true })
+  if (!refresh && state.providersFresh && state.providers.length > 0) return
+  set({ providersLoading: true, ...(refresh ? { providersError: null } : {}) })
   try {
     const providers = await api.models(refresh)
     if (Array.isArray(providers)) {
-      if (providers.length > 0) {
-        try {
-          localStorage.setItem(PROVIDERS_CACHE_KEY, JSON.stringify(providers))
-        } catch {
-          /* private mode */
-        }
-      }
-      set({ providers, providersLoaded: true, providersLoading: false })
+      const fetched = extractAccountModels(providers)
+      const nextAccountModels = refresh ? fetched : { ...state.accountModels, ...fetched }
+      const merged = mergeProvidersWithAccountModels(providers, nextAccountModels)
+      persistProviders(merged)
+      set({
+        providers: merged,
+        accountModels: nextAccountModels,
+        ...(refresh ? { accountModelsError: {} } : {}),
+        providersLoaded: true,
+        providersFresh: true,
+        providersLoading: false,
+        providersError: null,
+      })
       return
     }
     set({ providersLoaded: true, providersLoading: false })
-  } catch {
-    set({ providersLoaded: true, providersLoading: false })
+  } catch (e) {
+    set({ providersLoaded: true, providersLoading: false, providersError: failure(e) })
   }
+}
+
+export async function loadAccountModels(driver: string, account = 'default', refresh = false) {
+  if (!driver) return
+  const accId = account || 'default'
+  const key = `${driver}:${accId}`
+  if (state.accountModelsLoading[key]) return
+  if (!refresh && (state.accountModels[key]?.length ?? 0) > 0) return
+  set({
+    accountModelsLoading: { ...state.accountModelsLoading, [key]: true },
+    accountModelsError: { ...state.accountModelsError, [key]: null },
+  })
+  try {
+    const list = await api.accountModels(driver, accId, refresh)
+    const deduped = Array.isArray(list) ? dedupeModels(list) : []
+    const nextAccountModels = { ...state.accountModels, [key]: deduped }
+    const nextProviders = mergeProvidersWithAccountModels(state.providers, nextAccountModels)
+    persistProviders(nextProviders)
+    set({
+      accountModels: nextAccountModels,
+      providers: nextProviders,
+      accountModelsLoading: { ...state.accountModelsLoading, [key]: false },
+      accountModelsError: { ...state.accountModelsError, [key]: null },
+    })
+  } catch (e) {
+    set({
+      accountModelsLoading: { ...state.accountModelsLoading, [key]: false },
+      accountModelsError: { ...state.accountModelsError, [key]: failure(e) },
+    })
+  }
+}
+
+export function modelsForAccount(driver: string, account?: string): ModelInfo[] {
+  const accId = account || 'default'
+  const key = `${driver}:${accId}`
+  if (state.accountModels[key] !== undefined) return dedupeModels(state.accountModels[key])
+  const provider = state.providers.find((p) => p.driver === driver)
+  const acc = provider?.accounts?.find((a) => a.id === accId)
+  if (acc?.models && acc.models.length > 0) return dedupeModels(acc.models)
+  if (driver === 'antigravity' && accId !== 'default') return []
+  return dedupeModels(provider?.models ?? [])
 }
 
 // ---------------------------------------------------------------------------
@@ -520,7 +627,7 @@ export function effectiveChoice(threadId: string): ModelChoice | undefined {
   const picked = state.choices[threadId]
   if (picked) return picked
   const summary = state.summaries.find((s) => s.threadId === threadId)
-  if (summary?.driver) return { driver: summary.driver, account: summary.account, model: summary.model, options: summary.options }
+  if (summary?.driver) return { driver: summary.driver, account: summary.account || 'default', model: summary.model, options: summary.options }
   return undefined
 }
 
@@ -532,7 +639,7 @@ function choiceToSend(threadId: string): ModelChoice | undefined {
   if (
     summary &&
     summary.driver === picked.driver &&
-    (!picked.account || picked.account === summary.account) &&
+    (picked.account || 'default') === (summary.account || 'default') &&
     summary.model === picked.model &&
     JSON.stringify(summary.options ?? {}) === JSON.stringify(picked.options ?? {})
   ) {
