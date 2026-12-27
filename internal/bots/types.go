@@ -45,26 +45,40 @@ const (
 	StatusCancelled     RunStatus = "cancelled"
 )
 
+const DefaultInteractiveCooldownMins = 30
+
 type SchedulePolicy struct {
-	SmartIdle           bool `json:"smartIdle"`
-	OnBoot              bool `json:"onBoot"`
-	OnQuotaReset        bool `json:"onQuotaReset"`
-	IntervalMinutes     int  `json:"intervalMinutes"`     // 0 = disabled
-	QuotaReservePct     int  `json:"quotaReservePct"`     // default 25
-	UseItOrLoseItMins   int  `json:"useItOrLoseItMins"`   // default 90
-	YieldToInteractive  bool `json:"yieldToInteractive"`  // pause new starts when user is actively chatting
+	SmartIdle               bool `json:"smartIdle"`
+	OnBoot                  bool `json:"onBoot"`
+	OnQuotaReset            bool `json:"onQuotaReset"`
+	IntervalMinutes         int  `json:"intervalMinutes"`         // 0 = disabled
+	QuotaReservePct         int  `json:"quotaReservePct"`         // default 25
+	UseItOrLoseItMins       int  `json:"useItOrLoseItMins"`       // default 90
+	YieldToInteractive      bool `json:"yieldToInteractive"`      // pause new starts when user is actively chatting
+	InteractiveCooldownMins int  `json:"interactiveCooldownMins"` // 0 = default 30m, -1 = no cooldown
 }
 
 func DefaultSchedulePolicy() SchedulePolicy {
 	return SchedulePolicy{
-		SmartIdle:          true,
-		OnBoot:             false,
-		OnQuotaReset:       true,
-		IntervalMinutes:    0,
-		QuotaReservePct:    25,
-		UseItOrLoseItMins:  90,
-		YieldToInteractive: true,
+		SmartIdle:               true,
+		OnBoot:                  false,
+		OnQuotaReset:            true,
+		IntervalMinutes:         0,
+		QuotaReservePct:         25,
+		UseItOrLoseItMins:       90,
+		YieldToInteractive:      true,
+		InteractiveCooldownMins: DefaultInteractiveCooldownMins,
 	}
+}
+
+func EffectiveInteractiveCooldown(p SchedulePolicy) time.Duration {
+	if !p.YieldToInteractive || p.InteractiveCooldownMins < 0 {
+		return 0
+	}
+	if p.InteractiveCooldownMins == 0 {
+		return DefaultInteractiveCooldownMins * time.Minute
+	}
+	return time.Duration(p.InteractiveCooldownMins) * time.Minute
 }
 
 type RunMode string

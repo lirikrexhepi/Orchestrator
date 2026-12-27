@@ -1422,9 +1422,9 @@ export const BotStage: React.FC<BotStageProps> = ({
                     ? `Ask ${selectedBot.name} while it works…`
                     : `Message ${selectedBot.name}…`
               }
-              onSubmit={async (prompt) => {
+              onSubmit={async (prompt, _modelId, _providerId, _accountId, readyAttachments) => {
                 const text = prompt.trim();
-                const files = botAttachments.items.map((a) => ({
+                const files = (readyAttachments ?? botAttachments.items.filter((a) => !a.pending)).map((a) => ({
                   path: a.path,
                   mime: a.mime,
                   name: a.name,

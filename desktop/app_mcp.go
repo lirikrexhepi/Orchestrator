@@ -1240,6 +1240,9 @@ func (b *appMCPBackend) saveBotWithPatch(ctx context.Context, scope mcp.CallerSc
 	if v, ok := boolVal("yieldToInteractive"); ok {
 		bot.Schedule.YieldToInteractive = v
 	}
+	if v, ok := intVal("interactiveCooldownMins"); ok && v >= -1 {
+		bot.Schedule.InteractiveCooldownMins = v
+	}
 	if v, ok := intVal("quotaReservePct"); ok && v >= 0 && v <= 100 {
 		bot.Schedule.QuotaReservePct = v
 	}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"composer/internal/logger"
 )
 
 // maxBytes caps a single attachment. Pasted screenshots are the common case and
@@ -74,17 +76,21 @@ func (s *Store) Save(name, mime, payload string) (Attachment, error) {
 
 	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(payload))
 	if err != nil {
+		logger.Warnf("Attachments", "save failed: name=%q mime=%q size=0 reason=%v", sanitize(name), mime, err)
 		return Attachment{}, fmt.Errorf("decode attachment: %w", err)
 	}
 	if len(data) == 0 {
+		logger.Warnf("Attachments", "save failed: name=%q mime=%q size=0 reason=%v", sanitize(name), mime, ErrEmpty)
 		return Attachment{}, ErrEmpty
 	}
 	if len(data) > maxBytes {
+		logger.Warnf("Attachments", "save failed: name=%q mime=%q size=%d reason=%v", sanitize(name), mime, len(data), ErrTooLarge)
 		return Attachment{}, ErrTooLarge
 	}
 
 	dir, err := s.dir()
 	if err != nil {
+		logger.Warnf("Attachments", "save failed: name=%q mime=%q size=%d reason=%v", sanitize(name), mime, len(data), err)
 		return Attachment{}, err
 	}
 
@@ -100,12 +106,15 @@ func (s *Store) Save(name, mime, payload string) (Attachment, error) {
 
 	path := filepath.Join(dir, id+"-"+safe)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
+		logger.Warnf("Attachments", "save failed: name=%q mime=%q size=%d reason=%v", safe, mime, len(data), err)
 		return Attachment{}, fmt.Errorf("write attachment: %w", err)
 	}
 
 	s.mu.Lock()
 	s.owned[id] = path
 	s.mu.Unlock()
+
+	logger.Infof("Attachments", "saved: id=%s mime=%q size=%d", id, mime, len(data))
 
 	return Attachment{
 		ID:        id,
@@ -123,12 +132,16 @@ func (s *Store) Adopt(path string) (Attachment, error) {
 	clean := filepath.Clean(strings.TrimSpace(path))
 	info, err := os.Stat(clean)
 	if err != nil {
+		logger.Warnf("Attachments", "adopt failed: reason=%v", err)
 		return Attachment{}, err
 	}
 	if info.IsDir() {
-		return Attachment{}, errors.New("attachment is a directory")
+		err := errors.New("attachment is a directory")
+		logger.Warnf("Attachments", "adopt failed: reason=%v", err)
+		return Attachment{}, err
 	}
 	if info.Size() > maxBytes {
+		logger.Warnf("Attachments", "adopt failed: name=%q size=%d reason=%v", filepath.Base(clean), info.Size(), ErrTooLarge)
 		return Attachment{}, ErrTooLarge
 	}
 
@@ -137,11 +150,14 @@ func (s *Store) Adopt(path string) (Attachment, error) {
 	id := fmt.Sprintf("att-%d-%d", time.Now().UnixMilli(), s.seq)
 	s.mu.Unlock()
 
+	mime := mimeFor(filepath.Ext(clean))
+	logger.Infof("Attachments", "adopted: id=%s mime=%q size=%d", id, mime, info.Size())
+
 	return Attachment{
 		ID:   id,
 		Name: filepath.Base(clean),
 		Path: clean,
-		MIME: mimeFor(filepath.Ext(clean)),
+		MIME: mime,
 		Size: info.Size(),
 	}, nil
 }
@@ -201,6 +217,7 @@ func (s *Store) Discard(id string) {
 	if ok {
 		_ = os.Remove(path)
 	}
+	logger.Infof("Attachments", "removed: id=%s staged=%v", id, ok)
 }
 
 const retention = 30 * 24 * time.Hour

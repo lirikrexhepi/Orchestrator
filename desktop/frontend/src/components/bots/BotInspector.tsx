@@ -1986,6 +1986,42 @@ export const BotInspector: React.FC<BotInspectorProps> = ({
                   }
                 />
               </div>
+              {draft.schedule.yieldToInteractive && (
+                <div className="flex items-center justify-between">
+                  <span className={muted}>Idle cooldown</span>
+                  <div className="flex items-center gap-2.5 text-[11px] tabular-nums">
+                    {[
+                      { label: '15m', value: 15 },
+                      { label: '30m', value: 30 },
+                      { label: '60m', value: 60 },
+                      { label: 'Off', value: -1 },
+                    ].map((opt) => {
+                      const current =
+                        !draft.schedule.interactiveCooldownMins || draft.schedule.interactiveCooldownMins === 0
+                          ? 30
+                          : draft.schedule.interactiveCooldownMins;
+                      const active = current === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() =>
+                            onDraftChange((d) => ({
+                              ...d,
+                              schedule: { ...d.schedule, interactiveCooldownMins: opt.value },
+                            }))
+                          }
+                          className={`cursor-pointer transition-colors ${
+                            active ? `${fg} font-medium` : `${muted} hover:opacity-80`
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">

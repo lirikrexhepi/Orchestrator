@@ -8,6 +8,7 @@ export interface BotSchedulePolicy {
   quotaReservePct: number;
   useItOrLoseItMins: number;
   yieldToInteractive: boolean;
+  interactiveCooldownMins?: number;
 }
 
 export interface BotApprovalRuleModel {
@@ -463,6 +464,7 @@ export const DEFAULT_SCHEDULE: BotSchedulePolicy = {
   quotaReservePct: 25,
   useItOrLoseItMins: 90,
   yieldToInteractive: true,
+  interactiveCooldownMins: 30,
 };
 
 export interface BotTemplate {

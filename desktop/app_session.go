@@ -26,6 +26,9 @@ func (a *App) StartSession(driver string, input domain.SessionStartInput) (domai
 		logger.Errorf("App", "StartSession failed: %v", err)
 		return domain.Session{}, err
 	}
+	if !strings.HasPrefix(sess.ThreadID, "bot-") && a.bots != nil {
+		a.bots.NotifyInteractiveTurnStarted()
+	}
 	if a.sessionService != nil {
 		title := input.ThreadID
 		if title == "" {
@@ -39,6 +42,9 @@ func (a *App) StartSession(driver string, input domain.SessionStartInput) (domai
 func (a *App) SendTurn(input domain.SendTurnInput) error {
 	if hostID := a.hostOfThread(input.ThreadID); hostID != "" {
 		return a.SendRemoteTurn(hostID, input.ThreadID, input.Text, input.Files, nil)
+	}
+	if !strings.HasPrefix(input.ThreadID, "bot-") && a.bots != nil {
+		a.bots.NotifyInteractiveTurnStarted()
 	}
 	preview := input.Text
 	if len(preview) > 80 {

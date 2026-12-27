@@ -6,7 +6,7 @@ import { providerIcon } from '../orchestrator/providerIcons';
 import { ScrollArea } from '../common/ScrollArea';
 import { useModeDock } from './ModeDock';
 import { ModelPicker } from '../orchestrator/ModelPicker';
-import { AttachmentsState, filesFromTransfer } from '../common/useAttachments';
+import { AttachmentsState, Attachment, inspectTransferForAttachments } from '../common/useAttachments';
 import { AttachmentStrip } from '../common/AttachmentStrip';
 import { ProjectsState } from '../orchestrator/useProjects';
 import type { DevicesState } from '../orchestrator/useDevices';
@@ -121,7 +121,13 @@ export function resolveMatchingModel(
 }
 
 export interface GlassInputProps {
-  onSubmit: (prompt: string, modelId?: string, providerId?: string, accountId?: string) => void;
+  onSubmit: (
+    prompt: string,
+    modelId?: string,
+    providerId?: string,
+    accountId?: string,
+    readyAttachments?: Attachment[],
+  ) => void | Promise<void>;
   onInterrupt?: () => void;
   onNewChat?: () => void;
   isBusy?: boolean;
@@ -197,6 +203,8 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
   const [isProjectPickerOpen, setIsProjectPickerOpen] = useState(false);
   const [isDevicePickerOpen, setIsDevicePickerOpen] = useState(false);
+  const [isWaitingToSend, setIsWaitingToSend] = useState(false);
+  const sendingRef = useRef(false);
   const [devicePopoverLeft, setDevicePopoverLeft] = useState(0);
   const [remoteBrowseOpen, setRemoteBrowseOpen] = useState(false);
   const [remoteBrowsePath, setRemoteBrowsePath] = useState('');
@@ -505,10 +513,16 @@ export const GlassInput: React.FC<GlassInputProps> = ({
 
   const handlePaste = (e: React.ClipboardEvent) => {
     if (!attachments) return;
-    const files = filesFromTransfer(e.clipboardData);
-    if (files.length === 0) return;
-    e.preventDefault();
-    void attachments.accept(files);
+    const { files, unusableReason } = inspectTransferForAttachments(e.clipboardData, 'paste');
+    if (files.length > 0) {
+      e.preventDefault();
+      attachments.clearError();
+      void attachments.accept(files);
+      return;
+    }
+    if (unusableReason) {
+      attachments.reportError(unusableReason);
+    }
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -516,7 +530,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       markChatContextTarget(e);
       return;
     }
-    if (e.dataTransfer.types.includes('Files')) {
+    if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('text/uri-list')) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
     }
@@ -535,26 +549,59 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       attachments.addChat(chat);
       return;
     }
-    const files = filesFromTransfer(e.dataTransfer);
-    if (files.length === 0) return;
-    e.preventDefault();
-    void attachments.accept(files);
+    const { files, unusableReason } = inspectTransferForAttachments(e.dataTransfer, 'drop');
+    if (files.length > 0) {
+      e.preventDefault();
+      attachments.clearError();
+      void attachments.accept(files);
+      return;
+    }
+    if (unusableReason) {
+      e.preventDefault();
+      attachments.reportError(unusableReason);
+    }
   };
 
-  const handleSend = () => {
-    if (blockedMessage) return;
+  const handleSend = async () => {
+    if (blockedMessage || sendingRef.current) return;
     const trimmed = text.trim();
-    if (!trimmed && (!attachments || attachments.items.length === 0)) return;
+    const hasPendingOrItems = Boolean(attachments && (attachments.items.length > 0 || attachments.isBusy));
+    if (!trimmed && !hasPendingOrItems) return;
+
+    let readyItems: Attachment[] = [];
+    if (attachments) {
+      if (attachments.isBusy || attachments.items.some((a) => a.pending)) {
+        sendingRef.current = true;
+        setIsWaitingToSend(true);
+        try {
+          const result = await attachments.waitUntilReady();
+          if (result.hadFailures) {
+            return;
+          }
+          readyItems = result.items;
+        } finally {
+          sendingRef.current = false;
+          setIsWaitingToSend(false);
+        }
+      } else {
+        readyItems = attachments.items.filter((a) => !a.pending);
+      }
+    }
+
+    if (!trimmed && readyItems.length === 0) return;
     const activeProvider = selectedModel?.providerId || store.selectedProviderId || undefined;
     const activeAccount = activeProvider ? store.shownAccount(activeProvider) : undefined;
-    onSubmit(trimmed, selectedModelId, activeProvider, activeAccount);
     setText('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
+    await onSubmit(trimmed, selectedModelId, activeProvider, activeAccount, readyItems);
   };
 
-  const canSubmit = !blockedMessage && (text.trim().length > 0 || (attachments && attachments.items.length > 0));
+  const canSubmit =
+    !blockedMessage &&
+    !isWaitingToSend &&
+    (text.trim().length > 0 || Boolean(attachments && (attachments.items.length > 0 || attachments.isBusy)));
   const inlineCompact = compact && hideModelPicker && !projects && !onNewChat;
 
   const renderRightActions = () => (
@@ -585,12 +632,14 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       ) : (
         <Button
           disabled={!canSubmit}
-          onClick={handleSend}
+          onClick={() => {
+            void handleSend();
+          }}
           variant={compact ? (canSubmit ? 'solid' : 'soft') : canSubmit ? 'solid' : 'soft'}
           tone={compact ? (canSubmit ? 'inherit' : 'faint') : canSubmit ? 'inherit' : 'faint'}
           className={`rounded-full flex items-center justify-center ${compact ? 'w-[28px] h-[28px]' : 'w-[32px] h-[32px]'}`}
-          title="Send task (Enter)"
-          aria-label="Send"
+          title={isWaitingToSend ? 'Finishing attachments…' : 'Send task (Enter)'}
+          aria-label={isWaitingToSend ? 'Finishing attachments' : 'Send'}
         >
           <svg
             width={compact ? 14 : 16}
@@ -953,6 +1002,25 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                 Switch to {devices?.self?.name || 'this device'}
               </button>
             )}
+          </div>
+        )}
+
+        {attachments?.error && (
+          <div
+            role="alert"
+            className={`flex items-start justify-between gap-2 text-[11.5px] leading-[16px] whitespace-pre-line ${
+              isLight ? 'text-rose-600' : 'text-rose-400'
+            }`}
+          >
+            <span className="min-w-0 flex-1">{attachments.error}</span>
+            <button
+              type="button"
+              onClick={() => attachments.clearError()}
+              aria-label="Dismiss attachment error"
+              className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              ×
+            </button>
           </div>
         )}
 

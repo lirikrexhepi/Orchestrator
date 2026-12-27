@@ -391,9 +391,9 @@ export const BotRoomStage: React.FC<BotRoomStageProps> = ({
           attachments={roomAttachments}
           mentions={roomMentions}
           placeholder={`Message ${room.name}… (@ to mention)`}
-          onSubmit={async (prompt) => {
+          onSubmit={async (prompt, _modelId, _providerId, _accountId, readyAttachments) => {
             const text = prompt.trim();
-            const files = roomAttachments.items.map((a) => ({
+            const files = (readyAttachments ?? roomAttachments.items.filter((a) => !a.pending)).map((a) => ({
               path: a.path,
               mime: a.mime,
               name: a.name,
