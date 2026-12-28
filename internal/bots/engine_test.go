@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -1114,7 +1115,11 @@ func TestEngine_SecretInjectionAndBrowserGate(t *testing.T) {
 	}
 
 	// Test ExecWithBotSecrets injects ALLOWED_KEY and scrubs its value from stdout.
-	out, exitCode, err := eng.ExecWithBotSecrets(ctx, bot.ID, "echo $env:ALLOWED_KEY $env:FORBIDDEN_KEY", "")
+	secretCmd := "echo $ALLOWED_KEY $FORBIDDEN_KEY"
+	if runtime.GOOS == "windows" {
+		secretCmd = "echo $env:ALLOWED_KEY $env:FORBIDDEN_KEY"
+	}
+	out, exitCode, err := eng.ExecWithBotSecrets(ctx, bot.ID, secretCmd, "")
 	if err != nil || exitCode != 0 {
 		t.Fatalf("exec with secrets failed: exit=%d err=%v out=%q", exitCode, err, out)
 	}
