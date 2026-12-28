@@ -3,7 +3,10 @@ package mcp
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +131,61 @@ func TestStdioBridgeEndToEnd(t *testing.T) {
 	srv.mu.Unlock()
 	if sessCountAfter != 0 {
 		t.Errorf("expected session to be deleted after bridge shutdown, remaining: %d", sessCountAfter)
+	}
+}
+
+func TestStdioBridgeHTTPErrorAndLargeSSE(t *testing.T) {
+	largeData := strings.Repeat("A", 120*1024)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Authorization"), "bad") {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"blob\":%q}}\n\n", largeData)
+	}))
+	defer ts.Close()
+
+	// 1. HTTP 401 wrapped into valid JSON-RPC error instead of raw plain text
+	{
+		br, cw := io.Pipe()
+		cr, bw := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- RunStdioBridge(context.Background(), ts.URL, "bad", br, bw, ts.Client())
+		}()
+		_, _ = io.WriteString(cw, `{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n")
+		sc := bufio.NewScanner(cr)
+		if !sc.Scan() {
+			t.Fatalf("expected JSON-RPC error line, err=%v", sc.Err())
+		}
+		line := sc.Text()
+		if !strings.Contains(line, `"jsonrpc":"2.0"`) || !strings.Contains(line, `"error"`) || !strings.Contains(line, "HTTP 401") {
+			t.Fatalf("expected wrapped HTTP 401 JSON-RPC error, got: %s", line)
+		}
+		_ = cw.Close()
+		<-done
+	}
+
+	// 2. Large SSE event (>100KB, above default 64KB bufio.Scanner limit) passes through intact
+	{
+		br, cw := io.Pipe()
+		cr, bw := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- RunStdioBridge(context.Background(), ts.URL, "good", br, bw, ts.Client())
+		}()
+		_, _ = io.WriteString(cw, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ping"}}`+"\n")
+		sc := bufio.NewScanner(cr)
+		sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+		if !sc.Scan() {
+			t.Fatalf("expected large SSE event line, err=%v", sc.Err())
+		}
+		line := sc.Text()
+		if !strings.Contains(line, largeData) {
+			t.Fatalf("large SSE payload truncated or altered (len=%d)", len(line))
+		}
+		_ = cw.Close()
+		<-done
 	}
 }

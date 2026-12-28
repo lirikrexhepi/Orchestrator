@@ -12,32 +12,37 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type httpSession struct {
-	id        string
-	tokenHash string
-	lastUsed  time.Time
+	id               string
+	tokenHash        string
+	lastUsedUnixNano *atomic.Int64
 }
 
 // Server provides a low-RAM Streamable HTTP /mcp server on loopback.
 type Server struct {
-	backend    Backend
-	registry   *Registry
-	httpServer *http.Server
-	listener   net.Listener
-	endpoint   string
+	backend          Backend
+	registry         *Registry
+	httpServer       *http.Server
+	listener         net.Listener
+	endpoint         string
+	version          string
+	progressInterval time.Duration
 
-	mu       sync.Mutex
+	mu       sync.RWMutex
 	sessions map[string]*httpSession
 }
 
 // NewServer initializes an MCP Server with the given backend.
 func NewServer(backend Backend) *Server {
 	s := &Server{
-		backend:  backend,
-		sessions: make(map[string]*httpSession),
+		backend:          backend,
+		sessions:         make(map[string]*httpSession),
+		version:          "0.1.0",
+		progressInterval: 10 * time.Second,
 	}
 	s.registry = NewRegistry(func(revokedHashes []string) {
 		s.mu.Lock()
@@ -62,6 +67,17 @@ func (s *Server) Registry() *Registry {
 // Endpoint returns the loopback URL of the server (valid after Start).
 func (s *Server) Endpoint() string {
 	return s.endpoint
+}
+
+// SetVersion sets the version string advertised in MCP initialize serverInfo.
+func (s *Server) SetVersion(version string) {
+	v := strings.TrimSpace(version)
+	if v == "" {
+		return
+	}
+	s.mu.Lock()
+	s.version = v
+	s.mu.Unlock()
 }
 
 // Start binds to 127.0.0.1:0 and starts serving HTTP /mcp.
@@ -112,7 +128,7 @@ func (s *Server) allocateSession(tokenHash string) string {
 	now := time.Now()
 	// Evict idle sessions (>30 min)
 	for id, sess := range s.sessions {
-		if now.Sub(sess.lastUsed) > 30*time.Minute {
+		if now.Sub(time.Unix(0, sess.lastUsedUnixNano.Load())) > 30*time.Minute {
 			delete(s.sessions, id)
 		}
 	}
@@ -120,12 +136,13 @@ func (s *Server) allocateSession(tokenHash string) string {
 	// Cap at 256 sessions: evict oldest
 	for len(s.sessions) >= 256 {
 		var oldestID string
-		var oldestTime time.Time
+		var oldestTime int64
 		first := true
 		for id, sess := range s.sessions {
-			if first || sess.lastUsed.Before(oldestTime) {
+			ts := sess.lastUsedUnixNano.Load()
+			if first || ts < oldestTime {
 				oldestID = id
-				oldestTime = sess.lastUsed
+				oldestTime = ts
 				first = false
 			}
 		}
@@ -139,10 +156,12 @@ func (s *Server) allocateSession(tokenHash string) string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	id := hex.EncodeToString(b)
+	lastUsed := &atomic.Int64{}
+	lastUsed.Store(now.UnixNano())
 	s.sessions[id] = &httpSession{
-		id:        id,
-		tokenHash: tokenHash,
-		lastUsed:  now,
+		id:               id,
+		tokenHash:        tokenHash,
+		lastUsedUnixNano: lastUsed,
 	}
 	return id
 }
@@ -269,6 +288,13 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Mcp-Protocol-Version", version)
 
+		s.mu.RLock()
+		ver := s.version
+		s.mu.RUnlock()
+		if ver == "" {
+			ver = "0.1.0"
+		}
+
 		writeJSONRPC(w, http.StatusOK, jsonrpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
@@ -279,7 +305,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 				},
 				"serverInfo": map[string]any{
 					"name":    "Orchestrator",
-					"version": "0.1.0",
+					"version": ver,
 				},
 			},
 		})
@@ -289,15 +315,15 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// For other methods, verify Mcp-Session-Id if provided
 	sessID := r.Header.Get("Mcp-Session-Id")
 	if sessID != "" {
-		s.mu.Lock()
+		s.mu.RLock()
 		sess, exists := s.sessions[sessID]
 		if !exists || sess.tokenHash != tokenHash {
-			s.mu.Unlock()
+			s.mu.RUnlock()
 			http.Error(w, "Session not found", http.StatusNotFound)
 			return
 		}
-		sess.lastUsed = time.Now()
-		s.mu.Unlock()
+		sess.lastUsedUnixNano.Store(time.Now().UnixNano())
+		s.mu.RUnlock()
 	}
 
 	switch req.Method {
@@ -319,6 +345,9 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		var cp struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
+			Meta      *struct {
+				ProgressToken json.RawMessage `json:"progressToken,omitempty"`
+			} `json:"_meta,omitempty"`
 		}
 		if err := json.Unmarshal(req.Params, &cp); err != nil {
 			writeJSONRPC(w, http.StatusOK, jsonrpcResponse{
@@ -338,12 +367,79 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		res := executeTool(r.Context(), s.backend, scope, cp.Name, cp.Arguments)
-		writeJSONRPC(w, http.StatusOK, jsonrpcResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result:  res,
-		})
+		var progressTok json.RawMessage
+		if cp.Meta != nil {
+			trimmed := bytes.TrimSpace(cp.Meta.ProgressToken)
+			if len(trimmed) > 0 && string(trimmed) != "null" {
+				progressTok = trimmed
+			}
+		}
+		flusher, canFlush := w.(http.Flusher)
+		wantsProgress := len(progressTok) > 0 && canFlush && strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+		if !wantsProgress {
+			res := executeTool(r.Context(), s.backend, scope, cp.Name, cp.Arguments)
+			writeJSONRPC(w, http.StatusOK, jsonrpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result:  res,
+			})
+			return
+		}
+
+		interval := s.progressInterval
+		if interval <= 0 {
+			interval = 10 * time.Second
+		}
+		doneCh := make(chan CallToolResult, 1)
+		go func() {
+			doneCh <- executeTool(r.Context(), s.backend, scope, cp.Name, cp.Arguments)
+		}()
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		sseStarted := false
+		progress := 0
+		for {
+			select {
+			case res := <-doneCh:
+				resp := jsonrpcResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result:  res,
+				}
+				if !sseStarted {
+					writeJSONRPC(w, http.StatusOK, resp)
+					return
+				}
+				b, _ := json.Marshal(resp)
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+				flusher.Flush()
+				return
+			case <-ticker.C:
+				if !sseStarted {
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.Header().Set("Cache-Control", "no-cache")
+					w.WriteHeader(http.StatusOK)
+					sseStarted = true
+				}
+				progress++
+				notif := map[string]any{
+					"jsonrpc": "2.0",
+					"method":  "notifications/progress",
+					"params": map[string]any{
+						"progressToken": json.RawMessage(progressTok),
+						"progress":      progress,
+						"message":       "Working...",
+					},
+				}
+				nb, _ := json.Marshal(notif)
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", nb)
+				flusher.Flush()
+			case <-r.Context().Done():
+				return
+			}
+		}
 
 	default:
 		writeJSONRPC(w, http.StatusOK, jsonrpcResponse{

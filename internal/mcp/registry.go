@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"composer/internal/domain"
@@ -43,10 +44,10 @@ type IssuedCredential struct {
 const defaultCredentialTTL = 24 * time.Hour
 
 type registryEntry struct {
-	sessionKey string
-	tokenHash  string
-	scope      CallerScope
-	lastUsedAt time.Time
+	sessionKey       string
+	tokenHash        string
+	scope            CallerScope
+	lastUsedUnixNano *atomic.Int64
 }
 
 // Registry manages ephemeral credentials for loopback MCP clients.
@@ -104,15 +105,17 @@ func (r *Registry) Issue(endpoint string, scope CallerScope) (IssuedCredential, 
 	if scope.IssuedAt.IsZero() {
 		scope.IssuedAt = now
 	}
+	lastUsed := &atomic.Int64{}
+	lastUsed.Store(now.UnixNano())
 
 	r.mu.Lock()
 	pruned := r.pruneExpiredLocked(now)
 	onRevoke := r.onRevoke
 	r.records[tokenHash] = registryEntry{
-		sessionKey: sessionKey,
-		tokenHash:  tokenHash,
-		scope:      scope,
-		lastUsedAt: now,
+		sessionKey:       sessionKey,
+		tokenHash:        tokenHash,
+		scope:            scope,
+		lastUsedUnixNano: lastUsed,
 	}
 	r.mu.Unlock()
 
@@ -133,7 +136,7 @@ func (r *Registry) pruneExpiredLocked(now time.Time) []string {
 	}
 	var expired []string
 	for hash, entry := range r.records {
-		if now.Sub(entry.lastUsedAt) > r.ttl {
+		if now.Sub(time.Unix(0, entry.lastUsedUnixNano.Load())) > r.ttl {
 			expired = append(expired, hash)
 			delete(r.records, hash)
 		}
@@ -150,13 +153,28 @@ func (r *Registry) Resolve(rawToken string) (CallerScope, string, string, bool) 
 	tokenHash := hex.EncodeToString(h[:])
 	now := r.currentTime()
 
-	r.mu.Lock()
+	r.mu.RLock()
 	entry, ok := r.records[tokenHash]
+	if !ok {
+		r.mu.RUnlock()
+		return CallerScope{}, "", "", false
+	}
+	if r.ttl <= 0 || now.Sub(time.Unix(0, entry.lastUsedUnixNano.Load())) <= r.ttl {
+		entry.lastUsedUnixNano.Store(now.UnixNano())
+		scope, sessionKey := entry.scope, entry.sessionKey
+		r.mu.RUnlock()
+		return scope, sessionKey, tokenHash, true
+	}
+	r.mu.RUnlock()
+
+	// Entry appeared expired; re-check under write lock to avoid TOCTOU race.
+	r.mu.Lock()
+	entry, ok = r.records[tokenHash]
 	if !ok {
 		r.mu.Unlock()
 		return CallerScope{}, "", "", false
 	}
-	if r.ttl > 0 && now.Sub(entry.lastUsedAt) > r.ttl {
+	if r.ttl > 0 && now.Sub(time.Unix(0, entry.lastUsedUnixNano.Load())) > r.ttl {
 		delete(r.records, tokenHash)
 		onRevoke := r.onRevoke
 		r.mu.Unlock()
@@ -165,10 +183,10 @@ func (r *Registry) Resolve(rawToken string) (CallerScope, string, string, bool) 
 		}
 		return CallerScope{}, "", "", false
 	}
-	entry.lastUsedAt = now
-	r.records[tokenHash] = entry
+	entry.lastUsedUnixNano.Store(now.UnixNano())
+	scope, sessionKey := entry.scope, entry.sessionKey
 	r.mu.Unlock()
-	return entry.scope, entry.sessionKey, tokenHash, true
+	return scope, sessionKey, tokenHash, true
 }
 
 // RevokeThread removes all credentials issued for the specified threadID and invokes onRevoke.

@@ -212,7 +212,7 @@ var allTools = []Tool{
 	},
 	{
 		Name:        "delegate_task",
-		Description: "Spawn a child agent; returns its threadId at once. If you know the driver, skip orchestrator_capabilities. Do NOT read_thread right after spawning unless the user asked you to wait for or summarize its output.",
+		Description: "Spawn child agent (returns threadId immediately). Skip orchestrator_capabilities if driver known. Do not read_thread immediately unless asked to wait/summarize.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -223,34 +223,34 @@ var allTools = []Tool{
 				"cwd":             {Type: "string"},
 				"useWorktree":     {Type: "boolean"},
 				"permissionMode":  {Type: "string", Enum: []string{"inherit", "plan", "default", "acceptEdits", "bypassPermissions"}},
-				"device":          {Type: "string", Description: "Optional linked device name or ID to offload this task to (must be online and accepting delegations)"},
-				"syncWorkingTree": {Type: "boolean", Description: "When offloading to a remote device, snapshot unpushed commits and uncommitted changes into an isolated worktree on that peer"},
+				"device":          {Type: "string", Description: "Linked device name or ID (online, accepting delegations)"},
+				"syncWorkingTree": {Type: "boolean", Description: "Snapshot unpushed/uncommitted changes into remote worktree"},
 			},
 			Required: []string{"title", "task"},
 		},
 	},
 	{
 		Name:        "list_threads",
-		Description: "List active and recent Orchestrator threads.",
+		Description: "List active and recent threads.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
 				"limit":  {Type: "integer"},
-				"query":  {Type: "string", Description: "Optional keyword or phrase to filter threads by title, workspace path, or message content"},
-				"device": {Type: "string", Description: "Optional linked device name or ID"},
+				"query":  {Type: "string", Description: "Filter by title, path, or message"},
+				"device": {Type: "string", Description: "Linked device name or ID"},
 			},
 		},
 	},
 	{
 		Name:        "search_threads",
-		Description: "Search all threads, old and new, across titles, paths and messages.",
+		Description: "Search all threads by title, path, or message.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"query":  {Type: "string", Description: "Keyword or space-separated terms to search"},
+				"query":  {Type: "string", Description: "Search terms"},
 				"limit":  {Type: "integer", Description: "Max results (default 15, max 50)"},
-				"cwd":    {Type: "string", Description: "Optional workspace path filter"},
-				"device": {Type: "string", Description: "Optional linked device name or ID"},
+				"cwd":    {Type: "string", Description: "Workspace path filter"},
+				"device": {Type: "string", Description: "Linked device name or ID"},
 			},
 			Required: []string{"query"},
 		},
@@ -265,7 +265,7 @@ var allTools = []Tool{
 				"view":     {Type: "string", Enum: []string{"messages", "activity"}},
 				"limit":    {Type: "integer"},
 				"maxChars": {Type: "integer"},
-				"device":   {Type: "string", Description: "Optional linked device name or ID"},
+				"device":   {Type: "string", Description: "Linked device name or ID"},
 			},
 			Required: []string{"threadId"},
 		},
@@ -278,7 +278,7 @@ var allTools = []Tool{
 			Properties: map[string]PropertySchema{
 				"threadId": {Type: "string"},
 				"message":  {Type: "string"},
-				"device":   {Type: "string", Description: "Optional linked device name or ID"},
+				"device":   {Type: "string", Description: "Linked device name or ID"},
 			},
 			Required: []string{"threadId", "message"},
 		},
@@ -291,14 +291,14 @@ var allTools = []Tool{
 			Properties: map[string]PropertySchema{
 				"threadId":      {Type: "string"},
 				"interruptOnly": {Type: "boolean"},
-				"device":        {Type: "string", Description: "Optional linked device name or ID"},
+				"device":        {Type: "string", Description: "Linked device name or ID"},
 			},
 			Required: []string{"threadId"},
 		},
 	},
 	{
 		Name:        "request_secret",
-		Description: "Ask the user for a secret, API key or password through a masked card. Blocks until answered.",
+		Description: "Prompt user for a secret via masked card (blocks until answered).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -316,20 +316,20 @@ var allTools = []Tool{
 var peerTools = []Tool{
 	{
 		Name:        "list_devices",
-		Description: "List this computer and all linked Orchestrator devices with online status, active agents, ready providers, and projects.",
+		Description: "List this computer and linked devices (status, agents, providers, projects).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 		},
 	},
 	{
 		Name:        "device_control",
-		Description: "Inspect or update safe local multi-device delegation preferences (acceptingDelegations, preferredOffloadDevice, keepAwakeForPeers). Never modifies pairing, auth, or scopes.",
+		Description: "Get/set safe local delegation preferences (never pairing, auth, or scopes).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
-				"acceptingDelegations":   {Type: "boolean", Description: "Allow or pause incoming delegated tasks from linked devices"},
-				"preferredOffloadDevice": {Type: "string", Description: "Preferred linked device ID or name for offloading (empty string clears)"},
-				"keepAwakeForPeers":      {Type: "boolean", Description: "Prefer staying awake while linked devices may offload work"},
+				"acceptingDelegations":   {Type: "boolean", Description: "Allow/pause incoming peer tasks"},
+				"preferredOffloadDevice": {Type: "string", Description: "Preferred peer ID/name ('' clears)"},
+				"keepAwakeForPeers":      {Type: "boolean", Description: "Stay awake for peer offload"},
 			},
 		},
 	},
@@ -412,24 +412,41 @@ func ToolsForScope(scope CallerScope) []Tool {
 	return listedTools(out)
 }
 
+var (
+	knownToolSet     map[string]struct{}
+	acceptedKeySets  map[string]map[string]struct{}
+	acceptedKeyLists map[string][]string
+)
+
+func init() {
+	knownToolSet = make(map[string]struct{}, len(allTools)+len(peerTools)+len(browserTools)+len(botTools))
+	for _, list := range [][]Tool{allTools, peerTools, browserTools, botTools} {
+		for _, t := range list {
+			knownToolSet[t.Name] = struct{}{}
+		}
+	}
+	total := len(toolAcceptedKeys) + len(browserToolAcceptedKeys) + len(botToolAcceptedKeys)
+	acceptedKeySets = make(map[string]map[string]struct{}, total)
+	acceptedKeyLists = make(map[string][]string, total)
+	for _, group := range []map[string][]string{toolAcceptedKeys, browserToolAcceptedKeys, botToolAcceptedKeys} {
+		for name, keys := range group {
+			set := make(map[string]struct{}, len(keys))
+			sorted := make([]string, len(keys))
+			copy(sorted, keys)
+			sort.Strings(sorted)
+			for _, k := range sorted {
+				set[k] = struct{}{}
+			}
+			acceptedKeySets[name] = set
+			acceptedKeyLists[name] = sorted
+		}
+	}
+}
+
 // IsKnownTool reports whether name is a recognized tool.
 func IsKnownTool(name string) bool {
-	for _, t := range allTools {
-		if t.Name == name {
-			return true
-		}
-	}
-	for _, t := range peerTools {
-		if t.Name == name {
-			return true
-		}
-	}
-	for _, t := range browserTools {
-		if t.Name == name {
-			return true
-		}
-	}
-	return isBotTool(name)
+	_, ok := knownToolSet[name]
+	return ok
 }
 
 // ToolAcceptedKeys maps each tool to its allowed top-level argument keys.
@@ -457,30 +474,20 @@ func ValidateToolArguments(name string, rawArgs json.RawMessage) error {
 		return fmt.Errorf("invalid arguments JSON: %w", err)
 	}
 
-	accepted, ok := toolAcceptedKeys[name]
-	if !ok {
-		accepted, ok = browserToolAcceptedKeys[name]
-	}
-	if !ok {
-		accepted, ok = botToolAcceptedKeys[name]
-	}
+	acceptedSet, ok := acceptedKeySets[name]
 	if !ok {
 		return fmt.Errorf("unknown tool %q", name)
-	}
-	acceptedSet := make(map[string]bool, len(accepted))
-	for _, k := range accepted {
-		acceptedSet[k] = true
 	}
 
 	var unknown []string
 	for k := range m {
-		if !acceptedSet[k] {
+		if _, allowed := acceptedSet[k]; !allowed {
 			unknown = append(unknown, k)
 		}
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return fmt.Errorf("unknown argument %q; accepted arguments: %s", strings.Join(unknown, ", "), strings.Join(accepted, ", "))
+		return fmt.Errorf("unknown argument %q; accepted arguments: %s", strings.Join(unknown, ", "), strings.Join(acceptedKeyLists[name], ", "))
 	}
 	return nil
 }

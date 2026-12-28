@@ -10,7 +10,14 @@ import (
 )
 
 type ToolAnnotations struct {
-	ReadOnly bool `json:"readOnlyHint,omitempty"`
+	ReadOnly    bool `json:"readOnlyHint,omitempty"`
+	Destructive bool `json:"destructiveHint,omitempty"`
+}
+
+var destructiveTools = map[string]bool{
+	"stop_thread":           true,
+	"browser_run":           true,
+	"bot_exec_with_secrets": true,
 }
 
 var readOnlyTools = map[string]bool{
@@ -41,8 +48,11 @@ func listedTools(tools []Tool) []Tool {
 		if unlistedTools[tool.Name] {
 			continue
 		}
-		if readOnlyTools[tool.Name] {
-			tool.Annotations = &ToolAnnotations{ReadOnly: true}
+		if readOnlyTools[tool.Name] || destructiveTools[tool.Name] {
+			tool.Annotations = &ToolAnnotations{
+				ReadOnly:    readOnlyTools[tool.Name],
+				Destructive: destructiveTools[tool.Name],
+			}
 		}
 		out = append(out, tool)
 	}

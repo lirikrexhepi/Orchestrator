@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"composer/internal/domain"
@@ -826,5 +828,225 @@ func TestSearchThreadsAndListThreadsQuery(t *testing.T) {
 	}
 	if len(fbList) != 1 || fbList[0].ThreadID != "th-a" {
 		t.Fatalf("expected only th-a from fallback query, got %+v", fbList)
+	}
+}
+
+func TestScopedToolBudgetsAndAnnotations(t *testing.T) {
+	cases := []struct {
+		name      string
+		scope     CallerScope
+		wantCount int
+		maxBytes  int
+	}{
+		{
+			name:      "normal-agent",
+			scope:     CallerScope{ThreadID: "t-norm", Permission: domain.PermissionDefault},
+			wantCount: 36,
+			maxBytes:  15500,
+		},
+		{
+			name:      "linked-device-agent",
+			scope:     CallerScope{ThreadID: "t-peer", Permission: domain.PermissionDefault, HasLinkedDevices: true},
+			wantCount: 38,
+			maxBytes:  16500,
+		},
+		{
+			name: "bot-coordinator-full",
+			scope: CallerScope{
+				ThreadID:          "t-bot",
+				IsBot:             true,
+				BotID:             "b1",
+				BotMode:           "direct",
+				HumanRooted:       true,
+				AllowBrowser:      true,
+				HasAllowedSecrets: true,
+			},
+			wantCount: 45,
+			maxBytes:  20000,
+		},
+		{
+			name: "bot-worker",
+			scope: CallerScope{
+				ThreadID: "t-wrk",
+				IsBot:    true,
+				BotID:    "b1",
+				BotMode:  "worker",
+			},
+			wantCount: 16,
+			maxBytes:  8000,
+		},
+	}
+	for _, tc := range cases {
+		tools := ToolsForScope(tc.scope)
+		b, err := json.Marshal(map[string]any{"tools": tools})
+		if err != nil {
+			t.Fatalf("%s: marshal failed: %v", tc.name, err)
+		}
+		t.Logf("%s: %d tools, %d bytes", tc.name, len(tools), len(b))
+		if len(tools) != tc.wantCount {
+			t.Errorf("%s: expected %d tools, got %d", tc.name, tc.wantCount, len(tools))
+		}
+		if len(b) >= tc.maxBytes {
+			t.Errorf("%s: serialized size %d >= %d budget", tc.name, len(b), tc.maxBytes)
+		}
+	}
+
+	byName := make(map[string]Tool)
+	for _, tool := range ToolsForScope(CallerScope{ThreadID: "t-all", IsBot: true, BotMode: "direct", HumanRooted: true, AllowBrowser: true, HasAllowedSecrets: true}) {
+		byName[tool.Name] = tool
+	}
+	for _, ro := range []string{"orchestrator_capabilities", "browser_snapshot"} {
+		tool, ok := byName[ro]
+		if !ok || tool.Annotations == nil || !tool.Annotations.ReadOnly || tool.Annotations.Destructive {
+			t.Errorf("expected %s to have readOnlyHint=true destructiveHint=false, got %+v", ro, tool.Annotations)
+		}
+	}
+	for _, dest := range []string{"stop_thread", "browser_run", "bot_exec_with_secrets"} {
+		tool, ok := byName[dest]
+		if !ok || tool.Annotations == nil || !tool.Annotations.Destructive || tool.Annotations.ReadOnly {
+			t.Errorf("expected %s to have destructiveHint=true readOnlyHint=false, got %+v", dest, tool.Annotations)
+		}
+	}
+}
+
+func TestSetVersionInInitialize(t *testing.T) {
+	srv := NewServer(&mockBackend{})
+	endpoint, err := srv.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(context.Background())
+	cred, _ := srv.Registry().Issue(endpoint, CallerScope{ThreadID: "t-ver", Permission: domain.PermissionDefault})
+
+	doInit := func() string {
+		req, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+cred.Token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Result struct {
+				ServerInfo struct {
+					Version string `json:"version"`
+				} `json:"serverInfo"`
+			} `json:"result"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Result.ServerInfo.Version
+	}
+
+	if got := doInit(); got != "0.1.0" {
+		t.Fatalf("expected default version 0.1.0, got %q", got)
+	}
+	srv.SetVersion("1.3.10")
+	if got := doInit(); got != "1.3.10" {
+		t.Fatalf("expected updated version 1.3.10, got %q", got)
+	}
+	srv.SetVersion("   ")
+	if got := doInit(); got != "1.3.10" {
+		t.Fatalf("expected blank SetVersion to preserve 1.3.10, got %q", got)
+	}
+}
+
+func TestRegistryResolveConcurrent(t *testing.T) {
+	reg := NewRegistry(nil)
+	cred, err := reg.Issue("http://127.0.0.1:0/mcp", CallerScope{ThreadID: "t-race", Permission: domain.PermissionDefault})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errCh := make(chan string, 16)
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				scope, _, _, ok := reg.Resolve(cred.Token)
+				if !ok || scope.ThreadID != "t-race" {
+					select {
+					case errCh <- "unexpected Resolve failure":
+					default:
+					}
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	select {
+	case msg := <-errCh:
+		t.Fatal(msg)
+	default:
+	}
+}
+
+type slowSecretBackend struct {
+	mockBackend
+	delay time.Duration
+}
+
+func (s *slowSecretBackend) ListProviders(context.Context) ([]ProviderInfo, error) {
+	if s.delay > 0 {
+		time.Sleep(s.delay)
+	}
+	return []ProviderInfo{{Driver: "claude", Models: []string{"sonnet"}}}, nil
+}
+
+func TestSSEProgressKeepalive(t *testing.T) {
+	sb := &slowSecretBackend{delay: 80 * time.Millisecond}
+	srv := NewServer(sb)
+	srv.progressInterval = 25 * time.Millisecond
+	endpoint, err := srv.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(context.Background())
+	cred, _ := srv.Registry().Issue(endpoint, CallerScope{ThreadID: "t-sse", Permission: domain.PermissionDefault})
+
+	// 1. Slow call with Accept: text/event-stream and _meta.progressToken emits progress + final result.
+	payload := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"orchestrator_capabilities","arguments":{},"_meta":{"progressToken":"tok-1"}}}`
+	req, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+cred.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	body := string(raw)
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/event-stream") {
+		t.Fatalf("expected text/event-stream for slow call, got %q (body=%s)", ct, body)
+	}
+	if !strings.Contains(body, `"notifications/progress"`) || !strings.Contains(body, `"tok-1"`) {
+		t.Fatalf("expected progress notification with tok-1, got: %s", body)
+	}
+	if !strings.Contains(body, `"id":7`) || !strings.Contains(body, `claude`) {
+		t.Fatalf("expected final JSON-RPC result in SSE stream, got: %s", body)
+	}
+
+	// 2. Fast call stays plain application/json (zero SSE overhead).
+	sb.delay = 0
+	req2, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(payload))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("Accept", "application/json, text/event-stream")
+	req2.Header.Set("Authorization", "Bearer "+cred.Token)
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if ct := resp2.Header.Get("Content-Type"); !strings.Contains(ct, "application/json") {
+		t.Fatalf("expected application/json for fast call, got %q (body=%s)", ct, string(raw2))
+	}
+	if !strings.Contains(string(raw2), `claude`) {
+		t.Fatalf("expected claude in fast JSON response, got: %s", string(raw2))
 	}
 }

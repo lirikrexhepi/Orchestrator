@@ -311,6 +311,7 @@ func (a *App) startCore(ctx context.Context) {
 		traceStartup("remote started")
 	}
 	a.mcpServer = mcp.NewServer(&appMCPBackend{app: a})
+	a.mcpServer.SetVersion(AppVersion)
 	if endpoint, err := a.mcpServer.Start(ctx); err != nil {
 		logger.Errorf("App", "Failed to start loopback MCP server: %v", err)
 	} else {

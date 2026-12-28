@@ -132,7 +132,7 @@ type BrowserRecordingBackend interface {
 var browserTools = []Tool{
 	{
 		Name:        "browser_open",
-		Description: "Open or go to a URL in the embedded browser shown beside the chat. Reuses this thread's tab unless newTab. screenshot:true waits for the load and returns the page image.",
+		Description: "Open URL in embedded browser (reuses tab unless newTab). screenshot:true waits for load and returns image.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -165,7 +165,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_screenshot",
-		Description: "Capture the viewport. grid:true adds a ruler. Zoom: region x,y,width,height (CSS px) + scale (max 4). marks [{x,y,label}] draws crosshairs to check aim. frames 2-12 + intervalMs returns one contact sheet for motion.",
+		Description: "Capture viewport. grid:true ruler; x,y,width,height+scale(<=4) zoom; marks[{x,y,label}] crosshairs; frames(2-12)+intervalMs contact sheet.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -185,7 +185,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_snapshot",
-		Description: "Inspect visible interactive DOM elements and <canvas> bounds with ref IDs (e1, c1, ...) and center coordinates.",
+		Description: "List visible interactive DOM/canvas elements with ref IDs (e1, c1...) and center coords.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -195,7 +195,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_click",
-		Description: "Click an element by ref (from browser_snapshot), CSS selector, semantic locator ({kind:'role'|'text'|'label'|'placeholder'|'testId',...}), or (x, y). Set screenshot:true to also return the updated viewport image.",
+		Description: "Click by ref, selector, locator ({kind:'role'|'text'|'label'|'placeholder'|'testId',...}), or (x,y). screenshot:true returns image.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -215,7 +215,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_drag",
-		Description: "Smoothly drag from (fromX, fromY) to (toX, toY) with interpolated steps — ideal for 3D camera orbit/pan, sliders, or canvas drawing.",
+		Description: "Drag smoothly from (fromX,fromY) to (toX,toY) (orbit/pan, sliders, canvas).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -236,7 +236,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_move",
-		Description: "Move the real mouse without clicking (hover, sweeps). (x,y) hovers; toX/toY moves along a path from x,y or the last pointer. down presses at start, up releases at end, so a held drag can span calls.",
+		Description: "Move pointer without clicking (hover/sweeps). (x,y) hovers; toX/toY moves along path; down/up hold drag across calls.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -258,7 +258,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_wheel",
-		Description: "Scroll or zoom (mouse wheel) at viewport coordinates (x, y).",
+		Description: "Scroll/zoom (wheel) at (x,y).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -275,7 +275,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_type",
-		Description: "Type text into the focused element, or click ref/selector/locator first and type. Set append:false to clear first.",
+		Description: "Type into focused element or click ref/selector/locator first. append:false clears first.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -292,7 +292,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_press",
-		Description: "Press a keyboard key or shortcut (e.g. Escape, Enter, Delete, ArrowLeft, or 'z' with modifiers: ['ctrl']).",
+		Description: "Press key/shortcut (e.g. Escape, Enter, 'z' with modifiers:['ctrl']).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -306,7 +306,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_batch",
-		Description: "Run <=100 steps [{action:'click'|'move'|'drag'|'wheel'|'scroll'|'type'|'press'|'wait'|'waitFor'|'eval'|'navigate'|'snapshot'}].",
+		Description: "Run <=100 steps [{action:'click'|'move'|'drag'|'wheel'|'scroll'|'type'|'press'|'wait'|'waitFor'|'eval'|'navigate'|'snapshot'}]; scroll:{selector|y|deltaY,durationMs}, wait:{ms}.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -322,7 +322,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_eval",
-		Description: "Evaluate JavaScript in the page and return the JSON result. until:true polls until truthy. screenshot:true also returns the page image afterwards, saving a second call.",
+		Description: "Eval JS in page and return JSON. until:true polls until truthy; screenshot:true returns image.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -337,7 +337,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_init_script",
-		Description: "Register JS that runs on every page load so helpers survive reloads; also runs now unless runNow:false. Returns an identifier for remove.",
+		Description: "Register JS run on every load (also runs now unless runNow:false); returns id for remove.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -350,7 +350,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_marks",
-		Description: "Read spots the user marked in the browser (pins, boxes, notes, lines) in CSS px, with the DOM element and 3D objects under each.",
+		Description: "Read user marks (pins, boxes, notes, lines) in CSS px with DOM/3D targets.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -372,7 +372,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_resize",
-		Description: "Resize the browser viewport to explicit CSS pixel dimensions.",
+		Description: "Resize viewport (CSS px).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -386,7 +386,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_logs",
-		Description: "Read console logs, exceptions and network activity with timings (query secrets redacted).",
+		Description: "Read console/exception logs and network timings (query secrets redacted).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -400,7 +400,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_wait",
-		Description: "Wait for conditions (all/any): target/selector/locator state, text present/absent, url exact/glob, load (domcontentloaded/load/networkidle), or delay.",
+		Description: "Wait for conditions (all/any): target/selector/locator, text, url exact/glob, load (domcontentloaded/load/networkidle), delay.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -415,7 +415,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_upload",
-		Description: "Upload workspace files to an <input type=\"file\"> targeted by ref, selector, or locator.",
+		Description: "Upload workspace files to <input type=\"file\"> by ref/selector/locator.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -430,7 +430,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_run",
-		Description: "Run a multi-step scripted JS flow with page (goto, locator, getByRole/Text/Label/Placeholder/TestId, waitFor*, evaluate, logs) and snapshot().",
+		Description: "Run scripted JS flow with page (goto, locator, getBy*, waitFor*, evaluate, logs) and snapshot().",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -443,7 +443,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_dialog",
-		Description: "Configure JS dialog policy (auto, accept, dismiss, manual) or respond to a pending alert/confirm/prompt/beforeunload dialog.",
+		Description: "Set JS dialog policy (auto/accept/dismiss/manual) or handle pending dialog.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -457,7 +457,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_downloads",
-		Description: "List downloads captured in this thread's isolated download folder (with saved paths, states, and byte counts).",
+		Description: "List downloads in this thread's folder (paths, states, sizes).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{

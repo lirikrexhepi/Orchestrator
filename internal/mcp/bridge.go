@@ -92,6 +92,7 @@ func RunStdioBridge(ctx context.Context, endpoint, authHeader string, r io.Reade
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.Header.Set("Authorization", authHeader)
 		metaMu.Lock()
 		sid := sessionID
@@ -131,15 +132,31 @@ func RunStdioBridge(ctx context.Context, endpoint, authHeader string, r io.Reade
 			return
 		}
 
+		if resp.StatusCode >= 400 {
+			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			msg := strings.TrimSpace(string(errBody))
+			if msg == "" {
+				msg = resp.Status
+			}
+			if !isNotification {
+				_ = writeLine([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":%q}}`, string(rawID), fmt.Sprintf("HTTP %d: %s", resp.StatusCode, msg))))
+			}
+			return
+		}
+
 		ct := resp.Header.Get("Content-Type")
 		if strings.Contains(ct, "text/event-stream") {
 			sc := bufio.NewScanner(resp.Body)
+			sc.Buffer(make([]byte, 0, 16*1024), 8*1024*1024)
 			for sc.Scan() {
 				line := sc.Text()
 				if strings.HasPrefix(line, "data: ") {
 					eventData := strings.TrimPrefix(line, "data: ")
 					_ = writeLine([]byte(eventData))
 				}
+			}
+			if err := sc.Err(); err != nil && !isNotification {
+				_ = writeLine([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":%q}}`, string(rawID), err.Error())))
 			}
 			return
 		}

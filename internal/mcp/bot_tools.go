@@ -46,23 +46,23 @@ type BotBackend interface {
 	AskBotUser(ctx context.Context, scope CallerScope, question string, options []string, defaultOption string) (any, error)
 }
 
-const botSettingsHelp = "Text: role (short title), description, icon (cat|blob|star|ghost|crab|owl|sprout|spark), talkingStyle (warm|casual|crisp|native), kind (repo|workspace|general), cwd, systemPrompt, approvalMode (review|auto). " +
+const botSettingsHelp = "Text: role, description, icon (cat|blob|star|ghost|crab|owl|sprout|spark), talkingStyle (warm|casual|crisp|native), kind (repo|workspace|general), cwd, systemPrompt, approvalMode (review|auto). " +
 	"Models: driver, model, executorModel, fallbackDriver ('' waits for reset), fallbackAccount, fallbackModel, fallbackInstructions, subagentDriver, subagentModel. " +
-	"Lists of strings: accountIds, subagentAccounts (used in order), scopePaths. triggers: [{id?, kind, label?, enabled?, config?}]. " +
-	"Booleans: enabled, allowBrowser, controlWithoutAsking, smartIdle (scheduled checks only while the PC is idle), onBoot, onQuotaReset, yieldToInteractive (pause autonomous runs while you chat and wait for cooldown). " +
-	"Integers: intervalMinutes, maxTurnsPerRun and maxRunsPerDay (0 = unlimited), maxRunsPerHour, maxConsecutiveFails, maxParallelTasks, quotaReservePct, useItOrLoseItMins, interactiveCooldownMins (0 = default 30m, -1 = off)"
+	"Lists: accountIds, subagentAccounts (in order), scopePaths. triggers: [{id?,kind,label?,enabled?,config?}]. " +
+	"Bool: enabled, allowBrowser, controlWithoutAsking, smartIdle (only while PC idle), onBoot, onQuotaReset, yieldToInteractive (pause during chat + cooldown). " +
+	"Int: intervalMinutes, maxTurnsPerRun/maxRunsPerDay (0=unlimited), maxRunsPerHour, maxConsecutiveFails, maxParallelTasks, quotaReservePct, useItOrLoseItMins, interactiveCooldownMins (0=30m, -1=off)"
 
 var botTools = []Tool{
 	{
 		Name:        "bot_list_peers",
-		Description: "List other Orchestrator Bots (id, name, description, kind, cwd, scopePaths, status). Use a botId with bot_delegate.",
+		Description: "List other bots (id, name, description, kind, cwd, scopePaths, status). Pass botId to bot_delegate.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 		},
 	},
 	{
 		Name:        "bot_delegate",
-		Description: "Hand work to another Orchestrator Bot. It starts a run with your brief while preserving human-rooted provenance; max chain depth 3, no cycles, at most 4 delegations per run.",
+		Description: "Delegate brief to another bot (human-rooted provenance; max chain depth 3, no cycles, <=4/run).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -74,7 +74,7 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_spawn_tasks",
-		Description: "Spawn 1 to 8 parallel worker tasks in isolated git worktrees (full edit access inside each worktree) so independent pieces of work execute concurrently. Returns spawned task run IDs immediately; do not poll in a loop.",
+		Description: "Spawn 1-8 parallel worker tasks in isolated git worktrees (full edit access). Returns run IDs; do not poll.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -89,14 +89,14 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_list_tasks",
-		Description: "List worker tasks and peer delegations spawned by your bot, including their live status, branch, and summary.",
+		Description: "List spawned worker tasks and peer delegations (status, branch, summary).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 		},
 	},
 	{
 		Name:        "bot_exec_with_secrets",
-		Description: "Run a shell command in your workspace with ONLY this bot's allowed vault secrets injected as environment variables; all secret values are scrubbed from output.",
+		Description: "Run shell command with ONLY this bot's allowed vault secrets injected; secrets scrubbed from output.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -108,7 +108,7 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_remember",
-		Description: "Persist a durable key-value note in this bot's isolated memory so future runs remember user preferences, facts, or handled items.",
+		Description: "Save durable key-value note in this bot's memory for future runs.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -120,7 +120,7 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_get_config",
-		Description: "Read a bot's settings, available providers and accounts, triggers, recent runs and errors, approval rules and idle-learning status.",
+		Description: "Read bot settings, providers/accounts, triggers, recent runs/errors, approval rules, and idle-learning status.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -136,7 +136,7 @@ var botTools = []Tool{
 			Properties: map[string]PropertySchema{
 				"botId":    {Type: "string", Description: "Bot ID or name; bots omit it"},
 				"name":     {Type: "string"},
-				"settings": {Type: "object", Description: "Same keys as bot_create, plus: compactionThreshold, compactSession, resetSession, presenceEnabled, deleteTriggerIds, removeApprovalRules (exact commands), and for the bot itself memoryFile (replaces MEMORY.md), deleteMemoryKeys"},
+				"settings": {Type: "object", Description: "Same keys as bot_create, plus: compactionThreshold, compactSession, resetSession, presenceEnabled, deleteTriggerIds, removeApprovalRules, memoryFile, deleteMemoryKeys"},
 			},
 		},
 	},
@@ -154,7 +154,7 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_send_message",
-		Description: "Send the person one short chat bubble immediately mid-turn (e.g. a quick ack, a milestone, or one part of the result). Do not repeat what you send here in your final reply.",
+		Description: "Send one short mid-turn chat bubble now. Do not repeat it in your final reply.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -165,7 +165,7 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_set_status",
-		Description: "Update your live status line while you work (2 to 6 word gerund phrase, e.g. 'checking recent test failures', no ellipsis). Never mention this tool to the user.",
+		Description: "Update live status (2-6 word gerund, no ellipsis). Never mention this tool.",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -176,7 +176,7 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_react",
-		Description: "React with one emoji to the user's latest message (e.g. '👍', '❤️', '🔥'). Use sparingly when it fits; can stand alone if you reply (pass).",
+		Description: "React with one emoji to the user's latest message (sparingly).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -187,7 +187,7 @@ var botTools = []Tool{
 	},
 	{
 		Name:        "bot_ask_user",
-		Description: "Ask the person only what you cannot settle yourself (personal choices, credentials, or before irreversible/external actions). Decide everything else yourself and state what you chose.",
+		Description: "Ask the user only what you cannot decide (personal choices, credentials, irreversible/external actions).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
