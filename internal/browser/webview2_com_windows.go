@@ -1808,6 +1808,42 @@ func (c *webview2CDPCaller) Send(sessionID, method string, params any) error {
 	return c.Call(ctx, sessionID, method, params, nil)
 }
 
+func (c *webview2CDPCaller) SendAsync(_ string, method string, params any) error {
+	if c.wt == nil {
+		return ErrBrowserClosed
+	}
+	paramsJSON := "{}"
+	if params != nil {
+		b, err := json.Marshal(params)
+		if err != nil {
+			return err
+		}
+		paramsJSON = string(b)
+	}
+	return c.wt.host.postSTA(func() {
+		c.wt.mu.Lock()
+		closed := c.wt.closed || c.wt.wvPtr == 0
+		wvPtr := c.wt.wvPtr
+		c.wt.mu.Unlock()
+		if closed {
+			return
+		}
+		mU16, err := windows.UTF16PtrFromString(method)
+		if err != nil {
+			return
+		}
+		pU16, err := windows.UTF16PtrFromString(paramsJSON)
+		if err != nil {
+			return
+		}
+		cb := newCOMCallback(true, func(_, _ uintptr) {})
+		hr := comCall(wvPtr, slotWVCallDevToolsProtocolMethod, uintptr(unsafe.Pointer(mU16)), uintptr(unsafe.Pointer(pU16)), uintptr(unsafe.Pointer(cb)))
+		if int32(hr) != 0 {
+			releaseCOMCallback(cb)
+		}
+	})
+}
+
 func (wt *webview2Tab) Suspended() bool {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()

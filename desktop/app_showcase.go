@@ -420,6 +420,13 @@ func renderShowcaseWithFFmpeg(ctx context.Context, bundle *browser.RecordingBund
 	if fps <= 0 {
 		fps = 30
 	}
+	crf := "23"
+	switch strings.ToLower(strings.TrimSpace(bundle.Options.Quality)) {
+	case "compact":
+		crf = "26"
+	case "high":
+		crf = "19"
+	}
 	vf := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=#0b0e16,fps=%d", w, h, w, h, fps)
 	tmpOut := destPath + ".tmp"
 	args := []string{
@@ -430,7 +437,7 @@ func renderShowcaseWithFFmpeg(ctx context.Context, bundle *browser.RecordingBund
 		"-vf", vf,
 		"-c:v", "libx264",
 		"-preset", "fast",
-		"-crf", "21",
+		"-crf", crf,
 		"-pix_fmt", "yuv420p",
 		"-movflags", "+faststart",
 		"-an",

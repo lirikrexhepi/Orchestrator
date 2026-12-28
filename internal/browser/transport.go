@@ -38,6 +38,10 @@ type cdpCaller interface {
 	Send(sessionID, method string, params any) error
 }
 
+type cdpAsyncSender interface {
+	SendAsync(sessionID, method string, params any) error
+}
+
 // nativeTabBackend represents a single embedded OS WebView tab (Windows WebView2 child HWND).
 type nativeTabBackend interface {
 	Caller() cdpCaller

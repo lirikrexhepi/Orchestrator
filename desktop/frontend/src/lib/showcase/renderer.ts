@@ -2,8 +2,8 @@ import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { BUILT_IN } from '../../components/sidebar/wallpapers';
 import { renderShowcaseFrame } from './compositor';
 import { BACKGROUND_PRESETS } from './presets';
-import { buildShowcaseTimeline } from './timeline';
-import type { ShowcaseBackgroundId, ShowcaseManifest } from './types';
+import { buildShowcaseTimeline, clamp } from './timeline';
+import type { ShowcaseBackgroundId, ShowcaseManifest, ShowcaseQuality } from './types';
 
 export interface ShowcaseRenderOutput {
   buffer: ArrayBuffer;
@@ -21,6 +21,28 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+function computeTargetBitrate(
+  width: number,
+  height: number,
+  fps: number,
+  quality?: ShowcaseQuality,
+): number {
+  let base: number;
+  switch (quality) {
+    case 'compact':
+      base = fps >= 60 ? 2_200_000 : 1_600_000;
+      break;
+    case 'high':
+      base = fps >= 60 ? 6_500_000 : 4_500_000;
+      break;
+    default:
+      base = fps >= 60 ? 3_800_000 : 2_600_000;
+      break;
+  }
+  const areaScale = clamp((width * height) / (1920 * 1008), 0.35, 1.35);
+  return Math.max(800_000, Math.round(base * areaScale));
+}
+
 async function selectH264Config(
   width: number,
   height: number,
@@ -30,24 +52,28 @@ async function selectH264Config(
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
     throw new Error('WebCodecs VideoEncoder is not available in this browser environment');
   }
-  for (const hardwareAcceleration of HW_PREFS) {
-    for (const codec of H264_CODECS) {
-      const cfg: VideoEncoderConfig = {
-        codec,
-        width,
-        height,
-        framerate: fps,
-        bitrate,
-        hardwareAcceleration,
-        avc: { format: 'avc' },
-      };
-      try {
-        const support = await VideoEncoder.isConfigSupported(cfg);
-        if (support.supported) {
-          return support.config ?? cfg;
+  const bitrateModes: Array<'variable' | undefined> = ['variable', undefined];
+  for (const bitrateMode of bitrateModes) {
+    for (const hardwareAcceleration of HW_PREFS) {
+      for (const codec of H264_CODECS) {
+        const cfg: VideoEncoderConfig = {
+          codec,
+          width,
+          height,
+          framerate: fps,
+          bitrate,
+          hardwareAcceleration,
+          avc: { format: 'avc' },
+          ...(bitrateMode ? { bitrateMode } : {}),
+        };
+        try {
+          const support = await VideoEncoder.isConfigSupported(cfg);
+          if (support.supported) {
+            return support.config ?? cfg;
+          }
+        } catch {
+          // try next profile
         }
-      } catch {
-        // try next profile
       }
     }
   }
@@ -126,7 +152,7 @@ export async function renderShowcaseVideo(manifest: ShowcaseManifest): Promise<S
 
   const timeline = buildShowcaseTimeline(manifest);
   const { width, height, fps, totalFrames, totalDurationMs } = timeline;
-  const bitrate = fps >= 60 ? 10_000_000 : 7_000_000;
+  const bitrate = computeTargetBitrate(width, height, fps, manifest.options.quality);
   const encoderConfig = await selectH264Config(width, height, fps, bitrate);
 
   const canvas = document.createElement('canvas');
@@ -164,7 +190,7 @@ export async function renderShowcaseVideo(manifest: ShowcaseManifest): Promise<S
   try {
     encoder.configure(encoderConfig);
     const frameDurationUs = Math.round(1_000_000 / fps);
-    const keyInterval = fps * 2;
+    const keyInterval = fps * 4;
 
     for (let i = 0; i < totalFrames; i++) {
       if (encodeError) throw encodeError;

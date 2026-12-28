@@ -306,7 +306,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_batch",
-		Description: "Run up to 100 actions in one call, stopping on error: click, move, drag, wheel, type, press, wait (ms), waitFor (expression, ms), eval, navigate, snapshot. Optional final snapshot/screenshot.",
+		Description: "Run <=100 steps [{action:'click'|'move'|'drag'|'wheel'|'scroll'|'type'|'press'|'wait'|'waitFor'|'eval'|'navigate'|'snapshot'}].",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -468,7 +468,7 @@ var browserTools = []Tool{
 	},
 	{
 		Name:        "browser_record_start",
-		Description: "Start showcase MP4 recording (frame, backdrop, auto-zoom, cursor, idle trim).",
+		Description: "Start showcase MP4 recording (frame, backdrop, zoom, cursor, trim).",
 		InputSchema: ToolInputSchema{
 			Type: "object",
 			Properties: map[string]PropertySchema{
@@ -481,6 +481,7 @@ var browserTools = []Tool{
 				"fps":          {Type: "integer"},
 				"width":        {Type: "integer"},
 				"height":       {Type: "integer"},
+				"quality":      {Type: "string", Enum: []string{"compact", "balanced", "high"}},
 				"title":        {Type: "string"},
 				"subtitle":     {Type: "string"},
 				"captions":     {Type: "boolean"},
@@ -529,7 +530,7 @@ var browserToolAcceptedKeys = map[string][]string{
 	"browser_run":         {"code", "tabId", "timeoutMs"},
 	"browser_dialog":      {"action", "clear", "mode", "tabId", "text"},
 	"browser_downloads":    {"clear", "tabId"},
-	"browser_record_start": {"background", "captions", "cursor", "fps", "frame", "height", "subtitle", "tabId", "title", "trimDeadTime", "width", "zoom", "zoomScale"},
+	"browser_record_start": {"background", "captions", "cursor", "fps", "frame", "height", "quality", "subtitle", "tabId", "title", "trimDeadTime", "width", "zoom", "zoomScale"},
 	"browser_record_stop":  {"caption", "outputPath", "showInChat", "subtitle", "tabId", "title"},
 }
 

@@ -9,6 +9,8 @@ import type {
   ShowcaseManifest,
   ShowcaseSampleState,
   TimeSegment,
+  UrlChangeEvent,
+  UrlChangeState,
   ZoomKeyframe,
   ZoomRegion,
 } from './types.ts';
@@ -29,9 +31,20 @@ const ZOOM_DWELL_AFTER_MS = 750;
 const ZOOM_EASE_OUT_MS = 550;
 const ZOOM_MERGE_GAP_MS = 1800;
 
-const CURSOR_GLIDE_MS = 340;
 const CURSOR_CLICK_DIP_MS = 240;
 const RIPPLE_DURATION_MS = 460;
+const CURSOR_ENTRANCE_GLIDE_MS = 380;
+const CURSOR_IDLE_FADE_THRESHOLD_MS = 1600;
+const CURSOR_REST_BEFORE_FADE_MS = 750;
+const CURSOR_FADE_OUT_MS = 360;
+const CURSOR_FADE_IN_MS = 240;
+const CURSOR_TAIL_REST_MS = 900;
+const CURSOR_TAIL_FADE_MS = 400;
+const URL_CHANGE_DEDUP_MS = 700;
+const URL_CHANGE_FADE_IN_MS = 180;
+const URL_CHANGE_HOLD_MS = 1150;
+const URL_CHANGE_FADE_OUT_MS = 320;
+const URL_CHANGE_TOTAL_MS = URL_CHANGE_FADE_IN_MS + URL_CHANGE_HOLD_MS + URL_CHANGE_FADE_OUT_MS;
 
 export function clamp(v: number, min: number, max: number): number {
   if (v < min) return min;
@@ -56,6 +69,25 @@ export function easeInOutCubic(t: number): number {
 export function easeInOutQuint(t: number): number {
   const u = clamp(t, 0, 1);
   return u < 0.5 ? 16 * u ** 5 : 1 - (-2 * u + 2) ** 5 / 2;
+}
+
+export function easeHumanMove(t: number): number {
+  const c = easeInOutCubic(clamp(t, 0, 1));
+  return 1 - (1 - c) ** 1.35;
+}
+
+function normalizeUrlLabel(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed || trimmed === 'about:blank') return 'New Tab';
+  let display = trimmed
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '')
+    .replace(/\/+$/, '');
+  if (!display) return 'New Tab';
+  if (display.length > 56) {
+    display = display.slice(0, 53).trimEnd() + '…';
+  }
+  return display;
 }
 
 interface Interval {
@@ -146,6 +178,11 @@ export function buildTimeMap(
       case 'wheel':
         active.push({ start: clamp(t - 100, 0, maxRaw), end: clamp(t + 450, 0, maxRaw) });
         break;
+      case 'scroll': {
+        const dur = clamp(act.durationMs || 1200, 150, 10000);
+        active.push({ start: clamp(t - 120, 0, maxRaw), end: clamp(t + dur + 500, 0, maxRaw) });
+        break;
+      }
       case 'navigate':
         active.push({ start: clamp(t - 100, 0, maxRaw), end: clamp(t + 900, 0, maxRaw) });
         break;
@@ -161,12 +198,25 @@ export function buildTimeMap(
   }
 
   for (let i = 1; i < frames.length; i++) {
-    const dt = frames[i].timeMs - frames[i - 1].timeMs;
-    if (dt > 0 && dt < 400) {
+    if (frames[i].url && frames[i - 1].url && frames[i].url !== frames[i - 1].url) {
       active.push({
-        start: clamp(frames[i - 1].timeMs, 0, maxRaw),
-        end: clamp(frames[i].timeMs, 0, maxRaw),
+        start: clamp(frames[i].timeMs - 100, 0, maxRaw),
+        end: clamp(frames[i].timeMs + 900, 0, maxRaw),
       });
+    }
+  }
+
+  // Only treat frame arrival cadence as activity when no explicit actions exist;
+  // otherwise ambient WebGL/CSS animations would defeat idle trimming.
+  if (actions.length === 0) {
+    for (let i = 1; i < frames.length; i++) {
+      const dt = frames[i].timeMs - frames[i - 1].timeMs;
+      if (dt > 0 && dt < 400) {
+        active.push({
+          start: clamp(frames[i - 1].timeMs, 0, maxRaw),
+          end: clamp(frames[i].timeMs, 0, maxRaw),
+        });
+      }
     }
   }
 
@@ -434,6 +484,7 @@ export interface CursorTrack {
 
 export function buildCursorTrack(mappedActions: RecordedAction[]): CursorTrack {
   const waypoints: CursorWaypoint[] = [];
+  const waypointKinds: string[] = [];
   const clicks: Array<{ contentMs: number; x: number; y: number }> = [];
   let dragging = false;
 
@@ -443,8 +494,7 @@ export function buildCursorTrack(mappedActions: RecordedAction[]): CursorTrack {
       act.kind === 'click' ||
       act.kind === 'drag_start' ||
       act.kind === 'drag_move' ||
-      act.kind === 'drag_end' ||
-      act.kind === 'wheel';
+      act.kind === 'drag_end';
     if (!isPointer) continue;
 
     const pt = normalizeCoord(act);
@@ -457,6 +507,15 @@ export function buildCursorTrack(mappedActions: RecordedAction[]): CursorTrack {
       dragging = false;
     } else if (act.kind === 'click') {
       clicks.push({ contentMs: act.timeMs, x: pt.x, y: pt.y });
+      if (waypoints.length > 0 && waypointKinds[waypointKinds.length - 1] === 'move') {
+        const prev = waypoints[waypoints.length - 1];
+        const dt = act.timeMs - prev.contentMs;
+        const dist = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+        if (dt <= 260 && dist < 0.03) {
+          waypoints.pop();
+          waypointKinds.pop();
+        }
+      }
     }
 
     waypoints.push({
@@ -467,53 +526,168 @@ export function buildCursorTrack(mappedActions: RecordedAction[]): CursorTrack {
       clickStartMs: act.kind === 'click' || act.kind === 'drag_start' ? act.timeMs : undefined,
       drag: dragging,
     });
+    waypointKinds.push(act.kind);
   }
 
   return { waypoints, clicks };
 }
 
+function computeGlideDurationMs(dx: number, dy: number): number {
+  const dist = Math.hypot(dx, dy);
+  return clamp(Math.round(250 + Math.sqrt(dist) * 520), 260, 760);
+}
+
+function evalCurvedPoint(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  t: number,
+  segIndex: number,
+): { x: number; y: number } {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dist = Math.hypot(dx, dy);
+  const u = easeHumanMove(t);
+  if (dist <= 0.035) {
+    return { x: lerp(ax, bx, u), y: lerp(ay, by, u) };
+  }
+  const px = -dy / dist;
+  const py = dx / dist;
+  const mag = clamp(dist * 0.14, 0.014, 0.068);
+  let sign = segIndex % 2 === 0 ? 1 : -1;
+  const mx = (ax + bx) / 2;
+  const my = (ay + by) / 2;
+  let cx = mx + px * mag * sign;
+  let cy = my + py * mag * sign;
+  if (cx < 0.02 || cx > 0.98 || cy < 0.02 || cy > 0.98) {
+    sign = -sign;
+    cx = mx + px * mag * sign;
+    cy = my + py * mag * sign;
+  }
+  cx = clamp(cx, 0.02, 0.98);
+  cy = clamp(cy, 0.02, 0.98);
+  const omt = 1 - u;
+  return {
+    x: omt * omt * ax + 2 * omt * u * cx + u * u * bx,
+    y: omt * omt * ay + 2 * omt * u * cy + u * u * by,
+  };
+}
+
+function evalCurvedMove(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  t: number,
+  segIndex: number,
+): { x: number; y: number; tiltRad: number } {
+  const tc = clamp(t, 0, 1);
+  const pt = evalCurvedPoint(ax, ay, bx, by, tc, segIndex);
+  if (tc <= 0.001 || tc >= 0.999) {
+    return { ...pt, tiltRad: 0 };
+  }
+  const p0 = evalCurvedPoint(ax, ay, bx, by, Math.max(0, tc - 0.02), segIndex);
+  const p1 = evalCurvedPoint(ax, ay, bx, by, Math.min(1, tc + 0.02), segIndex);
+  const dt = Math.min(1, tc + 0.02) - Math.max(0, tc - 0.02);
+  const vx = dt > 0 ? (p1.x - p0.x) / dt : 0;
+  return { ...pt, tiltRad: clamp(vx * 0.65, -0.09, 0.09) };
+}
+
 export function sampleCursor(track: CursorTrack, contentMs: number, enabled: boolean): CursorState {
   if (!enabled || track.waypoints.length === 0) {
-    return { visible: false, x: 0.5, y: 0.5, scale: 1, ripples: [] };
+    return { visible: false, x: 0.5, y: 0.5, scale: 1, opacity: 0, tiltRad: 0, ripples: [] };
   }
 
   const wps = track.waypoints;
   let x = wps[0].x;
   let y = wps[0].y;
   let scale = 1;
+  let opacity = 1;
+  let tiltRad = 0;
 
   const first = wps[0];
   const last = wps[wps.length - 1];
 
   if (contentMs <= first.contentMs) {
-    x = first.x;
-    y = first.y;
+    const startX = clamp(first.x + 0.045, 0.04, 0.96);
+    const startY = clamp(first.y + 0.055, 0.04, 0.96);
+    if (first.contentMs > 480) {
+      const enterStart = first.contentMs - CURSOR_ENTRANCE_GLIDE_MS;
+      if (contentMs < enterStart) {
+        opacity = 0;
+        x = startX;
+        y = startY;
+      } else {
+        const elapsed = contentMs - enterStart;
+        const moved = evalCurvedMove(startX, startY, first.x, first.y, elapsed / CURSOR_ENTRANCE_GLIDE_MS, 0);
+        x = moved.x;
+        y = moved.y;
+        tiltRad = moved.tiltRad;
+        opacity = elapsed < CURSOR_FADE_IN_MS ? easeOutCubic(elapsed / CURSOR_FADE_IN_MS) : 1;
+      }
+    } else if (first.contentMs > 0) {
+      const moved = evalCurvedMove(startX, startY, first.x, first.y, contentMs / first.contentMs, 0);
+      x = moved.x;
+      y = moved.y;
+      tiltRad = moved.tiltRad;
+    } else {
+      x = first.x;
+      y = first.y;
+    }
   } else if (contentMs >= last.contentMs) {
     x = last.x;
     y = last.y;
+    const after = contentMs - last.contentMs;
+    if (after > CURSOR_TAIL_REST_MS) {
+      const fadeT = (after - CURSOR_TAIL_REST_MS) / CURSOR_TAIL_FADE_MS;
+      opacity = fadeT >= 1 ? 0 : 1 - easeOutCubic(fadeT);
+    }
   } else {
     for (let i = 1; i < wps.length; i++) {
       const a = wps[i - 1];
       const b = wps[i];
       if (contentMs <= b.contentMs) {
         const dt = b.contentMs - a.contentMs;
-        if (dt > CURSOR_GLIDE_MS && !a.drag && !b.drag) {
-          const moveStart = b.contentMs - CURSOR_GLIDE_MS;
+        if (a.drag || b.drag) {
+          const t = clamp((contentMs - a.contentMs) / Math.max(1, dt), 0, 1);
+          x = lerp(a.x, b.x, t);
+          y = lerp(a.y, b.y, t);
+          if (a.drag && b.drag) {
+            scale = 0.9;
+          }
+          opacity = 1;
+          tiltRad = 0;
+        } else {
+          const glideMs = Math.min(dt, computeGlideDurationMs(b.x - a.x, b.y - a.y));
+          const moveStart = b.contentMs - glideMs;
+          const idleSpan = moveStart - a.contentMs;
+          const shouldFadeIdle = idleSpan > CURSOR_IDLE_FADE_THRESHOLD_MS;
           if (contentMs <= moveStart) {
             x = a.x;
             y = a.y;
+            tiltRad = 0;
+            if (shouldFadeIdle) {
+              const fadeOutStart = a.contentMs + CURSOR_REST_BEFORE_FADE_MS;
+              if (contentMs < fadeOutStart) {
+                opacity = 1;
+              } else if (contentMs < fadeOutStart + CURSOR_FADE_OUT_MS) {
+                opacity = 1 - easeOutCubic((contentMs - fadeOutStart) / CURSOR_FADE_OUT_MS);
+              } else {
+                opacity = 0;
+              }
+            }
           } else {
-            const t = easeInOutCubic((contentMs - moveStart) / CURSOR_GLIDE_MS);
-            x = lerp(a.x, b.x, t);
-            y = lerp(a.y, b.y, t);
+            const elapsed = contentMs - moveStart;
+            const moved = evalCurvedMove(a.x, a.y, b.x, b.y, elapsed / Math.max(1, glideMs), i);
+            x = moved.x;
+            y = moved.y;
+            tiltRad = moved.tiltRad;
+            if (shouldFadeIdle) {
+              const fadeInDur = Math.max(1, Math.min(CURSOR_FADE_IN_MS, glideMs * 0.5));
+              opacity = elapsed < fadeInDur ? easeOutCubic(elapsed / fadeInDur) : 1;
+            }
           }
-        } else {
-          const t = a.drag || b.drag ? clamp((contentMs - a.contentMs) / Math.max(1, dt), 0, 1) : easeInOutCubic((contentMs - a.contentMs) / Math.max(1, dt));
-          x = lerp(a.x, b.x, t);
-          y = lerp(a.y, b.y, t);
-        }
-        if (a.drag && b.drag) {
-          scale = 0.9;
         }
         break;
       }
@@ -539,7 +713,101 @@ export function sampleCursor(track: CursorTrack, contentMs: number, enabled: boo
     }
   }
 
-  return { visible: true, x, y, scale, ripples };
+  opacity = clamp(opacity, 0, 1);
+  return {
+    visible: opacity > 0.01 || ripples.length > 0,
+    x,
+    y,
+    scale,
+    opacity,
+    tiltRad,
+    ripples,
+  };
+}
+
+export function buildUrlChangeEvents(
+  frames: RecordedFrame[],
+  mappedActions: RecordedAction[],
+  mapRawToOut: (rawMs: number) => number,
+): UrlChangeEvent[] {
+  let lastDisplayUrl = '';
+  for (const f of frames) {
+    const lbl = normalizeUrlLabel(f.url);
+    if (lbl && lbl !== 'New Tab') {
+      lastDisplayUrl = lbl;
+      break;
+    }
+  }
+
+  const candidates: Array<{ contentMs: number; url: string }> = [];
+  for (const f of frames) {
+    const lbl = normalizeUrlLabel(f.url);
+    if (lbl && lbl !== 'New Tab') {
+      candidates.push({ contentMs: mapRawToOut(f.timeMs), url: lbl });
+    }
+  }
+  for (const act of mappedActions) {
+    if (act.kind !== 'navigate') continue;
+    const raw = act.url || act.label || '';
+    const lbl = normalizeUrlLabel(raw);
+    if (lbl && lbl !== 'New Tab') {
+      candidates.push({ contentMs: act.timeMs, url: lbl });
+    }
+  }
+  candidates.sort((a, b) => a.contentMs - b.contentMs);
+
+  const events: UrlChangeEvent[] = [];
+  for (const c of candidates) {
+    if (c.url === lastDisplayUrl) continue;
+    const prev = events[events.length - 1];
+    if (prev && prev.url === c.url && Math.abs(c.contentMs - prev.contentMs) <= URL_CHANGE_DEDUP_MS) {
+      continue;
+    }
+    events.push({ contentMs: c.contentMs, url: c.url });
+    lastDisplayUrl = c.url;
+  }
+  return events;
+}
+
+export function sampleUrlChange(events: UrlChangeEvent[], contentMs: number): UrlChangeState | null {
+  if (events.length === 0) return null;
+  let active: UrlChangeEvent | null = null;
+  for (const ev of events) {
+    if (ev.contentMs <= contentMs) {
+      active = ev;
+    } else {
+      break;
+    }
+  }
+  if (!active) return null;
+  const age = contentMs - active.contentMs;
+  if (age < 0 || age > URL_CHANGE_TOTAL_MS) return null;
+
+  let opacity = 1;
+  let slideY = 0;
+  if (age < URL_CHANGE_FADE_IN_MS) {
+    const t = easeOutCubic(age / URL_CHANGE_FADE_IN_MS);
+    opacity = t;
+    slideY = lerp(-8, 0, t);
+  } else if (age > URL_CHANGE_FADE_IN_MS + URL_CHANGE_HOLD_MS) {
+    const t = easeOutCubic((age - URL_CHANGE_FADE_IN_MS - URL_CHANGE_HOLD_MS) / URL_CHANGE_FADE_OUT_MS);
+    opacity = 1 - t;
+    slideY = lerp(0, -4, t);
+  }
+
+  let highlight = 0;
+  if (age < 150) {
+    highlight = easeOutCubic(age / 150);
+  } else if (age < 1100) {
+    highlight = 1 - easeOutCubic((age - 150) / 950);
+  }
+
+  return {
+    url: active.url,
+    opacity: clamp(opacity, 0, 1),
+    slideY,
+    highlight: clamp(highlight, 0, 1),
+  };
 }
 
 export function sampleCaption(mappedActions: RecordedAction[], contentMs: number, enabled: boolean): CaptionState | null {
@@ -584,6 +852,7 @@ export interface ShowcaseTimeline {
   zoomRegions: ZoomRegion[];
   cursorTrack: CursorTrack;
   mappedActions: RecordedAction[];
+  urlChanges: UrlChangeEvent[];
   frameAtOutMs: (outMs: number) => RecordedFrame;
   sample: (outMs: number) => ShowcaseSampleState;
 }
@@ -604,6 +873,7 @@ export function buildShowcaseTimeline(manifest: ShowcaseManifest): ShowcaseTimel
     options.zoomScale,
   );
   const cursorTrack = buildCursorTrack(mappedActions);
+  const urlChanges = buildUrlChangeEvents(frames, mappedActions, timeMap.mapRawToOut);
 
   const hasTitle = Boolean((options.title || '').trim());
   const introDurationMs = hasTitle ? INTRO_CARD_DURATION_MS : 0;
@@ -662,6 +932,7 @@ export function buildShowcaseTimeline(manifest: ShowcaseManifest): ShowcaseTimel
     const camera = sampleCamera(zoomRegions, contentMs);
     const cursor = sampleCursor(cursorTrack, contentMs, options.cursor);
     const caption = sampleCaption(mappedActions, contentMs, Boolean(options.captions));
+    const urlChange = sampleUrlChange(urlChanges, contentMs);
 
     return {
       outMs,
@@ -674,6 +945,7 @@ export function buildShowcaseTimeline(manifest: ShowcaseManifest): ShowcaseTimel
       camera,
       cursor,
       caption,
+      urlChange,
     };
   };
 
@@ -689,6 +961,7 @@ export function buildShowcaseTimeline(manifest: ShowcaseManifest): ShowcaseTimel
     zoomRegions,
     cursorTrack,
     mappedActions,
+    urlChanges,
     frameAtOutMs,
     sample,
   };

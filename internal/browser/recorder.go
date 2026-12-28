@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,10 +19,10 @@ import (
 
 const (
 	maxRecordingDuration = 5 * time.Minute
-	maxRecordedFrames    = 6000
-	recordingFrameBufCap = 12
-	fallbackPollInterval = 120 * time.Millisecond
-	fallbackStaleAfter   = 350 * time.Millisecond
+	maxRecordedFrames    = 9000
+	recordingFrameBufCap = 64
+	fallbackPollInterval = 80 * time.Millisecond
+	fallbackStaleAfter   = 250 * time.Millisecond
 	fallbackNudgeSettle  = 90 * time.Millisecond
 	frameDedupForceAfter = 400 * time.Millisecond
 )
@@ -45,6 +46,12 @@ var validFrameStyles = map[string]bool{
 	"none":        true,
 }
 
+var validQualities = map[string]bool{
+	"compact":  true,
+	"balanced": true,
+	"high":     true,
+}
+
 type RecordingOptions struct {
 	Background   string  `json:"background,omitempty"`
 	Frame        string  `json:"frame,omitempty"`
@@ -55,6 +62,7 @@ type RecordingOptions struct {
 	FPS          int     `json:"fps,omitempty"`
 	Width        int     `json:"width,omitempty"`
 	Height       int     `json:"height,omitempty"`
+	Quality      string  `json:"quality,omitempty"`
 	Title        string  `json:"title,omitempty"`
 	Subtitle     string  `json:"subtitle,omitempty"`
 	Captions     bool    `json:"captions,omitempty"`
@@ -84,7 +92,7 @@ func NormalizeRecordingOptions(opts RecordingOptions) RecordingOptions {
 	}
 	zoomScale := opts.ZoomScale
 	if zoomScale <= 0 {
-		zoomScale = 1.75
+		zoomScale = 1.25
 	} else if zoomScale < 1.15 {
 		zoomScale = 1.15
 	} else if zoomScale > 2.6 {
@@ -113,6 +121,11 @@ func NormalizeRecordingOptions(opts RecordingOptions) RecordingOptions {
 	}
 	height = forceEven(clamp(height, 360, 1200))
 
+	quality := strings.ToLower(strings.TrimSpace(opts.Quality))
+	if !validQualities[quality] {
+		quality = "balanced"
+	}
+
 	title := strings.TrimSpace(opts.Title)
 	if len(title) > 120 {
 		title = strings.TrimSpace(title[:120])
@@ -132,6 +145,7 @@ func NormalizeRecordingOptions(opts RecordingOptions) RecordingOptions {
 		FPS:          fps,
 		Width:        width,
 		Height:       height,
+		Quality:      quality,
 		Title:        title,
 		Subtitle:     subtitle,
 		Captions:     opts.Captions,
@@ -156,17 +170,18 @@ type RecordedFrame struct {
 }
 
 type RecordedAction struct {
-	Kind   string  `json:"kind"`
-	TimeMs int64   `json:"timeMs"`
-	X      float64 `json:"x,omitempty"`
-	Y      float64 `json:"y,omitempty"`
-	ToX    float64 `json:"toX,omitempty"`
-	ToY    float64 `json:"toY,omitempty"`
-	Width  int     `json:"width,omitempty"`
-	Height int     `json:"height,omitempty"`
-	Button string  `json:"button,omitempty"`
-	Label  string  `json:"label,omitempty"`
-	URL    string  `json:"url,omitempty"`
+	Kind       string  `json:"kind"`
+	TimeMs     int64   `json:"timeMs"`
+	X          float64 `json:"x,omitempty"`
+	Y          float64 `json:"y,omitempty"`
+	ToX        float64 `json:"toX,omitempty"`
+	ToY        float64 `json:"toY,omitempty"`
+	Width      int     `json:"width,omitempty"`
+	Height     int     `json:"height,omitempty"`
+	Button     string  `json:"button,omitempty"`
+	Label      string  `json:"label,omitempty"`
+	URL        string  `json:"url,omitempty"`
+	DurationMs int     `json:"durationMs,omitempty"`
 }
 
 type RecordingBundle struct {
@@ -224,6 +239,9 @@ type tabRecorder struct {
 	lastScreencastAt time.Time
 	screencastActive bool
 	lastActionTimeMs int64
+	hasSCOrigin      bool
+	scOriginWallMs   int64
+	scOriginMetaSec  float64
 }
 
 func newRecordingID() string {
@@ -240,6 +258,26 @@ func (r *tabRecorder) elapsedMs() int64 {
 		return 0
 	}
 	return d
+}
+
+func (r *tabRecorder) resolveScreencastTimeMs(metaTimestampSec float64) int64 {
+	wallMs := r.elapsedMs()
+	if metaTimestampSec <= 0 {
+		return wallMs
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.hasSCOrigin {
+		r.hasSCOrigin = true
+		r.scOriginMetaSec = metaTimestampSec
+		r.scOriginWallMs = wallMs
+		return wallMs
+	}
+	metaMs := r.scOriginWallMs + int64(math.Round((metaTimestampSec-r.scOriginMetaSec)*1000))
+	if metaMs >= 0 && math.Abs(float64(metaMs-wallMs)) <= 750 {
+		return metaMs
+	}
+	return wallMs
 }
 
 func (r *tabRecorder) enqueueFrame(rawBase64 string, jpegBytes []byte, timeMs int64, url, title string, w, h int, fromScreencast bool) {
@@ -301,17 +339,18 @@ func (r *tabRecorder) recordAction(act AgentAction, url string, w, h int) {
 		url = act.Label
 	}
 	r.actions = append(r.actions, RecordedAction{
-		Kind:   act.Kind,
-		TimeMs: ms,
-		X:      act.X,
-		Y:      act.Y,
-		ToX:    act.ToX,
-		ToY:    act.ToY,
-		Width:  w,
-		Height: h,
-		Button: act.Button,
-		Label:  act.Label,
-		URL:    url,
+		Kind:       act.Kind,
+		TimeMs:     ms,
+		X:          act.X,
+		Y:          act.Y,
+		ToX:        act.ToX,
+		ToY:        act.ToY,
+		Width:      w,
+		Height:     h,
+		Button:     act.Button,
+		Label:      act.Label,
+		URL:        url,
+		DurationMs: act.DurationMs,
 	})
 	r.mu.Unlock()
 
@@ -568,12 +607,21 @@ func (m *Manager) StartRecording(ctx context.Context, id string, opts RecordingO
 	capCancel()
 
 	scCtx, scCancel := context.WithTimeout(ctx, 2*time.Second)
+	rawMaxW := clamp(int(float64(w)*maxFloat(1, dpr)), 200, 1920)
+	rawMaxH := clamp(int(float64(h)*maxFloat(1, dpr)), 160, 1200)
+	capW, capH := 1536, 960
+	if norm.Frame == "none" || (norm.Zoom != nil && *norm.Zoom && norm.ZoomScale >= 1.6) {
+		capW = clamp(norm.Width, 1280, 1728)
+		capH = clamp(norm.Height, 800, 1080)
+	}
+	scW := clamp(min(rawMaxW, capW), 200, 1920)
+	scH := clamp(min(rawMaxH, capH), 160, 1200)
 	scParams := map[string]any{
 		"format":        "jpeg",
-		"quality":       92,
+		"quality":       84,
 		"everyNthFrame": 1,
-		"maxWidth":      clamp(int(float64(w)*maxFloat(1, dpr)), 200, 1920),
-		"maxHeight":     clamp(int(float64(h)*maxFloat(1, dpr)), 160, 1200),
+		"maxWidth":      scW,
+		"maxHeight":     scH,
 	}
 	if scErr := cdp.Call(scCtx, sessID, "Page.startScreencast", scParams, nil); scErr == nil {
 		rec.mu.Lock()

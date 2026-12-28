@@ -11,6 +11,8 @@ export type ShowcaseBackgroundId =
 
 export type ShowcaseFrameStyle = 'macos' | 'macos-light' | 'minimal' | 'none';
 
+export type ShowcaseQuality = 'compact' | 'balanced' | 'high';
+
 export interface ShowcaseOptions {
   background: ShowcaseBackgroundId;
   frame: ShowcaseFrameStyle;
@@ -21,6 +23,7 @@ export interface ShowcaseOptions {
   fps: number;
   width: number;
   height: number;
+  quality?: ShowcaseQuality;
   title?: string;
   subtitle?: string;
   captions?: boolean;
@@ -48,6 +51,7 @@ export interface RecordedAction {
   button?: string;
   label?: string;
   url?: string;
+  durationMs?: number;
 }
 
 export interface ShowcaseManifest {
@@ -111,7 +115,21 @@ export interface CursorState {
   x: number;
   y: number;
   scale: number;
+  opacity: number;
+  tiltRad: number;
   ripples: ClickRipple[];
+}
+
+export interface UrlChangeEvent {
+  contentMs: number;
+  url: string;
+}
+
+export interface UrlChangeState {
+  url: string;
+  opacity: number;
+  slideY: number;
+  highlight: number;
 }
 
 export interface CaptionState {
@@ -130,6 +148,7 @@ export interface ShowcaseSampleState {
   camera: CameraState;
   cursor: CursorState;
   caption: CaptionState | null;
+  urlChange: UrlChangeState | null;
 }
 
 export interface ShowcaseRenderRequest {

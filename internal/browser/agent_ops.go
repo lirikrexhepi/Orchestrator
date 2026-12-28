@@ -1384,9 +1384,100 @@ func (m *Manager) InspectElementAt(ctx context.Context, id string, x, y float64)
 }
 
 // BatchStep defines one action inside a browser_batch sequence.
+// SmoothScrollOptions configures a cubic-eased requestAnimationFrame scroll.
+type SmoothScrollOptions struct {
+	Selector   string
+	Y          *float64
+	DeltaY     float64
+	Offset     *float64
+	DurationMs int
+}
+
+// SmoothScroll smoothly animates vertical scrolling via requestAnimationFrame,
+// using behavior: 'instant' per step so CSS scroll-behavior does not fight the animation.
+func (m *Manager) SmoothScroll(ctx context.Context, id string, opts SmoothScrollOptions) error {
+	m.mu.Lock()
+	t, ok := m.tabs[id]
+	m.mu.Unlock()
+	if !ok || t == nil {
+		return ErrTabNotFound
+	}
+	dur := opts.DurationMs
+	if dur <= 0 {
+		dur = 1200
+	}
+	dur = clamp(dur, 150, 8000)
+	offset := -56.0
+	if opts.Offset != nil {
+		offset = *opts.Offset
+	}
+	sel := strings.TrimSpace(opts.Selector)
+	label := "Scroll"
+	if sel != "" {
+		label = "Scroll to " + sel
+	}
+	m.broadcastAgentAction(t, AgentAction{
+		Kind:       "scroll",
+		DurationMs: dur,
+		Label:      label,
+	})
+
+	selJSON, _ := json.Marshal(sel)
+	hasY := opts.Y != nil
+	yVal := 0.0
+	if hasY {
+		yVal = *opts.Y
+	}
+	expr := fmt.Sprintf(`(() => {
+		const sel = %s;
+		const hasY = %t;
+		const targetY = %g;
+		const deltaY = %g;
+		const offset = %g;
+		const dur = %d;
+		const startY = window.scrollY;
+		const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+		let endY = startY + deltaY;
+		const lower = sel.toLowerCase();
+		if (lower === 'bottom') {
+			endY = maxY;
+		} else if (lower === 'top') {
+			endY = 0;
+		} else if (sel !== '') {
+			const el = document.querySelector(sel);
+			if (el) endY = el.getBoundingClientRect().top + window.scrollY + offset;
+		} else if (hasY) {
+			endY = targetY < 0 ? maxY : targetY;
+		}
+		endY = Math.min(Math.max(0, endY), maxY);
+		const ease = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+		const t0 = performance.now();
+		const step = (now) => {
+			const p = Math.min(1, (now - t0) / Math.max(1, dur));
+			window.scrollTo({ top: startY + (endY - startY) * ease(p), left: window.scrollX, behavior: 'instant' });
+			if (p < 1) requestAnimationFrame(step);
+		};
+		requestAnimationFrame(step);
+		return { startY, endY, durationMs: dur };
+	})()`, string(selJSON), hasY, yVal, opts.DeltaY, offset, dur)
+
+	if _, err := m.Evaluate(ctx, id, expr); err != nil {
+		return err
+	}
+	timer := time.NewTimer(time.Duration(dur+80) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 type BatchStep struct {
 	Action     string   `json:"action"`
 	Type       string   `json:"type,omitempty"`
+	Op         string   `json:"op,omitempty"`
 	X          *float64 `json:"x,omitempty"`
 	Y          *float64 `json:"y,omitempty"`
 	FromX      float64  `json:"fromX,omitempty"`
@@ -1397,6 +1488,7 @@ type BatchStep struct {
 	Up         bool     `json:"up,omitempty"`
 	DeltaX     float64  `json:"deltaX,omitempty"`
 	DeltaY     float64  `json:"deltaY,omitempty"`
+	Offset     *float64 `json:"offset,omitempty"`
 	Ref        string          `json:"ref,omitempty"`
 	Selector   string          `json:"selector,omitempty"`
 	Locator    *LocatorOptions `json:"locator,omitempty"`
@@ -1434,6 +1526,9 @@ func (m *Manager) Batch(ctx context.Context, id string, steps []BatchStep) Batch
 		action := strings.ToLower(strings.TrimSpace(st.Action))
 		if action == "" {
 			action = strings.ToLower(strings.TrimSpace(st.Type))
+		}
+		if action == "" {
+			action = strings.ToLower(strings.TrimSpace(st.Op))
 		}
 		switch action {
 		case "click":
@@ -1500,6 +1595,14 @@ func (m *Manager) Batch(ctx context.Context, id string, steps []BatchStep) Batch
 				wy = *st.Y
 			}
 			stepErr = m.Wheel(ctx, id, wx, wy, st.DeltaX, st.DeltaY, st.Modifiers)
+		case "scroll", "smoothscroll", "smooth_scroll":
+			stepErr = m.SmoothScroll(ctx, id, SmoothScrollOptions{
+				Selector:   st.Selector,
+				Y:          st.Y,
+				DeltaY:     st.DeltaY,
+				Offset:     st.Offset,
+				DurationMs: st.DurationMs,
+			})
 		case "type":
 			stepErr = m.TypeWithLocator(ctx, id, st.Text, st.Ref, st.Selector, st.Locator, true)
 		case "fill":

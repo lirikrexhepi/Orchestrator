@@ -4,11 +4,13 @@ import {
   buildCursorTrack,
   buildShowcaseTimeline,
   buildTimeMap,
+  buildUrlChangeEvents,
   buildZoomRegions,
   clampCameraState,
   INTRO_CARD_DURATION_MS,
   sampleCamera,
   sampleCursor,
+  sampleUrlChange,
 } from '../src/lib/showcase/timeline.ts';
 import { formatDisplayUrl } from '../src/lib/showcase/presets.ts';
 import type { RecordedAction, RecordedFrame, ShowcaseManifest } from '../src/lib/showcase/types.ts';
@@ -154,4 +156,77 @@ test('formatDisplayUrl cleans protocols, www, trailing slash, and about:blank', 
   assert.equal(formatDisplayUrl('http://localhost:5173/'), 'localhost:5173');
   const long = formatDisplayUrl('https://example.com/' + 'a'.repeat(80));
   assert.ok(long.length <= 56 && long.endsWith('…'));
+});
+
+test('buildTimeMap trims idle gaps despite dense animated frames and preserves scroll duration', () => {
+  const frames: RecordedFrame[] = [];
+  for (let t = 0; t <= 14000; t += 100) {
+    frames.push({
+      index: frames.length,
+      file: `f_${String(frames.length).padStart(6, '0')}.jpg`,
+      timeMs: t,
+      url: 'https://example.com',
+      width: 1280,
+      height: 800,
+    });
+  }
+  const actions: RecordedAction[] = [
+    { kind: 'click', timeMs: 1000, x: 200, y: 200, width: 1280, height: 800 },
+    { kind: 'click', timeMs: 11000, x: 600, y: 400, width: 1280, height: 800 },
+  ];
+  const tm = buildTimeMap(frames, actions, 14000, true);
+  assert.ok(tm.contentDurationMs < 5000, `expected animated idle gap trimmed (<5000ms), got ${tm.contentDurationMs}`);
+
+  const scrollActions: RecordedAction[] = [
+    { kind: 'scroll', timeMs: 500, durationMs: 2000 },
+  ];
+  const scrollTm = buildTimeMap(frames.slice(0, 40), scrollActions, 3900, true);
+  const startOut = scrollTm.mapRawToOut(500);
+  const endOut = scrollTm.mapRawToOut(2500);
+  assert.ok(Math.abs((endOut - startOut) - 2000) < 5, `expected scroll window preserved at 1x, got ${endOut - startOut}ms`);
+});
+
+test('cursor curves along Bezier path, ignores wheel/scroll, and fades when idle', () => {
+  const track = buildCursorTrack([
+    { kind: 'wheel', timeMs: 100, x: 50, y: 50, width: 1000, height: 1000 },
+    { kind: 'scroll', timeMs: 200, durationMs: 800 },
+    { kind: 'click', timeMs: 1000, x: 200, y: 200, width: 1000, height: 1000 },
+    { kind: 'click', timeMs: 5000, x: 800, y: 800, width: 1000, height: 1000 },
+  ]);
+  assert.equal(track.waypoints.length, 2, 'wheel and scroll must not create cursor waypoints');
+
+  // Late first action hides pointer before entrance glide
+  const early = sampleCursor(track, 100, true);
+  assert.equal(early.opacity, 0);
+  assert.equal(early.visible, false);
+
+  // Midpoint of long idle gap fades cursor away
+  const idle = sampleCursor(track, 2800, true);
+  assert.equal(idle.opacity, 0);
+
+  // Curved path deviates off straight diagonal chord y === x
+  const mid = sampleCursor(track, 4700, true);
+  assert.ok(mid.opacity > 0.5);
+  assert.ok(Math.abs(mid.x - mid.y) > 0.005, `expected curved deviation from diagonal, got (${mid.x}, ${mid.y})`);
+  assert.ok(Math.abs(mid.tiltRad) > 0, `expected slight horizontal velocity tilt, got ${mid.tiltRad}`);
+});
+
+test('buildUrlChangeEvents and sampleUrlChange track page changes, skip initial, and dedup', () => {
+  const frames: RecordedFrame[] = [
+    { index: 0, file: 'f_000000.jpg', timeMs: 0, url: 'https://www.example.com/', width: 1280, height: 800 },
+    { index: 1, file: 'f_000001.jpg', timeMs: 1000, url: 'https://www.example.com/', width: 1280, height: 800 },
+    { index: 2, file: 'f_000002.jpg', timeMs: 2200, url: 'https://www.example.com/pricing/', width: 1280, height: 800 },
+  ];
+  const actions: RecordedAction[] = [
+    { kind: 'navigate', timeMs: 2000, url: 'https://example.com/pricing' },
+  ];
+  const events = buildUrlChangeEvents(frames, actions, (raw) => raw);
+  assert.equal(events.length, 1, `expected 1 deduplicated url change event, got ${JSON.stringify(events)}`);
+  assert.equal(events[0].url, 'example.com/pricing');
+  assert.equal(events[0].contentMs, 2000);
+
+  assert.equal(sampleUrlChange(events, 1900), null);
+  const active = sampleUrlChange(events, 2300);
+  assert.ok(active !== null && active.opacity > 0.9 && active.highlight > 0);
+  assert.equal(sampleUrlChange(events, 3700), null);
 });

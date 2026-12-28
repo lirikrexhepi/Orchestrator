@@ -1,6 +1,6 @@
 import { BACKGROUND_PRESETS, FRAME_STYLES, formatDisplayUrl } from './presets';
 import { clamp } from './timeline';
-import type { ShowcaseFrameStyle, ShowcaseOptions, ShowcaseSampleState } from './types';
+import type { ShowcaseFrameStyle, ShowcaseOptions, ShowcaseSampleState, UrlChangeState } from './types';
 
 export interface WindowLayout {
   winX: number;
@@ -158,6 +158,7 @@ function drawMacTitleBar(
   layout: WindowLayout,
   frameStyle: ShowcaseFrameStyle,
   displayUrl: string,
+  urlHighlight = 0,
 ): void {
   const cfg = FRAME_STYLES[frameStyle] || FRAME_STYLES.macos;
   if (layout.titleBarH <= 0) return;
@@ -192,6 +193,15 @@ function drawMacTitleBar(
   traceRoundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
   ctx.fillStyle = cfg.urlBg;
   ctx.fill();
+  if (urlHighlight > 0.01) {
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = cfg.isLight
+      ? `rgba(0, 0, 0, ${0.16 * urlHighlight})`
+      : `rgba(255, 255, 255, ${0.22 * urlHighlight})`;
+    ctx.stroke();
+    ctx.restore();
+  }
 
   const fontSize = Math.round(12 * scale);
   ctx.font = `500 ${fontSize}px Geist, "Segoe UI", system-ui, sans-serif`;
@@ -226,12 +236,18 @@ function drawCursorAndRipples(
     ctx.restore();
   }
 
+  if (cursor.opacity <= 0.01) return;
+
   const cx = layout.viewX + cursor.x * layout.viewW;
   const cy = layout.viewY + cursor.y * layout.viewH;
   const s = 1.65 * unit * cursor.scale;
 
   ctx.save();
+  ctx.globalAlpha *= clamp(cursor.opacity, 0, 1);
   ctx.translate(cx, cy);
+  if (cursor.tiltRad) {
+    ctx.rotate(cursor.tiltRad);
+  }
   ctx.scale(s, s);
 
   ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
@@ -295,6 +311,64 @@ function drawCaption(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, width / 2, y + pillH / 2 + 0.5, pillW - padX * 1.5);
+  ctx.restore();
+}
+
+function drawUrlChangeToast(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  layout: WindowLayout,
+  frameStyle: ShowcaseFrameStyle,
+  urlChange: UrlChangeState,
+): void {
+  if (!urlChange.url || urlChange.opacity <= 0.01) return;
+  const scale = clamp(width / 1920, 0.6, 1.2);
+  const fontSize = Math.round(14 * scale);
+  const iconSize = 11 * scale;
+  const iconGap = 9 * scale;
+  const padX = 16 * scale;
+  const pillH = 34 * scale;
+
+  ctx.save();
+  ctx.globalAlpha = urlChange.opacity;
+  ctx.font = `500 ${fontSize}px Geist, "Segoe UI", system-ui, sans-serif`;
+  const textW = Math.min(layout.winW * 0.68, ctx.measureText(urlChange.url).width);
+  const pillW = Math.min(layout.winW - 32 * scale, textW + iconSize + iconGap + padX * 2);
+  const centerX = layout.winX + layout.winW / 2;
+  const topBase = frameStyle === 'none' ? 24 * scale : layout.viewY + 18 * scale;
+  const x = centerX - pillW / 2;
+  const y = topBase + urlChange.slideY * scale;
+
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.36)';
+  ctx.shadowBlur = 20 * scale;
+  ctx.shadowOffsetY = 6 * scale;
+  traceRoundRect(ctx, x, y, pillW, pillH, pillH / 2);
+  ctx.fillStyle = 'rgba(16, 16, 18, 0.88)';
+  ctx.fill();
+
+  ctx.shadowColor = 'transparent';
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.stroke();
+
+  const cy = y + pillH / 2;
+  const ix = x + padX;
+  ctx.beginPath();
+  ctx.moveTo(ix, cy);
+  ctx.lineTo(ix + iconSize * 0.82, cy);
+  ctx.moveTo(ix + iconSize * 0.48, cy - iconSize * 0.32);
+  ctx.lineTo(ix + iconSize * 0.85, cy);
+  ctx.lineTo(ix + iconSize * 0.48, cy + iconSize * 0.32);
+  ctx.lineWidth = Math.max(1.2, 1.5 * scale);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(urlChange.url, ix + iconSize + iconGap, cy + 0.5, pillW - padX * 2 - iconSize - iconGap);
   ctx.restore();
 }
 
@@ -397,7 +471,7 @@ export function renderShowcaseFrame(
     traceRoundRect(ctx, layout.winX, layout.winY, layout.winW, layout.winH, layout.radius);
     ctx.clip();
 
-    drawMacTitleBar(ctx, layout, options.frame, formatDisplayUrl(state.frame.url));
+    drawMacTitleBar(ctx, layout, options.frame, formatDisplayUrl(state.frame.url), state.inIntro ? 0 : (state.urlChange?.highlight ?? 0));
     ctx.drawImage(frameImage, layout.viewX, layout.viewY, layout.viewW, layout.viewH);
     ctx.restore();
 
@@ -416,8 +490,13 @@ export function renderShowcaseFrame(
 
   if (state.inIntro) {
     drawIntroCard(ctx, width, height, options, state);
-  } else if (state.caption) {
-    drawCaption(ctx, width, height, state.caption.text, state.caption.opacity);
+  } else {
+    if (state.urlChange) {
+      drawUrlChangeToast(ctx, width, layout, options.frame, state.urlChange);
+    }
+    if (state.caption) {
+      drawCaption(ctx, width, height, state.caption.text, state.caption.opacity);
+    }
   }
 
   ctx.restore();

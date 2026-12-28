@@ -135,14 +135,15 @@ type KeyEvent struct {
 // AgentAction represents a live browser interaction performed by an agent,
 // streamed over WebSocket so the UI can render a real-time cursor and ripple overlay.
 type AgentAction struct {
-	Kind      string  `json:"kind"` // "move", "click", "drag_start", "drag_move", "drag_end", "wheel", "type", "key", "navigate", "screenshot"
-	X         float64 `json:"x,omitempty"`
-	Y         float64 `json:"y,omitempty"`
-	ToX       float64 `json:"toX,omitempty"`
-	ToY       float64 `json:"toY,omitempty"`
-	Button    string  `json:"button,omitempty"`
-	Label     string  `json:"label,omitempty"`
-	Timestamp int64   `json:"timestamp"`
+	Kind       string  `json:"kind"` // "move", "click", "drag_start", "drag_move", "drag_end", "wheel", "scroll", "type", "key", "navigate", "screenshot"
+	X          float64 `json:"x,omitempty"`
+	Y          float64 `json:"y,omitempty"`
+	ToX        float64 `json:"toX,omitempty"`
+	ToY        float64 `json:"toY,omitempty"`
+	Button     string  `json:"button,omitempty"`
+	Label      string  `json:"label,omitempty"`
+	DurationMs int     `json:"durationMs,omitempty"`
+	Timestamp  int64   `json:"timestamp"`
 }
 
 // ConsoleEntry records a browser console message, uncaught exception, or failed network request.
@@ -863,16 +864,22 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 		}
 
 		// Immediate fire-and-forget ACK so Chrome/WebView2 keeps delivering frames at full rate.
-		// On native WebView2, dispatch in a goroutine so the COM STA thread is never blocked.
+		// On native WebView2, prefer SendAsync to avoid blocking or spawning a goroutine per frame.
 		if ev.SessionID != nil {
 			if nt := t.nativeTab(); nt != nil {
 				if caller := nt.Caller(); caller != nil {
 					sid := ev.SessionID
-					go func() {
-						_ = caller.Send("", "Page.screencastFrameAck", map[string]any{
+					if asyncCaller, ok := caller.(cdpAsyncSender); ok {
+						_ = asyncCaller.SendAsync("", "Page.screencastFrameAck", map[string]any{
 							"sessionId": sid,
 						})
-					}()
+					} else {
+						go func() {
+							_ = caller.Send("", "Page.screencastFrameAck", map[string]any{
+								"sessionId": sid,
+							})
+						}()
+					}
 				}
 			} else {
 				m.mu.Lock()
@@ -893,7 +900,8 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 		t.mu.RUnlock()
 
 		if rec != nil {
-			rec.enqueueFrame(ev.Data, nil, rec.elapsedMs(), url, title, w, h, true)
+			frameMs := rec.resolveScreencastTimeMs(ev.Metadata.Timestamp)
+			rec.enqueueFrame(ev.Data, nil, frameMs, url, title, w, h, true)
 		}
 
 		if !hasActiveViewer {

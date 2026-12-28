@@ -411,7 +411,7 @@ func (f *fakeRecordingBackend) BrowserRecordStop(_ context.Context, _, _, _ stri
 func TestBrowserRecordingTools(t *testing.T) {
 	fb := &fakeRecordingBackend{}
 
-	startArgs := json.RawMessage(`{"background":"silk","frame":"macos","zoom":true,"zoomScale":1.8,"fps":60,"title":"Launch"}`)
+	startArgs := json.RawMessage(`{"background":"silk","frame":"macos","zoom":true,"zoomScale":1.8,"fps":60,"quality":"compact","title":"Launch"}`)
 	if err := ValidateToolArguments("browser_record_start", startArgs); err != nil {
 		t.Fatalf("ValidateToolArguments(browser_record_start): %v", err)
 	}
@@ -419,8 +419,17 @@ func TestBrowserRecordingTools(t *testing.T) {
 		t.Fatalf("expected unknown key rejected for browser_record_start")
 	}
 	res := executeBrowserTool(context.Background(), fb, CallerScope{ThreadID: "th"}, "browser_record_start", startArgs)
-	if res.IsError || fb.startOpts.Background != "silk" || fb.startOpts.Title != "Launch" {
+	if res.IsError || fb.startOpts.Background != "silk" || fb.startOpts.Quality != "compact" || fb.startOpts.Title != "Launch" {
 		t.Fatalf("browser_record_start unexpected result: %+v opts=%+v", res, fb.startOpts)
+	}
+
+	batchArgs := json.RawMessage(`{"steps":[{"op":"wait","ms":10},{"action":"scroll","selector":"#top","durationMs":300}]}`)
+	if err := ValidateToolArguments("browser_batch", batchArgs); err != nil {
+		t.Fatalf("ValidateToolArguments(browser_batch): %v", err)
+	}
+	batchRes := executeBrowserTool(context.Background(), fb, CallerScope{ThreadID: "th"}, "browser_batch", batchArgs)
+	if batchRes.IsError || fb.batchSteps != 2 {
+		t.Fatalf("browser_batch unexpected result: %+v steps=%d", batchRes, fb.batchSteps)
 	}
 
 	stopArgs := json.RawMessage(`{"caption":"Checkout flow","showInChat":true}`)

@@ -21,8 +21,11 @@ func TestNormalizeRecordingOptions(t *testing.T) {
 	if def.Zoom == nil || !*def.Zoom {
 		t.Fatalf("expected default zoom true")
 	}
-	if def.ZoomScale != 1.75 {
-		t.Fatalf("expected default zoomScale 1.75, got %v", def.ZoomScale)
+	if def.ZoomScale != 1.25 {
+		t.Fatalf("expected default zoomScale 1.25, got %v", def.ZoomScale)
+	}
+	if def.Quality != "balanced" {
+		t.Fatalf("expected default quality balanced, got %q", def.Quality)
 	}
 	if def.Cursor == nil || !*def.Cursor {
 		t.Fatalf("expected default cursor true")
@@ -43,10 +46,20 @@ func TestNormalizeRecordingOptions(t *testing.T) {
 		FPS:        24,
 		Width:      1281,
 		Height:     723,
+		Quality:    "COMPACT",
 		Title:      "  Demo  ",
 	})
 	if custom.Background != "night-dune" || custom.Frame != "macos" {
 		t.Fatalf("expected invalid presets to fall back, got bg=%q frame=%q", custom.Background, custom.Frame)
+	}
+	if custom.Quality != "compact" {
+		t.Fatalf("expected quality compact, got %q", custom.Quality)
+	}
+	if invalidQ := NormalizeRecordingOptions(RecordingOptions{Quality: "ultra"}); invalidQ.Quality != "balanced" {
+		t.Fatalf("expected invalid quality to fall back to balanced, got %q", invalidQ.Quality)
+	}
+	if highQ := NormalizeRecordingOptions(RecordingOptions{Quality: "high"}); highQ.Quality != "high" {
+		t.Fatalf("expected quality high, got %q", highQ.Quality)
 	}
 	if *custom.Zoom || *custom.Cursor {
 		t.Fatalf("expected zoom/cursor false preserved")
@@ -233,5 +246,30 @@ func TestRecording_SurvivesPauseAndZeroSubscribers(t *testing.T) {
 	defer bundle.Cleanup()
 	if _, ok := caller.find("Page.stopScreencast"); !ok {
 		t.Fatalf("expected stopScreencast called on StopRecording")
+	}
+}
+
+func TestResolveScreencastTimeMsAndScrollDuration(t *testing.T) {
+	rec := &tabRecorder{
+		id:        "rec-ts",
+		startedAt: time.Now().Add(-500 * time.Millisecond),
+		nudgeCh:   make(chan struct{}, 1),
+	}
+	t0 := rec.resolveScreencastTimeMs(100.000)
+	if t0 < 400 || t0 > 700 {
+		t.Fatalf("unexpected anchored start time: %d", t0)
+	}
+	t1 := rec.resolveScreencastTimeMs(100.033)
+	if diff := t1 - t0; diff != 33 {
+		t.Fatalf("expected +33ms from compositor metadata, got %d (t0=%d t1=%d)", diff, t0, t1)
+	}
+	tOut := rec.resolveScreencastTimeMs(110.0)
+	if tOut < 400 || tOut > 900 {
+		t.Fatalf("expected drifted metadata clamped to wall time, got %d", tOut)
+	}
+
+	rec.recordAction(AgentAction{Kind: "scroll", DurationMs: 1400, Label: "Scroll to #remote"}, "https://example.com", 1280, 800)
+	if len(rec.actions) != 1 || rec.actions[0].Kind != "scroll" || rec.actions[0].DurationMs != 1400 {
+		t.Fatalf("unexpected recorded scroll action: %+v", rec.actions)
 	}
 }
