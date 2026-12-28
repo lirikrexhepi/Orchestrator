@@ -142,7 +142,7 @@ export interface ThreadPage {
 }
 
 export const api = {
-  status: () => request<{ authenticated?: boolean; canPowerOff?: boolean }>('/api/status'),
+  status: () => request<{ authenticated?: boolean; canPowerOff?: boolean; deviceName?: string; deviceOS?: string }>('/api/status'),
   shutdownPC: () =>
     request<{ ok?: boolean }>('/api/system/shutdown', { method: 'POST', body: JSON.stringify({ confirm: 'shutdown' }) }),
   threads: () => request<ThreadSummary[]>('/api/threads'),

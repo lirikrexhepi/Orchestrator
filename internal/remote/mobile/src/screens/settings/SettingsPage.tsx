@@ -59,7 +59,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
           <ConnectionSummary onOpen={() => setLogs(true)} />
         </Section>
         <Section title="This PC">
-          <PcSection onOpenStats={() => setStats(true)} />
+          <PcSection />
         </Section>
         <SheetNote>{buildStamp()}</SheetNote>
       </SubPage>
