@@ -183,6 +183,10 @@ function orchestratorAction(name: string): string | null {
       return 'Read console';
     case 'browser_resize':
       return 'Resized browser';
+    case 'browser_record_start':
+      return 'Started browser recording';
+    case 'browser_record_stop':
+      return 'Finished browser recording';
     default:
       return null;
   }

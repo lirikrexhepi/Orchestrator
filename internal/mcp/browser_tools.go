@@ -101,6 +101,34 @@ type BrowserDialogDownloadBackend interface {
 	BrowserDrainEvents(ctx context.Context, threadID, tabID string) ([]browser.DialogEvent, []browser.DownloadEntry)
 }
 
+type BrowserRecordStopOptions struct {
+	OutputPath string `json:"outputPath,omitempty"`
+	Caption    string `json:"caption,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Subtitle   string `json:"subtitle,omitempty"`
+	ShowInChat *bool  `json:"showInChat,omitempty"`
+}
+
+type BrowserRecordStopResult struct {
+	Path          string `json:"path"`
+	MediaID       string `json:"mediaId,omitempty"`
+	ShownInChat   bool   `json:"shownInChat"`
+	Width         int    `json:"width"`
+	Height        int    `json:"height"`
+	FPS           int    `json:"fps"`
+	DurationMs    int64  `json:"durationMs"`
+	RawDurationMs int64  `json:"rawDurationMs"`
+	RawFrames     int    `json:"rawFrames"`
+	OutputFrames  int    `json:"outputFrames"`
+	Actions       int    `json:"actions"`
+	SizeBytes     int64  `json:"sizeBytes"`
+}
+
+type BrowserRecordingBackend interface {
+	BrowserRecordStart(ctx context.Context, threadID, tabID string, opts browser.RecordingOptions) (browser.RecordingInfo, error)
+	BrowserRecordStop(ctx context.Context, threadID, workspaceRoot, tabID string, opts BrowserRecordStopOptions) (BrowserRecordStopResult, error)
+}
+
 var browserTools = []Tool{
 	{
 		Name:        "browser_open",
@@ -438,6 +466,43 @@ var browserTools = []Tool{
 			},
 		},
 	},
+	{
+		Name:        "browser_record_start",
+		Description: "Start showcase MP4 recording (frame, backdrop, auto-zoom, cursor, idle trim).",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"background":   {Type: "string", Enum: []string{"night-dune", "dune", "silk", "twilight", "canyon", "sierra", "studio", "obsidian", "light"}},
+				"frame":        {Type: "string", Enum: []string{"macos", "macos-light", "minimal", "none"}},
+				"zoom":         {Type: "boolean"},
+				"zoomScale":    {Type: "number"},
+				"cursor":       {Type: "boolean"},
+				"trimDeadTime": {Type: "boolean"},
+				"fps":          {Type: "integer"},
+				"width":        {Type: "integer"},
+				"height":       {Type: "integer"},
+				"title":        {Type: "string"},
+				"subtitle":     {Type: "string"},
+				"captions":     {Type: "boolean"},
+				"tabId":        {Type: "string"},
+			},
+		},
+	},
+	{
+		Name:        "browser_record_stop",
+		Description: "Stop recording, render showcase MP4, and post inline in chat.",
+		InputSchema: ToolInputSchema{
+			Type: "object",
+			Properties: map[string]PropertySchema{
+				"outputPath": {Type: "string"},
+				"caption":    {Type: "string"},
+				"title":      {Type: "string"},
+				"subtitle":   {Type: "string"},
+				"showInChat": {Type: "boolean"},
+				"tabId":      {Type: "string"},
+			},
+		},
+	},
 }
 
 var browserToolAcceptedKeys = map[string][]string{
@@ -463,7 +528,9 @@ var browserToolAcceptedKeys = map[string][]string{
 	"browser_upload":      {"locator", "paths", "ref", "selector", "tabId"},
 	"browser_run":         {"code", "tabId", "timeoutMs"},
 	"browser_dialog":      {"action", "clear", "mode", "tabId", "text"},
-	"browser_downloads":   {"clear", "tabId"},
+	"browser_downloads":    {"clear", "tabId"},
+	"browser_record_start": {"background", "captions", "cursor", "fps", "frame", "height", "subtitle", "tabId", "title", "trimDeadTime", "width", "zoom", "zoomScale"},
+	"browser_record_stop":  {"caption", "outputPath", "showInChat", "subtitle", "tabId", "title"},
 }
 
 func isBrowserTool(name string) bool {
@@ -1063,6 +1130,48 @@ func executeBrowserTool(ctx context.Context, backend Backend, scope CallerScope,
 			}
 		}
 		res, err := db.BrowserDownloads(ctx, scope.ThreadID, args.TabID, args.Clear)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(res)
+
+	case "browser_record_start":
+		rb, ok := bb.(BrowserRecordingBackend)
+		if !ok {
+			return toolError("browser_record_start is not supported by this backend")
+		}
+		var args browser.RecordingOptions
+		var meta struct {
+			TabID string `json:"tabId"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+			_ = json.Unmarshal(rawArgs, &meta)
+		}
+		info, err := rb.BrowserRecordStart(ctx, scope.ThreadID, meta.TabID, args)
+		if err != nil {
+			return toolError(err.Error())
+		}
+		return toolSuccess(info)
+
+	case "browser_record_stop":
+		rb, ok := bb.(BrowserRecordingBackend)
+		if !ok {
+			return toolError("browser_record_stop is not supported by this backend")
+		}
+		var args BrowserRecordStopOptions
+		var meta struct {
+			TabID string `json:"tabId"`
+		}
+		if len(rawArgs) > 0 && string(rawArgs) != "null" {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolError(fmt.Sprintf("invalid arguments: %v", err))
+			}
+			_ = json.Unmarshal(rawArgs, &meta)
+		}
+		res, err := rb.BrowserRecordStop(ctx, scope.ThreadID, scope.Cwd, meta.TabID, args)
 		if err != nil {
 			return toolError(err.Error())
 		}

@@ -48,7 +48,7 @@ func (t *tab) canSleep(idle time.Duration) bool {
 	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return !t.closed && !t.loading && len(t.pendingDownloads) == 0 &&
+	return !t.closed && !t.loading && t.recorder == nil && len(t.pendingDownloads) == 0 &&
 		(strings.HasPrefix(t.url, "http://") || strings.HasPrefix(t.url, "https://"))
 }
 

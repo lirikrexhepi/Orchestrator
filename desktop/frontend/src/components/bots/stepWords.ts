@@ -160,6 +160,8 @@ export function detailedStepWords(ev: RunEventModel): string | null {
     if (name === 'browser_open' || name === 'browser_navigate') return target ? cut(`Opening ${target}`) : 'Opening browser page';
     if (name === 'browser_screenshot') return 'Inspecting the page';
     if (name === 'browser_click' || name === 'browser_type') return 'Interacting with the page';
+    if (name === 'browser_record_start') return 'Recording browser showcase';
+    if (name === 'browser_record_stop') return 'Rendering showcase video';
     return 'Using the browser';
   }
 

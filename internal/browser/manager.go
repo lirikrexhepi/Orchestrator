@@ -209,6 +209,7 @@ type tab struct {
 	lastUsed            atomic.Int64
 	lastAgentPing       time.Time
 	chooserGuard        *time.Timer
+	recorder            *tabRecorder
 	mu                  sync.RWMutex
 }
 
@@ -853,26 +854,48 @@ func (m *Manager) handleTabCDPEvent(t *tab, method string, params json.RawMessag
 		var ev struct {
 			Data      string `json:"data"`
 			SessionID any    `json:"sessionId"`
+			Metadata  struct {
+				Timestamp float64 `json:"timestamp"`
+			} `json:"metadata"`
 		}
 		if err := json.Unmarshal(params, &ev); err != nil {
 			return
 		}
 
-		// Immediate fire-and-forget ACK so Chrome keeps delivering frames at full rate.
+		// Immediate fire-and-forget ACK so Chrome/WebView2 keeps delivering frames at full rate.
+		// On native WebView2, dispatch in a goroutine so the COM STA thread is never blocked.
 		if ev.SessionID != nil {
-			m.mu.Lock()
-			cdp := m.cdp
-			m.mu.Unlock()
-			if cdp != nil {
-				_ = cdp.Send(t.sessionID, "Page.screencastFrameAck", map[string]any{
-					"sessionId": ev.SessionID,
-				})
+			if nt := t.nativeTab(); nt != nil {
+				if caller := nt.Caller(); caller != nil {
+					sid := ev.SessionID
+					go func() {
+						_ = caller.Send("", "Page.screencastFrameAck", map[string]any{
+							"sessionId": sid,
+						})
+					}()
+				}
+			} else {
+				m.mu.Lock()
+				cdp := m.cdp
+				m.mu.Unlock()
+				if cdp != nil {
+					_ = cdp.Send(t.sessionID, "Page.screencastFrameAck", map[string]any{
+						"sessionId": ev.SessionID,
+					})
+				}
 			}
 		}
 
 		t.mu.RLock()
 		hasActiveViewer := len(t.subscribers) > 0 && !t.paused
+		rec := t.recorder
+		url, title, w, h := t.url, t.title, t.width, t.height
 		t.mu.RUnlock()
+
+		if rec != nil {
+			rec.enqueueFrame(ev.Data, nil, rec.elapsedMs(), url, title, w, h, true)
+		}
+
 		if !hasActiveViewer {
 			t.mu.Lock()
 			t.lastFrame = nil
@@ -1183,6 +1206,7 @@ func (m *Manager) Navigate(ctx context.Context, id, url string) error {
 			m.broadcastState(t)
 			return navErr
 		}
+		m.broadcastAgentAction(t, AgentAction{Kind: "navigate", Label: url})
 		return nil
 	}
 
@@ -1206,6 +1230,7 @@ func (m *Manager) Navigate(ctx context.Context, id, url string) error {
 		m.broadcastState(t)
 		return fmt.Errorf("navigation failed: %s", navRes.ErrorText)
 	}
+	m.broadcastAgentAction(t, AgentAction{Kind: "navigate", Label: url})
 	return nil
 }
 
@@ -1433,6 +1458,7 @@ func (m *Manager) Resize(ctx context.Context, id string, width, height int, dpr 
 	t.dpr = dpr
 	subCount := len(t.subscribers)
 	paused := t.paused
+	hasRecorder := t.recorder != nil
 	sessID := t.sessionID
 	isNative := t.nativeTab() != nil
 	t.mu.Unlock()
@@ -1450,7 +1476,7 @@ func (m *Manager) Resize(ctx context.Context, id string, width, height int, dpr 
 		return err
 	}
 
-	if subCount > 0 && !paused {
+	if (subCount > 0 && !paused) || hasRecorder {
 		_ = cdp.Call(ctx, sessID, "Page.stopScreencast", nil, nil)
 		_ = cdp.Call(ctx, sessID, "Page.startScreencast", screencastParams(width, height, dpr), nil)
 	}
@@ -1470,6 +1496,7 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) error {
 		t.lastFrame = nil
 	}
 	subCount := len(t.subscribers)
+	hasRecorder := t.recorder != nil
 	params := screencastParams(t.width, t.height, t.dpr)
 	sessID := t.sessionID
 	isNative := t.nativeTab() != nil
@@ -1479,6 +1506,9 @@ func (m *Manager) SetPaused(ctx context.Context, id string, paused bool) error {
 		return nil
 	}
 	if paused {
+		if hasRecorder {
+			return nil
+		}
 		return cdp.Call(ctx, sessID, "Page.stopScreencast", nil, nil)
 	}
 
@@ -1761,6 +1791,8 @@ func (m *Manager) Close(id string) error {
 	cdp := m.cdp
 	m.mu.Unlock()
 
+	m.discardRecording(t)
+
 	if t.nativeTab() != nil {
 		_ = t.nativeTab().Close()
 	} else if cdp != nil {
@@ -1829,6 +1861,7 @@ func (m *Manager) CloseAll() {
 	m.mu.Unlock()
 
 	for _, t := range tabs {
+		m.discardRecording(t)
 		if t.nativeTab() == nil && cdp != nil {
 			cdp.UnregisterSession(t.sessionID)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -1905,13 +1938,14 @@ func (m *Manager) Subscribe(id string) (SessionInfo, []byte, chan tabEvent, func
 		}
 		delete(t.subscribers, eventCh)
 		remaining := len(t.subscribers)
+		hasRecorder := t.recorder != nil
 		if remaining == 0 {
 			t.lastFrame = nil
 		}
 		t.mu.Unlock()
 
-		// Stop screencast if no subscribers left
-		if !isNative && remaining == 0 && cdp != nil {
+		// Stop screencast if no subscribers left and not recording
+		if !isNative && remaining == 0 && !hasRecorder && cdp != nil {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
