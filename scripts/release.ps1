@@ -71,8 +71,7 @@ if ($LASTEXITCODE -ne 0) {
 
 git tag -a $tag -m $formattedNotes
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()
-git push origin $branch
-git push origin $tag
+git push --atomic origin $branch $tag
 if ($clean -notmatch '-') {
     & (Join-Path $PSScriptRoot "publish-phone.ps1")
 }

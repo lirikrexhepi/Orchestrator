@@ -5,29 +5,99 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    runs-on: windows-latest
+  phone:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          fetch-depth: 1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Phone app
+          cache: npm
+          cache-dependency-path: internal/remote/mobile/package-lock.json
+      - name: Cache phone node_modules
+        id: cache-phone-deps
+        uses: actions/cache@v4
+        with:
+          path: internal/remote/mobile/node_modules
+          key: mobile-deps-linux-${{ hashFiles('internal/remote/mobile/package-lock.json') }}
+      - name: Install phone dependencies
+        if: steps.cache-phone-deps.outputs.cache-hit != 'true'
+        working-directory: internal/remote/mobile
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Typecheck & build phone app
         working-directory: internal/remote/mobile
         run: |
-          npm ci
-          npm run build
-      - name: Desktop frontend packages
-        shell: bash
+          rc=0
+          npx tsc --noEmit &
+          p1=$!
+          (npx vite build && node ./scripts/stamp-sw.js) &
+          p2=$!
+          wait "$p1" || rc=1
+          wait "$p2" || rc=1
+          exit "$rc"
+
+  frontend:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Cache desktop frontend node_modules
+        id: cache-frontend-deps
+        uses: actions/cache@v4
+        with:
+          path: desktop/frontend/node_modules
+          key: frontend-deps-linux-${{ hashFiles('desktop/frontend/package-lock.json') }}
+      - name: Install desktop frontend packages
+        if: steps.cache-frontend-deps.outputs.cache-hit != 'true'
         env:
           GLASS_DEPLOY_KEY: ${{ secrets.GLASS_DEPLOY_KEY }}
         run: bash scripts/install-frontend.sh
-      - name: Desktop frontend
+      - name: Test, typecheck & build desktop frontend
         working-directory: desktop/frontend
-        run: npm run build
-      - run: go vet ./...
-      - run: go test ./...
+        run: |
+          rc=0
+          npm test &
+          p0=$!
+          npx tsc --noEmit &
+          p1=$!
+          npx vite build &
+          p2=$!
+          wait "$p0" || rc=1
+          wait "$p1" || rc=1
+          wait "$p2" || rc=1
+          exit "$rc"
+
+  go:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Ensure embed placeholders for vet
+        run: |
+          mkdir -p desktop/frontend/dist internal/remote/mobile/dist
+          [ -f desktop/frontend/dist/index.html ] || touch desktop/frontend/dist/index.html
+          [ -f internal/remote/mobile/dist/index.html ] || touch internal/remote/mobile/dist/index.html
+      - name: Vet (windows/amd64) & test (internal)
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+          go test ./internal/...

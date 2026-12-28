@@ -1,8 +1,8 @@
 name: Release
 
-# Pushing a semver tag like v1.0.0 builds the Windows NSIS installer,
-# generates latest.json with SHA-256 verification, and publishes a GitHub Release
-# that installed copies of Orchestrator auto-update from.
+# Pushing a semver tag like v1.0.0 cross-compiles the Windows NSIS installer on
+# ubuntu-latest (pure Go + Linux makensis), generates latest.json with SHA-256
+# verification, and publishes a GitHub Release that Orchestrator auto-updates from.
 
 on:
   push:
@@ -25,14 +25,14 @@ permissions:
 jobs:
   windows:
     name: Windows (amd64)
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Resolve version & validate release notes
+      - name: Resolve version, validate notes & stamp desktop/wails.json
         id: meta
         shell: pwsh
         env:
@@ -92,6 +92,13 @@ jobs:
           $notesClean = ($meaningfulLines -join "`n").Trim()
           & ./scripts/validate-release-notes.ps1 -Notes $notesClean
           $numericVer = ($ver -split '-')[0]
+
+          $wailsPath = (Resolve-Path "desktop/wails.json").Path
+          $cfg = Get-Content $wailsPath -Raw | ConvertFrom-Json
+          $cfg.info.productVersion = $numericVer
+          $json = ($cfg | ConvertTo-Json -Depth 10) + "`n"
+          [System.IO.File]::WriteAllText($wailsPath, $json, [System.Text.UTF8Encoding]::new($false))
+
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "numeric_version=$numericVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -106,159 +113,231 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            desktop/frontend/package-lock.json
-            internal/remote/mobile/package-lock.json
 
-      - name: Speed up Windows I/O (exclude workspace & caches from Defender)
-        shell: pwsh
-        run: |
-          try {
-            $paths = @(
-              $env:GITHUB_WORKSPACE,
-              (go env GOCACHE),
-              (go env GOMODCACHE),
-              (npm config get cache)
-            ) | Where-Object { $_ -and (Test-Path $_) }
-            foreach ($p in $paths) {
-              Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue
-            }
-          } catch {
-            Write-Host "Skipped Defender exclusions: $_"
-          }
-
-      - name: Cache Wails CLI
-        id: cache-wails
-        uses: actions/cache@v4
+      - name: Restore Go & Wails cache
+        uses: actions/cache/restore@v4
         with:
-          path: ~/go/bin/wails.exe
-          key: wails-cli-windows-v2.13.0
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/go/bin/wails
+          key: go-wails-linux-${{ hashFiles('go.sum') }}-v2.13.0
+          restore-keys: |
+            go-wails-linux-
 
-      - name: Install Wails CLI & ensure NSIS
-        shell: pwsh
-        run: |
-          $goBin = Join-Path (go env GOPATH) "bin"
-          if (-not (Test-Path (Join-Path $goBin "wails.exe"))) {
-            go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
-          }
-          "$goBin" | Out-File -FilePath $env:GITHUB_PATH -Append
-          $env:PATH = "$goBin;$env:PATH"
-
-          $nsisDir = "C:\Program Files (x86)\NSIS"
-          if (-not (Test-Path "$nsisDir\makensis.exe")) {
-            choco install nsis -y --no-progress
-          }
-          "$nsisDir" | Out-File -FilePath $env:GITHUB_PATH -Append
-          $env:PATH = "$nsisDir;$env:PATH"
-
-          & "$nsisDir\makensis.exe" -VERSION
-          wails version
-
-      - name: Stamp version into desktop/wails.json
-        shell: pwsh
-        run: |
-          $path = (Resolve-Path "desktop/wails.json").Path
-          $cfg = Get-Content $path -Raw | ConvertFrom-Json
-          $cfg.info.productVersion = "${{ steps.meta.outputs.numeric_version }}"
-          $json = ($cfg | ConvertTo-Json -Depth 10) + "`n"
-          [System.IO.File]::WriteAllText($path, $json, [System.Text.UTF8Encoding]::new($false))
-
-      - name: Cache mobile web UI dist
-        id: cache-mobile
-        uses: actions/cache@v4
-        with:
-          path: internal/remote/mobile/dist
-          key: mobile-dist-${{ hashFiles('internal/remote/mobile/src/**', 'internal/remote/mobile/public/**', 'internal/remote/mobile/scripts/**', 'internal/remote/mobile/patches/**', 'internal/remote/mobile/package-lock.json', 'internal/remote/mobile/index.html', 'internal/remote/mobile/vite.config.*') }}
-
-      - name: Build mobile web UI
-        if: steps.cache-mobile.outputs.cache-hit != 'true'
-        shell: pwsh
-        working-directory: internal/remote/mobile
-        run: |
-          npm ci --prefer-offline --no-audit --no-fund
-          npm run build
-
-      - name: Cache desktop frontend node_modules
-        id: cache-frontend-deps
-        uses: actions/cache@v4
+      - name: Restore desktop frontend dependencies cache
+        uses: actions/cache/restore@v4
         with:
           path: desktop/frontend/node_modules
-          key: frontend-deps-${{ runner.os }}-${{ hashFiles('desktop/frontend/package-lock.json') }}
+          key: frontend-deps-linux-${{ hashFiles('desktop/frontend/package-lock.json') }}
 
-      - name: Install desktop frontend packages
-        if: steps.cache-frontend-deps.outputs.cache-hit != 'true'
+      - name: Restore mobile web UI dist cache
+        uses: actions/cache/restore@v4
+        with:
+          path: internal/remote/mobile/dist
+          key: mobile-dist-${{ hashFiles('internal/remote/mobile/src/**', 'internal/remote/mobile/public/**', 'internal/remote/mobile/scripts/**', 'internal/remote/mobile/patches/**', 'internal/remote/mobile/package-lock.json', 'internal/remote/mobile/index.html', 'internal/remote/mobile/vite.config.*', 'tools/vite-file-icons.ts') }}
+
+      - name: Install tools & build frontends in parallel
         shell: bash
         env:
           GLASS_DEPLOY_KEY: ${{ secrets.GLASS_DEPLOY_KEY }}
-        run: bash scripts/install-frontend.sh
-
-      - name: Build desktop frontend
-        shell: pwsh
-        working-directory: desktop/frontend
-        run: npm run build
-
-      - name: Build Windows NSIS installer
-        shell: pwsh
-        working-directory: desktop
         run: |
-          $ver = "${{ steps.meta.outputs.version }}"
-          wails build -clean -s -nsis -installscope user -platform windows/amd64 -ldflags "-X main.AppVersion=$ver"
+          set -euo pipefail
+          LOGDIR="$(mktemp -d)"
+          trap 'rm -rf "$LOGDIR"' EXIT
+          GOBIN="$(go env GOPATH)/bin"
+          echo "$GOBIN" >> "$GITHUB_PATH"
+          export PATH="$GOBIN:$PATH"
 
-      - name: Run vet and unit tests
-        shell: pwsh
+          (
+            if ! command -v makensis >/dev/null 2>&1; then
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq --no-install-recommends nsis
+            fi
+            makensis -VERSION
+          ) >"$LOGDIR/nsis.log" 2>&1 &
+          PID_NSIS=$!
+
+          (
+            if [ ! -x "$GOBIN/wails" ]; then
+              go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+            fi
+            "$GOBIN/wails" version
+            go mod download
+          ) >"$LOGDIR/wails.log" 2>&1 &
+          PID_WAILS=$!
+
+          (
+            if [ ! -f internal/remote/mobile/dist/index.html ]; then
+              cd internal/remote/mobile
+              NPM_CONFIG_CACHE="$HOME/.npm-mobile" npm ci --prefer-offline --no-audit --no-fund
+              rc=0
+              npx tsc --noEmit &
+              p1=$!
+              (npx vite build && node ./scripts/stamp-sw.js) &
+              p2=$!
+              wait "$p1" || rc=1
+              wait "$p2" || rc=1
+              exit "$rc"
+            else
+              echo "Restored internal/remote/mobile/dist from cache."
+            fi
+          ) >"$LOGDIR/mobile.log" 2>&1 &
+          PID_MOBILE=$!
+
+          (
+            if [ ! -d desktop/frontend/node_modules ]; then
+              NPM_CONFIG_CACHE="$HOME/.npm-desktop" bash scripts/install-frontend.sh
+            else
+              echo "Restored desktop/frontend/node_modules from cache."
+            fi
+            cd desktop/frontend
+            rc=0
+            npx tsc --noEmit &
+            p1=$!
+            npx vite build &
+            p2=$!
+            wait "$p1" || rc=1
+            wait "$p2" || rc=1
+            exit "$rc"
+          ) >"$LOGDIR/frontend.log" 2>&1 &
+          PID_FRONTEND=$!
+
+          FAIL=0
+          wait_task() {
+            local name="$1" pid="$2" log="$3"
+            local rc=0
+            wait "$pid" || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::Parallel task '$name' failed (exit $rc)"
+              echo "::group::$name (FAILED)"
+              cat "$log"
+              echo "::endgroup::"
+              FAIL=1
+            else
+              echo "::group::$name"
+              cat "$log"
+              echo "::endgroup::"
+            fi
+          }
+
+          wait_task "NSIS" "$PID_NSIS" "$LOGDIR/nsis.log"
+          wait_task "Wails CLI & Go modules" "$PID_WAILS" "$LOGDIR/wails.log"
+          wait_task "Mobile web UI" "$PID_MOBILE" "$LOGDIR/mobile.log"
+          wait_task "Desktop frontend" "$PID_FRONTEND" "$LOGDIR/frontend.log"
+          exit "$FAIL"
+
+      - name: Cross-compile Windows NSIS installer, vet & test in parallel
+        shell: bash
+        env:
+          VER: ${{ steps.meta.outputs.version }}
         run: |
-          go vet ./...
-          go test ./internal/updater ./internal/domain ./internal/provider ./internal/antigravity ./internal/history ./internal/bots ./internal/botsmcp ./internal/presence
+          set -euo pipefail
+          LOGDIR="$(mktemp -d)"
+          trap 'rm -rf "$LOGDIR"' EXIT
+
+          (
+            cd desktop
+            wails build -clean -s -skipbindings -nsis -installscope user -platform windows/amd64 -ldflags "-X main.AppVersion=$VER"
+          ) >"$LOGDIR/build.log" 2>&1 &
+          PID_BUILD=$!
+
+          (
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./internal/...
+            go test ./internal/updater ./internal/domain ./internal/provider ./internal/antigravity ./internal/history ./internal/bots ./internal/botsmcp ./internal/presence
+          ) >"$LOGDIR/test.log" 2>&1 &
+          PID_TEST=$!
+
+          FAIL=0
+          wait_task() {
+            local name="$1" pid="$2" log="$3"
+            local rc=0
+            wait "$pid" || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::Parallel task '$name' failed (exit $rc)"
+              echo "::group::$name (FAILED)"
+              cat "$log"
+              echo "::endgroup::"
+              FAIL=1
+            else
+              echo "::group::$name"
+              cat "$log"
+              echo "::endgroup::"
+            fi
+          }
+
+          wait_task "Windows NSIS installer build" "$PID_BUILD" "$LOGDIR/build.log"
+          wait_task "Windows vet (internal) & unit tests" "$PID_TEST" "$LOGDIR/test.log"
+          if [ "$FAIL" -ne 0 ]; then
+            exit "$FAIL"
+          fi
+
+          # Vet desktop separately after wails build cleans up Orchestrator-res.syso
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./desktop
 
       - name: Prepare release artifacts & latest.json
-        shell: pwsh
-        run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
-          $ver = "${{ steps.meta.outputs.version }}"
-          $repo = "${{ github.repository }}"
-
-          $built = Get-ChildItem "desktop/build/bin/*-installer.exe" | Select-Object -First 1
-          if (-not $built) {
-            throw "Expected NSIS installer in desktop/build/bin/"
-          }
-
-          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
-          $versionedName = "Orchestrator-$ver-amd64-setup.exe"
-          $latestName = "Orchestrator-setup-x64.exe"
-          Copy-Item -Force $built.FullName "dist-release/$versionedName"
-          Copy-Item -Force $built.FullName "dist-release/$latestName"
-
-          $hash = (Get-FileHash "dist-release/$versionedName" -Algorithm SHA256).Hash.ToLowerInvariant()
-          $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-
-          $releaseNotes = $env:RELEASE_NOTES
-          if (-not $releaseNotes -or -not $releaseNotes.Trim()) {
-            $releaseNotes = "Orchestrator $tag"
-          }
-          $manifest = @{
-            version   = $ver
-            pubDate   = $pubDate
-            notes     = $releaseNotes.Trim()
-            platforms = @{
-              "windows-amd64" = @{
-                url    = "https://github.com/$repo/releases/download/$tag/$versionedName"
-                sha256 = $hash
-              }
-            }
-          }
-          $manifestJson = ($manifest | ConvertTo-Json -Depth 6) + "`n"
-          $manifestPath = Join-Path (Resolve-Path "dist-release").Path "latest.json"
-          [System.IO.File]::WriteAllText($manifestPath, $manifestJson, [System.Text.UTF8Encoding]::new($false))
-          Get-Content $manifestPath
+        shell: bash
         env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+          REPO: ${{ github.repository }}
           RELEASE_NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          set -euo pipefail
+          BUILT="$(find desktop/build/bin -maxdepth 1 -name '*-installer.exe' -print -quit)"
+          if [ -z "$BUILT" ] || [ ! -f "$BUILT" ]; then
+            echo "Expected NSIS installer in desktop/build/bin/" >&2
+            ls -la desktop/build/bin || true
+            exit 1
+          fi
+
+          MAGIC="$(head -c 2 "$BUILT")"
+          SIZE="$(stat -c%s "$BUILT")"
+          if [ "$MAGIC" != "MZ" ]; then
+            echo "Installer $BUILT is not a valid Windows PE binary (magic='$MAGIC')" >&2
+            exit 1
+          fi
+          if [ "$SIZE" -le 5000000 ]; then
+            echo "Installer $BUILT is unexpectedly small ($SIZE bytes)" >&2
+            exit 1
+          fi
+          echo "Verified installer: $BUILT ($SIZE bytes, PE MZ header OK)"
+
+          mkdir -p dist-release
+          VERSIONED_NAME="Orchestrator-${VER}-amd64-setup.exe"
+          LATEST_NAME="Orchestrator-setup-x64.exe"
+          cp -f "$BUILT" "dist-release/${VERSIONED_NAME}"
+          cp -f "$BUILT" "dist-release/${LATEST_NAME}"
+
+          HASH="$(sha256sum "dist-release/${VERSIONED_NAME}" | awk '{print tolower($1)}')"
+          PUB_DATE="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          NOTES="${RELEASE_NOTES:-Orchestrator ${TAG}}"
+          URL="https://github.com/${REPO}/releases/download/${TAG}/${VERSIONED_NAME}"
+
+          jq -n \
+            --arg version "$VER" \
+            --arg pubDate "$PUB_DATE" \
+            --arg notes "$NOTES" \
+            --arg url "$URL" \
+            --arg sha256 "$HASH" \
+            '{
+              version: $version,
+              pubDate: $pubDate,
+              notes: $notes,
+              platforms: {
+                "windows-amd64": {
+                  url: $url,
+                  sha256: $sha256
+                }
+              }
+            }' > dist-release/latest.json
+          cat dist-release/latest.json
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

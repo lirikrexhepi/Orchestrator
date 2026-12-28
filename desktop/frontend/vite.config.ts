@@ -19,6 +19,7 @@ export default defineConfig({
     fileIcons({ packageDirs: [here + 'node_modules/material-icon-theme'] }),
   ],
   build: {
+    reportCompressedSize: false,
     rollupOptions: {
       treeshake: {
         moduleSideEffects: (id) => !id.endsWith('/components/agent-session/index.ts'),

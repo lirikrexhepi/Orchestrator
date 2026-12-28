@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -34,13 +36,29 @@ jobs:
           cache: npm
           cache-dependency-path: website/package-lock.json
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Cache website node_modules
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: website/node_modules
+          key: website-deps-linux-${{ hashFiles('website/package-lock.json') }}
 
-      - name: Build site
+      - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Typecheck & build site
         env:
           VITE_BASE: /Orchestrator/
-        run: npm run build
+        run: |
+          rc=0
+          npx tsc --noEmit &
+          p1=$!
+          npx vite build &
+          p2=$!
+          wait "$p1" || rc=1
+          wait "$p2" || rc=1
+          exit "$rc"
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
