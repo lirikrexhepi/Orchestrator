@@ -70,6 +70,13 @@ func (m *Manager) broadcastAgentAction(t *tab, action AgentAction) {
 		action.Timestamp = time.Now().UnixMilli()
 	}
 	actCopy := action
+	t.mu.RLock()
+	rec := t.recorder
+	url, w, h := t.url, t.width, t.height
+	t.mu.RUnlock()
+	if rec != nil {
+		rec.recordAction(actCopy, url, w, h)
+	}
 	t.sendEvent(tabEvent{agentAction: &actCopy})
 }
 
@@ -968,6 +975,8 @@ func (m *Manager) TypeWithLocator(ctx context.Context, id, text, ref, selector s
 			return err
 		}
 		time.Sleep(30 * time.Millisecond)
+	} else if ptr := loadPointer(id); ptr.known {
+		x, y = ptr.x, ptr.y
 	}
 	if !appendMode {
 		_, _ = m.Evaluate(ctx, id, `(() => {

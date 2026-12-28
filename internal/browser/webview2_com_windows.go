@@ -1292,6 +1292,7 @@ func (wt *webview2Tab) attachListeners() {
 		"Page.domContentEventFired",
 		"Page.loadEventFired",
 		"Page.frameStoppedLoading",
+		"Page.screencastFrame",
 		"Page.javascriptDialogOpening",
 		"Page.javascriptDialogClosed",
 		"Page.fileChooserOpened",
@@ -1730,10 +1731,6 @@ type webview2CDPCaller struct {
 func (c *webview2CDPCaller) Call(ctx context.Context, _ string, method string, params any, out any) error {
 	if c.wt == nil {
 		return ErrBrowserClosed
-	}
-	// Ignore screencast commands cleanly in native WebView2 mode.
-	if method == "Page.startScreencast" || method == "Page.stopScreencast" || method == "Page.screencastFrameAck" {
-		return nil
 	}
 
 	paramsJSON := "{}"

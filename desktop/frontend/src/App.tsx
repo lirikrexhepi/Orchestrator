@@ -4,6 +4,7 @@ import { ChatDragLayer } from './components/common/ChatDragLayer';
 import { ThemeProvider } from './themes';
 import { useOrchestratorStore } from './components/orchestrator/useOrchestratorStore';
 import { initSounds, setSoundsEnabled } from './sound';
+import { installShowcaseRenderHost } from './lib/showcase/ShowcaseRenderHost';
 
 function App() {
   const interfaceSounds = useOrchestratorStore((s) => s.interfaceSounds);
@@ -15,6 +16,8 @@ function App() {
   useEffect(() => {
     setSoundsEnabled(interfaceSounds);
   }, [interfaceSounds]);
+
+  useEffect(() => installShowcaseRenderHost(), []);
 
   return (
     <ThemeProvider>

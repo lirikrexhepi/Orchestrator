@@ -379,3 +379,62 @@ func TestBrowserDialogAndDownloadsTools(t *testing.T) {
 		t.Fatalf("expected drained dialogs and downloads in click result, got %s", res.Content[0].Text)
 	}
 }
+
+type fakeRecordingBackend struct {
+	fakeBrowserBackend
+	startOpts browser.RecordingOptions
+	stopOpts  BrowserRecordStopOptions
+}
+
+func (f *fakeRecordingBackend) BrowserRecordStart(_ context.Context, _, tabID string, opts browser.RecordingOptions) (browser.RecordingInfo, error) {
+	f.startOpts = opts
+	return browser.RecordingInfo{
+		RecordingID: "rec-1",
+		TabID:       tabID,
+		Options:     browser.NormalizeRecordingOptions(opts),
+	}, nil
+}
+
+func (f *fakeRecordingBackend) BrowserRecordStop(_ context.Context, _, _, _ string, opts BrowserRecordStopOptions) (BrowserRecordStopResult, error) {
+	f.stopOpts = opts
+	return BrowserRecordStopResult{
+		Path:        "C:\\recordings\\showcase.mp4",
+		MediaID:     "m1",
+		ShownInChat: true,
+		Width:       1920,
+		Height:      1008,
+		FPS:         60,
+		DurationMs:  3500,
+	}, nil
+}
+
+func TestBrowserRecordingTools(t *testing.T) {
+	fb := &fakeRecordingBackend{}
+
+	startArgs := json.RawMessage(`{"background":"silk","frame":"macos","zoom":true,"zoomScale":1.8,"fps":60,"title":"Launch"}`)
+	if err := ValidateToolArguments("browser_record_start", startArgs); err != nil {
+		t.Fatalf("ValidateToolArguments(browser_record_start): %v", err)
+	}
+	if err := ValidateToolArguments("browser_record_start", json.RawMessage(`{"bogus":1}`)); err == nil {
+		t.Fatalf("expected unknown key rejected for browser_record_start")
+	}
+	res := executeBrowserTool(context.Background(), fb, CallerScope{ThreadID: "th"}, "browser_record_start", startArgs)
+	if res.IsError || fb.startOpts.Background != "silk" || fb.startOpts.Title != "Launch" {
+		t.Fatalf("browser_record_start unexpected result: %+v opts=%+v", res, fb.startOpts)
+	}
+
+	stopArgs := json.RawMessage(`{"caption":"Checkout flow","showInChat":true}`)
+	if err := ValidateToolArguments("browser_record_stop", stopArgs); err != nil {
+		t.Fatalf("ValidateToolArguments(browser_record_stop): %v", err)
+	}
+	if err := ValidateToolArguments("browser_record_stop", json.RawMessage(`{"extra":true}`)); err == nil {
+		t.Fatalf("expected unknown key rejected for browser_record_stop")
+	}
+	res = executeBrowserTool(context.Background(), fb, CallerScope{ThreadID: "th", Cwd: "C:\\repo"}, "browser_record_stop", stopArgs)
+	if res.IsError || fb.stopOpts.Caption != "Checkout flow" || fb.stopOpts.ShowInChat == nil || !*fb.stopOpts.ShowInChat {
+		t.Fatalf("browser_record_stop unexpected result: %+v opts=%+v", res, fb.stopOpts)
+	}
+	if !strings.Contains(res.Content[0].Text, `"shownInChat":true`) {
+		t.Fatalf("expected shownInChat in result: %s", res.Content[0].Text)
+	}
+}

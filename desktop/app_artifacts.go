@@ -45,13 +45,14 @@ type ArtifactInfo struct {
 }
 
 type artifactMediaServer struct {
-	app        *App
-	token      string
-	baseURL    string
-	listener   net.Listener
-	httpSrv    *http.Server
-	shownMedia map[string]string
-	mu         sync.RWMutex
+	app          *App
+	token        string
+	baseURL      string
+	listener     net.Listener
+	httpSrv      *http.Server
+	shownMedia   map[string]string
+	showcaseJobs map[string]*showcaseRenderJob
+	mu           sync.RWMutex
 }
 
 func newArtifactMediaServer(app *App) *artifactMediaServer {
@@ -83,6 +84,10 @@ func (s *artifactMediaServer) Start() error {
 	mux.HandleFunc("/media", s.handleMedia)
 	mux.HandleFunc("/shown-media", s.handleShownMedia)
 	mux.HandleFunc("/remote-media", s.handleRemoteMedia)
+	mux.HandleFunc("/showcase/manifest", s.handleShowcaseManifest)
+	mux.HandleFunc("/showcase/frame", s.handleShowcaseFrame)
+	mux.HandleFunc("/showcase/result", s.handleShowcaseResult)
+	mux.HandleFunc("/showcase/error", s.handleShowcaseError)
 	s.httpSrv = &http.Server{Handler: mux}
 
 	go func() {
