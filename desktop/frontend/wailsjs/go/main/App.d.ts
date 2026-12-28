@@ -100,6 +100,8 @@ export function ChooseProject():Promise<projects.Project>;
 
 export function ChooseProjectLocation(arg1:string):Promise<projects.Project>;
 
+export function ChooseRecordingsFolder():Promise<string>;
+
 export function ClaudeUpdateStatus():Promise<domain.ProviderUpdate>;
 
 export function ClearBotRuns(arg1:string):Promise<void>;
@@ -181,6 +183,10 @@ export function GetBotsMCPEndpoint():Promise<botsmcp.EndpointInfo>;
 export function GetBotsOverview():Promise<bots.Overview>;
 
 export function GetChatDefaults():Promise<main.ChatDefaults>;
+
+export function GetDefaultRecordingsFolder():Promise<string>;
+
+export function GetRecordingsFolder():Promise<string>;
 
 export function GetPresenceSlots():Promise<Array<presence.Slot>>;
 
@@ -314,6 +320,8 @@ export function OpenInEditor(arg1:string,arg2:string):Promise<void>;
 
 export function OpenPath(arg1:string):Promise<void>;
 
+export function OpenRecordingsFolder():Promise<void>;
+
 export function OrchestratorAgents():Promise<Array<session.AgentView>>;
 
 export function OrchestratorAuto():Promise<boolean>;
@@ -377,6 +385,8 @@ export function RenameSession(arg1:string,arg2:string):Promise<void>;
 export function RequestAppUpdate():Promise<main.AppUpdateRequestResult>;
 
 export function ResetBotSession(arg1:string):Promise<void>;
+
+export function ResetRecordingsFolder():Promise<string>;
 
 export function ResolveArtifact(arg1:string,arg2:string):Promise<main.ArtifactInfo>;
 

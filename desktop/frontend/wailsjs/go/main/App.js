@@ -154,6 +154,10 @@ export function ChooseProjectLocation(arg1) {
   return window['go']['main']['App']['ChooseProjectLocation'](arg1);
 }
 
+export function ChooseRecordingsFolder() {
+  return window['go']['main']['App']['ChooseRecordingsFolder']();
+}
+
 export function ClaudeUpdateStatus() {
   return window['go']['main']['App']['ClaudeUpdateStatus']();
 }
@@ -316,6 +320,14 @@ export function GetBotsOverview() {
 
 export function GetChatDefaults() {
   return window['go']['main']['App']['GetChatDefaults']();
+}
+
+export function GetDefaultRecordingsFolder() {
+  return window['go']['main']['App']['GetDefaultRecordingsFolder']();
+}
+
+export function GetRecordingsFolder() {
+  return window['go']['main']['App']['GetRecordingsFolder']();
 }
 
 export function GetPresenceSlots() {
@@ -582,6 +594,10 @@ export function OpenPath(arg1) {
   return window['go']['main']['App']['OpenPath'](arg1);
 }
 
+export function OpenRecordingsFolder() {
+  return window['go']['main']['App']['OpenRecordingsFolder']();
+}
+
 export function OrchestratorAgents() {
   return window['go']['main']['App']['OrchestratorAgents']();
 }
@@ -708,6 +724,10 @@ export function RequestAppUpdate() {
 
 export function ResetBotSession(arg1) {
   return window['go']['main']['App']['ResetBotSession'](arg1);
+}
+
+export function ResetRecordingsFolder() {
+  return window['go']['main']['App']['ResetRecordingsFolder']();
 }
 
 export function ResolveArtifact(arg1, arg2) {

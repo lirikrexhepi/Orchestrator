@@ -23,11 +23,13 @@ import (
 
 	"composer/internal/browser"
 	"composer/internal/mcp"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 const (
 	showcaseAckTimeout    = 6 * time.Second
 	showcaseRenderTimeout = 120 * time.Second
+	recordingsDirPrefKey  = "recordings_dir"
 )
 
 var showcaseFrameFilePattern = regexp.MustCompile(`^f_\d{6}\.jpg$`)
@@ -347,13 +349,73 @@ func (s *artifactMediaServer) handleShowcaseError(w http.ResponseWriter, r *http
 	w.WriteHeader(http.StatusOK)
 }
 
-func resolveRecordingOutputPath(rawPath, cwd string) (string, error) {
+func defaultRecordingsDir() string {
+	return filepath.Join(configRoot(), "recordings")
+}
+
+func (a *App) GetDefaultRecordingsFolder() string {
+	return defaultRecordingsDir()
+}
+
+func (a *App) GetRecordingsFolder() string {
+	if a != nil && a.prefService != nil {
+		if val, err := a.GetUserPreference(recordingsDirPrefKey); err == nil {
+			if trimmed := strings.TrimSpace(val); trimmed != "" {
+				return filepath.Clean(trimmed)
+			}
+		}
+	}
+	return defaultRecordingsDir()
+}
+
+func (a *App) ChooseRecordingsFolder() (string, error) {
+	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:            "Choose recordings folder",
+		DefaultDirectory: a.GetRecordingsFolder(),
+	})
+	if err != nil {
+		return "", err
+	}
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return "", nil
+	}
+	dir = filepath.Clean(dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if err := a.SetUserPreference(recordingsDirPrefKey, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func (a *App) ResetRecordingsFolder() (string, error) {
+	if err := a.SetUserPreference(recordingsDirPrefKey, ""); err != nil {
+		return "", err
+	}
+	return defaultRecordingsDir(), nil
+}
+
+func (a *App) OpenRecordingsFolder() error {
+	dir := a.GetRecordingsFolder()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return a.OpenPath(dir)
+}
+
+func resolveRecordingOutputPath(rawPath, cwd, recordingsDir string) (string, error) {
 	trimmed := strings.TrimSpace(rawPath)
 	if trimmed == "" {
+		baseDir := strings.TrimSpace(recordingsDir)
+		if baseDir == "" {
+			baseDir = defaultRecordingsDir()
+		}
 		randBytes := make([]byte, 3)
 		_, _ = rand.Read(randBytes)
 		name := fmt.Sprintf("showcase-%s-%s.mp4", time.Now().Format("20060102-150405"), hex.EncodeToString(randBytes))
-		return filepath.Join(configRoot(), "recordings", name), nil
+		return filepath.Join(baseDir, name), nil
 	}
 	if !filepath.IsAbs(trimmed) {
 		base := strings.TrimSpace(cwd)
@@ -552,7 +614,11 @@ func (b *appMCPBackend) BrowserRecordStop(ctx context.Context, threadID, workspa
 		bundle.Options.Subtitle = strings.TrimSpace(opts.Subtitle)
 	}
 
-	destPath, err := resolveRecordingOutputPath(opts.OutputPath, workspaceRoot)
+	recDir := ""
+	if b.app != nil {
+		recDir = b.app.GetRecordingsFolder()
+	}
+	destPath, err := resolveRecordingOutputPath(opts.OutputPath, workspaceRoot, recDir)
 	if err != nil {
 		return mcp.BrowserRecordStopResult{}, err
 	}

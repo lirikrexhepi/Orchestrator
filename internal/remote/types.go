@@ -87,7 +87,9 @@ type RemoteStatus struct {
 	RunningAgents int    `json:"runningAgents"`
 	// CanPowerOff is true when the app runs headless and the phone may shut
 	// the PC down.
-	CanPowerOff bool `json:"canPowerOff,omitempty"`
+	CanPowerOff bool   `json:"canPowerOff,omitempty"`
+	DeviceName  string `json:"deviceName,omitempty"`
+	DeviceOS    string `json:"deviceOS,omitempty"`
 }
 
 type RemoteAgentView struct {

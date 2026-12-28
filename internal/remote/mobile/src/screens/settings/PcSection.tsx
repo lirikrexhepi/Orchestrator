@@ -8,18 +8,35 @@ import { useStore } from '../../store'
 import { GlassSwitch } from '../../ui'
 import { setKeepAwake, useKeepAwake } from '../../keepAwake'
 import { clearRoute } from '../../platform/route'
+import desktopImg from '../../assets/devices/desktop.webp'
+import laptopImg from '../../assets/devices/laptop.webp'
+import phoneImg from '../../assets/devices/phone.webp'
+
+function computerImage(name?: string, os?: string): string {
+  const n = (name || '').toLowerCase()
+  const o = (os || '').toLowerCase()
+  if (/laptop|macbook|book|thinkpad|xps|surface|air|notebook/.test(n)) return laptopImg
+  if (/desktop|imac|studio|mini|tower|workstation|\bpc\b/.test(n)) return desktopImg
+  return o === 'darwin' ? laptopImg : desktopImg
+}
 
 export function PcSection({ onOpenStats }: { onOpenStats?: () => void }) {
   const connection = useStore((s) => s.connection)
   const base = (getBase() || window.location.origin).replace(/^https?:\/\//, '')
   const [canPowerOff, setCanPowerOff] = useState(false)
+  const [deviceName, setDeviceName] = useState('')
+  const [deviceOS, setDeviceOS] = useState('')
   const [power, setPower] = useState<'idle' | 'sending' | 'done' | string>('idle')
   const keepAwake = useKeepAwake()
 
   useEffect(() => {
     api
       .status()
-      .then((s) => setCanPowerOff(Boolean(s.canPowerOff)))
+      .then((s) => {
+        setCanPowerOff(Boolean(s.canPowerOff))
+        if (s.deviceName) setDeviceName(s.deviceName)
+        if (s.deviceOS) setDeviceOS(s.deviceOS)
+      })
       .catch(() => setCanPowerOff(false))
   }, [])
 
@@ -44,6 +61,33 @@ export function PcSection({ onOpenStats }: { onOpenStats?: () => void }) {
 
   return (
     <>
+      <div className="device-grid">
+        <div className="device-card">
+          <div className="device-card-media">
+            <img src={computerImage(deviceName, deviceOS)} alt="" draggable={false} className="device-card-img" />
+          </div>
+          <div className="device-card-meta">
+            <span className="device-card-name">{deviceName || 'This PC'}</span>
+            <span className="device-card-status">
+              <span className={`device-card-dot${connection === 'live' ? ' online' : ''}`} />
+              {status}
+            </span>
+          </div>
+        </div>
+        <div className="device-card">
+          <div className="device-card-media">
+            <img src={phoneImg} alt="" draggable={false} className="device-card-img" />
+          </div>
+          <div className="device-card-meta">
+            <span className="device-card-name">This phone</span>
+            <span className="device-card-status">
+              <span className={`device-card-dot${connection === 'live' ? ' online' : ''}`} />
+              {connection === 'live' ? 'Connected' : 'Offline'}
+            </span>
+          </div>
+        </div>
+      </div>
+
       <SheetList>
         {onOpenStats ? (
           <SheetRow

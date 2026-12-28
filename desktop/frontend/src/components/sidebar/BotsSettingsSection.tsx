@@ -1,7 +1,7 @@
 import { Button, Switch, TextArea, TextField } from '../../kit';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EventsOn } from '../../../wailsjs/runtime/runtime';
-import { KeyRound, X } from '../common/icons';
+import { KeyRound } from '../common/icons';
 import { SettingsGroup, SettingsRow } from './SettingsParts';
 import { ProviderLogo } from '../bots/BotAvatar';
 import {
@@ -40,11 +40,11 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
   const [addingSecret, setAddingSecret] = useState(false);
   const [secretName, setSecretName] = useState('');
   const [secretValue, setSecretValue] = useState('');
+  const [confirmDeleteSecret, setConfirmDeleteSecret] = useState<string | null>(null);
 
   const fg = isLight ? 'text-black/90' : 'text-white/90';
   const subtle = isLight ? 'text-black/65' : 'text-white/60';
   const muted = isLight ? 'text-black/45' : 'text-white/40';
-  const inputBg = isLight ? 'bg-black/[0.04] text-black placeholder:text-black/30' : 'bg-white/[0.04] text-white/90 placeholder:text-white/30';
 
   const refresh = useCallback(async () => {
     const api = botsApi();
@@ -147,6 +147,12 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
     void refresh();
   };
 
+  const handleDeleteSecret = async (name: string) => {
+    await botsApi()?.DeleteBotSecret?.(name);
+    setConfirmDeleteSecret(null);
+    void refresh();
+  };
+
   const slotGrid = useMemo(() => {
     const map = new Map<string, number>();
     for (const s of presenceSlots) {
@@ -169,12 +175,6 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
         ? botUsageStats.totalRuns7d
         : botUsageStats.totalRunsAll
     : 0;
-  const totalCacheRead7d = botUsageStats?.totalCacheRead7d ?? 0;
-  const totalInput7d = botUsageStats?.totalInputTokens7d ?? 0;
-  const cacheHitPct =
-    usageWindow === '7d' && totalCacheRead7d > 0 && totalCacheRead7d + totalInput7d > 0
-      ? Math.round((totalCacheRead7d / (totalCacheRead7d + totalInput7d)) * 100)
-      : null;
   const getBotTokens = (b: NonNullable<typeof botUsageStats>['bots'][number]) =>
     usageWindow === 'today' ? b.tokensToday : usageWindow === '7d' ? b.tokens7d : b.tokensTotal;
   const getBotRuns = (b: NonNullable<typeof botUsageStats>['bots'][number]) =>
@@ -185,12 +185,13 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
 
   return (
     <div className="flex flex-col gap-5">
-      <SettingsGroup title="Runtime" isLight={isLight}>
+      <SettingsGroup title="Status" isLight={isLight}>
         <SettingsRow
-          title={globalPaused ? 'All bots paused' : 'Bots active'}
+          title={globalPaused ? 'Bots paused' : 'Bots active'}
           isLight={isLight}
           control={
-            <Switch size="medium"
+            <Switch
+              size="medium"
               checked={!globalPaused}
               onChange={handleToggleGlobalPause}
               label="Bots active"
@@ -199,21 +200,23 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
         />
       </SettingsGroup>
 
-      <SettingsGroup title="About you" isLight={isLight}>
-        <div className="px-3.5 py-3 space-y-2">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className={`tabular-nums ${muted}`}>{aboutDraft.length} chars</span>
-            {aboutDirty && (
-              <Button
-                disabled={savingAbout}
-                onClick={() => void handleSaveAboutMe()}
-                tone="normal"
-                className="font-medium disabled:opacity-40"
-              >
-                {savingAbout ? 'Saving…' : 'Save'}
-              </Button>
-            )}
-          </div>
+      <SettingsGroup
+        title="About you"
+        isLight={isLight}
+        action={
+          aboutDirty ? (
+            <Button
+              disabled={savingAbout}
+              onClick={() => void handleSaveAboutMe()}
+              tone="normal"
+              className="text-[11.5px] font-medium disabled:opacity-40"
+            >
+              {savingAbout ? 'Saving…' : 'Save'}
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="px-3.5 py-3">
           <TextArea
             rows={4}
             value={aboutDraft}
@@ -227,7 +230,7 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
                 void handleSaveAboutMe();
               }
             }}
-            placeholder="Shared profile for all bots…"
+            placeholder="Shared profile for all your bots…"
             className="w-full p-2.5 rounded-[8px] resize-none leading-relaxed text-[12px]"
           />
         </div>
@@ -237,25 +240,34 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
         <div className="px-3.5 py-3 space-y-3 text-[12px]">
           <div className="flex items-center justify-between gap-2">
             <div className={`text-[11.5px] tabular-nums ${muted}`}>
-              {formatTokens(totalTokensForWindow)} · {totalRunsForWindow} runs
-              {cacheHitPct !== null && ` · ${cacheHitPct}% cache-hit`}
+              {totalRunsForWindow} {totalRunsForWindow === 1 ? 'run' : 'runs'} · {formatTokens(totalTokensForWindow)} tokens
             </div>
             <div className="flex items-center gap-3 text-[11.5px]">
               {([
                 { id: 'today', label: 'Today' },
-                { id: '7d', label: '7d' },
+                { id: '7d', label: '7 days' },
                 { id: 'all', label: 'All' },
-              ] as const).map((w) => (
-                <Button
-                  key={w.id}
-                  onClick={() => setUsageWindow(w.id)}
-                  tone="faint"
-                  selected={usageWindow === w.id}
-                  className={`${usageWindow === w.id ? 'font-medium' : ''}`}
-                >
-                  {w.label}
-                </Button>
-              ))}
+              ] as const).map((w) => {
+                const selected = usageWindow === w.id;
+                return (
+                  <Button
+                    key={w.id}
+                    variant="plain"
+                    onClick={() => setUsageWindow(w.id)}
+                    className={`tracking-tight transition-colors ${
+                      selected
+                        ? isLight
+                          ? 'text-black font-medium'
+                          : 'text-white font-medium'
+                        : isLight
+                          ? 'text-black/45 hover:text-black/75'
+                          : 'text-white/40 hover:text-white/70'
+                    }`}
+                  >
+                    {w.label}
+                  </Button>
+                );
+              })}
             </div>
           </div>
 
@@ -272,7 +284,7 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
                     <div className="flex items-center justify-between text-[11.5px] gap-2">
                       <span className={`truncate ${subtle}`}>{b.botName}</span>
                       <span className={`tabular-nums shrink-0 ${muted}`}>
-                        {formatTokens(tokens)} · {runsCount}
+                        {runsCount} · {formatTokens(tokens)}
                       </span>
                     </div>
                     <div className={`h-[3px] w-full rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
@@ -286,36 +298,19 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
               })}
             </div>
           )}
-
-          {botUsageStats && botUsageStats.accounts.length > 0 && (
-            <div className={`pt-2 border-t space-y-1 ${isLight ? 'border-black/[0.06]' : 'border-white/[0.06]'}`}>
-              {botUsageStats.accounts.slice(0, 5).map((a) => (
-                <div
-                  key={`${a.driver}:${a.account}`}
-                  className="flex items-center justify-between text-[11px] gap-2"
-                >
-                  <span className={`truncate ${subtle}`}>
-                    {a.driver} · {a.account}
-                  </span>
-                  <span className={`tabular-nums shrink-0 ${muted}`}>
-                    {formatTokens(a.tokens7d)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title="Activity learning" isLight={isLight}>
+      <SettingsGroup title="Quiet hours" isLight={isLight}>
         <SettingsRow
-          title="Learn quiet windows"
+          title="Learn when you're away"
           isLight={isLight}
           control={
-            <Switch size="medium"
+            <Switch
+              size="medium"
               checked={presence.enabled}
               onChange={(v) => void botsApi()?.SetPresenceEnabled?.(v).then(() => refresh())}
-              label="Learn quiet windows"
+              label="Learn when you're away"
             />
           }
         >
@@ -323,19 +318,19 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
             <div className="pt-2 space-y-2.5">
               <div className="flex items-center justify-between text-[11px]">
                 <span className={subtle}>
-                  {presence.currentScore >= 0.65 ? 'Quiet window' : 'Active'}
+                  {presence.currentScore >= 0.65 ? 'Quiet now' : 'Active now'}
                 </span>
                 <span className={`tabular-nums ${muted}`}>{Math.round(presence.currentScore * 100)}% idle</span>
               </div>
               <div className="flex flex-col gap-[2px] overflow-x-auto">
                 {([
-                  [1, 'm'],
-                  [2, 't'],
-                  [3, 'w'],
-                  [4, 't'],
-                  [5, 'f'],
-                  [6, 's'],
-                  [0, 's'],
+                  [1, 'M'],
+                  [2, 'T'],
+                  [3, 'W'],
+                  [4, 'T'],
+                  [5, 'F'],
+                  [6, 'S'],
+                  [0, 'S'],
                 ] as const).map(([day, label]) => (
                   <div key={day} className="flex items-center gap-[2px]">
                     <span className={`w-3 text-[9px] shrink-0 ${muted}`}>{label}</span>
@@ -345,7 +340,7 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
                       return (
                         <span
                           key={hr}
-                          title={`${label.toUpperCase()} ${String(hr).padStart(2, '0')}:00 · ${Math.round(score * 100)}% idle`}
+                          title={`${label} ${String(hr).padStart(2, '0')}:00 · ${Math.round(score * 100)}% idle`}
                           className="w-[8px] h-[8px] rounded-[2px] shrink-0"
                           style={{
                             backgroundColor: isLight
@@ -358,24 +353,24 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
                   </div>
                 ))}
               </div>
-              {presence.bestWindows && presence.bestWindows.length > 0 && (
-                <div className={`text-[11px] leading-snug ${muted}`}>
-                  {presence.bestWindows
-                    .slice(0, 3)
-                    .map(
-                      (w) =>
-                        `${['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][w.weekday]} ${String(w.hour).padStart(2, '0')}:00`,
-                    )
-                    .join(', ')}
-                </div>
-              )}
-              <div className="flex items-center justify-between text-[11px]">
-                <span className={muted}>{presence.populatedSlots}/168 hours</span>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className={`truncate ${muted}`}>
+                  {presence.bestWindows && presence.bestWindows.length > 0
+                    ? `Best times: ${presence.bestWindows
+                        .slice(0, 3)
+                        .map(
+                          (w) =>
+                            `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][w.weekday]} ${String(w.hour).padStart(2, '0')}:00`,
+                        )
+                        .join(', ')}`
+                    : ''}
+                </span>
                 <Button
                   onClick={() => void botsApi()?.WipePresenceData?.().then(() => refresh())}
-                  tone="faint"
+                  tone="muted"
+                  className="text-[11px] font-medium shrink-0"
                 >
-                  wipe data
+                  Reset
                 </Button>
               </div>
             </div>
@@ -383,9 +378,9 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="Allowed CLIs" isLight={isLight}>
+      <SettingsGroup title="Providers" isLight={isLight}>
         {providers.length === 0 ? (
-          <div className={`px-3.5 py-3 text-[11.5px] ${muted}`}>No providers detected.</div>
+          <div className={`px-3.5 py-3 text-[11.5px] ${muted}`}>No providers available.</div>
         ) : (
           providers.map((p) => {
             const isAllowed =
@@ -398,7 +393,8 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
                     {p.label}
                   </span>
                 </div>
-                <Switch size="medium"
+                <Switch
+                  size="medium"
                   checked={isAllowed}
                   onChange={() => handleToggleAllowedDriver(p.driver)}
                   label={p.label}
@@ -409,62 +405,94 @@ export const BotsSettingsSection: React.FC<{ isLight: boolean }> = ({ isLight })
         )}
       </SettingsGroup>
 
-      <SettingsGroup title="Secret vault" isLight={isLight}>
+      <SettingsGroup
+        title="Saved keys"
+        isLight={isLight}
+        action={
+          <Button
+            onClick={() => {
+              setAddingSecret((v) => !v);
+              setSecretName('');
+              setSecretValue('');
+            }}
+            tone="muted"
+            className="text-[11.5px] font-medium"
+          >
+            {addingSecret ? 'Cancel' : 'Add'}
+          </Button>
+        }
+      >
         <div className="px-3.5 py-3 space-y-2.5 text-[12px]">
-          <div className="flex items-center justify-between">
-            <span className={`text-[11.5px] ${muted}`}>
-              {secretNames.length === 0 ? 'No secrets stored' : `${secretNames.length} stored`}
-            </span>
-            <Button
-              onClick={() => setAddingSecret((v) => !v)}
-              tone="muted"
-              className="text-[11.5px] font-medium"
-            >
-              {addingSecret ? 'Cancel' : '+ Add key'}
-            </Button>
-          </div>
+          {!addingSecret && secretNames.length === 0 && (
+            <span className={`text-[11.5px] ${muted}`}>No saved keys</span>
+          )}
           {addingSecret && (
-            <div className="space-y-1.5 pt-0.5">
+            <div className="space-y-2">
               <TextField
                 type="text"
+                autoFocus
                 value={secretName}
                 onChange={(e) => setSecretName(e.target.value)}
-                placeholder="KEY_NAME"
-                className="w-full h-[30px] px-3 rounded-full font-mono text-[11.5px]"
+                placeholder="Key name"
+                className="w-full h-[30px] px-3 rounded-full text-[12px]"
               />
               <TextField
                 type="password"
                 value={secretValue}
                 onChange={(e) => setSecretValue(e.target.value)}
-                placeholder="Secret value"
-                className="w-full h-[30px] px-3 rounded-full font-mono text-[11.5px]"
+                placeholder="Value"
+                className="w-full h-[30px] px-3 rounded-full text-[12px]"
               />
               <Button
                 disabled={!secretName.trim() || !secretValue.trim()}
                 onClick={() => void handleSaveSecret()}
-                variant="solid"
-                className="h-[28px] px-3 rounded-full text-[11.5px] font-medium disabled:opacity-40"
+                variant="soft"
+                tone="normal"
+                className="h-[28px] px-3.5 rounded-full text-[11.5px] font-medium disabled:opacity-40"
               >
-                Save secret
+                Save
               </Button>
             </div>
           )}
           {secretNames.length > 0 && (
-            <div className="space-y-1.5 pt-0.5">
-              {secretNames.map((k) => (
-                <div key={k} className="flex items-center justify-between text-[11.5px] font-mono">
-                  <span className={`flex items-center gap-2 ${subtle}`}>
-                    <KeyRound size={12} className={muted} />
-                    {k}
-                  </span>
-                  <Button
-                    onClick={() => void botsApi()?.DeleteBotSecret?.(k).then(() => refresh())}
-                    tone="faint"
-                  >
-                    <X size={13} />
-                  </Button>
-                </div>
-              ))}
+            <div className="space-y-2 pt-0.5">
+              {secretNames.map((k) => {
+                const confirming = confirmDeleteSecret === k;
+                return (
+                  <div key={k} className="flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className={`flex items-center gap-2 font-mono truncate ${subtle}`}>
+                      <KeyRound size={12} className={`shrink-0 ${muted}`} />
+                      <span className="truncate">{k}</span>
+                    </span>
+                    {confirming ? (
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <Button
+                          onClick={() => void handleDeleteSecret(k)}
+                          variant="plain"
+                          className="text-[11px] font-medium text-rose-400 hover:text-rose-300"
+                        >
+                          Remove
+                        </Button>
+                        <Button
+                          onClick={() => setConfirmDeleteSecret(null)}
+                          tone="muted"
+                          className="text-[11px] font-medium"
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        onClick={() => setConfirmDeleteSecret(k)}
+                        tone="muted"
+                        className="text-[11px] font-medium shrink-0"
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

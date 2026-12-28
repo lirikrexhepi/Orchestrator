@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -632,12 +633,28 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	deviceName, deviceOS := "", runtime.GOOS
+	if hook := s.currentHooks().Identity; hook != nil {
+		info := hook()
+		deviceName = strings.TrimSpace(info.Name)
+		if osName := strings.TrimSpace(info.OS); osName != "" {
+			deviceOS = osName
+		}
+	}
+	if deviceName == "" {
+		if host, err := os.Hostname(); err == nil {
+			deviceName = strings.TrimSpace(host)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(RemoteStatus{
 		Project:       activeProj,
 		TotalAgents:   len(agents),
 		RunningAgents: running,
 		CanPowerOff:   s.currentHooks().PowerOff != nil,
+		DeviceName:    deviceName,
+		DeviceOS:      deviceOS,
 	})
 }
 

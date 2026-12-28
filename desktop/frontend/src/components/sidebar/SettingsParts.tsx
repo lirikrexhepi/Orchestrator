@@ -1,11 +1,21 @@
 import { Button, IconButton, Switch, Slider } from '../../kit';
-import { MaterialIcon } from '../common/icons';
+import { FolderOpen, MaterialIcon } from '../common/icons';
 import React, { useEffect, useRef, useState } from 'react';
 import { WallpaperState } from './useWallpaper';
 import { isCustom } from './wallpapers';
 import { useTheme } from '../../themes';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
-import { GetAppIcon, GetUserPreference, SetAppIcon, SetUserPreference } from '../../../wailsjs/go/main/App';
+import {
+  ChooseRecordingsFolder,
+  GetAppIcon,
+  GetDefaultRecordingsFolder,
+  GetRecordingsFolder,
+  GetUserPreference,
+  OpenRecordingsFolder,
+  ResetRecordingsFolder,
+  SetAppIcon,
+  SetUserPreference,
+} from '../../../wailsjs/go/main/App';
 import { APP_ICONS, DEFAULT_APP_ICON } from '../../appIcons';
 import { BackgroundRows } from './BackgroundSection';
 import { addFontFiles, applyFont, currentFontChoice, FONT_PRESETS, fontStack, isFontAvailable, loadFontCss, removeFamily, storedFaces } from '../../fonts';
@@ -90,12 +100,14 @@ export function SettingsGroup({ title, action, isLight, children }: { title?: st
 export function SettingsRow({
   title,
   hint,
+  hintTitle,
   isLight,
   control,
   children,
 }: {
   title: string;
   hint?: string;
+  hintTitle?: string;
   isLight: boolean;
   control?: React.ReactNode;
   children?: React.ReactNode;
@@ -105,13 +117,28 @@ export function SettingsRow({
       <div className="flex items-center justify-between gap-4">
         <div className="flex flex-col min-w-0 gap-0.5">
           <span className={`text-[12.5px] font-medium tracking-tight ${isLight ? 'text-black/90' : 'text-white/90'}`}>{title}</span>
-          {hint && <span className={`text-[11px] tracking-tight leading-snug ${isLight ? 'text-black/45' : 'text-white/40'}`}>{hint}</span>}
+          {hint && (
+            <span
+              title={hintTitle}
+              className={`text-[11px] tracking-tight leading-snug truncate ${isLight ? 'text-black/45' : 'text-white/40'}`}
+            >
+              {hint}
+            </span>
+          )}
         </div>
         {control}
       </div>
       {children}
     </div>
   );
+}
+
+function shortenHomePath(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return '';
+  return trimmed
+    .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/i, '~')
+    .replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
 }
 
 export function GeneralSettings({
@@ -128,6 +155,9 @@ export function GeneralSettings({
   const [gpuChanged, setGpuChanged] = useState(false);
   const [launchFullscreen, setLaunchFullscreen] = useState(false);
   const [restoreOpenChats, setRestoreOpenChats] = useState(false);
+  const [recordingsDir, setRecordingsDir] = useState('');
+  const [defaultRecordingsDir, setDefaultRecordingsDir] = useState('');
+  const [recordingsError, setRecordingsError] = useState<string | null>(null);
 
   useEffect(() => {
     GetUserPreference('disable_gpu_acceleration')
@@ -139,7 +169,48 @@ export function GeneralSettings({
     GetUserPreference('restore_open_chats')
       .then((val) => setRestoreOpenChats(val === 'true'))
       .catch(() => undefined);
+    GetRecordingsFolder()
+      .then((dir) => setRecordingsDir(dir || ''))
+      .catch(() => undefined);
+    GetDefaultRecordingsFolder()
+      .then((dir) => setDefaultRecordingsDir(dir || ''))
+      .catch(() => undefined);
   }, []);
+
+  const isCustomRecordingsDir = Boolean(
+    recordingsDir &&
+      defaultRecordingsDir &&
+      recordingsDir.toLowerCase() !== defaultRecordingsDir.toLowerCase(),
+  );
+
+  const chooseRecordingsDir = async () => {
+    setRecordingsError(null);
+    try {
+      const next = await ChooseRecordingsFolder();
+      if (next) setRecordingsDir(next);
+    } catch (cause) {
+      setRecordingsError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const resetRecordingsDir = async () => {
+    setRecordingsError(null);
+    try {
+      const next = await ResetRecordingsFolder();
+      setRecordingsDir(next || defaultRecordingsDir);
+    } catch (cause) {
+      setRecordingsError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const openRecordingsDir = async () => {
+    setRecordingsError(null);
+    try {
+      await OpenRecordingsFolder();
+    } catch (cause) {
+      setRecordingsError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
 
   const updateStatus = appUpdate?.status;
   const currentVersionLabel = updateStatus?.isDevBuild
@@ -149,7 +220,7 @@ export function GeneralSettings({
       : 'Orchestrator';
   const updateHint = (() => {
     if (appUpdate?.installing && appUpdate.progress) {
-      if (appUpdate.progress.stage === 'verifying') return 'Verifying SHA-256 signature…';
+      if (appUpdate.progress.stage === 'verifying') return 'Verifying update…';
       if (appUpdate.progress.stage === 'installing') return 'Installing update and restarting…';
       return `Downloading v${updateStatus?.latestVersion || ''} (${appUpdate.progress.percent ?? 0}%)…`;
     }
@@ -258,6 +329,50 @@ export function GeneralSettings({
           isLight={isLight}
           control={<Switch checked={toggles.chatsFullscreen.on} onChange={toggles.chatsFullscreen.toggle} label="Open chats in full screen" />}
         />
+      </SettingsGroup>
+
+      <SettingsGroup title="Recordings" isLight={isLight}>
+        <SettingsRow
+          title="Save location"
+          hint={shortenHomePath(recordingsDir || defaultRecordingsDir)}
+          hintTitle={recordingsDir || defaultRecordingsDir}
+          isLight={isLight}
+          control={
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isCustomRecordingsDir && (
+                <Button
+                  onClick={() => void resetRecordingsDir()}
+                  tone="muted"
+                  className="text-[11.5px] font-medium tracking-tight px-1.5"
+                >
+                  Reset
+                </Button>
+              )}
+              <IconButton
+                title="Open folder"
+                aria-label="Open folder"
+                onClick={() => void openRecordingsDir()}
+                size={26}
+                variant="ghost"
+                tone="muted"
+              >
+                <FolderOpen size={14} strokeWidth={1.9} />
+              </IconButton>
+              <Button
+                onClick={() => void chooseRecordingsDir()}
+                variant="soft"
+                tone="normal"
+                className="h-[26px] px-3 rounded-full text-[11.5px] font-medium shrink-0"
+              >
+                Change
+              </Button>
+            </div>
+          }
+        >
+          {recordingsError && (
+            <span className="text-[11px] leading-snug text-rose-400">{recordingsError}</span>
+          )}
+        </SettingsRow>
       </SettingsGroup>
 
       <SettingsGroup title="Startup and system" isLight={isLight}>

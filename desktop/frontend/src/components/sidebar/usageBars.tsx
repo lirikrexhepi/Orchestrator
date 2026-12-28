@@ -73,10 +73,10 @@ export function until(resetsAtSeconds: number): string {
 }
 
 // Bar/ring tone by quota used: calm below 75, warming below 90, hot above.
-export function quotaTone(used: number | undefined): string {
-  if (typeof used !== 'number' || used < 75) return 'bg-white/55';
-  if (used < 90) return 'bg-amber-300/80';
-  return 'bg-rose-400/85';
+export function quotaTone(used: number | undefined, isLight = false): string {
+  if (typeof used !== 'number' || used < 75) return isLight ? 'bg-black/55' : 'bg-white/55';
+  if (used < 90) return isLight ? 'bg-amber-600/80' : 'bg-amber-300/80';
+  return isLight ? 'bg-rose-600/85' : 'bg-rose-400/85';
 }
 
 export function quotaRingColor(used: number | undefined, isLight: boolean): string {
@@ -134,24 +134,24 @@ export const UsageRing: React.FC<UsageRingProps> = ({ used, logo, size = 26, isL
   );
 };
 
-export const QuotaBar: React.FC<{ limit: domain.RateLimit }> = ({ limit }) => {
+export const QuotaBar: React.FC<{ limit: domain.RateLimit; isLight?: boolean }> = ({ limit, isLight = false }) => {
   const used = limit.usedPercent;
   const known = typeof used === 'number';
   const label = windowLabel(limit.window || limit.status || '');
-  const tone = quotaTone(used);
+  const tone = quotaTone(used, isLight);
 
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-medium font-(family-name:--app-font) text-white/70 tracking-tight truncate">
+        <span className={`text-[11px] font-medium font-(family-name:--app-font) tracking-tight truncate ${isLight ? 'text-black/70' : 'text-white/70'}`}>
           {label}
         </span>
-        <span className="text-[11px] font-semibold font-(family-name:--app-font) text-white/90 tabular-nums shrink-0">
+        <span className={`text-[11px] font-semibold font-(family-name:--app-font) tabular-nums shrink-0 ${isLight ? 'text-black/90' : 'text-white/90'}`}>
           {known ? `${used}% used` : '—'}
         </span>
       </div>
 
-      <div className="h-[4px] rounded-full bg-white/10 overflow-hidden">
+      <div className={`h-[4px] rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
         {known && (
           <div
             className={`h-full rounded-full ${tone} transition-[width] duration-300 ease-out`}
@@ -160,7 +160,7 @@ export const QuotaBar: React.FC<{ limit: domain.RateLimit }> = ({ limit }) => {
         )}
       </div>
       {!!limit.resetsAt && (
-        <span className="text-[10px] font-(family-name:--app-font) text-white/35 tracking-tight">
+        <span className={`text-[10px] font-(family-name:--app-font) tracking-tight ${isLight ? 'text-black/45' : 'text-white/40'}`}>
           {until(limit.resetsAt)}
         </span>
       )}

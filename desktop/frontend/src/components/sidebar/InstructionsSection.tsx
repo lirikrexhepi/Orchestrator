@@ -9,6 +9,12 @@ import { SettingsGroup } from './SettingsParts';
 
 const GLOBAL_ONLY = '__global__';
 const GROUP_ORDER = ['Global', 'This project', 'Auto memory', 'Added by this app'];
+const GROUP_LABELS: Record<string, string> = {
+  Global: 'Global',
+  'This project': 'Project',
+  'Auto memory': 'Memory',
+  'Added by this app': 'Orchestrator',
+};
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -25,19 +31,26 @@ function formatAge(modified?: number): string {
   return new Date(modified).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+function cleanFileLabel(file: instructions.File): string {
+  const raw = file.label.trim();
+  if (raw === 'Orchestrator note') return 'Built-in prompt';
+  if (raw === 'Orchestrator project memory') return 'Project memory';
+  return raw
+    .replace(/^Rule:\s*/i, '')
+    .replace(/^Imported:\s*/i, '')
+    .replace(file.group === 'Global' ? /^Global\s+/i : /^$/, '');
+}
+
 function activeCount(source: instructions.Source): number {
-  return source.files.filter((file) => file.exists).length;
+  return source.files.filter((file) => file.exists || file.warning).length;
 }
 
 function FileRow({ file, isLight, open, onToggle }: { file: instructions.File; isLight: boolean; open: boolean; onToggle: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const muted = isLight ? 'text-black/45' : 'text-white/40';
   const strong = isLight ? 'text-black/90' : 'text-white/90';
-  const chip = isLight ? 'bg-black/[0.06] text-black/60' : 'bg-white/[0.08] text-white/60';
-  const button = `h-[26px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-medium tracking-tight cursor-pointer transition-colors duration-150 active:scale-95 ${
-    isLight ? 'bg-black/[0.05] hover:bg-black/[0.09] text-black/70' : 'bg-white/[0.07] hover:bg-white/[0.12] text-white/75'
-  }`;
   const expandable = file.exists && Boolean(file.content);
+  const displayLabel = cleanFileLabel(file);
 
   const run = async (action: (path: string) => Promise<void>) => {
     if (!file.path) return;
@@ -50,7 +63,7 @@ function FileRow({ file, isLight, open, onToggle }: { file: instructions.File; i
   };
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col" title={file.path || undefined}>
       <Button
         onClick={expandable ? onToggle : undefined}
         variant={expandable ? 'ghost' : 'plain'}
@@ -60,22 +73,21 @@ function FileRow({ file, isLight, open, onToggle }: { file: instructions.File; i
           <ChevronRight size={12} strokeWidth={2} />
         </span>
         <div className="flex flex-col min-w-0 flex-1 gap-0.5">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             {file.warning && (
               <span className="text-amber-400 shrink-0">
                 <CircleAlert size={13} strokeWidth={2} />
               </span>
             )}
-            <span className={`text-[12.5px] font-medium tracking-tight truncate ${file.exists ? strong : muted}`}>{file.label}</span>
-            {file.account && <span className={`shrink-0 text-[10px] font-medium px-1.5 py-[1px] rounded-[5px] ${chip}`}>{file.account}</span>}
+            <span className={`text-[12.5px] font-medium tracking-tight truncate ${file.exists ? strong : muted}`}>{displayLabel}</span>
+            {file.account && <span className={`shrink-0 text-[10.5px] font-normal tracking-tight ${muted}`}>{file.account}</span>}
           </div>
-          {file.note && (
-            <span className={`text-[11px] tracking-tight leading-snug ${file.warning ? (isLight ? 'text-amber-700' : 'text-amber-300/90') : muted}`}>{file.note}</span>
+          {file.warning && file.note && (
+            <span className={`text-[11px] tracking-tight leading-snug ${isLight ? 'text-amber-700' : 'text-amber-300/90'}`}>{file.note}</span>
           )}
-          {file.path && <span className={`text-[10.5px] tracking-tight truncate font-mono ${isLight ? 'text-black/30' : 'text-white/25'}`}>{file.path}</span>}
         </div>
         <span className={`shrink-0 text-[11px] tracking-tight tabular-nums mt-[1px] ${muted}`}>
-          {file.exists ? (file.path ? `${formatSize(file.size)}${file.modified ? ` · ${formatAge(file.modified)}` : ''}` : '') : 'Not created'}
+          {file.exists && file.path ? `${formatSize(file.size)}${file.modified ? ` · ${formatAge(file.modified)}` : ''}` : ''}
         </span>
       </Button>
       <AnimatePresence initial={false}>
@@ -94,7 +106,7 @@ function FileRow({ file, isLight, open, onToggle }: { file: instructions.File; i
                 }`}
               >
                 {file.content}
-                {file.truncated && <span className={muted}>{'\n\n'}… file is larger than 256 KB, open it to see the rest</span>}
+                {file.truncated && <span className={muted}>{'\n\n'}… truncated, open file to view the rest</span>}
               </pre>
               {file.path && (
                 <div className="flex items-center gap-1.5">
@@ -106,7 +118,7 @@ function FileRow({ file, isLight, open, onToggle }: { file: instructions.File; i
                     <FolderOpen size={12} strokeWidth={2} />
                     Show in folder
                   </Button>
-                  {error && <span className="text-[11px] text-red-400 truncate">{error}</span>}
+                  {error && <span className="text-[11px] text-rose-400 truncate">{error}</span>}
                 </div>
               )}
             </div>
@@ -160,16 +172,16 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
   }, [load]);
 
   const options = useMemo(
-    () => [{ value: GLOBAL_ONLY, label: 'Global only' }, ...projectList.map((project) => ({ value: project.path, label: project.name }))],
+    () => [{ value: GLOBAL_ONLY, label: 'Global' }, ...projectList.map((project) => ({ value: project.path, label: project.name }))],
     [projectList],
   );
 
   const source = sources.find((item) => item.driver === driver);
   const groups = useMemo(() => {
-    const files = source?.files ?? [];
+    const files = (source?.files ?? []).filter((file) => file.exists || file.warning);
     const names = [...GROUP_ORDER, ...files.map((file) => file.group).filter((group) => !GROUP_ORDER.includes(group))];
     return names
-      .map((name) => ({ name, files: files.filter((file) => file.group === name) }))
+      .map((name) => ({ name, title: GROUP_LABELS[name] ?? name, files: files.filter((file) => file.group === name) }))
       .filter((group) => group.files.length > 0);
   }, [source]);
 
@@ -177,17 +189,14 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
   const muted = isLight ? 'text-black/45' : 'text-white/40';
 
   return (
-    <>
-      <span className={`text-[12px] tracking-tight leading-snug ${muted}`}>
-        Everything that gets added to an agent's context before it reads your message: instruction files, saved memory, and what this app sends itself.
-      </span>
-
+    <div className="flex flex-col gap-4">
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0">
           <Select value={scope ?? GLOBAL_ONLY} options={options} onChange={(value) => setScope(value)} />
         </div>
         <IconButton
           title="Refresh"
+          aria-label="Refresh"
           onClick={() => void load()}
           size={34}
           variant="soft"
@@ -201,15 +210,16 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
       </div>
 
       {warnings.length > 0 && (
-        <div className={`flex flex-col gap-1 px-3 py-2.5 rounded-[12px] border ${isLight ? 'bg-amber-500/10 border-amber-500/25' : 'bg-amber-500/10 border-amber-400/20'}`}>
+        <div className={`flex flex-col gap-1 px-3.5 py-2.5 rounded-[12px] ${isLight ? 'bg-amber-500/10' : 'bg-amber-500/10'}`}>
           {warnings.map(({ driver: owner, name, file }) => (
             <Button
               key={file.id}
+              variant="plain"
               onClick={() => {
                 setDriver(owner);
                 setOpenId(file.id);
               }}
-              className="flex items-start gap-2 text-left text-[11.5px] leading-snug text-amber-200/90"
+              className={`flex items-start gap-2 text-left text-[11.5px] leading-snug ${isLight ? 'text-amber-800' : 'text-amber-200/90'}`}
             >
               <span className="mt-[2px] shrink-0">
                 <CircleAlert size={12} strokeWidth={2} />
@@ -222,39 +232,45 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
         </div>
       )}
 
-      <div className={`grid grid-cols-4 gap-1 p-1 rounded-[13px] ${isLight ? 'bg-black/[0.04]' : 'bg-white/[0.04]'}`}>
+      <div className="flex items-center gap-4 px-1 overflow-x-auto">
         {sources.map((item) => {
           const selected = item.driver === driver;
           const icon = providerIcon(item.driver, isLight);
+          const count = activeCount(item);
           return (
             <Button
               key={item.driver}
+              variant="plain"
               onClick={() => setDriver(item.driver)}
-              tone="muted"
-              selected={selected}
-              className="relative h-[32px] px-2 rounded-full flex items-center justify-center gap-1.5 text-[12px] font-medium tracking-tight"
+              className={`flex items-center gap-1.5 text-[12px] tracking-tight shrink-0 transition-colors ${
+                selected
+                  ? isLight
+                    ? 'text-black font-medium'
+                    : 'text-white font-medium'
+                  : isLight
+                    ? 'text-black/45 hover:text-black/75'
+                    : 'text-white/40 hover:text-white/70'
+              }`}
             >
-              {selected && (
-                <motion.span
-                  layoutId="instructions-provider-pill"
-                  className={`absolute inset-0 rounded-[10px] ${isLight ? 'bg-white shadow-sm' : 'bg-white/[0.1]'}`}
-                  transition={{ type: 'spring', stiffness: 520, damping: 40 }}
+              {icon && (
+                <img
+                  src={icon}
+                  alt=""
+                  className={`w-[13px] h-[13px] object-contain ${selected ? 'opacity-100' : 'opacity-60'}`}
+                  draggable={false}
                 />
               )}
-              <span className="relative flex items-center gap-1.5 min-w-0">
-                {icon && <img src={icon} alt="" className="w-[14px] h-[14px] object-contain" draggable={false} />}
-                <span className="truncate">{item.name}</span>
-                <span className={`tabular-nums text-[10.5px] ${muted}`}>{activeCount(item)}</span>
-              </span>
+              <span>{item.name}</span>
+              {count > 0 && <span className={`tabular-nums text-[10.5px] ${muted}`}>{count}</span>}
             </Button>
           );
         })}
       </div>
 
-      {error && <span className="text-[11.5px] text-red-400">{error}</span>}
+      {error && <span className="text-[11.5px] text-rose-400">{error}</span>}
 
       {groups.map((group) => (
-        <SettingsGroup key={group.name} title={group.name} isLight={isLight}>
+        <SettingsGroup key={group.name} title={group.title} isLight={isLight}>
           {group.files.map((file) => (
             <FileRow
               key={file.id}
@@ -268,8 +284,8 @@ export function InstructionsSection({ isLight }: { isLight: boolean }) {
       ))}
 
       {source && groups.length === 0 && !loading && (
-        <span className={`text-[12px] ${muted}`}>Nothing loaded for {source.name}.</span>
+        <span className={`px-1 text-[12px] ${muted}`}>No instruction files for {source.name}.</span>
       )}
-    </>
+    </div>
   );
 }

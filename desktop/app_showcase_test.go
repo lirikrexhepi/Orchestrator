@@ -145,7 +145,7 @@ func TestShowcaseServerRoundTrip(t *testing.T) {
 }
 
 func TestResolveRecordingOutputPath(t *testing.T) {
-	defPath, err := resolveRecordingOutputPath("", "")
+	defPath, err := resolveRecordingOutputPath("", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,17 @@ func TestResolveRecordingOutputPath(t *testing.T) {
 		t.Fatalf("unexpected default recording path: %q", defPath)
 	}
 
-	relPath, err := resolveRecordingOutputPath("demos/launch", t.TempDir())
+	customDir := filepath.Join(t.TempDir(), "my-videos")
+	customPath, err := resolveRecordingOutputPath("", "", customDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(customPath) != customDir || !strings.HasPrefix(filepath.Base(customPath), "showcase-") || !strings.HasSuffix(customPath, ".mp4") {
+		t.Fatalf("expected custom recordingsDir %q, got %q", customDir, customPath)
+	}
+
+	explicitDir := t.TempDir()
+	relPath, err := resolveRecordingOutputPath("demos/launch", explicitDir, customDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +171,7 @@ func TestResolveRecordingOutputPath(t *testing.T) {
 		t.Fatalf("expected .mp4 suffix appended to relative path, got %q", relPath)
 	}
 
-	if _, err := resolveRecordingOutputPath("relative.mp4", ""); err == nil {
+	if _, err := resolveRecordingOutputPath("relative.mp4", "", customDir); err == nil {
 		t.Fatalf("expected error for relative outputPath without cwd")
 	}
 }
