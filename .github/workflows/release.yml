@@ -1,9 +1,9 @@
 name: Release
 
-# Pushing a semver tag like v1.0.0 runs validation/tests, mobile UI build,
-# desktop frontend build, and Wails CLI setup concurrently across 4 Ubuntu
-# runners, then cross-compiles the Windows NSIS installer on a dedicated
-# runner and publishes latest.json + GitHub Release assets.
+# Pushing a semver tag like v1.0.0 runs metadata validation, GHCR builder image
+# pull, mobile UI build, and desktop frontend build concurrently on a single
+# Ubuntu runner, then cross-compiles the Windows NSIS installer, runs vet and
+# unit tests inside the pre-warmed container, and publishes latest.json + assets.
 
 on:
   push:
@@ -22,39 +22,65 @@ on:
 
 permissions:
   contents: write
+  packages: read
 
 jobs:
-  validate-and-test:
-    name: Validate & test
+  release:
+    name: Windows (amd64)
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.meta.outputs.tag }}
-      version: ${{ steps.meta.outputs.version }}
-      numeric_version: ${{ steps.meta.outputs.numeric_version }}
-      notes: ${{ steps.meta.outputs.notes }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Resolve version & validate release notes
-        id: meta
-        shell: pwsh
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Restore mobile web UI dist cache
+        uses: actions/cache/restore@v4
+        with:
+          path: internal/remote/mobile/dist
+          key: mobile-dist-${{ hashFiles('internal/remote/mobile/src/**', 'internal/remote/mobile/public/**', 'internal/remote/mobile/scripts/**', 'internal/remote/mobile/patches/**', 'internal/remote/mobile/package-lock.json', 'internal/remote/mobile/index.html', 'internal/remote/mobile/vite.config.*', 'tools/vite-file-icons.ts') }}
+
+      - name: Restore desktop frontend dependencies cache
+        uses: actions/cache/restore@v4
+        with:
+          path: desktop/frontend/node_modules
+          key: frontend-deps-linux-${{ hashFiles('desktop/frontend/package-lock.json') }}
+
+      - name: "Prepare: notes, builder image & frontends in parallel"
+        id: prepare
+        shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GLASS_DEPLOY_KEY: ${{ secrets.GLASS_DEPLOY_KEY }}
         run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $raw = "${{ inputs.version }}".Trim()
+          set -euo pipefail
+          LOGDIR="$(mktemp -d)"
+          trap 'rm -rf "$LOGDIR"' EXIT
+
+          BUILDER_IMAGE="$(echo "ghcr.io/${REPO}-builder:latest" | tr '[:upper:]' '[:lower:]')"
+
+          cat <<'PS1' > "$LOGDIR/resolve.ps1"
+          $ErrorActionPreference = "Stop"
+          if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            $raw = ($env:INPUT_VERSION | Out-String).Trim()
             $ver = $raw.TrimStart("v", "V")
             $tag = "v$ver"
-            $notesRaw = @"
-          ${{ inputs.notes }}
-          "@.Trim()
+            $notesRaw = ($env:INPUT_NOTES | Out-String).Trim()
           } else {
-            $tag = "${{ github.ref_name }}".Trim()
+            $tag = ($env:REF_NAME | Out-String).Trim()
             $ver = $tag.TrimStart("v", "V")
-            $repo = "${{ github.repository }}"
+            $repo = $env:REPO
             $token = $env:GITHUB_TOKEN
             $notesRaw = ""
             if ($token -and $repo) {
@@ -99,275 +125,204 @@ jobs:
           & ./scripts/validate-release-notes.ps1 -Notes $notesClean
           $numericVer = ($ver -split '-')[0]
 
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "numeric_version=$numericVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          $eof = "RELEASE_NOTES_EOF"
-          "notes<<$eof" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          $notesClean | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          $eof | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $wailsPath = (Resolve-Path "desktop/wails.json").Path
+          $cfg = Get-Content $wailsPath -Raw | ConvertFrom-Json
+          $cfg.info.productVersion = $numericVer
+          $json = ($cfg | ConvertTo-Json -Depth 10) + "`n"
+          [System.IO.File]::WriteAllText($wailsPath, $json, [System.Text.UTF8Encoding]::new($false))
+
+          $metaText = @(
+            "tag=$tag"
+            "version=$ver"
+            "numeric_version=$numericVer"
+            "notes<<RELEASE_NOTES_EOF"
+            $notesClean
+            "RELEASE_NOTES_EOF"
+          ) -join "`n"
+          [System.IO.File]::WriteAllText($env:META_OUT, $metaText + "`n", [System.Text.UTF8Encoding]::new($false))
           Write-Host "Releasing Orchestrator $tag (numeric=$numericVer)"
           Write-Host "Release notes:`n$notesClean"
+          PS1
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: false
+          # Task 1: resolve version, validate release notes & stamp desktop/wails.json
+          META_OUT="$LOGDIR/meta.out" pwsh -NoProfile -NonInteractive -File "$LOGDIR/resolve.ps1" >"$LOGDIR/meta.log" 2>&1 &
+          PID_META=$!
 
-      - name: Restore Go cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-linux-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-linux-
+          # Task 2: pull pre-warmed GHCR builder image (non-fatal; falls back to host build)
+          (
+            echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            docker pull -q "$BUILDER_IMAGE"
+          ) >"$LOGDIR/docker.log" 2>&1 &
+          PID_DOCKER=$!
 
-      - name: Vet (windows/amd64 internal) & unit tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./internal/...
-          go test ./internal/updater ./internal/domain ./internal/provider ./internal/antigravity ./internal/history ./internal/bots ./internal/botsmcp ./internal/presence
-
-  build-mobile:
-    name: Build mobile UI
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Restore mobile web UI dist cache
-        uses: actions/cache/restore@v4
-        with:
-          path: internal/remote/mobile/dist
-          key: mobile-dist-${{ hashFiles('internal/remote/mobile/src/**', 'internal/remote/mobile/public/**', 'internal/remote/mobile/scripts/**', 'internal/remote/mobile/patches/**', 'internal/remote/mobile/package-lock.json', 'internal/remote/mobile/index.html', 'internal/remote/mobile/vite.config.*', 'tools/vite-file-icons.ts') }}
-
-      - name: Build mobile web UI
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -f internal/remote/mobile/dist/index.html ]; then
-            cd internal/remote/mobile
-            npm ci --prefer-offline --no-audit --no-fund
+          # Task 3: install (if uncached) & build desktop frontend
+          (
+            if [ ! -d desktop/frontend/node_modules ]; then
+              bash scripts/install-frontend.sh
+            else
+              echo "Restored desktop/frontend/node_modules from cache."
+            fi
+            cd desktop/frontend
             rc=0
             npx tsc --noEmit &
             p1=$!
-            (npx vite build && node ./scripts/stamp-sw.js) &
+            npx vite build &
             p2=$!
             wait "$p1" || rc=1
             wait "$p2" || rc=1
             exit "$rc"
+          ) >"$LOGDIR/frontend.log" 2>&1 &
+          PID_FRONTEND=$!
+
+          # Task 4: build mobile web UI (if uncached)
+          (
+            if [ ! -f internal/remote/mobile/dist/index.html ]; then
+              cd internal/remote/mobile
+              npm ci --prefer-offline --no-audit --no-fund
+              rc=0
+              npx tsc --noEmit &
+              p1=$!
+              (npx vite build && node ./scripts/stamp-sw.js) &
+              p2=$!
+              wait "$p1" || rc=1
+              wait "$p2" || rc=1
+              exit "$rc"
+            else
+              echo "Restored internal/remote/mobile/dist from cache."
+            fi
+          ) >"$LOGDIR/mobile.log" 2>&1 &
+          PID_MOBILE=$!
+
+          FAIL=0
+          wait "$PID_META" || { echo "::error::Metadata/release notes validation failed"; cat "$LOGDIR/meta.log"; FAIL=1; }
+          if wait "$PID_DOCKER"; then
+            BUILDER_READY=true
           else
-            echo "Restored internal/remote/mobile/dist from cache."
+            BUILDER_READY=false
+            echo "::warning::Could not pull $BUILDER_IMAGE; falling back to host build"
+            cat "$LOGDIR/docker.log"
+          fi
+          wait "$PID_FRONTEND" || { echo "::error::Desktop frontend build failed"; cat "$LOGDIR/frontend.log"; FAIL=1; }
+          wait "$PID_MOBILE"   || { echo "::error::Mobile web UI build failed"; cat "$LOGDIR/mobile.log"; FAIL=1; }
+
+          if [ "$FAIL" -ne 0 ]; then
+            exit "$FAIL"
           fi
 
-      - name: Upload mobile-dist artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobile-dist
-          path: internal/remote/mobile/dist
-          retention-days: 1
-          compression-level: 1
+          echo "::group::Metadata & release notes"; cat "$LOGDIR/meta.log"; echo "::endgroup::"
+          echo "::group::Builder image pull"; cat "$LOGDIR/docker.log"; echo "::endgroup::"
+          echo "::group::Desktop frontend"; cat "$LOGDIR/frontend.log"; echo "::endgroup::"
+          echo "::group::Mobile web UI"; cat "$LOGDIR/mobile.log"; echo "::endgroup::"
 
-  build-frontend:
-    name: Build desktop frontend
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+          cat "$LOGDIR/meta.out" >> "$GITHUB_OUTPUT"
+          {
+            echo "builder_image=$BUILDER_IMAGE"
+            echo "builder_ready=$BUILDER_READY"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Restore desktop frontend dependencies cache
-        uses: actions/cache/restore@v4
-        with:
-          path: desktop/frontend/node_modules
-          key: frontend-deps-linux-${{ hashFiles('desktop/frontend/package-lock.json') }}
-
-      - name: Install & build desktop frontend
+      - name: Build Windows NSIS installer, vet & unit tests
+        if: steps.prepare.outputs.builder_ready == 'true'
         shell: bash
         env:
-          GLASS_DEPLOY_KEY: ${{ secrets.GLASS_DEPLOY_KEY }}
+          VER: ${{ steps.prepare.outputs.version }}
+          BUILDER_IMAGE: ${{ steps.prepare.outputs.builder_image }}
         run: |
           set -euo pipefail
-          if [ ! -d desktop/frontend/node_modules ]; then
-            bash scripts/install-frontend.sh
-          else
-            echo "Restored desktop/frontend/node_modules from cache."
-          fi
-          cd desktop/frontend
-          rc=0
-          npx tsc --noEmit &
-          p1=$!
-          npx vite build &
-          p2=$!
-          wait "$p1" || rc=1
-          wait "$p2" || rc=1
-          exit "$rc"
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            -e VER="$VER" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            "$BUILDER_IMAGE" \
+            bash -ceu '
+              LOGDIR="$(mktemp -d)"
+              cleanup() {
+                chown -R "$HOST_UID:$HOST_GID" /work/desktop/build 2>/dev/null || true
+                rm -rf "$LOGDIR"
+              }
+              trap cleanup EXIT
 
-      - name: Upload frontend-dist artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-dist
-          path: desktop/frontend/dist
-          retention-days: 1
-          compression-level: 1
+              (
+                cd /work/desktop
+                wails build -clean -s -skipbindings -nsis -installscope user -platform windows/amd64 -ldflags "-X main.AppVersion=$VER"
+                cd /work
+                GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet -tags desktop,production ./internal/... ./desktop
+              ) >"$LOGDIR/build.log" 2>&1 &
+              PID_BUILD=$!
 
-  build-wails:
-    name: Build Wails CLI
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout go.mod
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          sparse-checkout: go.mod
-          sparse-checkout-cone-mode: false
+              (
+                cd /work
+                go test ./internal/updater ./internal/domain ./internal/provider ./internal/antigravity ./internal/history ./internal/bots ./internal/botsmcp ./internal/presence
+              ) >"$LOGDIR/test.log" 2>&1 &
+              PID_TEST=$!
 
-      - name: Set up Go
+              FAIL=0
+              wait "$PID_BUILD" || { echo "::error::Windows installer build or vet failed"; cat "$LOGDIR/build.log"; FAIL=1; }
+              wait "$PID_TEST"  || { echo "::error::Unit tests failed"; cat "$LOGDIR/test.log"; FAIL=1; }
+              if [ "$FAIL" -ne 0 ]; then
+                exit "$FAIL"
+              fi
+              echo "::group::Windows NSIS build & vet"; cat "$LOGDIR/build.log"; echo "::endgroup::"
+              echo "::group::Unit tests"; cat "$LOGDIR/test.log"; echo "::endgroup::"
+            '
+
+      - name: Set up Go (fallback)
+        if: steps.prepare.outputs.builder_ready != 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
 
-      - name: Restore Wails CLI cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/go/bin/wails
-          key: wails-cli-linux-v2.13.0
-
-      - name: Ensure Wails CLI
+      - name: Build Windows NSIS installer, vet & unit tests (fallback)
+        if: steps.prepare.outputs.builder_ready != 'true'
         shell: bash
+        env:
+          VER: ${{ steps.prepare.outputs.version }}
         run: |
           set -euo pipefail
+          LOGDIR="$(mktemp -d)"
+          trap 'rm -rf "$LOGDIR"' EXIT
+
+          if ! command -v makensis >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends nsis
+          fi
           GOBIN="$(go env GOPATH)/bin"
           if [ ! -x "$GOBIN/wails" ]; then
             go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
           fi
-          "$GOBIN/wails" version
-
-      - name: Upload wails-cli artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: wails-cli
-          path: ~/go/bin/wails
-          retention-days: 1
-          compression-level: 1
-
-  build-and-publish:
-    name: Windows installer & publish
-    runs-on: ubuntu-latest
-    needs: [validate-and-test, build-mobile, build-frontend, build-wails]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Restore Go cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-linux-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            go-linux-
-
-      - name: Download mobile-dist artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: mobile-dist
-          path: internal/remote/mobile/dist
-
-      - name: Download frontend-dist artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: desktop/frontend/dist
-
-      - name: Download wails-cli artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: wails-cli
-          path: /tmp/wails-bin
-
-      - name: Install NSIS, download Go modules & stamp desktop/wails.json
-        shell: bash
-        env:
-          NUM_VER: ${{ needs.validate-and-test.outputs.numeric_version }}
-        run: |
-          set -euo pipefail
-          chmod +x /tmp/wails-bin/wails
-          jq --arg v "$NUM_VER" '.info.productVersion = $v' desktop/wails.json > desktop/wails.json.tmp
-          mv desktop/wails.json.tmp desktop/wails.json
-
-          LOGDIR="$(mktemp -d)"
-          trap 'rm -rf "$LOGDIR"' EXIT
+          go mod download
 
           (
-            if ! command -v makensis >/dev/null 2>&1; then
-              sudo apt-get update -qq
-              sudo apt-get install -y -qq --no-install-recommends nsis
-            fi
-            makensis -VERSION
-          ) >"$LOGDIR/nsis.log" 2>&1 &
-          PID_NSIS=$!
+            cd desktop
+            "$GOBIN/wails" build -clean -s -skipbindings -nsis -installscope user -platform windows/amd64 -ldflags "-X main.AppVersion=$VER"
+            cd ..
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet -tags desktop,production ./internal/... ./desktop
+          ) >"$LOGDIR/build.log" 2>&1 &
+          PID_BUILD=$!
 
           (
-            go mod download
-          ) >"$LOGDIR/gomod.log" 2>&1 &
-          PID_GOMOD=$!
+            go test ./internal/updater ./internal/domain ./internal/provider ./internal/antigravity ./internal/history ./internal/bots ./internal/botsmcp ./internal/presence
+          ) >"$LOGDIR/test.log" 2>&1 &
+          PID_TEST=$!
 
           FAIL=0
-          wait "$PID_NSIS" || { echo "::error::NSIS install failed"; cat "$LOGDIR/nsis.log"; FAIL=1; }
-          wait "$PID_GOMOD" || { echo "::error::go mod download failed"; cat "$LOGDIR/gomod.log"; FAIL=1; }
+          wait "$PID_BUILD" || { echo "::error::Windows installer build or vet failed"; cat "$LOGDIR/build.log"; FAIL=1; }
+          wait "$PID_TEST"  || { echo "::error::Unit tests failed"; cat "$LOGDIR/test.log"; FAIL=1; }
           if [ "$FAIL" -ne 0 ]; then
             exit "$FAIL"
           fi
-          echo "::group::NSIS"; cat "$LOGDIR/nsis.log"; echo "::endgroup::"
-          echo "::group::go mod download"; cat "$LOGDIR/gomod.log"; echo "::endgroup::"
-
-      - name: Cross-compile Windows NSIS installer & vet desktop
-        shell: bash
-        env:
-          VER: ${{ needs.validate-and-test.outputs.version }}
-        run: |
-          set -euo pipefail
-          (
-            cd desktop
-            /tmp/wails-bin/wails build -clean -s -skipbindings -nsis -installscope user -platform windows/amd64 -ldflags "-X main.AppVersion=$VER"
-          )
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./desktop
+          echo "::group::Windows NSIS build & vet"; cat "$LOGDIR/build.log"; echo "::endgroup::"
+          echo "::group::Unit tests"; cat "$LOGDIR/test.log"; echo "::endgroup::"
 
       - name: Prepare release artifacts & latest.json
         shell: bash
         env:
-          TAG: ${{ needs.validate-and-test.outputs.tag }}
-          VER: ${{ needs.validate-and-test.outputs.version }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+          VER: ${{ steps.prepare.outputs.version }}
           REPO: ${{ github.repository }}
-          RELEASE_NOTES: ${{ needs.validate-and-test.outputs.notes }}
+          RELEASE_NOTES: ${{ steps.prepare.outputs.notes }}
         run: |
           set -euo pipefail
           BUILT="$(find desktop/build/bin -maxdepth 1 -name '*-installer.exe' -print -quit)"
@@ -422,13 +377,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.validate-and-test.outputs.tag }}
+          tag_name: ${{ steps.prepare.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Orchestrator ${{ needs.validate-and-test.outputs.tag }}
-          body: ${{ needs.validate-and-test.outputs.notes }}
+          name: Orchestrator ${{ steps.prepare.outputs.tag }}
+          body: ${{ steps.prepare.outputs.notes }}
           generate_release_notes: false
           draft: false
-          prerelease: ${{ contains(needs.validate-and-test.outputs.version, '-') }}
+          prerelease: ${{ contains(steps.prepare.outputs.version, '-') }}
           files: |
             dist-release/Orchestrator-*-amd64-setup.exe
             dist-release/Orchestrator-setup-x64.exe

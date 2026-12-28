@@ -2,7 +2,7 @@ param([switch]$DryRun)
 
 $ErrorActionPreference = "Stop"
 $folder = "internal/remote/mobile"
-$shared = @("tools/vite-file-icons.ts", "tools/file-icons.d.ts")
+$shared = @("tools/vite-file-icons.ts", "tools/file-icons.d.ts", ".github/workflows/ci.yml")
 
 Set-Location (git rev-parse --show-toplevel)
 git fetch -q origin main
