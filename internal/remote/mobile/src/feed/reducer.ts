@@ -165,6 +165,8 @@ export function reduceEvent(blocks: AgentStreamBlock[], event: RuntimeEvent): Ag
       return upsertQuestion(closeStreaming(blocks), event);
     case 'question.answered':
       return resolveQuestion(blocks, event);
+    case 'media':
+      return appendMedia(closeStreaming(blocks), event);
     case 'turn.completed':
     case 'turn.failed':
       return settle(blocks, event);
@@ -173,6 +175,54 @@ export function reduceEvent(blocks: AgentStreamBlock[], event: RuntimeEvent): Ag
     default:
       return blocks;
   }
+}
+
+function normalizeMediaBatch(raw: unknown): { items: Array<{ id: string; path: string; name: string; kind: 'image' | 'video'; mimeType: string; size: number }>; caption?: string } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as { items?: unknown; caption?: unknown };
+  if (!Array.isArray(obj.items)) return null;
+  const seen = new Set<string>();
+  const items: Array<{ id: string; path: string; name: string; kind: 'image' | 'video'; mimeType: string; size: number }> = [];
+  for (const entry of obj.items) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    const path = typeof item.path === 'string' ? item.path.trim() : '';
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : path.split(/[/\\]/).pop() || '';
+    const mimeType = typeof item.mimeType === 'string' ? item.mimeType.trim() : '';
+    const kind =
+      item.kind === 'video' || mimeType.toLowerCase().startsWith('video/') || /\.(?:mp4|webm|mov)$/i.test(name)
+        ? 'video'
+        : item.kind === 'image' || mimeType.toLowerCase().startsWith('image/')
+          ? 'image'
+          : '';
+    const size = typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0 ? item.size : 0;
+    if (!id || !path || !name || !kind || seen.has(id)) continue;
+    seen.add(id);
+    items.push({ id, path, name, kind, mimeType, size });
+  }
+  if (items.length === 0) return null;
+  const caption = typeof obj.caption === 'string' ? obj.caption.trim() : '';
+  return caption ? { items, caption } : { items };
+}
+
+function appendMedia(blocks: AgentStreamBlock[], event: RuntimeEvent): AgentStreamBlock[] {
+  const batch = normalizeMediaBatch(event.media);
+  if (!batch) return blocks;
+  const id = `media-${event.seq || batch.items[0].id}`;
+  if (blocks.some((b) => b.type === 'media' && b.id === id)) {
+    return blocks;
+  }
+  return [
+    ...blocks,
+    {
+      type: 'media',
+      id,
+      items: batch.items,
+      caption: batch.caption,
+      at: event.at,
+    },
+  ];
 }
 
 function appendNotice(blocks: AgentStreamBlock[], event: RuntimeEvent): AgentStreamBlock[] {

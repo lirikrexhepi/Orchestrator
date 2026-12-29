@@ -40,6 +40,7 @@ import {
   DashboardSpeed01Icon,
   DashboardSquare01Icon,
   Delete02Icon,
+  Download04Icon,
   DragDropVerticalIcon,
   Edit02Icon,
   FileEditIcon,
@@ -148,6 +149,7 @@ export const Clock3 = make(Time04Icon);
 export const Coffee = make(Coffee01Icon);
 export const Copy = make(Copy01Icon);
 export const Cpu = make(CpuIcon);
+export const Download = make(Download04Icon);
 export const Eye = make(ViewIcon);
 export const EyeOff = make(ViewOffIcon);
 export const FileText = make(File02Icon);

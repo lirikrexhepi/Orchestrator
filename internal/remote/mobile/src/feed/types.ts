@@ -169,6 +169,23 @@ export interface ApprovalBlockData {
   decision?: string;
 }
 
+export interface MediaItemData {
+  id: string;
+  path: string;
+  name: string;
+  kind: 'image' | 'video';
+  mimeType: string;
+  size: number;
+}
+
+export interface MediaBlockData {
+  type: 'media';
+  id: string;
+  items: MediaItemData[];
+  caption?: string;
+  at?: number;
+}
+
 export type AgentStreamBlock =
   | UserMessageBlock
   | NoticeBlock
@@ -181,5 +198,6 @@ export type AgentStreamBlock =
   | TodoToolBlockData
   | PlanToolBlockData
   | QuestionToolBlockData
-  | ApprovalBlockData;
+  | ApprovalBlockData
+  | MediaBlockData;
 

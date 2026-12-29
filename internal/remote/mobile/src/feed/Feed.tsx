@@ -22,6 +22,7 @@ import { basename, dirname, duration } from '../format'
 import { UserBubble } from './user/UserBubble'
 import { Approval } from './ask/Approval'
 import { Question } from './ask/Question'
+import { MediaBlock, MediaProvider } from './MediaBlock'
 import { StatusCard } from '../components/status/StatusCard'
 import type { AgentStreamBlock, ToolGroupItem } from './types'
 
@@ -36,14 +37,16 @@ interface FeedProps {
 /** The conversation, one memoised component per block. */
 export default function Feed({ threadId, blocks, turnMs }: FeedProps) {
   return (
-    <div className="feed">
-      {blocks.map((block) => (
-        <React.Fragment key={block.id}>
-          <BlockView threadId={threadId} block={block} />
-          {turnMs[block.id] !== undefined && <div className="turn-end">took {duration(turnMs[block.id])}</div>}
-        </React.Fragment>
-      ))}
-    </div>
+    <MediaProvider threadId={threadId} blocks={blocks}>
+      <div className="feed">
+        {blocks.map((block) => (
+          <React.Fragment key={block.id}>
+            <BlockView threadId={threadId} block={block} />
+            {turnMs[block.id] !== undefined && <div className="turn-end">took {duration(turnMs[block.id])}</div>}
+          </React.Fragment>
+        ))}
+      </div>
+    </MediaProvider>
   )
 }
 
@@ -118,6 +121,9 @@ export const BlockView = React.memo(function BlockView({ threadId, block }: { th
           <Markdown content={`**${block.title}**\n\n${block.summary}`} />
         </div>
       )
+
+    case 'media':
+      return <MediaBlock threadId={threadId} items={block.items} caption={block.caption} />
 
     default:
       return null
