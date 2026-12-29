@@ -483,38 +483,80 @@ func (c *Client) DialTerminalWS(ctx context.Context, termID string) (*websocket.
 	return conn, err
 }
 
+// RemoteMediaResponse carries a streamed media response from a peer,
+// preserving byte-range status and headers when available.
+type RemoteMediaResponse struct {
+	Body               io.ReadCloser
+	StatusCode         int
+	ContentType        string
+	ContentDisposition string
+	ContentLength      string
+	ContentRange       string
+	AcceptRanges       string
+}
+
 // FetchMedia streams a media item from the peer using Go's bearer token.
 func (c *Client) FetchMedia(ctx context.Context, threadID, mediaID string) (io.ReadCloser, string, string, error) {
+	res, err := c.FetchMediaStream(ctx, threadID, mediaID, "", false)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return res.Body, res.ContentType, res.ContentDisposition, nil
+}
+
+// FetchMediaStream streams a media item from the peer with optional HTTP Range
+// and attachment download semantics.
+func (c *Client) FetchMediaStream(ctx context.Context, threadID, mediaID, rangeHeader string, download bool) (*RemoteMediaResponse, error) {
 	q := url.Values{"threadId": {threadID}, "id": {mediaID}}
+	if download {
+		q.Set("download", "1")
+	}
 	if c.rpcDoer != nil {
 		resp, err := c.rpcDoer(ctx, remote.PeerRPCRequest{
 			Method: http.MethodGet,
 			Path:   "/api/media?" + q.Encode(),
 		})
 		if err != nil {
-			return nil, "", "", err
+			return nil, err
 		}
 		if resp.Status >= 400 {
-			return nil, "", "", fmt.Errorf("remote media HTTP %d", resp.Status)
+			return nil, fmt.Errorf("remote media HTTP %d", resp.Status)
 		}
-		return io.NopCloser(bytes.NewReader(resp.Body)), resp.ContentType, "", nil
+		return &RemoteMediaResponse{
+			Body:          io.NopCloser(bytes.NewReader(resp.Body)),
+			StatusCode:    http.StatusOK,
+			ContentType:   resp.ContentType,
+			ContentLength: fmt.Sprintf("%d", len(resp.Body)),
+			AcceptRanges:  "bytes",
+		}, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/media?"+q.Encode(), nil)
 	if err != nil {
-		return nil, "", "", err
+		return nil, err
 	}
 	if c.peer.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.peer.Token)
 	}
+	if rangeHeader != "" {
+		req.Header.Set("Range", rangeHeader)
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, "", "", err
+		return nil, err
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 400 && resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
 		_ = resp.Body.Close()
-		return nil, "", "", fmt.Errorf("remote media HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("remote media HTTP %d", resp.StatusCode)
 	}
-	return resp.Body, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"), nil
+	return &RemoteMediaResponse{
+		Body:               resp.Body,
+		StatusCode:         resp.StatusCode,
+		ContentType:        resp.Header.Get("Content-Type"),
+		ContentDisposition: resp.Header.Get("Content-Disposition"),
+		ContentLength:      resp.Header.Get("Content-Length"),
+		ContentRange:       resp.Header.Get("Content-Range"),
+		AcceptRanges:       resp.Header.Get("Accept-Ranges"),
+	}, nil
 }
 
 func (c *Client) WorktreeProbe(ctx context.Context, req remote.WorktreeProbeRequest) (remote.WorktreeProbeResponse, error) {

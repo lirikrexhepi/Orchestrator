@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -254,22 +255,47 @@ func (s *artifactMediaServer) handleRemoteMedia(w http.ResponseWriter, r *http.R
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	rc, mimeType, disp, err := client.FetchMedia(r.Context(), threadID, mediaID)
+	download := r.URL.Query().Get("download") == "1" || strings.EqualFold(r.URL.Query().Get("download"), "true")
+	res, err := client.FetchMediaStream(r.Context(), threadID, mediaID, r.Header.Get("Range"), download)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
-	defer rc.Close()
-	if mimeType != "" {
-		w.Header().Set("Content-Type", mimeType)
+	defer res.Body.Close()
+	if res.ContentType != "" {
+		w.Header().Set("Content-Type", res.ContentType)
 	}
-	if disp != "" {
-		w.Header().Set("Content-Disposition", disp)
+	if res.ContentDisposition != "" {
+		w.Header().Set("Content-Disposition", res.ContentDisposition)
+	}
+	if res.ContentRange != "" {
+		w.Header().Set("Content-Range", res.ContentRange)
+	}
+	if res.AcceptRanges != "" {
+		w.Header().Set("Accept-Ranges", res.AcceptRanges)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+	if res.StatusCode == http.StatusOK && r.Header.Get("Range") != "" && res.ContentRange == "" {
+		if data, readErr := io.ReadAll(io.LimitReader(res.Body, mcp.MaxVideoBytes+1)); readErr == nil && int64(len(data)) <= mcp.MaxVideoBytes {
+			w.Header().Set("Accept-Ranges", "bytes")
+			http.ServeContent(w, r, mediaID, time.Time{}, bytes.NewReader(data))
+			return
+		}
+		http.Error(w, "Range not supported", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	if res.ContentLength != "" {
+		w.Header().Set("Content-Length", res.ContentLength)
+	}
+	status := res.StatusCode
+	if status == 0 {
+		status = http.StatusOK
+	}
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, res.Body)
+	}
 }
 
 func (a *App) ResolveRemoteMedia(hostID, threadID, mediaID string) (string, error) {

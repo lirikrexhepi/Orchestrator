@@ -82,7 +82,7 @@ const MediaItemView = React.memo(function MediaItemView({
   useEffect(() => {
     setFailed(false);
     setUrl(null);
-    if (video) return;
+    if (video && !hostId) return;
     const resolve = hostId
       ? (tid: string, mid: string) => peerApp().ResolveRemoteMedia?.(hostId, tid, mid) ?? Promise.resolve('')
       : mediaBindings()?.ResolveShownMedia;
@@ -107,6 +107,54 @@ const MediaItemView = React.memo(function MediaItemView({
 
   if (video) {
     const size = formatMediaSize(item.size);
+    if (hostId) {
+      if (failed) {
+        return (
+          <div
+            title={item.path}
+            className="inline-flex items-center gap-1.5 py-1 text-[11.5px] text-current/40 select-none"
+          >
+            <MaterialIcon name="play_arrow" size={14} className="shrink-0" />
+            <span className="truncate max-w-[260px]">{item.name}</span>
+            {size && <span className="text-[10.5px] tabular-nums text-current/30">{size}</span>}
+          </div>
+        );
+      }
+      if (!url) {
+        return (
+          <div className="inline-flex items-center gap-1.5 py-1 text-[11.5px] text-current/35 select-none">
+            <MaterialIcon name="play_arrow" size={14} className="shrink-0" />
+            <span className="truncate max-w-[220px]">{item.name}</span>
+          </div>
+        );
+      }
+      const downloadUrl = url.includes('?') ? `${url}&download=1` : `${url}?download=1`;
+      return (
+        <div className="flex flex-col gap-1.5 max-w-[520px]">
+          <video
+            src={url}
+            controls
+            playsInline
+            preload="metadata"
+            onError={() => setFailed(true)}
+            className="block w-full max-h-[340px] rounded-lg bg-black/40 object-contain"
+          />
+          <div className="flex items-center justify-between gap-3 text-[11.5px]">
+            <span className="truncate text-white/60" title={item.path}>
+              {item.name}
+              {size ? <span className="ml-2 tabular-nums text-white/40">{size}</span> : null}
+            </span>
+            <a
+              href={downloadUrl}
+              download={item.name}
+              className="shrink-0 text-white/60 hover:text-white transition-colors"
+            >
+              Download
+            </a>
+          </div>
+        </div>
+      );
+    }
     return (
       <button
         type="button"

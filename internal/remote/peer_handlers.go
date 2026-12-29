@@ -178,7 +178,19 @@ func (s *Server) handleSlashCommands(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cmds)
 }
 
+func sanitizeMediaFilename(name string) string {
+	clean := strings.NewReplacer(`"`, "", "\r", "", "\n", "", `\`, "_", "/", "_").Replace(strings.TrimSpace(name))
+	if clean == "" {
+		return "media"
+	}
+	return clean
+}
+
 func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
 	hook := s.currentHooks().Media
 	if hook == nil {
 		writeError(w, http.StatusNotImplemented, errUnavailable)
@@ -191,16 +203,40 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rc.Close()
+
 	if mimeType != "" {
 		w.Header().Set("Content-Type", mimeType)
 	}
+	disposition := "inline"
+	if q.Get("download") == "1" || strings.EqualFold(q.Get("download"), "true") {
+		disposition = "attachment"
+	}
+	safeName := sanitizeMediaFilename(name)
 	if name != "" {
-		w.Header().Set("Content-Disposition", `inline; filename="`+strings.ReplaceAll(name, `"`, "")+`"`)
+		w.Header().Set("Content-Disposition", disposition+`; filename="`+safeName+`"`)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+
+	// Serve seekable media (*os.File, *bytes.Reader, etc.) via http.ServeContent
+	// so mobile browsers (especially iOS Safari) get Accept-Ranges: bytes,
+	// Content-Length, HEAD, and 206 Partial Content byte-range streaming.
+	if rs, ok := rc.(io.ReadSeeker); ok {
+		var modTime time.Time
+		if st, ok := rc.(interface{ Stat() (os.FileInfo, error) }); ok {
+			if info, statErr := st.Stat(); statErr == nil {
+				modTime = info.ModTime()
+			}
+		}
+		w.Header().Set("Accept-Ranges", "bytes")
+		http.ServeContent(w, r, safeName, modTime, rs)
+		return
+	}
+
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, rc)
+	}
 }
 
 func (s *Server) handleGitStage(w http.ResponseWriter, r *http.Request) {
