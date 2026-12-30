@@ -26,7 +26,7 @@ import { HomeStats } from '../layout/HomeStats';
 import { GlassInput } from '../layout/GlassInput';
 import { parseSwitchNotice } from '../agent-session/NoticeDivider';
 import { DynamicIsland, DynamicIslandNotification, extractChatHistoryItems, renderChatIcon } from '../common/DynamicIsland';
-import { TitleBar } from '../common/TitleBar';
+import { TitleBar, WindowControls } from '../common/TitleBar';
 import { useWebBookmarks, type WebBookmark } from '../agent-session/useWebBookmarks';
 import { BookmarkModal } from '../agent-session/BookmarkModal';
 import { ArtifactViewer } from '../overlay/ArtifactViewer';
@@ -1556,6 +1556,9 @@ export const Scene: React.FC<SceneProps> = () => {
             />
           )}
       </div>
+
+      {/* Window controls stay outside workspaceRef (z-10) so NavRail (z-30) and BotSidebar cannot block clicks */}
+      <WindowControls />
 
       {/* Web Bookmark Modal */}
       {isBookmarkModalOpen && (

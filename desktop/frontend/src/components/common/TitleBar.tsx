@@ -19,6 +19,33 @@ export interface TitleBarProps {
 }
 
 export const TitleBar: React.FC<TitleBarProps> = ({ children }) => {
+  return (
+    <div className="fixed top-0 left-0 right-0 h-[52px] z-[60] flex items-center pointer-events-none select-none">
+      {/* Full-width drag surface (stopping before the traffic lights). Double-click toggles maximise. */}
+      <div
+        className="absolute left-[74px] right-0 top-0 h-[48px] pointer-events-auto"
+        style={{ ['--wails-draggable' as string]: 'drag' }}
+        onDoubleClick={WindowToggleMaximise}
+      />
+
+      {/* Center: Top Dynamic Island */}
+      {children && (
+        <div
+          className="absolute left-1/2 -translate-x-1/2 top-3 z-20 pointer-events-auto flex items-center justify-center"
+          style={{ ['--wails-draggable' as string]: 'no-drag' }}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/**
+ * Traffic lights rendered outside the workspace stacking context so NavRail
+ * (z-30) and in-workspace headers (z-70 inside z-10) cannot intercept clicks.
+ */
+export const WindowControls: React.FC = () => {
   const [isMaximised, setMaximised] = useState(false);
 
   const syncMaximised = useCallback(() => {
@@ -43,48 +70,28 @@ export const TitleBar: React.FC<TitleBarProps> = ({ children }) => {
   }, [syncMaximised]);
 
   return (
-    <div className="fixed top-0 left-0 right-0 h-[52px] z-[60] flex items-center pointer-events-none select-none">
-      {/* Full-width drag surface (stopping before the traffic lights). Double-click toggles maximise. */}
-      <div
-        className="absolute left-[74px] right-0 top-0 h-[48px] pointer-events-auto"
-        style={{ ['--wails-draggable' as string]: 'drag' }}
-        onDoubleClick={toggleMaximise}
+    <div
+      className="k-lights fixed left-[15px] top-[15px] flex items-center gap-2 pointer-events-auto z-[55] select-none"
+      style={{ ['--wails-draggable' as string]: 'no-drag' }}
+    >
+      <TrafficLight
+        label="Close"
+        glyph="M3.6 3.6l4.8 4.8M8.4 3.6L3.6 8.4"
+        onClick={Quit}
+        className="bg-[#ff5f57]"
       />
-
-      {/* Center: Top Dynamic Island */}
-      {children && (
-        <div
-          className="absolute left-1/2 -translate-x-1/2 top-3 z-20 pointer-events-auto flex items-center justify-center"
-          style={{ ['--wails-draggable' as string]: 'no-drag' }}
-        >
-          {children}
-        </div>
-      )}
-
-      {/* Traffic lights: left-aligned above the navigation rail */}
-      <div
-        className="k-lights fixed left-[15px] top-[15px] flex items-center gap-2 pointer-events-auto z-50"
-        style={{ ['--wails-draggable' as string]: 'no-drag' }}
-      >
-        <TrafficLight
-          label="Close"
-          glyph="M3.6 3.6l4.8 4.8M8.4 3.6L3.6 8.4"
-          onClick={Quit}
-          className="bg-[#ff5f57]"
-        />
-        <TrafficLight
-          label="Minimise"
-          glyph="M2.9 6h6.2"
-          onClick={WindowMinimise}
-          className="bg-[#febc2e]"
-        />
-        <TrafficLight
-          label={isMaximised ? 'Restore' : 'Maximise'}
-          glyph="M6 2.9v6.2M2.9 6h6.2"
-          onClick={toggleMaximise}
-          className="bg-[#28c840]"
-        />
-      </div>
+      <TrafficLight
+        label="Minimise"
+        glyph="M2.9 6h6.2"
+        onClick={WindowMinimise}
+        className="bg-[#febc2e]"
+      />
+      <TrafficLight
+        label={isMaximised ? 'Restore' : 'Maximise'}
+        glyph="M6 2.9v6.2M2.9 6h6.2"
+        onClick={toggleMaximise}
+        className="bg-[#28c840]"
+      />
     </div>
   );
 };
