@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ChevronDown, MessageCirclePlus, Play } from '../../icons'
 import { GlassPill } from '../../ui'
 import { VirtualFeed, type VirtualFeedHandle } from '../../feed/VirtualFeed'
-import { MediaProvider } from '../../feed/MediaBlock'
 import { ModelPicker } from '../../components/modelPicker/ModelPicker'
 import Elapsed from '../../components/Elapsed'
 import { ChatFrame } from '../../components/chrome/ChatFrame'
@@ -129,23 +128,21 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
     </>
   )
 
-  const blocks = thread?.loaded ? thread.blocks : EMPTY
   return (
-    <MediaProvider threadId={threadId} blocks={blocks}>
-      <div className="screen">
-        <ChatFrame
-          header={header}
-          dock={dock}
-          floating={floating}
-          list={(insets) => (
-            <VirtualFeed
-              insetTop={insets.top}
-              insetBottom={insets.bottom}
-              key={threadId}
-              ref={feed}
-              threadId={threadId}
-              blocks={blocks}
-              turnMs={thread?.turnMs ?? NO_TIMES}
+    <div className="screen">
+      <ChatFrame
+        header={header}
+        dock={dock}
+        floating={floating}
+        list={(insets) => (
+          <VirtualFeed
+            insetTop={insets.top}
+            insetBottom={insets.bottom}
+            key={threadId}
+            ref={feed}
+            threadId={threadId}
+            blocks={thread?.loaded ? thread.blocks : EMPTY}
+            turnMs={thread?.turnMs ?? NO_TIMES}
             onPinnedChange={onPinnedChange}
             onNearTop={older}
             header={
@@ -262,7 +259,6 @@ export function Conversation({ threadId, openDrawer, go }: ConversationProps) {
           onClose={() => setMenu(false)}
         />
       ) : null}
-      </div>
-    </MediaProvider>
+    </div>
   )
 }

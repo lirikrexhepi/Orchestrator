@@ -125,12 +125,6 @@ export function projectIconUrl(projectId: string): string {
   return url(`/api/project/icon?${q({ project: projectId })}`)
 }
 
-export function mediaUrl(threadId: string, mediaId: string, download = false): string {
-  const params: Record<string, string> = { threadId, id: mediaId }
-  if (download) params.download = '1'
-  return url(`/api/media?${q(params)}`)
-}
-
 /** True when the request never got an HTTP answer, so a retry cannot double-send. */
 export function isNetworkError(e: unknown): boolean {
   return !(e && typeof e === 'object' && 'status' in e)

@@ -53,20 +53,6 @@ export interface QuestionRequest {
   }>
 }
 
-export interface MediaItem {
-  id: string
-  path: string
-  name: string
-  kind: 'image' | 'video'
-  mimeType: string
-  size: number
-}
-
-export interface MediaBatch {
-  items: MediaItem[]
-  caption?: string
-}
-
 export interface RuntimeEvent {
   kind: string
   threadId: string
@@ -85,7 +71,6 @@ export interface RuntimeEvent {
   plan?: PlanEntry[]
   approval?: ApprovalRequest
   question?: QuestionRequest
-  media?: MediaBatch
   stopReason?: string
   error?: string
   rateLimits?: Array<{ window: string; status?: string; usedPercent?: number; resetsAt?: number }>
