@@ -259,6 +259,7 @@
 .k-track {
   background-color: rgba(var(--ink), 0.055);
   touch-action: none;
+  overflow: visible;
 }
 
 .k-homebar {

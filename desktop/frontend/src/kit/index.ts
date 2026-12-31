@@ -7,7 +7,23 @@ export { Pane, Sheet, type PaneProps, type SheetProps } from './Pane'
 export { GlassRoot, type GlassRootProps } from './GlassRoot'
 export { Window, type WindowProps } from './Window'
 export { ContextMenu, type ContextMenuProps } from './ContextMenu'
-export { GlassSegments as Segments } from '@lirikrexhepi/liquid-glass/react'
+export {
+  GlassBadge as Badge,
+  GlassSegments as Segments,
+  GlassSlideToConfirm as SlideToConfirm,
+  GlassTabBar as TabBar,
+  GlassToaster as Toaster,
+  createToaster,
+  toast,
+  type GlassBadgeProps as BadgeProps,
+  type GlassSlideToConfirmProps as SlideToConfirmProps,
+  type GlassTabBarItem as TabBarItem,
+  type GlassTabBarProps as TabBarProps,
+  type GlassToasterProps as ToasterProps,
+  type ToastItem,
+  type ToastOptions,
+  type ToastType,
+} from '@lirikrexhepi/liquid-glass/react'
 export { OverContent, useMorphingPane } from './OverContent'
 export { Segmented, Steps, type SegmentedOption, type SegmentedProps, type StepsProps } from './Segmented'
 export { Slider, type SliderProps } from './Slider'

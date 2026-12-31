@@ -1,5 +1,5 @@
 import { useLayoutEffect, type ReactNode } from 'react'
-import { GlassProvider } from '@lirikrexhepi/liquid-glass/react'
+import { GlassProvider, GlassToaster } from '@lirikrexhepi/liquid-glass/react'
 import type { ThemeDefinition } from '../themes'
 
 export interface GlassRootProps {
@@ -25,6 +25,7 @@ export function GlassRoot({ theme, wallpaper, dim, children }: GlassRootProps) {
   return (
     <GlassProvider dark={!light} backdrop={{ image: wallpaper, color: light ? LIGHT : DARK, strength }} tuning={TUNING}>
       {children}
+      <GlassToaster />
     </GlassProvider>
   )
 }
