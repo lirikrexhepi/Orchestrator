@@ -1,6 +1,7 @@
 ﻿package sqlite
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"testing"
@@ -235,5 +236,67 @@ func TestActivityRepoAccumulates(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Messages != 4 || rows[0].InputTokens != 20 {
 		t.Fatalf("got %+v", rows)
+	}
+}
+
+func TestWallpaperRepo(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	repo := NewWallpaperRepo(db)
+
+	base := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	records := []WallpaperRecord{
+		{WallpaperMeta: WallpaperMeta{ID: "custom-1", Label: "One", MimeType: "image/png", CreatedAt: base}, Data: []byte("img-1")},
+		{WallpaperMeta: WallpaperMeta{ID: "custom-2", Label: "Two", MimeType: "image/jpeg", CreatedAt: base.Add(time.Minute)}, Data: []byte("img-2")},
+		{WallpaperMeta: WallpaperMeta{ID: "custom-3", Label: "Three", MimeType: "image/webp", CreatedAt: base.Add(2 * time.Minute)}, Data: []byte("img-3")},
+	}
+	for _, rec := range records {
+		if err := repo.Save(ctx, rec); err != nil {
+			t.Fatalf("save %s: %v", rec.ID, err)
+		}
+	}
+
+	list, err := repo.List(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 3 || list[0].ID != "custom-1" || list[1].ID != "custom-2" || list[2].ID != "custom-3" {
+		t.Fatalf("unexpected order: %+v", list)
+	}
+
+	got, err := repo.Get(ctx, "custom-2")
+	if err != nil || got == nil {
+		t.Fatalf("get custom-2: %v, %v", got, err)
+	}
+	if got.Label != "Two" || got.MimeType != "image/jpeg" || !bytes.Equal(got.Data, []byte("img-2")) {
+		t.Fatalf("unexpected record: %+v", got)
+	}
+
+	missing, err := repo.Get(ctx, "custom-missing")
+	if err != nil || missing != nil {
+		t.Fatalf("expected (nil, nil) for missing, got (%v, %v)", missing, err)
+	}
+
+	// Prune to 2 while keeping the oldest ("custom-1") drops "custom-2" and keeps "custom-1" + "custom-3".
+	if err := repo.PruneOldest(ctx, 2, "custom-1"); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	afterPrune, err := repo.List(ctx)
+	if err != nil {
+		t.Fatalf("list after prune: %v", err)
+	}
+	if len(afterPrune) != 2 || afterPrune[0].ID != "custom-1" || afterPrune[1].ID != "custom-3" {
+		t.Fatalf("unexpected list after prune: %+v", afterPrune)
+	}
+
+	if err := repo.Delete(ctx, "custom-3"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	afterDel, err := repo.List(ctx)
+	if err != nil {
+		t.Fatalf("list after delete: %v", err)
+	}
+	if len(afterDel) != 1 || afterDel[0].ID != "custom-1" {
+		t.Fatalf("unexpected list after delete: %+v", afterDel)
 	}
 }

@@ -146,6 +146,10 @@ export function ChooseAttachments() {
   return window['go']['main']['App']['ChooseAttachments']();
 }
 
+export function ChooseFontFiles() {
+  return window['go']['main']['App']['ChooseFontFiles']();
+}
+
 export function ChooseProject() {
   return window['go']['main']['App']['ChooseProject']();
 }
@@ -156,6 +160,10 @@ export function ChooseProjectLocation(arg1) {
 
 export function ChooseRecordingsFolder() {
   return window['go']['main']['App']['ChooseRecordingsFolder']();
+}
+
+export function ChooseWallpaper() {
+  return window['go']['main']['App']['ChooseWallpaper']();
 }
 
 export function ClaudeUpdateStatus() {
@@ -228,6 +236,10 @@ export function DeleteBotSecret(arg1) {
 
 export function DeleteBotTrigger(arg1) {
   return window['go']['main']['App']['DeleteBotTrigger'](arg1);
+}
+
+export function DeleteCustomWallpaper(arg1) {
+  return window['go']['main']['App']['DeleteCustomWallpaper'](arg1);
 }
 
 export function DeleteHistory(arg1) {
@@ -362,6 +374,10 @@ export function GetUserPreference(arg1) {
   return window['go']['main']['App']['GetUserPreference'](arg1);
 }
 
+export function GetWallpaperConfig() {
+  return window['go']['main']['App']['GetWallpaperConfig']();
+}
+
 export function GetWorkspaceRecap(arg1) {
   return window['go']['main']['App']['GetWorkspaceRecap'](arg1);
 }
@@ -428,6 +444,10 @@ export function GitWebURL(arg1) {
 
 export function ImportClaudeCodeSession(arg1) {
   return window['go']['main']['App']['ImportClaudeCodeSession'](arg1);
+}
+
+export function ImportCustomWallpaper(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ImportCustomWallpaper'](arg1, arg2, arg3);
 }
 
 export function ImportOpenCodeSession(arg1) {
@@ -806,6 +826,10 @@ export function SelectProject(arg1) {
   return window['go']['main']['App']['SelectProject'](arg1);
 }
 
+export function SelectWallpaper(arg1) {
+  return window['go']['main']['App']['SelectWallpaper'](arg1);
+}
+
 export function SendTurn(arg1) {
   return window['go']['main']['App']['SendTurn'](arg1);
 }
@@ -872,6 +896,10 @@ export function SetStartMode(arg1) {
 
 export function SetUserPreference(arg1, arg2) {
   return window['go']['main']['App']['SetUserPreference'](arg1, arg2);
+}
+
+export function SetWallpaperDim(arg1) {
+  return window['go']['main']['App']['SetWallpaperDim'](arg1);
 }
 
 export function SignInAccount(arg1, arg2) {

@@ -117,6 +117,7 @@ type App struct {
 	prefService    *service.PreferenceService
 	activityRepo   *sqlite.ActivityRepo
 	prefRepo       *sqlite.PreferenceRepo
+	wallpaperRepo  *sqlite.WallpaperRepo
 	activity       *activity.Tracker
 	presence       *presence.Tracker
 	bots           *bots.Engine
@@ -163,6 +164,7 @@ func NewApp() *App {
 	var prefService *service.PreferenceService
 	var activityRepo *sqlite.ActivityRepo
 	var prefRepo *sqlite.PreferenceRepo
+	var wallpaperRepo *sqlite.WallpaperRepo
 
 	if d, err := sqlite.Open(filepath.Join(configRoot(), "composer.db")); err == nil {
 		db = d
@@ -171,6 +173,7 @@ func NewApp() *App {
 		provRepo := sqlite.NewProviderRepo(d)
 		prefRepo = sqlite.NewPreferenceRepo(d)
 		activityRepo = sqlite.NewActivityRepo(d)
+		wallpaperRepo = sqlite.NewWallpaperRepo(d)
 
 		sessionService = service.NewSessionService(sRepo)
 		taskService = service.NewTaskService(tRepo)
@@ -251,6 +254,7 @@ func NewApp() *App {
 		prefService:    prefService,
 		activityRepo:   activityRepo,
 		prefRepo:       prefRepo,
+		wallpaperRepo:  wallpaperRepo,
 		terminals:      terminal.NewManager(),
 		browsers:       browser.NewManager(filepath.Join(configRoot(), "browser-profile")),
 		appUpdater:     newAppUpdater(),

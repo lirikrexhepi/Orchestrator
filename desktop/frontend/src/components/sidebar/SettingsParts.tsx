@@ -6,6 +6,7 @@ import { isCustom } from './wallpapers';
 import { useTheme } from '../../themes';
 import { useOrchestratorStore } from '../orchestrator/useOrchestratorStore';
 import {
+  ChooseFontFiles,
   ChooseRecordingsFolder,
   GetAppIcon,
   GetDefaultRecordingsFolder,
@@ -448,34 +449,23 @@ export function GeneralSettings({
 }
 
 export function WallpaperPicker({ wallpaper, isLight, columns = 3 }: { wallpaper: WallpaperState; isLight: boolean; columns?: number }) {
-  const fileRef = useRef<HTMLInputElement>(null);
   return (
     <div className="flex flex-col gap-2">
       <SectionLabel
         isLight={isLight}
         action={
           <Button
-            onClick={() => fileRef.current?.click()}
+            onClick={() => void wallpaper.upload()}
+            disabled={wallpaper.uploading}
             tone="muted"
-            className="text-[11.5px] font-medium tracking-tight"
+            className="text-[11.5px] font-medium tracking-tight disabled:opacity-50"
           >
-            Upload
+            {wallpaper.uploading ? 'Uploading…' : 'Upload'}
           </Button>
         }
       >
         Wallpaper
       </SectionLabel>
-      <input
-        ref={fileRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) void wallpaper.upload(file);
-          event.target.value = '';
-        }}
-      />
       {wallpaper.error && (
         <div className="px-3 py-2 rounded-[10px] bg-amber-500/10 text-[11px] text-amber-100/90">{wallpaper.error}</div>
       )}
@@ -521,7 +511,8 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
   const [custom, setCustom] = useState<string[]>([]);
   const [available, setAvailable] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const uploadingRef = useRef(false);
 
   const refresh = async () => {
     const faces = await storedFaces();
@@ -541,11 +532,23 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
     setChoice(next);
   };
 
-  const upload = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const pickFonts = async () => {
+    if (uploadingRef.current) return;
+    uploadingRef.current = true;
+    setUploading(true);
     setError(null);
     try {
-      const families = await addFontFiles(Array.from(files));
+      const picked = await ChooseFontFiles();
+      if (!picked?.length) return;
+      const files = picked.map((item) => {
+        const binary = atob(item.dataBase64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        return new File([bytes], item.name);
+      });
+      const families = await addFontFiles(files);
       if (families.length === 0) {
         setError('Choose .ttf, .otf or .woff2 files');
         return;
@@ -556,6 +559,9 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
       pick(preset ? preset.id : `custom:${family}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      uploadingRef.current = false;
+      setUploading(false);
     }
   };
 
@@ -578,34 +584,24 @@ export function FontPicker({ isLight }: { isLight: boolean }) {
         isLight={isLight}
         action={
           <Button
-            onClick={() => fileRef.current?.click()}
+            onClick={() => void pickFonts()}
+            disabled={uploading}
             tone="muted"
-            className="text-[11.5px] font-medium tracking-tight"
+            className="text-[11.5px] font-medium tracking-tight disabled:opacity-50"
           >
-            Upload font
+            {uploading ? 'Uploading…' : 'Upload font'}
           </Button>
         }
       >
         Font
       </SectionLabel>
-      <input
-        ref={fileRef}
-        type="file"
-        multiple
-        accept=".ttf,.otf,.woff,.woff2"
-        className="hidden"
-        onChange={(event) => {
-          void upload(event.target.files);
-          event.target.value = '';
-        }}
-      />
       <div className="grid grid-cols-3 gap-2">
         {FONT_PRESETS.map((preset) => {
           const missing = preset.id === 'matter' && available.Matter === false;
           return (
             <Button
               key={preset.id}
-              onClick={() => (missing ? fileRef.current?.click() : pick(preset.id))}
+              onClick={() => (missing ? void pickFonts() : pick(preset.id))}
               variant="soft"
               selected={choice === preset.id}
               className="relative h-[76px] rounded-[16px] flex flex-col items-start justify-between p-3 text-left"

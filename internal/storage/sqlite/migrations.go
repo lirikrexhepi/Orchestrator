@@ -379,6 +379,21 @@ ALTER TABLE bot_runs ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE bot_runs ADD COLUMN model_used TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		version: 15,
+		name:    "custom_wallpapers",
+		sql: `
+CREATE TABLE IF NOT EXISTS custom_wallpapers (
+    id          TEXT PRIMARY KEY,
+    label       TEXT NOT NULL,
+    mime_type   TEXT NOT NULL,
+    data        BLOB NOT NULL,
+    created_at  DATETIME NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_wallpapers_created ON custom_wallpapers(created_at ASC);
+`,
+	},
 }
 
 func (d *DB) migrate(ctx context.Context) error {

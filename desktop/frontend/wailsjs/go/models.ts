@@ -3203,6 +3203,36 @@ export namespace main {
 	        this.enabled = source["enabled"];
 	    }
 	}
+	export class CustomWallpaper {
+	    id: string;
+	    label: string;
+	    url: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CustomWallpaper(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.url = source["url"];
+	    }
+	}
+	export class PickedFontFile {
+	    name: string;
+	    dataBase64: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PickedFontFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.dataBase64 = source["dataBase64"];
+	    }
+	}
 	export class TerminalEndpointInfo {
 	    wsUrl: string;
 	    token: string;
@@ -3216,6 +3246,42 @@ export namespace main {
 	        this.wsUrl = source["wsUrl"];
 	        this.token = source["token"];
 	    }
+	}
+	export class WallpaperConfig {
+	    custom: CustomWallpaper[];
+	    selectedId: string;
+	    dim: number;
+	    hasDim: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new WallpaperConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.custom = this.convertValues(source["custom"], CustomWallpaper);
+	        this.selectedId = source["selectedId"];
+	        this.dim = source["dim"];
+	        this.hasDim = source["hasDim"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

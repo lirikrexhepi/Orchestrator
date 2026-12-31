@@ -1,40 +1,52 @@
-import { useCallback, useEffect, useState } from 'react';
-import { BUILT_IN, CUSTOM_PREFIX, Wallpaper, isCustom } from './wallpapers';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ChooseWallpaper,
+  DeleteCustomWallpaper,
+  GetWallpaperConfig,
+  ImportCustomWallpaper,
+  SelectWallpaper,
+  SetWallpaperDim,
+} from '../../../wailsjs/go/main/App';
+import { BUILT_IN, Wallpaper, isCustom } from './wallpapers';
 
 const SELECTED_KEY = 'composer:wallpaper';
 const CUSTOM_KEY = 'composer:wallpapers:custom';
 const DIM_KEY = 'composer:wallpaper:dim';
 const DIM = 74;
-
-// Uploads are stored as data URLs in localStorage, which is a few MB in total.
-// A photo straight from a camera would blow that budget on its own, so images
-// are downscaled to display size before being kept.
-const MAX_EDGE = 2560;
-const QUALITY = 0.82;
-const MAX_STORED = 6;
+const DIM_SAVE_DEBOUNCE_MS = 150;
 
 export interface WallpaperState {
   wallpapers: Wallpaper[];
   selected: Wallpaper | null;
   error: string | null;
+  uploading: boolean;
   dim: number;
   setDim: (value: number) => void;
   select: (id: string) => void;
-  upload: (file: File) => Promise<void>;
+  upload: () => Promise<void>;
   remove: (id: string) => void;
 }
 
-function readDim(): number {
+function clampDim(value: number): number {
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+function readCachedDim(): { value: number; present: boolean } {
   try {
-    const parsed = JSON.parse(localStorage.getItem(DIM_KEY) || 'null') as number | Record<string, number> | null;
+    const raw = localStorage.getItem(DIM_KEY);
+    if (!raw) return { value: DIM, present: false };
+    const parsed = JSON.parse(raw) as number | Record<string, number> | null;
     const saved = typeof parsed === 'number' ? parsed : parsed?.dark ?? parsed?.glass;
-    return typeof saved === 'number' && Number.isFinite(saved) ? Math.min(100, Math.max(0, saved)) : DIM;
+    if (typeof saved === 'number' && Number.isFinite(saved)) {
+      return { value: clampDim(saved), present: true };
+    }
+    return { value: DIM, present: false };
   } catch {
-    return DIM;
+    return { value: DIM, present: false };
   }
 }
 
-function readCustom(): Wallpaper[] {
+function readLegacyCustom(): Wallpaper[] {
   try {
     const raw = localStorage.getItem(CUSTOM_KEY);
     const parsed = raw ? (JSON.parse(raw) as Wallpaper[]) : [];
@@ -44,118 +56,219 @@ function readCustom(): Wallpaper[] {
   }
 }
 
-// Re-encodes an upload at display resolution. Returns a JPEG data URL: PNG
-// screenshots of photos are several times larger for no visible gain here.
-async function toStoredImage(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
-  const width = Math.round(bitmap.width * scale);
-  const height = Math.round(bitmap.height * scale);
+function writeCachedSelected(id: string) {
+  try {
+    localStorage.setItem(SELECTED_KEY, id);
+  } catch {
+    // Cache hint only; SQLite is authoritative.
+  }
+}
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Could not process that image');
-  context.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-
-  return canvas.toDataURL('image/jpeg', QUALITY);
+function writeCachedDim(value: number) {
+  try {
+    localStorage.setItem(DIM_KEY, JSON.stringify(value));
+  } catch {
+    // Cache hint only; SQLite is authoritative.
+  }
 }
 
 export function useWallpaper(): WallpaperState {
   const [selectedId, setSelectedId] = useState<string>(
     () => localStorage.getItem(SELECTED_KEY) || BUILT_IN[0]?.id || '',
   );
-  const [custom, setCustom] = useState<Wallpaper[]>(() => (isCustom(selectedId) ? readCustom() : []));
-  const [customLoaded, setCustomLoaded] = useState(() => isCustom(selectedId));
+  const [custom, setCustom] = useState<Wallpaper[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dim, storeDim] = useState(readDim);
+  const [uploading, setUploading] = useState(false);
+  const [dim, storeDim] = useState(() => readCachedDim().value);
+
+  const uploadingRef = useRef(false);
+  const dimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDimRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const cfg = await GetWallpaperConfig();
+        let nextCustom: Wallpaper[] = Array.isArray(cfg?.custom)
+          ? cfg.custom.map((item) => ({ id: item.id, label: item.label, url: item.url }))
+          : [];
+
+        const legacy = readLegacyCustom();
+        if (legacy.length > 0) {
+          const existingIds = new Set(nextCustom.map((item) => item.id));
+          let allMigrated = true;
+          const migrated: Wallpaper[] = [];
+          for (const item of legacy) {
+            if (existingIds.has(item.id)) continue;
+            try {
+              const saved = await ImportCustomWallpaper(item.id, item.label || 'Custom', item.url);
+              if (saved?.id) {
+                existingIds.add(saved.id);
+                migrated.push({ id: saved.id, label: saved.label, url: saved.url });
+              } else {
+                allMigrated = false;
+              }
+            } catch {
+              allMigrated = false;
+            }
+          }
+          if (migrated.length > 0) {
+            nextCustom = [...nextCustom, ...migrated];
+          }
+          if (allMigrated) {
+            try {
+              localStorage.removeItem(CUSTOM_KEY);
+            } catch {
+              // ignore storage errors
+            }
+          }
+        }
+
+        if (cancelled) return;
+        setCustom(nextCustom);
+
+        const allIDs = new Set([...BUILT_IN.map((w) => w.id), ...nextCustom.map((w) => w.id)]);
+        const cachedSelected = (() => {
+          try {
+            return localStorage.getItem(SELECTED_KEY) || '';
+          } catch {
+            return '';
+          }
+        })();
+        const serverSelected = cfg?.selectedId || '';
+        const resolvedSelected =
+          serverSelected && allIDs.has(serverSelected)
+            ? serverSelected
+            : cachedSelected && allIDs.has(cachedSelected)
+              ? cachedSelected
+              : BUILT_IN[0]?.id || '';
+
+        if (resolvedSelected) {
+          setSelectedId(resolvedSelected);
+          writeCachedSelected(resolvedSelected);
+          if (!serverSelected && resolvedSelected === cachedSelected) {
+            void SelectWallpaper(resolvedSelected).catch(() => undefined);
+          }
+        }
+
+        if (cfg?.hasDim) {
+          const clamped = clampDim(cfg.dim);
+          storeDim(clamped);
+          writeCachedDim(clamped);
+        } else {
+          const cached = readCachedDim();
+          if (cached.present) {
+            void SetWallpaperDim(cached.value).catch(() => undefined);
+          }
+        }
+      } catch (cause) {
+        if (!cancelled) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoaded(true);
+        }
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (dimTimerRef.current !== null) {
+        clearTimeout(dimTimerRef.current);
+        dimTimerRef.current = null;
+      }
+      if (pendingDimRef.current !== null) {
+        const value = pendingDimRef.current;
+        pendingDimRef.current = null;
+        void SetWallpaperDim(value).catch(() => undefined);
+      }
+    };
+  }, []);
 
   const setDim = useCallback((value: number) => {
-    storeDim(value);
-    try {
-      localStorage.setItem(DIM_KEY, JSON.stringify(value));
-    } catch {
-      setError('Saved for this session only — browser storage is full.');
+    const clamped = clampDim(value);
+    storeDim(clamped);
+    writeCachedDim(clamped);
+    pendingDimRef.current = clamped;
+    if (dimTimerRef.current !== null) {
+      clearTimeout(dimTimerRef.current);
     }
+    dimTimerRef.current = setTimeout(() => {
+      dimTimerRef.current = null;
+      const toSave = pendingDimRef.current;
+      pendingDimRef.current = null;
+      if (toSave !== null) {
+        void SetWallpaperDim(toSave).catch((cause) => {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        });
+      }
+    }, DIM_SAVE_DEBOUNCE_MS);
   }, []);
 
   const wallpapers = [...BUILT_IN, ...custom];
-  const selected = wallpapers.find((item) => item.id === selectedId) ?? wallpapers[0] ?? null;
+  const matched = wallpapers.find((item) => item.id === selectedId);
+  const selected =
+    matched ??
+    (!loaded && isCustom(selectedId)
+      ? { id: selectedId, label: 'Custom', url: `/user-wallpapers/${encodeURIComponent(selectedId)}` }
+      : wallpapers[0] ?? null);
 
-  useEffect(() => {
-    if (customLoaded) return;
-    const load = () => {
-      setCustom(readCustom());
-      setCustomLoaded(true);
-    };
-    if ('requestIdleCallback' in window) {
-      const id = window.requestIdleCallback(load, { timeout: 1000 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const timer = globalThis.setTimeout(load, 0);
-    return () => globalThis.clearTimeout(timer);
-  }, [customLoaded]);
-
-  useEffect(() => {
-    if (selected && (customLoaded || !isCustom(selected.id))) localStorage.setItem(SELECTED_KEY, selected.id);
-  }, [customLoaded, selected]);
-
-  const persist = useCallback((next: Wallpaper[]) => {
-    setCustom(next);
+  const upload = useCallback(async () => {
+    if (uploadingRef.current) return;
+    uploadingRef.current = true;
+    setUploading(true);
+    setError(null);
     try {
-      localStorage.setItem(CUSTOM_KEY, JSON.stringify(next));
-      return true;
-    } catch {
-      // Quota exceeded: keep the image on screen for this session but say so,
-      // rather than silently dropping it and confusing the next restart.
-      setError('Saved for this session only — browser storage is full.');
-      return false;
+      const saved = await ChooseWallpaper();
+      if (!saved?.id) return;
+      const entry: Wallpaper = { id: saved.id, label: saved.label, url: saved.url };
+      setCustom((prev) => [...prev.filter((item) => item.id !== entry.id), entry]);
+      setSelectedId(entry.id);
+      writeCachedSelected(entry.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      uploadingRef.current = false;
+      setUploading(false);
     }
   }, []);
-
-  const upload = useCallback(
-    async (file: File) => {
-      setError(null);
-      if (!file.type.startsWith('image/')) {
-        setError('That file is not an image.');
-        return;
-      }
-
-      try {
-        const url = await toStoredImage(file);
-        const entry: Wallpaper = {
-          id: `${CUSTOM_PREFIX}${Date.now().toString(36)}`,
-          label: file.name.replace(/\.[^.]+$/, '') || 'Custom',
-          url,
-        };
-        // Oldest uploads fall off rather than accumulating until storage fails.
-        const next = [...custom, entry].slice(-MAX_STORED);
-        persist(next);
-        setSelectedId(entry.id);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-      }
-    },
-    [custom, persist],
-  );
 
   const remove = useCallback(
     (id: string) => {
       if (!isCustom(id)) return;
-      const next = custom.filter((item) => item.id !== id);
-      persist(next);
-      if (selectedId === id) setSelectedId(BUILT_IN[0]?.id ?? '');
+      setError(null);
+      setCustom((prev) => prev.filter((item) => item.id !== id));
+      if (selectedId === id) {
+        const fallback = BUILT_IN[0]?.id ?? '';
+        setSelectedId(fallback);
+        writeCachedSelected(fallback);
+        void SelectWallpaper(fallback).catch(() => undefined);
+      }
+      void DeleteCustomWallpaper(id).catch((cause) => {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      });
     },
-    [custom, persist, selectedId],
+    [selectedId],
   );
 
   const select = useCallback((id: string) => {
     setError(null);
     setSelectedId(id);
+    writeCachedSelected(id);
+    void SelectWallpaper(id).catch((cause) => {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    });
   }, []);
 
-  return { wallpapers, selected, error, dim, setDim, select, upload, remove };
+  return { wallpapers, selected, error, uploading, dim, setDim, select, upload, remove };
 }

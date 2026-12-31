@@ -96,11 +96,15 @@ export function CheckAppUpdateNow():Promise<updater.Status>;
 
 export function ChooseAttachments():Promise<Array<attachments.Attachment>>;
 
+export function ChooseFontFiles():Promise<Array<main.PickedFontFile>>;
+
 export function ChooseProject():Promise<projects.Project>;
 
 export function ChooseProjectLocation(arg1:string):Promise<projects.Project>;
 
 export function ChooseRecordingsFolder():Promise<string>;
+
+export function ChooseWallpaper():Promise<main.CustomWallpaper>;
 
 export function ClaudeUpdateStatus():Promise<domain.ProviderUpdate>;
 
@@ -137,6 +141,8 @@ export function DeleteBotRoom(arg1:string):Promise<void>;
 export function DeleteBotSecret(arg1:string):Promise<void>;
 
 export function DeleteBotTrigger(arg1:string):Promise<void>;
+
+export function DeleteCustomWallpaper(arg1:string):Promise<void>;
 
 export function DeleteHistory(arg1:string):Promise<void>;
 
@@ -204,6 +210,8 @@ export function GetSessionTasks(arg1:string):Promise<Array<domain.TaskRecord>>;
 
 export function GetUserPreference(arg1:string):Promise<string>;
 
+export function GetWallpaperConfig():Promise<main.WallpaperConfig>;
+
 export function GetWorkspaceRecap(arg1:string):Promise<string>;
 
 export function GitBranches(arg1:string):Promise<Array<domain.BranchInfo>>;
@@ -237,6 +245,8 @@ export function GitUnstage(arg1:string,arg2:Array<string>):Promise<void>;
 export function GitWebURL(arg1:string):Promise<string>;
 
 export function ImportClaudeCodeSession(arg1:string):Promise<string>;
+
+export function ImportCustomWallpaper(arg1:string,arg2:string,arg3:string):Promise<main.CustomWallpaper>;
 
 export function ImportOpenCodeSession(arg1:string):Promise<string>;
 
@@ -426,6 +436,8 @@ export function SaveProjectMemory(arg1:string,arg2:string):Promise<void>;
 
 export function SelectProject(arg1:string):Promise<projects.Project>;
 
+export function SelectWallpaper(arg1:string):Promise<void>;
+
 export function SendTurn(arg1:domain.SendTurnInput):Promise<void>;
 
 export function ServerLogs(arg1:string):Promise<Array<string>>;
@@ -459,6 +471,8 @@ export function SetProviderPermission(arg1:string,arg2:boolean):Promise<void>;
 export function SetStartMode(arg1:string):Promise<main.BackgroundSettings>;
 
 export function SetUserPreference(arg1:string,arg2:string):Promise<void>;
+
+export function SetWallpaperDim(arg1:number):Promise<void>;
 
 export function SignInAccount(arg1:string,arg2:string):Promise<void>;
 
